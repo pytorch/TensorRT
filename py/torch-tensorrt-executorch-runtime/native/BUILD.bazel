@@ -64,9 +64,10 @@ cmake(
         "//:rtx_x86_64": ["libexecutorch_backend_tensorrt_rtx.so"],
         "//conditions:default": ["libexecutorch_backend_tensorrt.so"],
     }),
-    deps = [
-        "@cuda//:cudart",
-    ] + select({
+    deps = select({
+        "//toolchains/dep_collection:driveos": ["@cuda_driveos//:cudart"],
+        "//conditions:default": ["@cuda//:cudart"],
+    }) + select({
         "//:rtx_sbsa": ["@tensorrt_rtx_sbsa//:nvinfer"],
         "//:rtx_x86_64": ["@tensorrt_rtx//:nvinfer"],
         ":aarch64_linux": [
