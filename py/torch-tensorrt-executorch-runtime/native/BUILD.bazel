@@ -81,6 +81,10 @@ cmake(
     }) + select({
         "//:rtx_sbsa": ["@tensorrt_rtx_sbsa//:nvinfer"],
         "//:rtx_x86_64": ["@tensorrt_rtx//:nvinfer"],
+        ":driveos": [
+            "@tensorrt_driveos//:nvinfer",
+            "@tensorrt_driveos//:nvinferplugin",
+        ],
         ":aarch64_linux": [
             "@tensorrt_sbsa//:nvinfer",
             "@tensorrt_sbsa//:nvinferplugin",
