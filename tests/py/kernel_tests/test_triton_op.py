@@ -393,8 +393,10 @@ def test_untested_pointer_dtype_rejected():
 CAPPING_SIG = {"a": "*fp32", "b": "i32", "c": "*fp32"}
 
 
-def _stub_triton(monkeypatch, requested, omitted_metadata=(), **extra_metadata):
-    """Replace triton.compile with a stub recording each requested ptx_version."""
+def _stub_triton(
+    monkeypatch, requested, omitted_metadata=(), sources=None, **extra_metadata
+):
+    """Record the PTX version and optional ASTSource arguments for each compile."""
     from torch_tensorrt.kernels import _triton
 
     metadata = {
@@ -436,7 +438,11 @@ def _stub_triton(monkeypatch, requested, omitted_metadata=(), **extra_metadata):
         )
 
         class compiler:
-            ASTSource = staticmethod(lambda **kw: object())
+            @staticmethod
+            def ASTSource(**kw):
+                if sources is not None:
+                    sources.append(kw)
+                return object()
 
         @staticmethod
         def compile(src, options=None, target=None):
@@ -485,6 +491,29 @@ def test_ptx_isa_capped_to_driver(monkeypatch, driver_max, default_isa, expected
     assert requested == expected
     assert artifact.ptx == compiled_results[-1].asm["ptx"].encode("utf-8")
     assert artifact.kernel_name == compiled_results[-1].metadata.name
+
+
+def test_ptx_isa_retry_preserves_explicit_pointer_alignment(monkeypatch):
+    from torch_tensorrt.kernels import _triton
+
+    monkeypatch.setattr(_triton, "_driver_max_ptx_version", lambda: 91)
+    monkeypatch.setattr(_triton, "_triton_default_ptx_version", lambda: None)
+    requested = []
+    sources = []
+    _stub_triton(monkeypatch, requested, sources=sources)
+    kernel = _FakeKernel(["a", "BLOCK", "b", "c"], constexpr_names=["BLOCK"])
+
+    _triton.compile_triton_to_ptx(
+        kernel, CAPPING_SIG, {"BLOCK": 128}, pointer_alignment=16
+    )
+
+    # Attribute keys index the full parameter list, including constexprs.
+    aligned_pointers = {
+        (0,): [["tt.divisibility", 16]],
+        (3,): [["tt.divisibility", 16]],
+    }
+    assert requested == [None, 91]
+    assert [source["attrs"] for source in sources] == [aligned_pointers] * 2
 
 
 @pytest.mark.parametrize(
