@@ -59,7 +59,7 @@ read like a mutation the caller can rely on.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import torch
 from torch_tensorrt.dynamo._settings import CompilationSettings
@@ -146,6 +146,8 @@ def _kv_write_will_alias(
     value_node: object,
     cache_shape: Tuple[int, ...],
     settings: Optional[CompilationSettings] = None,
+    *,
+    mutation_buffer: Optional[torch.fx.Node] = None,
 ) -> bool:
     """Whether the converter will emit an ``IKVCacheUpdateLayer`` (with in-place
     aliased I/O) for this mutated buffer's new-value node.
@@ -194,6 +196,13 @@ def _kv_write_will_alias(
         # can still be the clone lowering is about to erase. Point it at what the
         # converter will be handed instead; the partitioner, running after lowering,
         # passes nothing and reads args[0] itself.
+        if len(cache_shape) == 4 and cache_shape[0] > 1:
+            if cache_input is not mutation_buffer:
+                return False
+            if settings is not None and (
+                settings.min_block_size != 1 and not settings.require_full_compilation
+            ):
+                return False
         return bool(_index_copy_kv_eligible(value_node, input_node=cache_input))
 
     if value_node.target is torch.ops.aten.slice_scatter.default:
@@ -596,7 +605,10 @@ def lift_mutated_buffers(
         gm.graph.erase_node(copy_node)
         if isinstance(new_value, torch.fx.Node):
             will_alias = _kv_write_will_alias(
-                new_value, tuple(buffer_tensor.shape), settings
+                new_value,
+                tuple(buffer_tensor.shape),
+                settings,
+                mutation_buffer=replacement,
             )
             if will_alias and not new_value.users:
                 # The copy_ was this write's only consumer, so it is now dead and
@@ -613,6 +625,8 @@ def lift_mutated_buffers(
                 no_kv_alias_writes.append(new_value.name)
                 will_alias = False
             if will_alias:
+                if new_value.target is torch.ops.aten.index_copy.default:
+                    new_value.meta["_trt_batched_index_copy_inplace"] = True
                 predicted_kv_bindings.add(replacement.name)
             else:
                 copyback.append((new_value, buffer_name, replacement.name))
@@ -696,16 +710,25 @@ class _HiddenCopybackOutputs(torch.fx.graph.CodeGen):  # type: ignore[misc]
     caller never sees them.
     """
 
-    def __init__(self, num_hidden: int) -> None:
+    def __init__(self, buffers: Sequence[str]) -> None:
         super().__init__()
-        self.num_hidden = num_hidden
+        self.buffers = buffers
 
     def generate_output(self, output_args: Any, *args: Any, **kwargs: Any) -> str:
-        if self.num_hidden and isinstance(output_args, (list, tuple)):
-            output_args = output_args[: len(output_args) - self.num_hidden]
-            # descs, when the caller passes it, is one entry per untruncated output.
-            kwargs.pop("descs", None)
-        return str(super().generate_output(output_args, *args, **kwargs))
+        if not isinstance(output_args, (list, tuple)):
+            return str(super().generate_output(output_args, *args, **kwargs))
+        # Only generated Python needs this copy. The graph's trailing outputs
+        # still tell the exporters which values their runtime must write back.
+        visible = output_args[: -len(self.buffers)]
+        copyback = output_args[-len(self.buffers) :]
+        kwargs.pop("descs", None)
+        render = kwargs.get("repr_fn") or repr
+        copies = [
+            f"self.get_buffer({name!r}).copy_({render(value)})"
+            for name, value in zip(self.buffers, copyback)
+        ]
+        copies.append(super().generate_output(visible, *args, **kwargs))
+        return "\n".join(copies)
 
 
 def hide_copyback_outputs(gm: torch.fx.GraphModule, num_hidden: int) -> None:
@@ -717,7 +740,9 @@ def hide_copyback_outputs(gm: torch.fx.GraphModule, num_hidden: int) -> None:
     """
     if num_hidden <= 0:
         return
-    gm.graph.set_codegen(_HiddenCopybackOutputs(num_hidden))
+    gm.graph.set_codegen(
+        _HiddenCopybackOutputs(tuple(gm.meta["_copyback_mutation_buffers"]))
+    )
     gm.recompile()
 
 
