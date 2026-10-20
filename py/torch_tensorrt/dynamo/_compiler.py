@@ -1471,12 +1471,18 @@ def compile_module(
     # convert the lowered graph as a single engine. Mixed graphs still partition, and so does
     # compile_and_save, since save() takes the partitioned GraphModule, not a bare engine module.
     # Graphs with non-tensor inputs (Flux `return_dict`) also partition, since those inputs
-    # cannot be engine bindings.
+    # cannot be engine bindings. Nested input pytrees also need the wrapper
+    # to bind the exported arguments and flatten them into engine bindings.
+    input_spec = getattr(gm, "_in_spec", None)
+    has_nested_inputs = input_spec is not None and any(
+        not arg.is_leaf() for group in input_spec.children() for arg in group.children()
+    )
     if (
         settings.require_full_compilation
         and num_supported_ops == total_ops
         and not settings.enable_resource_partitioning
         and not defer_engine_setup_to_load()
+        and not has_nested_inputs
         and _placeholders_are_engine_bindings(gm)
     ):
         logger.info(
