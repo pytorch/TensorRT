@@ -4786,6 +4786,7 @@ def aten_ops_adaptive_max_poolNd(
             f"{name}_static_spatial_size",
             input,
             [0] * (len(input.shape) - spatial_rank) + list(spatial_size),
+            zero_is_placeholder=True,
         )
     output = impl.pool.adaptive_max_poolNd(
         ctx,
