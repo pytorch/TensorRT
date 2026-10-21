@@ -7,6 +7,7 @@ import subprocess
 import sys
 import textwrap
 import unittest
+from dataclasses import dataclass
 
 import torch
 import torch_tensorrt
@@ -16,6 +17,15 @@ from ..testing_utilities import DECIMALS_OF_AGREEMENT
 
 INPUT_SIZE = (3, 16, 16)
 TRIALS = 5
+
+
+@dataclass
+class _GraphOutput:
+    pair: tuple[torch.Tensor, torch.Tensor]
+    y: torch.Tensor
+
+
+torch.export.register_dataclass(_GraphOutput)
 
 
 @torch.library.custom_op(
@@ -379,6 +389,40 @@ class TestCudagraphsCPP(TestCase):
                 DECIMALS_OF_AGREEMENT,
                 msg=f"CUDA Graph Python TRT outputs don't match with the original model. (trial: {i})",
             )
+
+        torch._dynamo.reset()
+
+    def test_cudagraphs_whole_graph_nested_outputs_cpp(self):
+        # A graph break puts the whole module under one CUDA graph. Its outputs must
+        # keep their structure, as an exported Hugging Face model's ModelOutput does
+        class SampleModel(torch.nn.Module):
+            def forward(self, x):
+                y = torch.relu((x + 2) * 0.5)
+                return _GraphOutput((y + 1, y - 1), y)
+
+        model = SampleModel().eval().cuda()
+        x = torch.randn(*INPUT_SIZE).cuda()
+        optimized_model = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, (x,)),
+            arg_inputs=(x,),
+            min_block_size=1,
+            torch_executed_ops={"torch.ops.aten.mul.Tensor"},
+        )
+        with torch_tensorrt.runtime.enable_cudagraphs(
+            optimized_model
+        ) as cudagraphs_module:
+            from torch.utils._pytree import tree_flatten, tree_map
+
+            out = cudagraphs_module(x)
+            ref = model(x)
+            leaves, spec = tree_flatten(out)
+            ref_leaves, ref_spec = tree_flatten(ref)
+            self.assertIsInstance(out, _GraphOutput)
+            self.assertEqual(spec, ref_spec)
+            torch.testing.assert_close(leaves, ref_leaves)
+            snapshot = tree_map(torch.clone, out)
+            cudagraphs_module(torch.randn_like(x))
+            torch.testing.assert_close(tree_flatten(out)[0], tree_flatten(snapshot)[0])
 
         torch._dynamo.reset()
 
