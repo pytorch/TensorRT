@@ -128,6 +128,68 @@ class TestAsStridedConverter(DispatchTestCase):
 
         self.run_test(TestModule(), [torch.randn(4)], use_dynamo_tracer=False)
 
+    @parameterized.expand(
+        [
+            # x[:, 2:].unfold(1, 3, 2) and x.transpose(1, 2).unfold(-1, 4, 2)
+            ("sliced", lambda x: x[:, 2:].as_strided((2, 8, 3, 3), (60, 6, 1, 3), 6)),
+            (
+                "transposed",
+                lambda x: x.transpose(1, 2).as_strided((2, 3, 9, 4), (60, 1, 6, 3)),
+            ),
+        ]
+    )
+    def test_as_strided_view_input(self, _, view):
+        # as_strided's strides and offset address the view's base memory
+        class TestModule(torch.nn.Module):
+            def forward(self, x):
+                return view(x.clone(memory_format=torch.contiguous_format))
+
+        self.run_test(
+            TestModule(),
+            [torch.randn(2, 20, 3)],
+            use_dynamo_tracer=True,
+            enable_passes=True,
+        )
+
+    def test_as_strided_input_storage_offset_can_vary(self):
+        import torch_tensorrt
+
+        class Model(torch.nn.Module):
+            def forward(self, x):
+                return x.as_strided((2,), (1,), 3).relu()
+
+        storage = torch.arange(8, dtype=torch.float32, device="cuda")
+        example = storage[2:6]
+        model = Model()
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, (example,)), (example,), min_block_size=1
+        )
+        for x in (example, storage[1:5]):
+            torch.testing.assert_close(compiled(x), model(x))
+
+    def test_as_strided_can_read_past_zero_offset_slice(self):
+        import torch_tensorrt
+
+        class Model(torch.nn.Module):
+            def forward(self, x):
+                return x[:2].as_strided((2,), (1,), 2).relu()
+
+        x = torch.arange(8, dtype=torch.float32, device="cuda")
+        model = Model()
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, (x,)), (x,), min_block_size=1
+        )
+        torch.testing.assert_close(compiled(x), model(x))
+
+    def test_as_strided_large_storage_offset_has_small_lookup(self):
+        from torch_tensorrt.dynamo.conversion.impl.slice.ops import (
+            as_strided_gather_indices,
+        )
+
+        offset = 2**30
+        indices = as_strided_gather_indices((4,), (2,), (2,), offset, (2,), offset)
+        self.assertEqual(indices.tolist(), [0, 1])
+
 
 if __name__ == "__main__":
     run_tests()
