@@ -72,6 +72,10 @@ class BaseEngineCache(ABC):
             str: hash value of the GraphModule
         """
 
+        from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
+            _index_copy_kv_eligible,
+        )
+
         def canonicalize_graph(graph: torch.fx.Graph) -> str:
             """Canonicalize the graph to a string for isomorphic graph comparison
 
@@ -89,7 +93,17 @@ class BaseEngineCache(ABC):
                     canonical_nodes.append(f"placeholder_input_{input_counter}")
                     input_counter += 1
                 else:
-                    canonical_nodes.append(f"{node.op}_{node.target}")
+                    canonical = f"{node.op}_{node.target}"
+                    if node.target is torch.ops.aten.index_copy.default:
+                        # Isomorphic graphs can choose different converters when their
+                        # partition inputs carry a proof of contiguous write positions.
+                        converter = (
+                            "kv"
+                            if _index_copy_kv_eligible(node, settings)
+                            else "scatter"
+                        )
+                        canonical += f":{converter}"
+                    canonical_nodes.append(canonical)
 
             return " ".join(canonical_nodes)
 
