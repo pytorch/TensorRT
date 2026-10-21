@@ -59,7 +59,7 @@ read like a mutation the caller can rely on.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import torch
 from torch_tensorrt.dynamo._settings import CompilationSettings
@@ -153,7 +153,7 @@ def _kv_write_will_alias(
     direct network input, so this reuses the converters' own eligibility
     predicates -- and, for ``slice_scatter``, the converter's own derivation of
     the arguments those predicates take (:func:`resolve_slice_scatter_write`), since
-    a divergence there mis-predicts just as effectively as a divergence in the
+    a divergence there predicts incorrectly just as effectively as a divergence in the
     predicate. Returning ``False`` routes the write to copy-back, which is right
     whatever the converter goes on to do with it: it lowers most ineligible writes
     to a non-aliasing scatter, returns the source outright for a full overwrite, and
@@ -510,7 +510,7 @@ def lift_mutated_buffers(
     copyback: List[Tuple[torch.fx.Node, str, str]] = []
     # Input-binding names of writes predicted to alias (KV). compile() asserts each
     # actually appears in the engine's aliased_io, and that no copy-back binding
-    # does, turning either mis-prediction into a loud error instead of a silently
+    # does, turning either incorrect prediction into a loud error instead of a silently
     # dropped write-back or a module that raises on every call. The binding name
     # (buf_*) is the stable key: it survives the buffer renaming inline does later,
     # and it is exactly what aliased_io records on the input side.
@@ -689,16 +689,23 @@ class _HiddenCopybackOutputs(torch.fx.graph.CodeGen):  # type: ignore[misc]
     caller never sees them.
     """
 
-    def __init__(self, num_hidden: int) -> None:
+    def __init__(self, buffers: Sequence[str]) -> None:
         super().__init__()
-        self.num_hidden = num_hidden
+        self.buffers = buffers
 
     def generate_output(self, output_args: Any, *args: Any, **kwargs: Any) -> str:
-        if self.num_hidden and isinstance(output_args, (list, tuple)):
-            output_args = output_args[: len(output_args) - self.num_hidden]
-            # descs, when the caller passes it, is one entry per untruncated output.
-            kwargs.pop("descs", None)
-        return str(super().generate_output(output_args, *args, **kwargs))
+        if not isinstance(output_args, (list, tuple)):
+            return str(super().generate_output(output_args, *args, **kwargs))
+        visible = output_args[: -len(self.buffers)]
+        copyback = output_args[-len(self.buffers) :]
+        kwargs.pop("descs", None)
+        render = kwargs.get("repr_fn") or repr
+        copies = [
+            f"self.get_buffer({name!r}).copy_({render(value)})"
+            for name, value in zip(self.buffers, copyback)
+        ]
+        copies.append(super().generate_output(visible, *args, **kwargs))
+        return "\n".join(copies)
 
 
 def hide_copyback_outputs(gm: torch.fx.GraphModule, num_hidden: int) -> None:
@@ -710,7 +717,9 @@ def hide_copyback_outputs(gm: torch.fx.GraphModule, num_hidden: int) -> None:
     """
     if num_hidden <= 0:
         return
-    gm.graph.set_codegen(_HiddenCopybackOutputs(num_hidden))
+    gm.graph.set_codegen(
+        _HiddenCopybackOutputs(tuple(gm.meta["_copyback_mutation_buffers"]))
+    )
     gm.recompile()
 
 
