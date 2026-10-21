@@ -1663,6 +1663,43 @@ class TestLowering(TestCase):
             f"Scatter_add TRT outputs don't match with the original model.",
         )
 
+    @parameterized.expand([("sum",), ("prod",), ("mean",), ("amax",), ("amin",)])
+    def test_scatter_reduce_exclude_self(self, reduce):
+        # Positions that receive values reduce over src only; the rest keep self
+        from torch_tensorrt.dynamo.lowering._decompositions import (
+            scatter_reduce_decomposition,
+        )
+
+        input = torch.randn(3, 5)
+        index = torch.tensor([[0, 1, 2, 0], [1, 2, 1, 1]])
+        src = torch.randn(2, 4)
+        torch.testing.assert_close(
+            scatter_reduce_decomposition(input, 1, index, src, reduce, False),
+            torch.scatter_reduce(input, 1, index, src, reduce, include_self=False),
+        )
+
+    @parameterized.expand([("amax", float("-inf")), ("amin", float("inf"))])
+    def test_scatter_reduce_exclude_self_with_infinity(self, reduce, infinity):
+        class Model(torch.nn.Module):
+            def forward(self, x, index, src):
+                return torch.scatter_reduce(
+                    x, 0, index, src, reduce, include_self=False
+                )
+
+        model = Model()
+        # Row 0 gets only infinities, row 1 gets a finite value and an infinity,
+        # and row 2 has no updates.
+        args = (
+            torch.tensor([1.0, 2.0, 3.0], device="cuda"),
+            torch.tensor([0, 1, 0, 1], device="cuda"),
+            torch.tensor([infinity, 7.0, infinity, infinity], device="cuda"),
+        )
+        ep = torch.export.export(model, args)
+        compiled = torch_tensorrt.dynamo.compile(
+            ep, args, min_block_size=1, require_full_compilation=True
+        )
+        torch.testing.assert_close(compiled(*args), model(*args))
+
     @parameterized.expand(
         [
             ############################sum###########################
