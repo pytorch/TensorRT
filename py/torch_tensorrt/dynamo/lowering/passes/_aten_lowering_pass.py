@@ -51,6 +51,7 @@ from .lower_associative_scan import lower_associative_scan
 from .nodeclassifier import record_weight_magnitudes
 from .normalize_negative_slice_stop import normalize_negative_slice_stop  # noqa: F401
 from .pass_manager import DynamoPassManager
+from .preserve_as_strided_storage import preserve_as_strided_storage
 from .preserve_attention_output_layout import preserve_attention_output_layout
 from .remove_alias import remove_alias
 from .remove_assert_nodes import remove_assert_nodes
@@ -111,6 +112,7 @@ post_lowering_pass_list = [
     annotate_fp8_sdpa,
     decompose_dynamic_slice_scatter,
     collapse_high_rank_permutes,
+    preserve_as_strided_storage,
 ]
 
 if not is_tegra_platform():

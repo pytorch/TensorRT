@@ -130,6 +130,7 @@ def _effective_cache_input(cache_node: torch.fx.Node) -> Optional[torch.fx.Node]
     if not (
         cache_node.op == "call_function"
         and cache_node.target is torch.ops.aten.clone.default
+        and cache_node.kwargs.get("memory_format") is not torch.contiguous_format
         and cache_node.args
         and isinstance(cache_node.args[0], torch.fx.Node)
         and cache_node.args[0].op == "placeholder"
