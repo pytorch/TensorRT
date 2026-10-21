@@ -3067,9 +3067,9 @@ def _empty_reduced_dims(dim: Any, shape: Sequence[Any]) -> List[int]:
     if dim is None or (isinstance(dim, (list, tuple)) and len(dim) == 0):
         dim = list(range(len(shape)))
     reduced = get_positive_dim(dim, len(shape))
-    reduced = [reduced] if isinstance(reduced, int) else list(reduced)
-    if any(isinstance(shape[d], int) and shape[d] == 0 for d in reduced):
-        return reduced
+    axes: List[int] = [reduced] if isinstance(reduced, int) else list(reduced)
+    if any(isinstance(shape[d], int) and shape[d] == 0 for d in axes):
+        return axes
     return []
 
 
@@ -5261,6 +5261,7 @@ def aten_ops_reshape(
         name,
         input=args[0],
         shape=args[1],
+        zero_is_placeholder=False,
     )
 
 
