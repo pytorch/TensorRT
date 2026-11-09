@@ -588,8 +588,13 @@ def select_regions(
         if isinstance(rule, ExecuteInTorch):
             backend = rule.backend
         else:
-            order = None if call_inputs is None else call_inputs(call.recorded_as)
-            listed = _listed_inputs(call, live_ins, state, order, order_hint, constants)
+            if isinstance(rule, FusedOp) or rule.inputs or rule.generator is None:
+                order = None if call_inputs is None else call_inputs(call.recorded_as)
+                listed = _listed_inputs(
+                    call, live_ins, state, order, order_hint, constants
+                )
+            # Else a generated kernel, written for the order the module first
+            # reads its tensors.
             if call_outputs is not None:
                 returned = call_outputs(call.recorded_as)
             if isinstance(rule, FusedOp):
@@ -604,6 +609,7 @@ def select_regions(
                     rule.extra_args_fn,
                     rule.num_warps,
                     rule.num_stages,
+                    rule.generator,
                 )
         first, last = call.nodes[0], call.nodes[-1]
         with gm.graph.inserting_before(first):

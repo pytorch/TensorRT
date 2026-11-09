@@ -7,10 +7,12 @@ import copy
 import inspect
 import logging
 import operator
-from typing import Any, Iterable, Optional, Sequence
+import os
+from typing import TYPE_CHECKING, Any, Iterable, Optional, Sequence
 
 import torch
 from torch._prims_common import is_cpu_scalar_tensor
+from torch._subclasses.fake_tensor import unset_fake_temporarily
 from torch.fx.operator_schemas import normalize_function
 from torch.fx.passes.utils.fuser_utils import erase_nodes, fuse_as_graphmodule
 from torch_tensorrt.dynamo.lowering.passes.remove_assert_nodes import (
@@ -29,6 +31,10 @@ from ._types import (
     attach_region_records,
 )
 from ._validation import validate_output_aliases
+
+if TYPE_CHECKING:
+    from torch_tensorrt.dynamo._settings import CompilationSettings
+    from torch_tensorrt.region import KernelGenerator
 
 logger = logging.getLogger(__name__)
 # The guards tracing adds before casts and on sizes; lowering removes them.
@@ -197,6 +203,8 @@ _SAMPLING_SWITCHES: dict[torch._ops.OpOverloadPacket, tuple[str, ...]] = {
     torch.ops.aten.feature_alpha_dropout: ("p", "train"),
     torch.ops.aten.native_dropout: ("p", "train"),
     torch.ops.aten.rrelu: ("training",),
+    # What decomposition makes of rrelu in a generated region's reference.
+    torch.ops.aten.rrelu_with_noise_functional: ("training",),
     torch.ops.aten.scaled_dot_product_attention: ("dropout_p",),
     torch.ops.aten.lstm: ("dropout", "train"),
     torch.ops.aten.gru: ("dropout", "train"),
@@ -623,6 +631,14 @@ def _describe(nodes: Sequence[torch.fx.Node]) -> str:
         f"{list(getattr(node.meta.get('val', node.meta.get('example_value')), 'shape', ()))}"
         for node in nodes
     )
+
+
+def _generator(plugin_key: str) -> Optional["KernelGenerator"]:
+    """The KernelGenerator that writes a fused_kernel region's kernel, if one does."""
+    from torch_tensorrt.region import KernelGenerator
+
+    kernel = find_kernel(plugin_key) if plugin_key else None
+    return kernel if isinstance(kernel, KernelGenerator) else None
 
 
 def _bind_inputs(
@@ -1080,11 +1096,12 @@ def _normalize_scopes(
             raise RegionCaptureError(
                 f"Cannot extract region {region_id!r}: {error}"
             ) from error
-        if fused is not None:
-            # Read the marker now: an earlier region may have replaced a listed tensor.
-            ordered_inputs = _bind_inputs(
-                inputs, _boundary(begin)["inputs"], fused, allow_repeats=rule
-            )
+        # Read the marker now: an earlier region may have replaced a listed tensor.
+        listed = _boundary(begin)["inputs"] if fused is not None else None
+        # A generated kernel is written for the order the region first reads
+        # its inputs, so such a region needs no ``inputs=``.
+        if fused is not None and (listed is not None or _generator(plugin) is None):
+            ordered_inputs = _bind_inputs(inputs, listed, fused, allow_repeats=rule)
             if inputs != ordered_inputs:
                 placeholders = dict(
                     zip(inputs, (n for n in child.graph.nodes if n.op == "placeholder"))
@@ -1302,13 +1319,185 @@ def _resolve_alias_copies(hop: torch.fx.Node, *, drop: bool) -> None:
                 hop.graph.erase_node(operand)
 
 
+class _NoExampleData(Exception):
+    """An example input is a shape specification, not the caller's data."""
+
+
+def _example_batch(
+    example_inputs: Optional[tuple[Sequence[Any], dict[Any, Any]]],
+) -> Any:
+    """Return the compilation's example inputs as one validation batch, or None.
+
+    An ``Input`` built from a shape holds random placeholder values, which say
+    nothing about the values the model gives its regions, so only tensors and
+    ``Input`` objects made from tensors count.
+    """
+    from torch_tensorrt._Input import Input
+
+    def data(value: Any) -> Any:
+        if isinstance(value, Input):
+            if not getattr(value, "_has_example_data", False):
+                raise _NoExampleData
+            return value.torch_tensor
+        if isinstance(value, (list, tuple)) and not hasattr(value, "_fields"):
+            return type(value)(data(item) for item in value)
+        if isinstance(value, dict):
+            return {key: data(item) for key, item in value.items()}
+        return value
+
+    if example_inputs is None:
+        return None
+    args, kwargs = example_inputs
+    try:
+        args, kwargs = tuple(data(value) for value in args), data(dict(kwargs or {}))
+    except _NoExampleData:
+        return None
+    # The form validation_inputs batches take: positional inputs, then a dict
+    # of the keyword inputs when the model takes some.
+    return (*args, kwargs) if kwargs else args
+
+
+def _validation_samples(
+    gm: torch.fx.GraphModule,
+    generators: dict[torch.fx.Node, tuple[RegionRecord, "KernelGenerator"]],
+    example_inputs: Optional[tuple[Sequence[Any], dict[Any, Any]]],
+) -> dict[torch.fx.Node, list[tuple[torch.Tensor, ...]]]:
+    """Capture generated regions' inputs from their generators' validation batches.
+
+    Before any region is replaced, the parent graph still runs every region's
+    PyTorch reference with the model's own weights. Generators without
+    validation_inputs use the compilation's example inputs, when they hold
+    data, as one batch, within the byte limit on samples; if those cannot run
+    the model, they validate on synthetic inputs alone.
+    """
+    from ._generation._samples import capture_example_samples, capture_samples
+
+    sources = {
+        node: generator.validation_inputs
+        for node, (_, generator) in generators.items()
+        if generator.validation_inputs is not None
+    }
+    implicit = {
+        node: record.id
+        for node, (record, generator) in generators.items()
+        if generator.validation_inputs is None
+    }
+    samples = capture_samples(gm, sources) if sources else {}
+    batch = _example_batch(example_inputs) if implicit else None
+    if batch is not None and any(
+        isinstance(node.target, torch._ops.OpOverload)
+        and node.target._schema.is_mutable
+        for node in gm.graph.nodes
+    ):
+        # The run would change the caller's buffers or inputs unasked.
+        logger.info("Example inputs are not run: the model writes to its state")
+        batch = None
+    if batch is not None:
+        try:
+            samples.update(capture_example_samples(gm, implicit, batch, samples))
+        except Exception as error:
+            # A string, so that log records do not keep the traceback alive.
+            logger.warning(
+                "Generated kernels are validated on synthetic inputs only: the "
+                "compilation's example inputs did not run the model (%s: %s); "
+                "pass KernelGenerator validation_inputs to validate on real inputs",
+                type(error).__name__,
+                str(error),
+            )
+        # The run left the model's activations cached in this process; return
+        # them to the GPU for the evaluation workers. Only once the handler has
+        # exited: until then the traceback of a failed run holds them.
+        torch.cuda.empty_cache()
+    return samples
+
+
+def _generate_kernels(
+    gm: torch.fx.GraphModule,
+    generators: dict[torch.fx.Node, tuple[RegionRecord, "KernelGenerator"]],
+    settings: Optional["CompilationSettings"],
+    example_inputs: Optional[tuple[Sequence[Any], dict[Any, Any]]],
+) -> dict[torch.fx.Node, Any]:
+    """Return a kernel registration for every generated region.
+
+    Every region is checked for what generation requires before the first
+    search, so an invalid region fails at once, not after the searches of the
+    regions before it. A dry run stops there: generation calls a paid agent
+    and builds trial engines, so each region gets None, for a stand-in.
+    """
+    from ._generation._factory import (
+        check_generation,
+        final_registration,
+        generate_registration,
+    )
+
+    for record, generator in generators.values():
+        if os.name != "posix":
+            raise RegionError(
+                f"Kernel generation for region {record.id!r} requires a POSIX "
+                "host; use fused_kernel(kernel=...) on this platform"
+            )
+        check_generation(
+            gm.get_submodule(record.child_target),
+            generator,
+            region_id=record.id,
+            settings=settings,
+        )
+    if settings is not None and settings.dryrun:
+        for record, _ in generators.values():
+            logger.warning(
+                "Dry run generates no kernel for region %r; its PyTorch reference "
+                "stands in for the kernel",
+                record.id,
+            )
+        return dict.fromkeys(generators)
+    samples = _validation_samples(gm, generators, example_inputs)
+    # Identical regions of one compilation share a validated kernel.
+    memo: dict[str, Any] = {}
+    registrations = {
+        node: generate_registration(
+            gm.get_submodule(record.child_target),
+            generator,
+            region_id=record.id,
+            settings=settings,
+            memo=memo,
+            samples=samples.pop(node, None),
+            implicit_samples=generator.validation_inputs is None,
+        )
+        for node, (record, generator) in generators.items()
+    }
+    # A later identical region may have replaced the shared kernel with one
+    # that also passed the earlier regions' samples: every region takes it.
+    for node, (record, generator) in generators.items() if memo else ():
+        final = final_registration(
+            gm.get_submodule(record.child_target),
+            generator,
+            region_id=record.id,
+            memo=memo,
+        )
+        if final is not None:
+            registrations[node] = final
+    # Generation is over: drop the kernels and validation samples that
+    # identical regions shared, rather than hold them while engines build.
+    memo.clear()
+    return registrations
+
+
 def materialize_regions(
-    gm: torch.fx.GraphModule, captured: torch.fx.GraphModule
+    gm: torch.fx.GraphModule,
+    captured: torch.fx.GraphModule,
+    settings: Optional["CompilationSettings"] = None,
+    example_inputs: Optional[tuple[Sequence[Any], dict[Any, Any]]] = None,
 ) -> torch.fx.GraphModule:
     """Replace captured HOPs with PyTorch leaves or custom-kernel operators.
 
     ``execute_in_torch`` regions run their bodies from ``captured``, the graph
-    before decomposition.
+    before decomposition. A ``fused_kernel`` region with a ``KernelGenerator``
+    gets its kernel here. A dry run generates none: an operator that runs the
+    region's PyTorch reference stands in for the kernel, and partitioning
+    places that operator as it would place the kernel's plugin.
+    ``example_inputs`` are the compilation's ``(arg_inputs, kwarg_inputs)``: a
+    generator without ``validation_inputs`` validates its kernels on the
+    region inputs they produce, when they hold data.
     """
     region_nodes = [node for node in gm.graph.nodes if is_region_hop(node)]
     if not region_nodes:
@@ -1318,6 +1507,18 @@ def materialize_regions(
         record.id: captured.get_submodule(record.child_target)
         for record in region_hop_records(captured)
     }
+    generators = {
+        node: (record, generator)
+        for node, record in zip(region_nodes, records)
+        if record.route == "plugin"
+        and (generator := _generator(record.plugin_key)) is not None
+    }
+    generated: dict[torch.fx.Node, Any] = {}
+    if generators:
+        # Generation runs the model and kernels on real tensors; the
+        # torch.compile backend materializes regions inside its fake mode.
+        with unset_fake_temporarily():
+            generated = _generate_kernels(gm, generators, settings, example_inputs)
     for index, (node, record) in enumerate(zip(region_nodes, records)):
         body_node = node.args[0]
         child = gm.get_submodule(record.child_target)
@@ -1329,10 +1530,14 @@ def materialize_regions(
         # A body captured before decomposition reads the inputs, not their copies.
         _resolve_alias_copies(node, drop=route == "torch" and not record.operator_key)
         if route == "plugin":
-            from ._plugins import register_region_plugin
+            from ._plugins import register_region_plugin, register_stand_in
 
-            kernel = find_kernel(record.plugin_key)
-            if kernel is None:
+            kernel = (
+                generated[node] if node in generated else find_kernel(record.plugin_key)
+            )
+            if node in generated and kernel is None:
+                plugin_op = register_stand_in(child, region_id=record.id)
+            elif kernel is None:
                 # The kernel is a Python object; the traced program holds a key.
                 raise RegionError(
                     f"fused_kernel region {record.id!r} has no kernel in this "
@@ -1341,12 +1546,15 @@ def materialize_regions(
                     "or select the module with regions={...: FusedKernel(...)} "
                     "when compiling"
                 )
-            try:
-                plugin_op = register_region_plugin(child, kernel, region_id=record.id)
-            except ValueError as error:
-                # Kernel registration names the generated operator, not the region.
-                error.add_note(f"Raised for fused_kernel region {record.id!r}")
-                raise
+            else:
+                try:
+                    plugin_op = register_region_plugin(
+                        child, kernel, region_id=record.id
+                    )
+                except ValueError as error:
+                    # Kernel registration names the generated operator, not the region.
+                    error.add_note(f"Raised for fused_kernel region {record.id!r}")
+                    raise
         else:
             if record.operator_key:
                 op = find_operator(record.operator_key)

@@ -10,6 +10,7 @@ import torch
 
 from . import _marker_ops
 from ._errors import RegionCaptureError
+from ._generation import KernelGenerator
 from ._marker_ops import BEGIN, END
 from ._operators import check_operator, operator_name
 from ._rules import (
@@ -176,16 +177,21 @@ def execute_in_torch(
 
 @torch._dynamo.assume_constant_result  # type: ignore[misc]
 def _remember_plugin(
-    kernel: Callable[[], Any],
+    kernel: Optional[Callable[[], Any]],
     signature: Optional[dict[str, str]],
     constexprs: Optional[dict[str, Any]],
     grid: Optional[Callable[..., Any]],
     extra_args_fn: Optional[Callable[..., Any]],
     num_warps: Optional[int],
     num_stages: Optional[int],
+    generator: Optional[KernelGenerator] = None,
 ) -> str:
     from ._plugin import prepare_plugin, remember_kernel
 
+    if generator is not None:
+        # By identity: equal generators may validate on different inputs.
+        return remember_kernel(generator, (KernelGenerator, id(generator)))
+    assert kernel is not None
     # Resolve the factory outside tracing: Dynamo cannot pass a raw JIT kernel.
     resolved = kernel()
     return remember_kernel(
@@ -212,8 +218,9 @@ def _remember_plugin(
 
 @contextmanager
 def fused_kernel(
-    kernel: Callable[[], Any],
+    kernel: Optional[Callable[[], Any]] = None,
     *,
+    generator: Optional[KernelGenerator] = None,
     inputs: Optional[Sequence[torch.Tensor]] = None,
     name: Optional[str] = None,
     signature: Optional[dict[str, str]] = None,
@@ -229,6 +236,13 @@ def fused_kernel(
     contiguous CUDA tensors; outputs follow production order. The Triton
     options follow ``kernels.triton_op``; omit them for a CUDA ``KernelSpec``,
     which provides its own launch configuration.
+
+    Alternatively, ``generator`` has an agent write the kernel during
+    compilation, checks and times what it writes against the body, and
+    supplies the launch configuration. A generated region needs float16,
+    bfloat16 or float32 boundaries that are not empty. A dry run checks what
+    generation requires and generates no kernel: the body runs where the
+    kernel's plugin would.
 
     ``torch.export`` records the scope in the exported program, and
     ``torch_tensorrt.compile(..., ir="dynamo")`` and
@@ -249,9 +263,13 @@ def fused_kernel(
             outside the trace, so a lambda written in ``forward`` must refer
             to globals, not ``self`` or locals; create other factories before
             compilation, for example in ``__init__``.
+        generator: A :class:`KernelGenerator` to use instead of ``kernel``.
+            Create it before compilation, for example at module level or in
+            ``__init__``, not inside the traced ``forward``.
         inputs: Every tensor the body reads, including parameters and buffers,
             in kernel parameter order. Omit it only when the body reads one
-            tensor.
+            tensor, or for a ``generator``, whose kernel takes the tensors in
+            the order the body first reads them.
         name: Diagnostic label.
         signature: Triton signature; pointer types and ``i32`` extras are
             inferred when it is omitted.
@@ -265,12 +283,28 @@ def fused_kernel(
     """
     check_name(name, "fused_kernel")
     _check_inputs(inputs, "fused_kernel")
-    check_kernel_options(kernel, grid, extra_args_fn)
+    check_kernel_options(
+        kernel,
+        generator,
+        signature=signature,
+        constexprs=constexprs,
+        grid=grid,
+        extra_args_fn=extra_args_fn,
+        num_warps=num_warps,
+        num_stages=num_stages,
+    )
     if not _recording():
         yield
         return
     key = _remember_plugin(
-        kernel, signature, constexprs, grid, extra_args_fn, num_warps, num_stages
+        kernel,
+        signature,
+        constexprs,
+        grid,
+        extra_args_fn,
+        num_warps,
+        num_stages,
+        generator,
     )
     with _scope(name=name, route="plugin", plugin=key, inputs=inputs):
         yield

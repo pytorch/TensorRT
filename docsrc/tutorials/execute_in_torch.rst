@@ -235,6 +235,13 @@ of a TensorRT engine; compilation raises an error if it cannot.
 * You are responsible for the kernel computing what the body computes. Compare
   the compiled model with the original on representative inputs.
 
+If you have no kernel, ``generator=KernelGenerator(...)`` in place of ``kernel``
+has an agent write one during compilation, and checks and times what it writes
+against the body before the kernel enters the engine. See
+:ref:`agentic_region_kernel_generation_example` and the
+:ref:`region API <torch_tensorrt_region_py>` for the search, cache and provider
+options.
+
 .. _region_body:
 
 Write the body of a region
@@ -368,7 +375,8 @@ Each rule is the compile-time form of one scope:
 * ``FusedOp(op, inputs=None, name=None)`` replaces the module with a custom
   operator.
 * ``FusedKernel(kernel, inputs=None, name=None, ...)`` replaces the module with
-  a kernel inside TensorRT. It takes the options of ``fused_kernel``.
+  a kernel inside TensorRT. It takes the options of ``fused_kernel``,
+  ``generator`` included.
 
 ``name`` defaults to the module's path.
 

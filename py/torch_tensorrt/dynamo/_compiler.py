@@ -882,7 +882,13 @@ def compile(
     )
 
     validate_region_mutations(exported_program)
-    gm = materialize_regions(exported_program.module(), captured)
+    gm = materialize_regions(
+        exported_program.module(),
+        captured,
+        settings,
+        # A generated kernel is validated on the tensors these give its region.
+        example_inputs=(arg_inputs, kwarg_inputs),
+    )
     # Move the weights in the state_dict to CPU
     logger.debug("Input graph: " + str(gm.graph))
 
