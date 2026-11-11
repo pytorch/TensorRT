@@ -11,6 +11,7 @@ from torch.fx._lazy_graph_module import _LazyGraphModule
 from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch_tensorrt._enums import dtype
 from torch_tensorrt._utils import is_tegra_platform
+from torch_tensorrt.dynamo._low_memory import stop_placing_parameters_on_meta
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.lowering.passes._FakeTensorUpdater import FakeTensorUpdater
 from torch_tensorrt.dynamo.lowering.passes._undecomposed_graph import (
@@ -201,6 +202,7 @@ def post_lowering(
     gm: torch.fx.GraphModule, settings: CompilationSettings = CompilationSettings()
 ) -> torch.fx.GraphModule:
     """Apply post-export lowering and defer code generation until Python execution."""
+    stop_placing_parameters_on_meta()
     logging.debug(
         f"Invoking DynamoPassManager and applying lowering passes: {ATEN_POST_LOWERING_PASSES}"
     )
@@ -345,6 +347,7 @@ def pre_export_lowering(
     With refit, autocast keeps the precisions that settings recorded for the engine
     instead of choosing them again.
     """
+    stop_placing_parameters_on_meta()
     if ep.dialect == "ATEN" and pre_export_lowering_needs_undecomposed_graph(settings):
         # The program is already decomposed, so a pass that matches an op the
         # decompositions rewrite finds nothing and silently does nothing. This is
