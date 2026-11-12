@@ -9,6 +9,7 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import ConverterRegistr
 from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
     _PASS_THROUGH_OPS,
     _inputs_quantized_to_fp8,
+    _shares_bf16_query_with_another_attention,
     attention_capability_validator,
     scaled_dot_product_attention_validator,
     scaled_dot_product_efficient_attention_validator,
@@ -274,7 +275,13 @@ def decompose_unsupported_attention(
         # The converter leaves the efficient attention it declines to PyTorch.
         elif not scaled_dot_product_efficient_attention_validator(node, settings):
             continue
-        if node.target in _FP32_ATTENTION and _fp32_attention_layer_fails(node):
+        if node.target == _EFFICIENT and _shares_bf16_query_with_another_attention(
+            node
+        ):
+            declined.append(
+                (node, scaled_dot_product_efficient_attention_decomposition)
+            )
+        elif node.target in _FP32_ATTENTION and _fp32_attention_layer_fails(node):
             declined.append((node, _FP32_ATTENTION[node.target]))
 
     for node, decomp in declined:
