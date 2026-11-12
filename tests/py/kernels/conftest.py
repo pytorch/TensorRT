@@ -37,6 +37,9 @@ def _has_module(*names: str) -> bool:
 skip_no_triton = pytest.mark.skipif(
     not _has_module("triton"), reason="triton not installed"
 )
+skip_no_cuda_python = pytest.mark.skipif(
+    not _has_module("cuda.bindings", "cuda.cuda"), reason="cuda-python not installed"
+)
 
 
 def _cutile_skip_reason() -> str | None:
