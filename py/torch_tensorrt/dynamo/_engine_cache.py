@@ -90,8 +90,21 @@ class BaseEngineCache(ABC):
             positions: Dict[torch.fx.Node, int] = {}
 
             for node in graph.nodes:
+                # A converter can build other layers for another dtype or for an
+                # input's static size in the graph. The input specs do not show these
+                # inside the graph, under truncate_double, or when they are dynamic.
+                val = node.meta.get("val", node.meta.get("tensor_meta"))
+                dtype = getattr(val, "dtype", "")
                 if node.op == "placeholder":
-                    canonical_nodes.append(f"placeholder_input_{input_counter}")
+                    # A dynamic size is in the input specs, and its name in the graph
+                    # comes from the input's name.
+                    shape = tuple(
+                        size if isinstance(size, int) else "?"
+                        for size in getattr(val, "shape", ())
+                    )
+                    canonical_nodes.append(
+                        f"placeholder_input_{input_counter}{shape}{dtype}"
+                    )
                     input_counter += 1
                 else:
                     # A refit replaces weights, not arguments. Nodes go in by
@@ -99,7 +112,7 @@ class BaseEngineCache(ABC):
                     arguments = torch.fx.node.map_arg(
                         (node.args, node.kwargs), lambda n: f"%{positions[n]}"
                     )
-                    canonical = f"{node.op}_{node.target}{arguments}"
+                    canonical = f"{node.op}_{node.target}{arguments}{dtype}"
                     if node.op == "get_attr":
                         attr = functools.reduce(
                             lambda obj, name: getattr(obj, name, None),

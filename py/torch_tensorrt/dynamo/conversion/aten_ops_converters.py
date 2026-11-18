@@ -54,6 +54,7 @@ from torch_tensorrt.dynamo.conversion.converter_utils import (
     is_only_operator_on_placeholder,
     node_dtype,
     node_meta,
+    set_layer_name,
 )
 from torch_tensorrt.dynamo.partitioning._global_partitioner import (
     TorchTensorRTOperatorSupport,
@@ -5658,12 +5659,44 @@ def aten_ops_upsample_antialias(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    meta = ctx.current_node.args[0].meta
+    input_val = meta.get("val", meta.get("tensor_meta"))
+    input = args[0]
+    # The weights come from the static height and width the validator checked. TensorRT
+    # can still see -1 for a size it cannot infer, such as a crop of a dynamic axis.
+    if any(size == -1 for size in input.shape[-2:]):
+        # The graph holds the sample input's sizes, and the reshape alone would accept
+        # any height and width with the same product.
+        for dim, size in enumerate(input_val.shape[-2:], start=len(input.shape) - 2):
+            same_size = impl.elementwise.eq(
+                ctx,
+                target,
+                SourceIR.ATEN,
+                f"{name}_same_size_{dim}",
+                impl.shape.shape(
+                    ctx, target, SourceIR.ATEN, f"{name}_size_{dim}", input, dim
+                ),
+                size,
+            )
+            check = ctx.net.add_assertion(
+                same_size,
+                f"{name}: input dim {dim} must be {size}, its size in the graph",
+            )
+            set_layer_name(check, target, f"{name}_check_size_{dim}", SourceIR.ATEN)
+        input = impl.shuffle.reshape(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_static_spatial_size",
+            input,
+            [0] * (len(input.shape) - 2) + list(input_val.shape[-2:]),
+        )
     return impl.upsample.upsample_antialias(
         ctx,
         target,
         SourceIR.ATEN,
         name,
-        args[0],
+        input,
         size=args[1],
         align_corners=args[2],
         scales=(args_bounds_check(args, 3), args_bounds_check(args, 4)),
@@ -5672,6 +5705,9 @@ def aten_ops_upsample_antialias(
             if target == torch.ops.aten._upsample_bilinear2d_aa.default
             else "bicubic"
         ),
+        # A float64 input arrives here truncated to float32, but ATen computes its
+        # weights in float64.
+        float64_weights=input_val.dtype == torch.float64,
     )
 
 
