@@ -5573,6 +5573,131 @@ def aten_ops_grouped_mm_kernel(
     )
 
 
+from torch_tensorrt.dynamo.conversion import experts_custom_op  # noqa: E402,F401
+
+
+def quantized_grouped_mm_unsupported(
+    node: Node, settings: CompilationSettings
+) -> Optional[str]:
+    """Why the packed-weight kernel does not take this tensorrt.grouped_mm_* op, or None.
+
+    The lowering pass that makes these ops asks the same question first, so an op the
+    kernel would decline is never made.
+    """
+    reason = _grouped_mm_kernel_blocked(settings) or _grouped_mm_kernel_unavailable()
+    if reason is not None:
+        return reason
+    nvfp4 = node.target == torch.ops.tensorrt.grouped_mm_nvfp4.default
+    mat1, packed, offs = node.args[0], node.args[1:-1], node.args[-1]
+    # The packed weights become engine constants.
+    if not all(isinstance(arg, Node) and arg.op == "get_attr" for arg in packed):
+        return "its packed weights are not constants"
+    if not all(isinstance(arg, Node) for arg in (mat1, offs)):
+        return "its inputs are not tensors"
+    mat1_val, offs_val = mat1.meta.get("val"), offs.meta.get("val")
+    packed_vals = [arg.meta.get("val") for arg in packed]
+    if not all(
+        isinstance(val, torch.Tensor) for val in (mat1_val, offs_val, *packed_vals)
+    ):
+        return "its inputs have no shape information"
+    if mat1_val.dim() != 2 or mat1_val.dtype not in (torch.bfloat16, torch.float16):
+        return "its input is not a bfloat16 or float16 matrix"
+    try:
+        if nvfp4:
+            experts_custom_op._check_nvfp4(*packed_vals)
+        else:
+            experts_custom_op._check_mxfp8(*packed_vals)
+    except ValueError as exc:
+        return str(exc)
+    weight_val = packed_vals[0]
+    k = mat1_val.shape[1]
+    if not all(isinstance(dim, int) for dim in (k, *weight_val.shape)):
+        return "K, N and the group count must be static"
+    if weight_val.shape[2] * (2 if nvfp4 else 1) != k:
+        return f"its input has K={k}, but the weights do not"
+    # Whole int32 words of weights and scales per row.
+    if k % (64 if nvfp4 else 128):
+        return f"K={k} is not a multiple of {64 if nvfp4 else 128}"
+    if offs_val.dim() != 1 or offs_val.dtype != torch.int32:
+        return "its group offsets are not int32"
+    from torch_tensorrt.dynamo.conversion.impl import _quantized_grouped_mm_kernel
+
+    pointer = "*bf16" if mat1_val.dtype == torch.bfloat16 else "*fp16"
+    kernel = (pointer, nvfp4, weight_val.shape[0], k, weight_val.shape[1])
+    failed: Dict[Tuple[Any, ...], str] = _per_compile(
+        _quantized_grouped_mm_kernel_failed, settings, dict
+    )
+    if kernel not in failed:
+        try:
+            _quantized_grouped_mm_kernel.compile_kernel(*kernel)
+        except Exception as exc:
+            failed[kernel] = str(exc)
+    return failed.get(kernel)
+
+
+# Like _grouped_mm_kernel_failed, for the packed-weight kernel.
+_quantized_grouped_mm_kernel_failed: Dict[int, Dict[Tuple[Any, ...], str]] = {}
+
+
+def warn_quantized_grouped_mm_unused(
+    settings: CompilationSettings, name: str, reason: str, consequence: str
+) -> None:
+    warned = _per_compile(_grouped_mm_kernel_warned, settings, set)
+    if f"{name}: {reason}" in warned:
+        return
+    warned.add(f"{name}: {reason}")
+    _LOGGER.warning(
+        "grouped_mm_kernel is set, but the kernel that reads packed NVFP4 or MXFP8 "
+        "expert weights does not take %s because %s. %s",
+        name,
+        reason,
+        consequence,
+    )
+
+
+def quantized_grouped_mm_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    if settings is None or not settings.grouped_mm_kernel:
+        return False
+    reason = quantized_grouped_mm_unsupported(node, settings)
+    if reason is None:
+        return True
+    warn_quantized_grouped_mm_unused(
+        settings, node.name, reason, "It runs in PyTorch instead."
+    )
+    return False
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.tensorrt.grouped_mm_nvfp4.default,
+    capability_validator=quantized_grouped_mm_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.tensorrt.grouped_mm_mxfp8.default,
+    capability_validator=quantized_grouped_mm_validator,
+    supports_dynamic_shapes=True,
+)
+def aten_ops_quantized_grouped_mm(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    return impl.moe.quantized_grouped_mm(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        name,
+        args[0],
+        args[1:-1],
+        args[-1],
+        nvfp4=target == torch.ops.tensorrt.grouped_mm_nvfp4.default,
+    )
+
+
 def grouped_mm_validator(
     node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:

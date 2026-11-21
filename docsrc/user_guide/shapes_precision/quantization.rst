@@ -341,6 +341,57 @@ See :ref:`quantize_linear_mxfp4` for a toy Linear model and
 
 ----
 
+.. _quantized_experts:
+
+Mixture-of-Experts Weights in NVFP4 or MXFP8
+--------------------------------------------
+
+A model can keep its expert weights packed and dequantize them in ``forward``
+with ``torch.ops.tensorrt.dequantize_nvfp4_experts`` or
+``torch.ops.tensorrt.dequantize_mxfp8_experts``, both registered by
+``import torch_tensorrt``. In PyTorch they return the 16-bit weights. With
+``grouped_mm_kernel=True``, a dequantize followed by ``torch._grouped_mm``
+runs as one kernel that reads the packed weights, so the engine stores them
+packed. The conditions are listed under
+``grouped_mm_kernel`` in :ref:`compilation_settings`.
+
+Weights are ``[G, N, K]``: ``G`` experts, each with ``N`` output rows of ``K``
+values, as in ``torch._grouped_mm(x, weight.transpose(-2, -1), offs=offs)``.
+
+==========  ======================  ===========================================
+Format      Weight                  Scales
+==========  ======================  ===========================================
+NVFP4       ``[G, N, K/2]`` uint8:  ``[G, N, K/16]`` float8_e4m3fn, one per 16
+            2 E2M1 codes per byte,  values along K, and ``[G]`` float32 (or
+            even K index in the     bfloat16 or float16), one per expert
+            low nibble
+MXFP8       ``[G, N, K]``           ``[G, N, K/32]`` uint8, one power-of-two
+            float8_e4m3fn           scale per 32 values, stored as its biased
+                                    exponent (E8M0)
+==========  ======================  ===========================================
+
+An NVFP4 value is ``e2m1 * scale * scale_2``. An MXFP8 value is
+``e4m3 * 2 ** (scale - 127)``. The kernel does not round these values to 16
+bits, as the exported program does, so its results can differ slightly from
+the exported program's.
+
+.. code-block:: python
+
+    class Experts(torch.nn.Module):
+        def __init__(self, weight, scale, scale_2):
+            super().__init__()
+            self.register_buffer("weight", weight)  # [G, N, K/2] uint8
+            self.register_buffer("scale", scale)  # [G, N, K/16] float8_e4m3fn
+            self.register_buffer("scale_2", scale_2)  # [G] float32
+
+        def forward(self, x, offs):
+            w = torch.ops.tensorrt.dequantize_nvfp4_experts(
+                self.weight, self.scale, self.scale_2, torch.bfloat16
+            )
+            return torch._grouped_mm(x, w.transpose(-2, -1), offs=offs)
+
+----
+
 TorchAO Static FP8 Quantization
 --------------------------------
 
