@@ -5575,11 +5575,20 @@ def aten_ops_grouped_mm_kernel(
 
 from torch_tensorrt.dynamo.conversion import experts_custom_op  # noqa: E402,F401
 
+_NVFP4_TARGETS = (
+    torch.ops.tensorrt.grouped_mm_nvfp4.default,
+    torch.ops.tensorrt.gather_mm_nvfp4.default,
+)
+_GATHER_TARGETS = (
+    torch.ops.tensorrt.gather_mm_nvfp4.default,
+    torch.ops.tensorrt.gather_mm_mxfp8.default,
+)
+
 
 def quantized_grouped_mm_unsupported(
     node: Node, settings: CompilationSettings
 ) -> Optional[str]:
-    """Why the packed-weight kernel does not take this tensorrt.grouped_mm_* op, or None.
+    """Why the packed-weight kernel does not take this tensorrt.grouped_mm_* or gather_mm_* op, or None.
 
     The lowering pass that makes these ops asks the same question first, so an op the
     kernel would decline is never made.
@@ -5587,17 +5596,18 @@ def quantized_grouped_mm_unsupported(
     reason = _grouped_mm_kernel_blocked(settings) or _grouped_mm_kernel_unavailable()
     if reason is not None:
         return reason
-    nvfp4 = node.target == torch.ops.tensorrt.grouped_mm_nvfp4.default
-    mat1, packed, offs = node.args[0], node.args[1:-1], node.args[-1]
+    nvfp4 = node.target in _NVFP4_TARGETS
+    indexed = node.target in _GATHER_TARGETS
+    mat1, packed, groups_or_index = node.args[0], node.args[1:-1], node.args[-1]
     # The packed weights become engine constants.
     if not all(isinstance(arg, Node) and arg.op == "get_attr" for arg in packed):
         return "its packed weights are not constants"
-    if not all(isinstance(arg, Node) for arg in (mat1, offs)):
+    if not all(isinstance(arg, Node) for arg in (mat1, groups_or_index)):
         return "its inputs are not tensors"
-    mat1_val, offs_val = mat1.meta.get("val"), offs.meta.get("val")
+    mat1_val, index_val = mat1.meta.get("val"), groups_or_index.meta.get("val")
     packed_vals = [arg.meta.get("val") for arg in packed]
     if not all(
-        isinstance(val, torch.Tensor) for val in (mat1_val, offs_val, *packed_vals)
+        isinstance(val, torch.Tensor) for val in (mat1_val, index_val, *packed_vals)
     ):
         return "its inputs have no shape information"
     if mat1_val.dim() != 2 or mat1_val.dtype not in (torch.bfloat16, torch.float16):
@@ -5618,12 +5628,17 @@ def quantized_grouped_mm_unsupported(
     # Whole int32 words of weights and scales per row.
     if k % (64 if nvfp4 else 128):
         return f"K={k} is not a multiple of {64 if nvfp4 else 128}"
-    if offs_val.dim() != 1 or offs_val.dtype != torch.int32:
-        return "its group offsets are not int32"
+    index_dtypes = (torch.int32, torch.int64) if indexed else (torch.int32,)
+    if index_val.dim() != 1 or index_val.dtype not in index_dtypes:
+        return (
+            "its group indices are not int32 or int64"
+            if indexed
+            else "its group offsets are not int32"
+        )
     from torch_tensorrt.dynamo.conversion.impl import _quantized_grouped_mm_kernel
 
     pointer = "*bf16" if mat1_val.dtype == torch.bfloat16 else "*fp16"
-    kernel = (pointer, nvfp4, weight_val.shape[0], k, weight_val.shape[1])
+    kernel = (pointer, nvfp4, weight_val.shape[0], k, weight_val.shape[1], indexed)
     failed: Dict[Tuple[Any, ...], str] = _per_compile(
         _quantized_grouped_mm_kernel_failed, settings, dict
     )
@@ -5679,6 +5694,16 @@ def quantized_grouped_mm_validator(
     capability_validator=quantized_grouped_mm_validator,
     supports_dynamic_shapes=True,
 )
+@dynamo_tensorrt_converter(
+    torch.ops.tensorrt.gather_mm_nvfp4.default,
+    capability_validator=quantized_grouped_mm_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.tensorrt.gather_mm_mxfp8.default,
+    capability_validator=quantized_grouped_mm_validator,
+    supports_dynamic_shapes=True,
+)
 def aten_ops_quantized_grouped_mm(
     ctx: ConversionContext,
     target: Target,
@@ -5694,7 +5719,8 @@ def aten_ops_quantized_grouped_mm(
         args[0],
         args[1:-1],
         args[-1],
-        nvfp4=target == torch.ops.tensorrt.grouped_mm_nvfp4.default,
+        nvfp4=target in _NVFP4_TARGETS,
+        indexed=target in _GATHER_TARGETS,
     )
 
 

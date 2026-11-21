@@ -493,15 +493,17 @@ Graph Partitioning
        When the weight is the output of ``tensorrt.dequantize_nvfp4_experts`` or
        ``tensorrt.dequantize_mxfp8_experts`` (expert weights kept in NVFP4 or MXFP8, see
        :ref:`quantized_experts`), a second kernel reads the packed weights, so the
-       engine stores them packed rather than as 16-bit weights. It needs constant packed
-       weights, bfloat16 or float16 matrices, static K, N and group count, K a multiple
-       of 64 for NVFP4 or 128 for MXFP8, and int32 offsets; N can be any size. It
-       computes each row with CUDA cores, not tensor cores, so with many rows per expert
-       it can be slower than the 16-bit kernel; measure it. It builds only on GPUs with
-       compute capability 8.9 to 9.x, whose FP8 conversion it uses. A pair it does not
-       take keeps its dequantize, which is folded into 16-bit weights when the engine is
-       built if the packed weights are constants, and a warning says why. Other ops use
-       the dense lowering and ``grouped_mm_dense_max_macs``.
+       engine stores them packed rather than as 16-bit weights. It also takes a batched
+       matrix multiply of gathered expert weights, ``torch.bmm(weight[index],
+       x.unsqueeze(-1))`` with a 2-D ``x``. It needs constant packed weights, bfloat16
+       or float16 matrices, static K, N and group count, K a multiple of 64 for NVFP4 or
+       128 for MXFP8, and int32 offsets or an int32 or int64 index; N can be any size.
+       It computes each row with CUDA cores, not tensor cores, so with many rows per
+       expert it can be slower than the 16-bit kernel; measure it. It builds only on
+       GPUs with compute capability 8.9 to 9.x, whose FP8 conversion it uses. A pair it
+       does not take keeps its dequantize, which is folded into 16-bit weights when the
+       engine is built if the packed weights are constants, and a warning says why.
+       Other ops use the dense lowering and ``grouped_mm_dense_max_macs``.
    * - ``grouped_mm_dense_max_macs``
      - ``None``
      - Leave ``aten._grouped_mm``, the grouped matrix multiply of mixture-of-experts
