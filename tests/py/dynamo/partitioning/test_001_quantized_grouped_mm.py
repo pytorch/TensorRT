@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
-from unittest import mock, skipIf
+from unittest import mock
 
 import torch
 import torch_tensorrt
@@ -151,15 +151,6 @@ class TestDequantizeExperts(TestCase):
             )
 
 
-# Until the kernels decode FP8 without the GPU's FP8 conversion, they build only from
-# sm_89 to sm_99; newer GPUs build sm_80 code here.
-_needs_native_fp8 = skipIf(
-    torch.cuda.is_available()
-    and not (8, 9) <= torch.cuda.get_device_capability() < (10, 0),
-    "the quantized kernels need the FP8 conversion of sm_89 to sm_99",
-)
-
-
 class TestQuantizedGroupedMMKernel(TestCase):
     def setUp(self):
         reason = aten_ops_converters._grouped_mm_kernel_unavailable()
@@ -184,7 +175,6 @@ class TestQuantizedGroupedMMKernel(TestCase):
             ("mxfp8_several_rows", "mxfp8", [4, 1, 0, 2], 128, 384),
         ]
     )
-    @_needs_native_fp8
     def test_kernel_matches_pytorch(self, _, fmt, counts, k, n):
         torch.manual_seed(0)
         model = Experts(fmt, len(counts), k, n).cuda().eval()
@@ -207,7 +197,6 @@ class TestQuantizedGroupedMMKernel(TestCase):
         )
 
     @parameterized.expand([("nvfp4", "nvfp4", 128, 256), ("mxfp8", "mxfp8", 256, 128)])
-    @_needs_native_fp8
     def test_gather_form_matches_pytorch(self, _, fmt, k, n):
         torch.manual_seed(0)
         groups = 8
