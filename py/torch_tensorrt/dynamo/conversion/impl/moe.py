@@ -1,4 +1,4 @@
-from typing import Optional, Union
+from typing import Optional, Sequence, Union
 
 import numpy as np
 import tensorrt as trt
@@ -186,5 +186,52 @@ def grouped_mm_kernel(
         )
     plugin = _grouped_mm_kernel.plugin()
     layer = ctx.net.add_plugin(plugin(mat1, mat2, offs), aot=True)
+    set_layer_name(layer, target, name, source_ir)
+    return layer.get_output(0)
+
+
+def quantized_grouped_mm(
+    ctx: ConversionContext,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    mat1: trt.ITensor,
+    weights: Sequence[torch.Tensor],
+    offs: Union[trt.ITensor, torch.Tensor],
+    nvfp4: bool,
+) -> trt.ITensor:
+    # Imported here because it needs Triton.
+    from torch_tensorrt.dynamo.conversion.impl import _quantized_grouped_mm_kernel
+
+    nvfp4_plugin, mxfp8_plugin = _quantized_grouped_mm_kernel.plugins()
+    mat1 = get_trt_tensor(ctx, mat1, f"{name}_mat1")
+    offs = get_trt_tensor(ctx, offs, f"{name}_offs")
+    # The kernel is compiled for the weights' group count and K. It would read the wrong
+    # number of offsets, or read mat1's rows at the wrong stride.
+    groups, _, k = weights[0].shape
+    k *= 2 if nvfp4 else 1
+    if tuple(offs.shape) != (groups,):
+        raise ValueError(
+            f"{target}: offs must have shape ({groups},), one offset per group of the "
+            f"weights, but has shape {tuple(offs.shape)}"
+        )
+    if len(mat1.shape) != 2 or mat1.shape[1] != k:
+        raise ValueError(
+            f"{target}: mat1 must have shape (rows, {k}), with the K of the weights, "
+            f"but has shape {tuple(mat1.shape)}"
+        )
+    inputs = [mat1]
+    # TensorRT has no 4-bit, FP8 or E8M0 type a plugin takes, so the packed weights and
+    # their scales go in as int32 words holding the same bytes. NVFP4's per-group scale
+    # goes in as float32, the value PyTorch multiplies by.
+    packed, per_group = weights[:2], weights[2:]
+    for i, weight in enumerate(packed):
+        weight = weight.clone(memory_format=torch.contiguous_format).view(torch.int32)
+        inputs.append(get_trt_tensor(ctx, weight, f"{name}_weight_{i}"))
+    for scale in per_group:
+        inputs.append(get_trt_tensor(ctx, scale.float(), f"{name}_weight_scale_2"))
+    inputs.append(offs)
+    plugin = nvfp4_plugin if nvfp4 else mxfp8_plugin
+    layer = ctx.net.add_plugin(plugin(*inputs), aot=True)
     set_layer_name(layer, target, name, source_ir)
     return layer.get_output(0)
