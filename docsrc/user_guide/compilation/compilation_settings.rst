@@ -520,14 +520,17 @@ Graph Partitioning
      - Run ``aten.linear`` with one to 16 rows, such as a projection in a decoding step,
        with a matrix vector kernel. With so few rows the work is reading the weight once;
        the kernel spreads that read over the whole GPU, which TensorRT's matrix multiply
-       does not do for one row. The cost: the kernel is a TensorRT plugin compiled with
-       Triton when the engine is built, and its PTX is stored in the engine, so the
-       engine needs a CUDA driver at least as new as the build machine's. It takes ops
-       with a bfloat16 or float16 input of static shape with at most 16 rows, a constant
-       weight and bias (if any) of the same dtype, and a K that is a multiple of 16, on
-       GPUs with compute capability 8.0 or newer, with TensorRT plugins, Triton 3.5 or
-       newer and cuda-python installed. It is not used for hardware-compatible engines or
-       when cross-compiling for Windows. When the GPU, the installed packages or these
+       does not do for one row. It also merges linear ops that read the same input with
+       constant weights and no bias into one, such as the query, key and value
+       projections of an attention layer, so the weights are read by fewer, larger
+       kernels. The cost: the kernel is a TensorRT plugin compiled with Triton when the
+       engine is built, and its PTX is stored in the engine, so the engine needs a CUDA
+       driver at least as new as the build machine's. It takes ops with a bfloat16 or
+       float16 input of static shape with at most 16 rows, a constant weight and bias (if
+       any) of the same dtype, and a K that is a multiple of 16, on GPUs with compute
+       capability 8.0 or newer, with TensorRT plugins, Triton 3.5 or newer and
+       cuda-python installed. It is not used for hardware-compatible engines or when
+       cross-compiling for Windows. When the GPU, the installed packages or these
        settings rule it out, a warning says why. Other linear ops are converted as
        before.
    * - ``replace_interleave_stack_with_cat``
