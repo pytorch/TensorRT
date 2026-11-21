@@ -95,6 +95,7 @@ CONVERT_ANTIALIASED_RESIZE = False
 GROUPED_MM_KERNEL = False
 # Off, so a default compile keeps a statically shaped aten._grouped_mm in TensorRT.
 GROUPED_MM_DENSE_MAX_MACS = None
+MATRIX_VECTOR_KERNEL = False
 REPLACE_INTERLEAVE_STACK_WITH_CAT = False
 
 # Global Performance Tuning (TensorRT build-route knobs)
