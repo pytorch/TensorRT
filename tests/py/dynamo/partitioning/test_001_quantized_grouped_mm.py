@@ -3,7 +3,7 @@
 
 import subprocess
 import sys
-from unittest import mock, skipIf
+from unittest import mock
 
 import torch
 import torch_tensorrt
@@ -229,15 +229,6 @@ class TestDequantizeExperts(TestCase):
             )
 
 
-# Until the kernels decode FP8 without the GPU's FP8 conversion, they build only from
-# sm_89 to sm_99; newer GPUs build sm_80 code here.
-_needs_native_fp8 = skipIf(
-    torch.cuda.is_available()
-    and not (8, 9) <= torch.cuda.get_device_capability() < (10, 0),
-    "the quantized kernels need the FP8 conversion of sm_89 to sm_99",
-)
-
-
 class TestQuantizedGroupedMMKernel(TestCase):
     def setUp(self):
         reason = aten_ops_converters._grouped_mm_kernel_unavailable()
@@ -273,7 +264,6 @@ class TestQuantizedGroupedMMKernel(TestCase):
             ("mxfp8_float16", "mxfp8", [1, 3, 2], 128, 128, {"dtype": torch.float16}),
         ]
     )
-    @_needs_native_fp8
     def test_kernel_matches_pytorch(self, _, fmt, counts, k, n, options):
         torch.manual_seed(0)
         model = Experts(fmt, len(counts), k, n, **options).cuda().eval()
@@ -290,7 +280,6 @@ class TestQuantizedGroupedMMKernel(TestCase):
         self.assertTrue(bool((out[grouped:] == 0).all()))
         _assert_close(out[:grouped], model.reference(x[:grouped], offs))
 
-    @_needs_native_fp8
     def test_dynamic_row_count(self):
         torch.manual_seed(0)
         k, n = 128, 64
@@ -328,7 +317,6 @@ class TestQuantizedGroupedMMKernel(TestCase):
                 self.assertTrue(bool((out[sum(counts) :] == 0).all()))
 
     @parameterized.expand([("nvfp4", "nvfp4", 128, 256), ("mxfp8", "mxfp8", 256, 128)])
-    @_needs_native_fp8
     def test_gather_form_matches_pytorch(self, _, fmt, k, n):
         torch.manual_seed(0)
         groups = 8
@@ -347,7 +335,6 @@ class TestQuantizedGroupedMMKernel(TestCase):
             out, expected, rtol=2e-2, atol=2e-2 * expected.abs().max().item()
         )
 
-    @_needs_native_fp8
     def test_gather_form_takes_int64_and_negative_indices(self):
         torch.manual_seed(0)
         groups, k, n = 4, 64, 64
@@ -364,7 +351,31 @@ class TestQuantizedGroupedMMKernel(TestCase):
         expected = (weight @ x.float().unsqueeze(-1)).squeeze(-1).to(torch.bfloat16)
         _assert_close(out, expected)
 
-    @_needs_native_fp8
+    def test_e4m3_nan_codes_stay_nan(self):
+        torch.manual_seed(0)
+        model = Experts("mxfp8", 2, 128, 64, layers=1).cuda().eval()
+        # 0x7F and 0xFF are the E4M3 NaN codes.
+        model.up_0[1, 5, 7] = torch.tensor(0x7F, dtype=torch.uint8).view(
+            torch.float8_e4m3fn
+        )
+        model.up_0[0, 9, 3] = torch.tensor(0xFF, dtype=torch.uint8).view(
+            torch.float8_e4m3fn
+        )
+        offs = _offsets([3, 2])
+        x = torch.randn(5, 128, dtype=torch.bfloat16, device="cuda")
+        with torch.no_grad(), _kernel_spy() as spy:
+            compiled = self._compile(model, [x, offs], grouped_mm_kernel=True)
+            out = compiled(x, offs)
+        # GPUs from sm_89 to sm_99 decode with their FP8 conversion; the others decode
+        # with integer operations, the path this checks.
+        self.assertEqual(spy.call_count, 1)
+        self.assertEqual(_in_pytorch(compiled), [])
+        expected = model.reference(x, offs)
+        self.assertEqual(
+            out.isnan().nonzero().tolist(), expected.isnan().nonzero().tolist()
+        )
+        self.assertTrue(bool(expected.isnan().any()))
+
     def test_e8m0_code_0_is_the_smallest_scale(self):
         model = Experts("mxfp8", 2, 128, 8, layers=1).cuda().eval()
         model.up_0.zero_()
