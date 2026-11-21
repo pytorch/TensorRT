@@ -3,9 +3,10 @@
 
 """Grouped matrix multiply kernels that read NVFP4 or MXFP8 expert weights, as TensorRT plugins.
 
-They compute ``tensorrt.grouped_mm_nvfp4`` and ``tensorrt.grouped_mm_mxfp8``: each
-row is multiplied only by its own group's weight, dequantized on the fly, so a
-decode step reads 4 or 8 bits per weight instead of 16. One program computes one
+They compute ``tensorrt.grouped_mm_{nvfp4,mxfp8}`` (rows grouped by offsets) and
+``tensorrt.gather_mm_{nvfp4,mxfp8}`` (each row names its group): each row is
+multiplied only by its own group's weight, dequantized on the fly, so a decode step
+reads 4 or 8 bits per weight instead of 16. One program computes one
 row against a block of output columns. That suits the few rows per group of
 decoding, where reading the weights is the whole cost; at many rows per group each
 row reads its group's weights again.
@@ -24,8 +25,12 @@ import triton
 import triton.language as tl
 from torch_tensorrt.kernels import _common, _qdp, _triton
 
-NVFP4_PLUGIN_NAME = "torch_tensorrt::grouped_mm_nvfp4"
-MXFP8_PLUGIN_NAME = "torch_tensorrt::grouped_mm_mxfp8"
+PLUGIN_NAMES = {
+    (True, False): "torch_tensorrt::grouped_mm_nvfp4",
+    (False, False): "torch_tensorrt::grouped_mm_mxfp8",
+    (True, True): "torch_tensorrt::gather_mm_nvfp4",
+    (False, True): "torch_tensorrt::gather_mm_mxfp8",
+}
 
 # (BLOCK_N, BLOCK_K), measured on H100.
 _TILE = (16, 256)
@@ -102,6 +107,7 @@ def _grouped_mm_nvfp4_kernel(  # type: ignore[no-untyped-def]
     GROUPS_POW2: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_K: tl.constexpr,
+    INDEXED: tl.constexpr,
 ):
     pid = tl.program_id(0)
     tiles_n: tl.constexpr = (N + BLOCK_N - 1) // BLOCK_N
@@ -110,10 +116,17 @@ def _grouped_mm_nvfp4_kernel(  # type: ignore[no-untyped-def]
     col_mask = cols < N
     if row >= M:
         return
-    group = _row_group(offs_ptr, row, GROUPS, GROUPS_POW2)
-    if group >= GROUPS:
-        # Rows past the last offset belong to no group. Zero them, as the dense
-        # lowering does, so the output never keeps stale memory.
+    if INDEXED:
+        # offs_ptr holds each row's group index (gather_mm) rather than group offsets (grouped_mm).
+        group = tl.load(offs_ptr + row).to(tl.int32)
+        # A negative index counts from the last group, as weight[index] does in PyTorch.
+        group = tl.where(group < 0, group + GROUPS, group)
+    else:
+        group = _row_group(offs_ptr, row, GROUPS, GROUPS_POW2)
+    if group >= GROUPS or group < 0:
+        # Rows past the last offset, or with an index outside the groups, belong to no
+        # group. Zero them, as the dense lowering does, so the output never keeps stale
+        # memory.
         tl.store(
             c_ptr + row.to(tl.int64) * N + cols,
             tl.zeros((BLOCK_N,), dtype=c_ptr.dtype.element_ty),
@@ -176,6 +189,7 @@ def _grouped_mm_mxfp8_kernel(  # type: ignore[no-untyped-def]
     GROUPS_POW2: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_K: tl.constexpr,
+    INDEXED: tl.constexpr,
 ):
     pid = tl.program_id(0)
     tiles_n: tl.constexpr = (N + BLOCK_N - 1) // BLOCK_N
@@ -184,8 +198,14 @@ def _grouped_mm_mxfp8_kernel(  # type: ignore[no-untyped-def]
     col_mask = cols < N
     if row >= M:
         return
-    group = _row_group(offs_ptr, row, GROUPS, GROUPS_POW2)
-    if group >= GROUPS:
+    if INDEXED:
+        # offs_ptr holds each row's group index (gather_mm) rather than group offsets (grouped_mm).
+        group = tl.load(offs_ptr + row).to(tl.int32)
+        # A negative index counts from the last group, as weight[index] does in PyTorch.
+        group = tl.where(group < 0, group + GROUPS, group)
+    else:
+        group = _row_group(offs_ptr, row, GROUPS, GROUPS_POW2)
+    if group >= GROUPS or group < 0:
         tl.store(
             c_ptr + row.to(tl.int64) * N + cols,
             tl.zeros((BLOCK_N,), dtype=c_ptr.dtype.element_ty),
@@ -232,7 +252,7 @@ def _grouped_mm_mxfp8_kernel(  # type: ignore[no-untyped-def]
     )
 
 
-def _signature(pointer: str, nvfp4: bool) -> Dict[str, str]:
+def _signature(pointer: str, nvfp4: bool, indexed: bool) -> Dict[str, str]:
     signature = {"a_ptr": pointer, "w_ptr": "*i32", "s_ptr": "*i32"}
     if nvfp4:
         signature["gs_ptr"] = "*fp32"
@@ -240,11 +260,13 @@ def _signature(pointer: str, nvfp4: bool) -> Dict[str, str]:
     return signature
 
 
-def compile_kernel(pointer: str, nvfp4: bool, groups: int, k: int, n: int) -> Any:
+def compile_kernel(
+    pointer: str, nvfp4: bool, groups: int, k: int, n: int, indexed: bool = False
+) -> Any:
     """The kernel's PTX for the current GPU. Raises, saying why, when it cannot be built for a plugin launch."""
     capability = triton.runtime.driver.active.get_current_target().arch
     try:
-        return _compile_for(pointer, nvfp4, groups, k, n, capability)
+        return _compile_for(pointer, nvfp4, groups, k, n, capability, indexed)
     except Exception as exc:
         raise RuntimeError(
             f"the {'NVFP4' if nvfp4 else 'MXFP8'} grouped GEMM kernel does not build "
@@ -256,11 +278,17 @@ def compile_kernel(pointer: str, nvfp4: bool, groups: int, k: int, n: int) -> An
 # Caches only kernels that built. The converter remembers failures for one compile.
 @functools.lru_cache(maxsize=None)
 def _compile_for(
-    pointer: str, nvfp4: bool, groups: int, k: int, n: int, capability: int
+    pointer: str,
+    nvfp4: bool,
+    groups: int,
+    k: int,
+    n: int,
+    capability: int,
+    indexed: bool,
 ) -> Any:
     artifact = _triton.compile_triton_to_ptx(
         _grouped_mm_nvfp4_kernel if nvfp4 else _grouped_mm_mxfp8_kernel,
-        _signature(pointer, nvfp4),
+        _signature(pointer, nvfp4, indexed),
         {
             "N": n,
             "K": k,
@@ -268,6 +296,7 @@ def _compile_for(
             "GROUPS_POW2": triton.next_power_of_2(groups),
             "BLOCK_N": _TILE[0],
             "BLOCK_K": _TILE[1],
+            "INDEXED": indexed,
         },
         num_warps=_NUM_WARPS,
         num_stages=1,
@@ -289,6 +318,7 @@ def _describe(
 
 def _aot(
     nvfp4: bool,
+    indexed: bool,
     inputs: Tuple[trtp.TensorDesc, ...],
     outputs: Tuple[trtp.TensorDesc],
     tactic: int,
@@ -303,25 +333,30 @@ def _aot(
             "the quantized grouped GEMM kernel needs a static group count, K and N"
         )
     pointer = "*" + _TRITON_DTYPES[mat1.dtype]
-    artifact = compile_kernel(pointer, nvfp4, groups, k, n)
-    name = NVFP4_PLUGIN_NAME if nvfp4 else MXFP8_PLUGIN_NAME
+    artifact = compile_kernel(pointer, nvfp4, groups, k, n, indexed)
+    signature = _signature(pointer, nvfp4, indexed)
     # The launch checks each binding's dtype against the signature, so a packed
     # tensor that reaches the engine in the wrong type fails the build.
     launch = _common.make_pointer_aot_fn(
-        name,
-        _triton.analyze_signature(_signature(pointer, nvfp4), (len(inputs), 1)),
+        PLUGIN_NAMES[(nvfp4, indexed)],
+        _triton.analyze_signature(signature, (len(inputs), 1)),
         lambda inputs, _: inputs[0].shape_expr[0] * triton.cdiv(n, _TILE[0]),
         (artifact.num_warps * 32, 1, 1),
         artifact.shared_mem,
         lambda inputs, _: [trtp.SymInt32(inputs[0].shape_expr[0])],
         lambda: None,
-        frontend=name,
+        frontend=PLUGIN_NAMES[(nvfp4, indexed)],
     )
     params, extra_args = launch(inputs, outputs, tactic)
     return artifact.kernel_name, artifact.ptx, params, extra_args
 
 
-def _aot_nvfp4(
+_AotResult = Tuple[
+    Union[str, bytes], Union[str, bytes], trtp.KernelLaunchParams, trtp.SymExprs
+]
+
+
+def _aot_grouped_nvfp4(
     mat1: trtp.TensorDesc,
     weight: trtp.TensorDesc,
     scale: trtp.TensorDesc,
@@ -329,26 +364,55 @@ def _aot_nvfp4(
     offs: trtp.TensorDesc,
     outputs: Tuple[trtp.TensorDesc],
     tactic: int,
-) -> Tuple[
-    Union[str, bytes], Union[str, bytes], trtp.KernelLaunchParams, trtp.SymExprs
-]:
-    return _aot(True, (mat1, weight, scale, scale_2, offs), outputs, tactic)
+) -> _AotResult:
+    return _aot(True, False, (mat1, weight, scale, scale_2, offs), outputs, tactic)
 
 
-def _aot_mxfp8(
+def _aot_grouped_mxfp8(
     mat1: trtp.TensorDesc,
     weight: trtp.TensorDesc,
     scale: trtp.TensorDesc,
     offs: trtp.TensorDesc,
     outputs: Tuple[trtp.TensorDesc],
     tactic: int,
-) -> Tuple[
-    Union[str, bytes], Union[str, bytes], trtp.KernelLaunchParams, trtp.SymExprs
-]:
-    return _aot(False, (mat1, weight, scale, offs), outputs, tactic)
+) -> _AotResult:
+    return _aot(False, False, (mat1, weight, scale, offs), outputs, tactic)
 
 
-def _describe_mxfp8(
+def _aot_gather_nvfp4(
+    mat1: trtp.TensorDesc,
+    weight: trtp.TensorDesc,
+    scale: trtp.TensorDesc,
+    scale_2: trtp.TensorDesc,
+    index: trtp.TensorDesc,
+    outputs: Tuple[trtp.TensorDesc],
+    tactic: int,
+) -> _AotResult:
+    return _aot(True, True, (mat1, weight, scale, scale_2, index), outputs, tactic)
+
+
+def _aot_gather_mxfp8(
+    mat1: trtp.TensorDesc,
+    weight: trtp.TensorDesc,
+    scale: trtp.TensorDesc,
+    index: trtp.TensorDesc,
+    outputs: Tuple[trtp.TensorDesc],
+    tactic: int,
+) -> _AotResult:
+    return _aot(False, True, (mat1, weight, scale, index), outputs, tactic)
+
+
+def _describe_grouped_nvfp4(
+    mat1: trtp.TensorDesc,
+    weight: trtp.TensorDesc,
+    scale: trtp.TensorDesc,
+    scale_2: trtp.TensorDesc,
+    offs: trtp.TensorDesc,
+) -> trtp.TensorDesc:
+    return _describe(mat1, weight)
+
+
+def _describe_grouped_mxfp8(
     mat1: trtp.TensorDesc,
     weight: trtp.TensorDesc,
     scale: trtp.TensorDesc,
@@ -357,37 +421,52 @@ def _describe_mxfp8(
     return _describe(mat1, weight)
 
 
-def _describe_nvfp4(
+def _describe_gather_nvfp4(
     mat1: trtp.TensorDesc,
     weight: trtp.TensorDesc,
     scale: trtp.TensorDesc,
     scale_2: trtp.TensorDesc,
-    offs: trtp.TensorDesc,
+    index: trtp.TensorDesc,
 ) -> trtp.TensorDesc:
     return _describe(mat1, weight)
 
 
-def plugins() -> Tuple[Any, Any]:
-    """The NVFP4 and MXFP8 plugins, registered with TensorRT on first use."""
+def _describe_gather_mxfp8(
+    mat1: trtp.TensorDesc,
+    weight: trtp.TensorDesc,
+    scale: trtp.TensorDesc,
+    index: trtp.TensorDesc,
+) -> trtp.TensorDesc:
+    return _describe(mat1, weight)
+
+
+_CALLBACKS = {
+    (True, False): (_describe_grouped_nvfp4, _aot_grouped_nvfp4),
+    (False, False): (_describe_grouped_mxfp8, _aot_grouped_mxfp8),
+    (True, True): (_describe_gather_nvfp4, _aot_gather_nvfp4),
+    (False, True): (_describe_gather_mxfp8, _aot_gather_mxfp8),
+}
+
+
+def plugin(nvfp4: bool, indexed: bool) -> Any:
+    """The plugin for one weight format and row-to-group form, registered with TensorRT on first use."""
     global _registered
     with _lock:
         if not _registered:
             # A half-done registration would make every later attempt fail as a duplicate.
             states = {
                 name: _qdp._snapshot_qdp_registration(name)
-                for name in (NVFP4_PLUGIN_NAME, MXFP8_PLUGIN_NAME)
+                for name in PLUGIN_NAMES.values()
             }
             try:
-                trtp.register(NVFP4_PLUGIN_NAME)(_describe_nvfp4)
-                trtp.aot_impl(NVFP4_PLUGIN_NAME)(_aot_nvfp4)
-                trtp.register(MXFP8_PLUGIN_NAME)(_describe_mxfp8)
-                trtp.aot_impl(MXFP8_PLUGIN_NAME)(_aot_mxfp8)
+                for key, (describe, aot) in _CALLBACKS.items():
+                    trtp.register(PLUGIN_NAMES[key])(describe)
+                    trtp.aot_impl(PLUGIN_NAMES[key])(aot)
             except Exception:
                 for name, state in states.items():
                     _qdp._rollback_qdp_registration(name, state)
                 raise
             _registered = True
-    return (
-        trtp.op.torch_tensorrt.grouped_mm_nvfp4,
-        trtp.op.torch_tensorrt.grouped_mm_mxfp8,
+    return getattr(
+        trtp.op.torch_tensorrt, PLUGIN_NAMES[(nvfp4, indexed)].split("::")[1]
     )

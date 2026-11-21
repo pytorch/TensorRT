@@ -350,9 +350,9 @@ A model can keep its expert weights packed and dequantize them in ``forward``
 with ``torch.ops.tensorrt.dequantize_nvfp4_experts`` or
 ``torch.ops.tensorrt.dequantize_mxfp8_experts``, both registered by
 ``import torch_tensorrt``. In PyTorch they return the 16-bit weights. With
-``grouped_mm_kernel=True``, a dequantize followed by ``torch._grouped_mm``
-runs as one kernel that reads the packed weights, so the engine stores them
-packed. The conditions are listed under
+``grouped_mm_kernel=True``, a dequantize followed by ``torch._grouped_mm`` or
+by ``torch.bmm(weight[index], x.unsqueeze(-1))`` runs as one kernel that reads the packed
+weights, so the engine stores them packed. The conditions are listed under
 ``grouped_mm_kernel`` in :ref:`compilation_settings`. A fused op that still
 runs in PyTorch, for example alone in a block smaller than ``min_block_size``,
 dequantizes every expert on each call, which is much slower.

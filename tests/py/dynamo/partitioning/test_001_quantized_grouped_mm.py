@@ -121,6 +121,27 @@ class Experts(torch.nn.Module):
         return grouped_mm(torch.relu(h), self.weight("down", torch.float32))
 
 
+class BatchedExperts(Experts):
+    """The same experts, each row batched with its own selected weight (no grouping by expert).
+
+    The row's expert comes from an argmax inside the engine, which makes int32 indices there.
+    """
+
+    def forward(self, x, scores):
+        index = scores.argmax(-1)
+        h = torch.bmm(self.weight("up")[index], x.unsqueeze(-1)).squeeze(-1)
+        return torch.bmm(
+            self.weight("down")[index], torch.relu(h).unsqueeze(-1)
+        ).squeeze(-1)
+
+
+class IndexedExperts(Experts):
+    """One batched matmul whose expert indices are an engine input, so int64."""
+
+    def forward(self, x, index):
+        return torch.bmm(self.weight("up")[index], x.unsqueeze(-1)).squeeze(-1)
+
+
 def _offsets(counts):
     return torch.cumsum(torch.tensor(counts), 0).to(torch.int32).cuda()
 
@@ -145,6 +166,7 @@ def _quantized_op_shape(mat1_shape, offs_shape, weights):
         weights,
         network.add_input("offs", trt.int32, offs_shape),
         nvfp4=True,
+        indexed=False,
     )
     # Read while the network is alive, since its tensors are freed with it.
     return tuple(out.shape)
@@ -331,6 +353,43 @@ class TestQuantizedGroupedMMKernel(TestCase):
                 )
                 self.assertTrue(bool((out[sum(counts) :] == 0).all()))
 
+    @parameterized.expand([("nvfp4", "nvfp4", 128, 256), ("mxfp8", "mxfp8", 256, 128)])
+    @_needs_native_fp8
+    def test_gather_form_matches_pytorch(self, _, fmt, k, n):
+        torch.manual_seed(0)
+        groups = 8
+        model = BatchedExperts(fmt, groups, k, n).cuda().eval()
+        index = torch.tensor([5, 1, 7, 1, 0, 3, 3, 6], device="cuda")
+        scores = torch.nn.functional.one_hot(index, groups).to(torch.bfloat16)
+        x = torch.randn(index.shape[0], k, dtype=torch.bfloat16, device="cuda")
+        with torch.no_grad(), _kernel_spy() as spy:
+            compiled = self._compile(model, [x, scores], grouped_mm_kernel=True)
+            out = compiled(x, scores)
+            expected = model(x, scores)
+        self.assertEqual(spy.call_count, 2)
+        self.assertTrue(all(call.kwargs["indexed"] for call in spy.call_args_list))
+        self.assertEqual(_in_pytorch(compiled), [])
+        torch.testing.assert_close(
+            out, expected, rtol=2e-2, atol=2e-2 * expected.abs().max().item()
+        )
+
+    @_needs_native_fp8
+    def test_gather_form_takes_int64_and_negative_indices(self):
+        torch.manual_seed(0)
+        groups, k, n = 4, 64, 64
+        model = IndexedExperts("nvfp4", groups, k, n, layers=1).cuda().eval()
+        # -1 names the last expert, as weight[index] does in PyTorch.
+        index = torch.tensor([0, -1, 2, -4, 3, 1], device="cuda")
+        x = torch.randn(index.shape[0], k, dtype=torch.bfloat16, device="cuda")
+        with torch.no_grad(), _kernel_spy() as spy:
+            compiled = self._compile(model, [x, index], grouped_mm_kernel=True)
+            out = compiled(x, index)
+        self.assertEqual(spy.call_count, 1)
+        self.assertEqual(_in_pytorch(compiled), [])
+        weight = model.weight("up", torch.float32)[index]
+        expected = (weight @ x.float().unsqueeze(-1)).squeeze(-1).to(torch.bfloat16)
+        _assert_close(out, expected)
+
     @_needs_native_fp8
     def test_e8m0_code_0_is_the_smallest_scale(self):
         model = Experts("mxfp8", 2, 128, 8, layers=1).cuda().eval()
@@ -435,6 +494,23 @@ class TestQuantizedGroupedMMKernel(TestCase):
                 torch.ops.aten._grouped_mm.default, _graph_targets(compiled)
             )
 
+    def test_torch_executed_ops_keep_the_index_in_pytorch(self):
+        model = IndexedExperts("nvfp4", 4, 64, 64, layers=1).cuda().eval()
+        index = torch.tensor([0, 3, 2, 1], device="cuda")
+        x = torch.randn(4, 64, dtype=torch.bfloat16, device="cuda")
+        with torch.no_grad(), _kernel_spy() as spy:
+            compiled = self._compile(
+                model,
+                [x, index],
+                grouped_mm_kernel=True,
+                torch_executed_ops={"torch.ops.aten.index.Tensor"},
+            )
+            out = compiled(x, index)
+            expected = model(x, index)
+        spy.assert_not_called()
+        self.assertIn(torch.ops.aten.index.Tensor, _in_pytorch(compiled))
+        _assert_close(out, expected)
+
     @parameterized.expand(
         [
             ("short_offs", (3, 64), (1,), r"offs must have shape \(2,\).* \(1,\)"),
@@ -496,12 +572,14 @@ def flaky(name):
 
 with mock.patch.object(trtp, "aot_impl", flaky):
     try:
-        kernel.plugins()
+        kernel.plugin(True, False)
     except RuntimeError:
         pass
     else:
         raise SystemExit("the failure was not raised")
-kernel.plugins()
+for nvfp4 in (True, False):
+    for indexed in (True, False):
+        kernel.plugin(nvfp4, indexed)
 print("ok")
 """
         result = subprocess.run(

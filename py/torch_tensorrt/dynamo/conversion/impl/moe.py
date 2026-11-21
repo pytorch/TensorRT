@@ -199,18 +199,19 @@ def quantized_grouped_mm(
     weights: Sequence[torch.Tensor],
     offs: Union[trt.ITensor, torch.Tensor],
     nvfp4: bool,
+    indexed: bool,
 ) -> trt.ITensor:
+    """tensorrt.grouped_mm_* (offs holds group offsets) or tensorrt.gather_mm_* (offs holds each row's group)."""
     # Imported here because it needs Triton.
     from torch_tensorrt.dynamo.conversion.impl import _quantized_grouped_mm_kernel
 
-    nvfp4_plugin, mxfp8_plugin = _quantized_grouped_mm_kernel.plugins()
     mat1 = get_trt_tensor(ctx, mat1, f"{name}_mat1")
     offs = get_trt_tensor(ctx, offs, f"{name}_offs")
     # The kernel is compiled for the weights' group count and K. It would read the wrong
     # number of offsets, or read mat1's rows at the wrong stride.
     groups, _, k = weights[0].shape
     k *= 2 if nvfp4 else 1
-    if tuple(offs.shape) != (groups,):
+    if not indexed and tuple(offs.shape) != (groups,):
         raise ValueError(
             f"{target}: offs must have shape ({groups},), one offset per group of the "
             f"weights, but has shape {tuple(offs.shape)}"
@@ -230,8 +231,13 @@ def quantized_grouped_mm(
         inputs.append(get_trt_tensor(ctx, weight, f"{name}_weight_{i}"))
     for scale in per_group:
         inputs.append(get_trt_tensor(ctx, scale.float(), f"{name}_weight_scale_2"))
+    if indexed and offs.dtype != trt.int32:
+        # Group indices arrive as int64 or int32 depending on the op that made them; the kernel reads int32.
+        offs = cast_trt_tensor(
+            ctx, offs, trt.int32, f"{name}_index_int32", target, source_ir
+        )
     inputs.append(offs)
-    plugin = nvfp4_plugin if nvfp4 else mxfp8_plugin
+    plugin = _quantized_grouped_mm_kernel.plugin(nvfp4, indexed)
     layer = ctx.net.add_plugin(plugin(*inputs), aot=True)
     set_layer_name(layer, target, name, source_ir)
     return layer.get_output(0)
