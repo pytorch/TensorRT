@@ -33,8 +33,8 @@ PLUGIN_NAMES = {
 }
 
 # (BLOCK_N, BLOCK_K), measured on H100.
-_TILE = (16, 256)
-_NUM_WARPS = 4
+_TILE = (8, 256)
+_NUM_WARPS = 2
 
 _TRITON_DTYPES = {trt.bfloat16: "bf16", trt.float16: "fp16"}
 
@@ -318,7 +318,7 @@ def _compile_for(
             "NATIVE_FP8": 89 <= capability < 100,
         },
         num_warps=_NUM_WARPS,
-        num_stages=1,
+        num_stages=3,
         # Other GPUs from sm_100 on run sm_80's instructions.
         arch=80 if capability >= 100 else None,
     )
