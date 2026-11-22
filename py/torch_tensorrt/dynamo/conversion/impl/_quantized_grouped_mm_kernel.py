@@ -32,9 +32,11 @@ PLUGIN_NAMES = {
     (False, True): "torch_tensorrt::gather_mm_mxfp8",
 }
 
-# (BLOCK_N, BLOCK_K), measured on H100.
-_TILE = (16, 256)
-_NUM_WARPS = 4
+# BLOCK_N and BLOCK_K bounds, measured on H100 and DGX Spark.
+_BLOCK_N = 8
+_MIN_BLOCK_K = 64
+_MAX_BLOCK_K = 256
+_NUM_WARPS = 2
 
 _TRITON_DTYPES = {trt.bfloat16: "bf16", trt.float16: "fp16"}
 
@@ -277,6 +279,14 @@ def _signature(pointer: str, nvfp4: bool, indexed: bool) -> Dict[str, str]:
     return signature
 
 
+def _block_k(k: int) -> int:
+    """The largest BLOCK_K up to _MAX_BLOCK_K that divides K, so no block is half masked."""
+    size = _MAX_BLOCK_K
+    while size > _MIN_BLOCK_K and k % size:
+        size //= 2
+    return size
+
+
 def compile_kernel(
     pointer: str, nvfp4: bool, groups: int, k: int, n: int, indexed: bool = False
 ) -> Any:
@@ -311,14 +321,14 @@ def _compile_for(
             "K": k,
             "GROUPS": groups,
             "GROUPS_POW2": triton.next_power_of_2(groups),
-            "BLOCK_N": _TILE[0],
-            "BLOCK_K": _TILE[1],
+            "BLOCK_N": _BLOCK_N,
+            "BLOCK_K": _block_k(k),
             "INDEXED": indexed,
             # FP8 conversion needs sm_89; GPUs from sm_100 on build sm_80 code here.
             "NATIVE_FP8": 89 <= capability < 100,
         },
         num_warps=_NUM_WARPS,
-        num_stages=1,
+        num_stages=3,
         # Other GPUs from sm_100 on run sm_80's instructions.
         arch=80 if capability >= 100 else None,
     )
@@ -359,7 +369,7 @@ def _aot(
     launch = _common.make_pointer_aot_fn(
         PLUGIN_NAMES[(nvfp4, indexed)],
         _triton.analyze_signature(signature, (len(inputs), 1)),
-        lambda inputs, _: inputs[0].shape_expr[0] * triton.cdiv(n, _TILE[0]),
+        lambda inputs, _: inputs[0].shape_expr[0] * triton.cdiv(n, _BLOCK_N),
         (artifact.num_warps * 32, 1, 1),
         artifact.shared_mem,
         lambda inputs, _: [trtp.SymInt32(inputs[0].shape_expr[0])],
