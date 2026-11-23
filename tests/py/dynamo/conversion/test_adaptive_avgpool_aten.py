@@ -341,6 +341,10 @@ class TestAdaptiveAvgPoolConverter(DispatchTestCase):
                 (1, 2, 8, 14, 5),
                 (3, 4, 7),
             ),
+            (
+                (1, 1, 200002, 1, 1),
+                (2, 1, 1),
+            ),
         ]
     )
     def test_adaptive_avgpool3d(

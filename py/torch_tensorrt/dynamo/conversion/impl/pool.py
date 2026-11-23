@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import math
-from typing import Dict, Optional, Sequence, Union
+from typing import Dict, List, Optional, Sequence, Union
 
 import numpy as np
 import tensorrt as trt
 import torch_tensorrt.dynamo.conversion.impl as impl
 from tensorrt import ITensor as TRTTensor
 from torch.fx.node import Target
+from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion.converter_utils import (
@@ -21,6 +22,39 @@ from torch_tensorrt.dynamo.conversion.converter_utils import (
 
 # TensorRT does not build a pooling window of this many elements or more.
 MAX_POOLING_WINDOW = {2: 100000, 3: 31622776}
+# TensorRT ignores a pooling stride or padding over this and still builds the layer.
+MAX_POOLING_STRIDE_AND_PADDING = 100000
+# TensorRT-RTX returns wrong values, or faults, for a pooling window over this in a
+# dimension.
+MAX_RTX_POOLING_WINDOW = 256
+
+
+def ceil_mode_extra_padding(
+    kernel_size: Sequence[int], stride: Sequence[int], padding: Sequence[int]
+) -> List[int]:
+    """Post-padding to add per pooled dimension so that TensorRT's floor rounding gives
+    PyTorch's ceil_mode windows, for any input size.
+
+    PyTorch adds a last window when it starts less than one stride past the last position
+    where a whole window fits, the padded length minus the kernel, and before the right
+    padding. TensorRT keeps a window when it ends within the post-padding, so the extra
+    post-padding is min(stride - 1, kernel - 1 - padding). For example, an input of 6 with
+    kernel 3, stride 2 and padding 1 has 3 windows in floor mode and 4 in ceil mode, and
+    the extra post-padding of 1 gives TensorRT the fourth. Padding plus the extra is at
+    most kernel - 1, so the whole post-padding stays smaller than the window, as exclusive
+    average pooling requires. TensorRT's round-up mode does not fit: it can keep a last
+    window that PyTorch drops, and its edge averages differ with count_include_pad."""
+    return [min(s - 1, k - 1 - p) for k, s, p in zip(kernel_size, stride, padding)]
+
+
+def _ceil_mode_adds_window(size: int, kernel: int, stride: int, padding: int) -> bool:
+    """Whether PyTorch's ceil_mode gives this dimension one more window than floor mode."""
+    floor_windows = (size + 2 * padding - kernel) // stride + 1
+    ceil_windows = (size + 2 * padding - kernel + stride - 1) // stride + 1
+    # PyTorch drops a last window that would start in the right padding.
+    if (ceil_windows - 1) * stride >= size + padding:
+        ceil_windows -= 1
+    return ceil_windows > floor_windows
 
 
 def avg_poolNd(
@@ -36,9 +70,6 @@ def avg_poolNd(
     count_include_pad: bool = True,
     divisor_override: Optional[int] = None,
 ) -> TRTTensor:
-    if ceil_mode is not False:
-        raise RuntimeError("ceil_mode is not yet supported!")
-
     if divisor_override is not None:
         raise RuntimeError("divisor_override is not yet supported!")
 
@@ -46,12 +77,33 @@ def avg_poolNd(
 
     kernel_size = extend_attr_to_tuple(kernel_size, dim)
 
-    if not stride:
-        stride = kernel_size
-    else:
-        stride = extend_attr_to_tuple(stride, dim)
+    stride_nd = kernel_size if not stride else extend_attr_to_tuple(stride, dim)
+    padding_nd = extend_attr_to_tuple(padding, dim)
 
-    padding = extend_attr_to_tuple(padding, dim)
+    # Where the extra padding is zero in every dimension, or the static input sizes give
+    # ceil_mode no extra window, the floor mode path is exact, and it avoids the copy the
+    # zero padding makes.
+    extra_padding = ceil_mode_extra_padding(kernel_size, stride_nd, padding_nd)
+    may_add_window = ceil_mode and any(extra_padding)
+    sizes = input.shape[-dim:]
+    adds_window = may_add_window
+    if may_add_window and all(size >= 0 for size in sizes):
+        adds_window = any(
+            _ceil_mode_adds_window(size, k, s, p)
+            for size, k, s, p in zip(sizes, kernel_size, stride_nd, padding_nd)
+        )
+
+    # PyTorch's divisor counts the padding but never the positions past it that
+    # ceil_mode's last window covers, while TensorRT counts all padding or none. So the
+    # padding becomes real zeros and only real elements count.
+    layer_padding = padding_nd
+    if adds_window and count_include_pad and any(padding_nd):
+        # constant_padNd takes (front, back) pairs, last dimension first.
+        pads = [p for p in reversed(padding_nd) for _ in range(2)]
+        input = impl.pad.constant_padNd(
+            ctx, target, source_ir, f"{name}_pad", input, pads, 0
+        )
+        layer_padding = (0,) * dim
 
     # add average pooling layer
     pool_layer = ctx.net.add_pooling_nd(
@@ -60,9 +112,11 @@ def avg_poolNd(
         window_size=kernel_size,
     )
 
-    pool_layer.stride_nd = stride
-    pool_layer.padding_nd = padding
-    pool_layer.average_count_excludes_padding = not count_include_pad
+    pool_layer.stride_nd = stride_nd
+    pool_layer.padding_nd = layer_padding
+    if adds_window:
+        pool_layer.post_padding = [p + e for p, e in zip(layer_padding, extra_padding)]
+    pool_layer.average_count_excludes_padding = adds_window or not count_include_pad
 
     set_layer_name(pool_layer, target, name, source_ir)
     return pool_layer.get_output(0)
@@ -80,22 +134,15 @@ def max_poolNd(
     dilation: Union[int, Sequence[int]] = 1,
     ceil_mode: bool = False,
 ) -> TRTTensor:
-    if dilation != 1:
+    if any(d != 1 for d in extend_attr_to_tuple(dilation, len(kernel_size))):
         raise RuntimeError("dilation is not yet supported!")
-
-    if ceil_mode is not False:
-        raise RuntimeError("ceil_mode is not yet supported!")
 
     dim = len(kernel_size)
 
     kernel_size = extend_attr_to_tuple(kernel_size, dim)
 
-    if not stride:
-        stride = kernel_size
-    else:
-        stride = extend_attr_to_tuple(stride, dim)
-
-    padding = extend_attr_to_tuple(padding, dim)
+    stride_nd = kernel_size if not stride else extend_attr_to_tuple(stride, dim)
+    padding_nd = extend_attr_to_tuple(padding, dim)
 
     # add max pooling layer
     pool_layer = ctx.net.add_pooling_nd(
@@ -104,8 +151,11 @@ def max_poolNd(
         window_size=kernel_size,
     )
 
-    pool_layer.stride_nd = stride
-    pool_layer.padding_nd = padding
+    pool_layer.stride_nd = stride_nd
+    pool_layer.padding_nd = padding_nd
+    if ceil_mode:
+        extra_padding = ceil_mode_extra_padding(kernel_size, stride_nd, padding_nd)
+        pool_layer.post_padding = [p + e for p, e in zip(padding_nd, extra_padding)]
 
     set_layer_name(pool_layer, target, name, source_ir)
     return pool_layer.get_output(0)
@@ -289,6 +339,16 @@ def adaptive_avg_poolNd(
             input_shape[first_spatial:], output_size, stride, uneven
         )
     )
+    # An axis whose stride TensorRT ignores, or whose window TensorRT-RTX gets wrong,
+    # averages its bins directly too.
+    too_large = [
+        s > MAX_POOLING_STRIDE_AND_PADDING
+        or (ENABLED_FEATURES.tensorrt_rtx and k > MAX_RTX_POOLING_WINDOW)
+        for s, k in zip(stride, kernel_size)
+    ]
+    uneven = [skip or big for skip, big in zip(uneven, too_large)]
+    stride = tuple(1 if big else s for s, big in zip(stride, too_large))
+    kernel_size = tuple(1 if big else k for k, big in zip(kernel_size, too_large))
     # TensorRT does not build a pooling window this large, so those axes average their
     # bins directly too.
     if math.prod(kernel_size) >= MAX_POOLING_WINDOW[output_rank]:
@@ -372,13 +432,14 @@ def adaptive_max_poolNd(
         # multiple of out, or one more, the bins have one length and a fixed step, so a
         # strided pooling computes them. TensorRT rejects a 2D pooling window of 100000 or
         # more, and the stride is never larger than the window, so longer bins take the
-        # gather path below.
+        # gather path below, as do windows TensorRT-RTX gets wrong.
         stride = in_size // out_size
         window = in_size - (out_size - 1) * stride
         if (
             in_size > out_size
             and in_size % out_size <= 1
             and window < MAX_POOLING_WINDOW[2]
+            and not (ENABLED_FEATURES.tensorrt_rtx and window > MAX_RTX_POOLING_WINDOW)
         ):
             layer = ctx.net.add_pooling_nd(
                 input=input,
