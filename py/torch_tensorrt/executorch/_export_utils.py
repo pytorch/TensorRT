@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import traceback
 import warnings
 from typing import Any, Sequence
 
@@ -97,6 +98,19 @@ def get_engine_info_from_state(
     return list(state[0] if isinstance(state, tuple) else state)
 
 
+def _example_input_shapes(node: Any) -> list[list[int]] | None:
+    """The concrete example shape of each engine input of this node, or None if one has none."""
+    input_shapes = []
+    for arg in node.args[0]:
+        val = arg.meta.get("val") if isinstance(arg, torch.fx.Node) else None
+        if not isinstance(val, torch.Tensor):
+            return None
+        if not all(has_guarding_hint(dim) for dim in val.shape):
+            return None
+        input_shapes.append([guarding_hint_or_throw(dim) for dim in val.shape])
+    return input_shapes
+
+
 def _output_shapes_are_known(engine_obj: Any, node: Any) -> bool:
     """Whether the engine knows every output shape for this node's input shapes.
 
@@ -106,18 +120,29 @@ def _output_shapes_are_known(engine_obj: Any, node: Any) -> bool:
     without a concrete example shape makes the answer False, since nothing proves
     the outputs known.
     """
-    input_shapes = []
-    for arg in node.args[0]:
-        val = arg.meta.get("val") if isinstance(arg, torch.fx.Node) else None
-        if not isinstance(val, torch.Tensor):
-            return False
-        if not all(has_guarding_hint(dim) for dim in val.shape):
-            return False
-        input_shapes.append([guarding_hint_or_throw(dim) for dim in val.shape])
+    input_shapes = _example_input_shapes(node)
+    if input_shapes is None:
+        return False
     output_shapes = engine_obj.infer_outputs(input_shapes)
     return all(
         -1 not in tuple(getattr(shape, "shape", shape)) for shape in output_shapes
     )
+
+
+def _load_placeholder_engine(exported_program: Any, node: Any) -> Any:
+    """Load a placeholder's engine from its file for :func:`_output_shapes_are_known`.
+
+    The shapes export traced can be static where TensorRT still computes an output
+    size at run time, so the engine is loaded to ask TensorRT, and dropped again.
+    It is not loaded, and None is returned, when an input has no concrete example
+    shape to ask about.
+    """
+    if _example_input_shapes(node) is None:
+        return None
+    from torch_tensorrt.dynamo.runtime._TRTEngine import _reconstruct_trt_engine
+    from torch_tensorrt.executorch.backend import _get_engine_info_for_node
+
+    return _reconstruct_trt_engine(_get_engine_info_for_node(exported_program, node))
 
 
 def validate_engine_info(
@@ -296,12 +321,16 @@ def validate_engine_program(
 
     Resolving an engine serializes it, so pass a dict as ``resolved`` to keep what was
     resolved here and let the rewrite reuse it instead of serializing a second time.
+    The rewrite also takes each output allocator flag cleared here from it; without it
+    such a flag stays set and the backend refuses the engine.
 
     Validation reads each engine's metadata. For an engine marked as needing an
     output allocator it also asks the live engine for its output shapes, which sets
     the node's input shapes on the engine's execution context and creates the context
-    if no run has yet. The records kept in ``resolved`` are metadata-only: their
-    ENGINE_IDX slot is empty. The rewrite reuses them for the
+    if no run has yet. A placeholder's engine is in its file, so for one of those
+    it loads the engine for that question alone. The records kept in ``resolved``
+    are metadata-only: an execute_engine record's ENGINE_IDX slot is empty, and a
+    placeholder's holds the node of its engine buffer. The rewrite reuses them for the
     plain-string slots and takes the engine itself from :func:`_resolve_engine_tensor`,
     which never reads a cached record's ENGINE_IDX -- so a metadata-only record is
     never cross-served as the engine bytes.
@@ -338,19 +367,34 @@ def validate_engine_program(
                 by_engine_node[engine_node] = engine_info
         inference_error = None
         if (
-            node.target is torch.ops.tensorrt.execute_engine.default
-            and len(engine_info) > REQUIRES_OUTPUT_ALLOCATOR_IDX
+            len(engine_info) > REQUIRES_OUTPUT_ALLOCATOR_IDX
             and str(engine_info[REQUIRES_OUTPUT_ALLOCATOR_IDX]) == "1"
         ):
+            # Loaded outside the try, so an engine that fails to load raises its own
+            # error rather than reading as one that needs an output allocator.
+            placeholder_engine = (
+                None
+                if engine_node is not None
+                else _load_placeholder_engine(exported_program, node)
+            )
             try:
-                shapes_known = _output_shapes_are_known(
-                    _resolve_engine_object(exported_program, node), node
+                shapes_known = (
+                    _output_shapes_are_known(
+                        _resolve_engine_object(exported_program, node), node
+                    )
+                    if engine_node is not None
+                    else placeholder_engine is not None
+                    and _output_shapes_are_known(placeholder_engine, node)
                 )
             except RuntimeError as error:
                 # The C++ engine raises when it cannot create an output for an
                 # unknown dimension, but also when anything else fails, so the
-                # refusal keeps the error as its cause.
+                # refusal keeps the error as its cause. Its frames would keep a
+                # loaded placeholder engine alive as long as the error.
+                traceback.clear_frames(error.__traceback__)
                 shapes_known, inference_error = False, error
+            # The refusal's traceback holds this frame, so it must not hold the engine.
+            del placeholder_engine
             if shapes_known:
                 # ExecuTorch needs no output allocator then. This record becomes
                 # the ExecuTorch engine's arguments, and the backend refuses a
@@ -549,22 +593,44 @@ def replace_execute_engine(
     2 GB, so an inline base64 string breaks recompilation for any engine past that size.
 
     ``resolved`` carries what validate_engine_program already resolved, so the engine is
-    not serialized again here.
+    not serialized again here. A placeholder already in the program takes the output
+    allocator flag from it, so without ``resolved`` a flag validation cleared stays set
+    and the backend refuses that engine.
     """
     from torch_tensorrt.dynamo.runtime._TorchTensorRTModule import (
         ENGINE_IDX,
+        REQUIRES_OUTPUT_ALLOCATOR_IDX,
         SERIALIZATION_LEN,
     )
 
     graph_module = exported_program.graph_module
     execute_engine_op = torch.ops.tensorrt.execute_engine.default
     no_op = torch.ops.tensorrt.no_op_placeholder_for_execute_engine.default
+    records = resolved or {}
+    # A placeholder's own arguments are its record, and the backend refuses one still
+    # marked as needing the output allocator that validation found it does not need.
+    placeholders = [
+        node
+        for node in graph_module.graph.nodes
+        if node.op == "call_function"
+        and _schema_name(node) == "tensorrt::no_op_placeholder_for_execute_engine"
+        and node.name in records
+    ]
+    for node in placeholders:
+        node.update_arg(
+            1 + REQUIRES_OUTPUT_ALLOCATOR_IDX,
+            records[node.name][REQUIRES_OUTPUT_ALLOCATOR_IDX],
+        )
     nodes_to_replace = [
         node
         for node in graph_module.graph.nodes
         if node.op == "call_function" and node.target is execute_engine_op
     ]
     if not nodes_to_replace:
+        if placeholders:
+            # update_arg edits only the graph, so the generated code keeps the old
+            # flag until it is recompiled.
+            graph_module.recompile()
         return exported_program
 
     materialized_engines: dict[torch.fx.Node, tuple[torch.fx.Node, list[str]]] = {}
@@ -577,7 +643,7 @@ def replace_execute_engine(
             # metadata-only record, empty ENGINE_IDX); the engine bytes come from
             # _resolve_engine_tensor, which re-resolves the engine itself rather than
             # reading this record's ENGINE_IDX, so the empty slot is never consumed.
-            engine_info = (resolved or {}).get(node.name)
+            engine_info = records.get(node.name)
             if engine_info is None:
                 engine_info = _resolve_engine_info(
                     exported_program, node, metadata_only=True
