@@ -50,6 +50,7 @@ class TestPoolConverter(DispatchTestCase):
             ((4, 3), (1, 1), (1, 1)),
             ((5, 4), (2, 1), (1, 0)),
             ((7, 7), (1, 2), (0, 1)),
+            ((3,), (2,), (1,)),
         ]
     )
     def test_avg_pool2d(
@@ -84,6 +85,7 @@ class TestPoolConverter(DispatchTestCase):
             ((4, 3, 2), (1, 1, 1), (1, 1, 0)),
             ((5, 4, 3), (2, 1, 2), (1, 0, 1)),
             ((7, 7, 7), (1, 2, 1), (0, 1, 1)),
+            ((3,), (2,), (1,)),
         ]
     )
     def test_avg_pool3d(
@@ -296,6 +298,7 @@ class TestPoolConverter(DispatchTestCase):
             ((4, 3), (1, 1), (1, 1)),
             ((5, 4), (2, 1), (1, 0)),
             ((7, 7), (1, 2), (0, 1)),
+            ((3,), (2,), (1,)),
         ]
     )
     def test_max_pool2d(
@@ -328,6 +331,7 @@ class TestPoolConverter(DispatchTestCase):
             ((4, 3, 2), (1, 1, 1), (1, 1, 0)),
             ((5, 4, 3), (2, 1, 2), (1, 0, 1)),
             ((7, 7, 7), (1, 2, 1), (0, 1, 1)),
+            ((3,), (2,), (1,)),
         ]
     )
     def test_max_pool3d(
