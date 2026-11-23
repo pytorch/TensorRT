@@ -4,9 +4,11 @@
 # type: ignore
 import importlib
 import os
+import pickle
 import shutil
 import tempfile
 import unittest
+import unittest.mock
 from typing import Optional
 
 import pytest
@@ -16,6 +18,7 @@ from torch.testing._internal.common_utils import TestCase
 from torch_tensorrt.dynamo._defaults import TIMING_CACHE_PATH
 from torch_tensorrt.dynamo._engine_cache import (
     BaseEngineCache,
+    DiskEngineCache,
     _canonicalize_setting_value,
 )
 from torch_tensorrt.dynamo._settings import CompilationSettings
@@ -206,6 +209,223 @@ class TestHashFunction(TestCase):
         hash2 = BaseEngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
 
         self.assertNotEqual(hash1, hash2)
+
+
+@pytest.mark.critical
+class TestDiskEngineCacheEviction(TestCase):
+    def test_the_cache_counts_and_evicts_only_cache_entries(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            other = os.path.join(cache_dir, "other")
+            os.makedirs(other)
+            with open(os.path.join(other, "notes.txt"), "w") as f:
+                f.write("notes")
+            # Older than every engine, so it would be evicted first.
+            os.utime(other, (1, 1))
+            cache = DiskEngineCache(cache_dir, 1000)
+            cache.save("old", b"o" * 600)
+            cache.save("new", b"n" * 600)
+
+            self.assertIsNone(cache.load("old"))
+            self.assertEqual(cache.load("new"), b"n" * 600)
+            with open(os.path.join(other, "notes.txt")) as f:
+                self.assertEqual(f.read(), "notes")
+            # What eviction cannot delete does not count against the size either.
+            reopened = DiskEngineCache(cache_dir, 1000)
+            self.assertEqual(reopened.available_engine_cache_size, 400)
+
+    def test_eviction_frees_the_entries_an_earlier_process_wrote(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            # Written straight to disk, as an earlier process leaves them, so this
+            # process never recorded their sizes.
+            for when, name in enumerate(["first", "second"], start=1):
+                os.makedirs(os.path.join(cache_dir, name))
+                with open(os.path.join(cache_dir, name, "blob.bin"), "wb") as f:
+                    f.write(name[0].encode() * 400)
+                os.utime(os.path.join(cache_dir, name), (when, when))
+            cache = DiskEngineCache(cache_dir, 1000)
+            cache.save("third", b"t" * 400)
+
+            self.assertIsNone(cache.load("first"))
+            self.assertEqual(cache.load("second"), b"s" * 400)
+            self.assertEqual(cache.load("third"), b"t" * 400)
+            self.assertEqual(cache.available_engine_cache_size, 200)
+
+    def test_saving_an_entry_again_keeps_the_entries_that_still_fit(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            cache = DiskEngineCache(cache_dir, 1000)
+            cache.save("older", b"o" * 400)
+            os.utime(os.path.join(cache_dir, "older"), (1, 1))
+            cache.save("engine", b"e" * 500)
+            cache.save("engine", b"E" * 500)
+
+            self.assertEqual(cache.load("older"), b"o" * 400)
+            self.assertEqual(cache.load("engine"), b"E" * 500)
+            self.assertEqual(cache.available_engine_cache_size, 100)
+
+    def test_a_save_after_the_cache_folder_was_removed_makes_it_again(self):
+        with tempfile.TemporaryDirectory() as parent:
+            cache_dir = os.path.join(parent, "cache")
+            cache = DiskEngineCache(cache_dir, 1000)
+            listdir = os.listdir
+
+            def removed_while_listed(path):
+                shutil.rmtree(cache_dir, ignore_errors=True)
+                return listdir(path)
+
+            with unittest.mock.patch.object(
+                os, "listdir", side_effect=removed_while_listed
+            ):
+                cache.save("engine", b"e" * 400)
+
+            self.assertEqual(cache.load("engine"), b"e" * 400)
+
+    def test_an_entry_saved_again_is_read_whole_until_the_new_blob_replaces_it(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            cache = DiskEngineCache(cache_dir, 1000)
+            cache.save("theirs", b"t" * 600)
+            cache.save("engine", b"o" * 300)
+            rmtree = shutil.rmtree
+
+            def owned_by_another_user(path, *args, **kwargs):
+                if os.path.basename(path) == "theirs":
+                    raise PermissionError(path)
+                return rmtree(path, *args, **kwargs)
+
+            # No room for the new blob, so the old one stays.
+            with unittest.mock.patch.object(
+                shutil, "rmtree", side_effect=owned_by_another_user
+            ):
+                cache.save("engine", b"n" * 500)
+            self.assertEqual(cache.load("engine"), b"o" * 300)
+
+            # A write that fails keeps the old blob too.
+            with unittest.mock.patch.object(os, "replace", side_effect=OSError):
+                cache.save("engine", b"n" * 400)
+            self.assertEqual(cache.load("engine"), b"o" * 300)
+
+            # A lookup in the middle of the write still reads the old blob.
+            seen = []
+            real_open = open
+
+            class _LookedUpHalfway:
+                def __init__(self, file):
+                    self.file = file
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return self.file.__exit__(*exc)
+
+                def write(self, data):
+                    self.file.write(data[: len(data) // 2])
+                    self.file.flush()
+                    seen.append(cache.load("engine"))
+                    return self.file.write(data[len(data) // 2 :])
+
+            def opening(path, mode="r", *args, **kwargs):
+                file = real_open(path, mode, *args, **kwargs)
+                return _LookedUpHalfway(file) if mode in ("wb", "xb") else file
+
+            with unittest.mock.patch("builtins.open", opening):
+                cache.save("engine", b"n" * 400)
+            self.assertEqual(seen, [b"o" * 300])
+            self.assertEqual(cache.load("engine"), b"n" * 400)
+
+    def test_a_save_into_an_entry_another_process_removed_does_not_raise(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            cache = DiskEngineCache(cache_dir, 1000)
+            makedirs = os.makedirs
+
+            def removed_right_after(path, *args, **kwargs):
+                makedirs(path, *args, **kwargs)
+                shutil.rmtree(path)
+
+            with unittest.mock.patch.object(
+                os, "makedirs", side_effect=removed_right_after
+            ):
+                cache.save("engine", b"e" * 400)
+
+            self.assertIsNone(cache.load("engine"))
+            self.assertEqual(cache.available_engine_cache_size, 1000)
+
+    def test_an_interrupted_save_leaves_no_temporary_file(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            cache = DiskEngineCache(cache_dir, 1000)
+            with unittest.mock.patch.object(
+                os, "replace", side_effect=KeyboardInterrupt
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    cache.save("engine", b"e" * 400)
+
+            self.assertEqual(os.listdir(cache_dir), [])
+            self.assertEqual(cache.available_engine_cache_size, 1000)
+
+    def test_a_lookup_of_an_entry_that_is_gone_or_cut_short_is_a_miss(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            cache = DiskEngineCache(cache_dir, 1 << 20)
+            cache.save("evicted", b"e" * 400)
+            real_open = open
+
+            def evicted_just_before(path, *args, **kwargs):
+                shutil.rmtree(os.path.join(cache_dir, "evicted"), ignore_errors=True)
+                return real_open(path, *args, **kwargs)
+
+            with unittest.mock.patch("builtins.open", evicted_just_before):
+                self.assertIsNone(cache.check("evicted"))
+
+            blob = pickle.dumps({"serialized_engine": b"e" * 400})
+            cache.save("cut", blob[: len(blob) // 2])
+            self.assertIsNone(cache.check("cut"))
+
+    def test_a_file_as_the_cache_folder_fails_when_the_cache_is_made(self):
+        with tempfile.NamedTemporaryFile() as file:
+            with self.assertRaises(NotADirectoryError):
+                DiskEngineCache(file.name, 1000)
+
+    def test_a_folder_shared_by_two_processes_stays_within_its_size(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            this_process = DiskEngineCache(cache_dir, 1000)
+            other_process = DiskEngineCache(cache_dir, 1000)
+            saves = [
+                (other_process, "theirs", 600),
+                (this_process, "first", 500),
+                (other_process, "again", 300),
+                (this_process, "second", 400),
+            ]
+            for when, (cache, name, size) in enumerate(saves, start=1):
+                cache.save(name, name[0].encode() * size)
+                os.utime(os.path.join(cache_dir, name), (when, when))
+
+                used = sum(
+                    os.path.getsize(os.path.join(cache_dir, entry, "blob.bin"))
+                    for entry in os.listdir(cache_dir)
+                )
+                self.assertLessEqual(used, 1000, f"after saving {name}")
+                self.assertEqual(cache.available_engine_cache_size, 1000 - used)
+                self.assertEqual(cache.load(name), name[0].encode() * size)
+
+    def test_an_entry_another_process_evicted_first_counts_as_freed(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            cache = DiskEngineCache(cache_dir, 1000)
+            cache.save("first", b"f" * 400)
+            os.utime(os.path.join(cache_dir, "first"), (1, 1))
+            cache.save("second", b"s" * 400)
+            os.utime(os.path.join(cache_dir, "second"), (2, 2))
+            rmtree = shutil.rmtree
+
+            def evicted_by_another_process_first(path, *args, **kwargs):
+                rmtree(path)
+                raise FileNotFoundError(path)
+
+            with unittest.mock.patch.object(
+                shutil, "rmtree", side_effect=evicted_by_another_process_first
+            ):
+                cache.save("third", b"t" * 400)
+
+            self.assertIsNone(cache.load("first"))
+            self.assertEqual(cache.load("second"), b"s" * 400)
+            self.assertEqual(cache.load("third"), b"t" * 400)
 
 
 class TestEngineCache(TestCase):

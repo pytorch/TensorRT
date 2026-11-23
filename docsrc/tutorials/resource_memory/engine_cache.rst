@@ -103,8 +103,19 @@ LRU Eviction
 
 When a new engine would exceed the configured ``engine_cache_size``,
 ``DiskEngineCache`` evicts the least-recently-used entries (based on file modification
-time) until enough space is available. An engine larger than the total cache size is
-silently not cached (a warning is logged).
+time) until enough space is available. It counts and evicts only cache entries (each a folder
+holding a ``blob.bin``), whichever process wrote them, so other files and folders in the cache
+folder are left alone. Before each save it counts the entries on disk again, so the entries other
+processes wrote to a shared folder also count against ``engine_cache_size``. Saves are not locked
+against each other, so two processes that save at the same moment can go over it until a later
+save evicts again. Each blob is written to a temporary file and then renamed, so a lookup reads
+the old blob or the new one, never part of one, and an entry saved again becomes the newest.
+An engine larger than the total cache size is silently not cached (a warning is logged).
+
+Cache entries are read back with ``pickle``, so anyone who can write to the cache folder can run
+code in every process that uses it. Use a folder that only you, or users you trust, can write to.
+The default folder, ``torch_tensorrt_engine_cache`` in the system temp directory, has the same
+name for every user of the machine.
 
 ----
 

@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
+import contextlib
 import copy
 import functools
 import io
@@ -9,6 +10,7 @@ import os
 import pickle
 import pickletools
 import shutil
+import uuid
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -249,7 +251,16 @@ class BaseEngineCache(ABC):
         if not packed_cache_info:
             return None
 
-        unpacked = pickle.loads(packed_cache_info)
+        try:
+            unpacked = pickle.loads(packed_cache_info)
+        except (EOFError, pickle.UnpicklingError) as e:
+            # For example a blob an older version was still writing when it was read.
+            _LOGGER.warning(
+                "Ignoring engine cache entry %s, which could not be read (%s). It will be rebuilt.",
+                hash,
+                e,
+            )
+            return None
 
         # A blob written before aliased_io was cached is indistinguishable from one
         # for a model that genuinely has no aliased IO, and guessing "none" is not
@@ -301,38 +312,46 @@ class BaseEngineCache(ABC):
 
 
 class DiskEngineCache(BaseEngineCache):
-    dir2hash2size_map: Dict[str, Dict[str, int]] = (
-        {}
-    )  # dir2hash2size_map["engine_cache_dir"]["hash"] = size
-
     def __init__(
         self,
         engine_cache_dir: str,
         engine_cache_size: int,
     ) -> None:
-        def get_dir_size(path: str) -> int:
-            total = 0
-            with os.scandir(path) as it:
-                for entry in it:
-                    if entry.is_file():
-                        total += entry.stat().st_size
-                    elif entry.is_dir():
-                        total += get_dir_size(entry.path)
-            return total
-
         if not os.path.exists(engine_cache_dir):
             os.makedirs(engine_cache_dir, exist_ok=True)
         self.engine_cache_dir = engine_cache_dir
         self.total_engine_cache_size = engine_cache_size
-        self.available_engine_cache_size = engine_cache_size - get_dir_size(
-            engine_cache_dir
-        )
-        if engine_cache_dir not in DiskEngineCache.dir2hash2size_map:
-            DiskEngineCache.dir2hash2size_map[engine_cache_dir] = {}
+        self.available_engine_cache_size = self._available_size(self._entries())
 
         _LOGGER.info(
             f"Disk engine cache initialized (cache directory:{self.engine_cache_dir}, max size: {self.total_engine_cache_size})"
         )
+
+    def _entries(self) -> Dict[str, Tuple[int, float]]:
+        """The cache entries in the folder, each a folder holding a ``blob.bin``, whichever process
+        wrote it, with the size of the blob and the time the folder was last changed. Other files
+        and folders in the cache folder are not the cache's to count or delete. An entry another
+        process removes while it is being read is left out. A missing folder has no
+        entries."""
+        try:
+            names = os.listdir(self.engine_cache_dir)
+        except FileNotFoundError:
+            return {}
+        entries = {}
+        for entry in names:
+            path = os.path.join(self.engine_cache_dir, entry)
+            try:
+                if os.path.isfile(os.path.join(path, "blob.bin")):
+                    entries[entry] = (
+                        os.path.getsize(os.path.join(path, "blob.bin")),
+                        os.path.getmtime(path),
+                    )
+            except FileNotFoundError:
+                continue
+        return entries
+
+    def _available_size(self, entries: Dict[str, Tuple[int, float]]) -> int:
+        return self.total_engine_cache_size - sum(size for size, _ in entries.values())
 
     def has_available_cache_size(self, needed_size: int) -> bool:
         """Check if the cache has available space for saving object
@@ -345,23 +364,26 @@ class DiskEngineCache(BaseEngineCache):
         """
         return needed_size <= self.available_engine_cache_size
 
-    def clear_cache(self, needed_min_size: int) -> None:
+    def clear_cache(self, needed_min_size: int, keep: Optional[str] = None) -> None:
         """Clear the cache to make sure at least `needed_min_size` bytes are available, if possible
 
         Args:
             needed_min_size (int): the minimum needed size
+            keep (Optional[str]): the hash of an entry being replaced, which is neither counted nor evicted
         """
 
         def LRU() -> None:
             """Clear the Least Recently Used engine in the cache"""
-            # Get the list of engine directories
-            engines_hash_values = os.listdir(self.engine_cache_dir)
-            # Sort the engine directories by modification time (oldest first)
-            engines_hash_values.sort(
-                key=lambda x: os.path.getmtime(os.path.join(self.engine_cache_dir, x))
-            )
-            # Iterate over the engine directories and remove the oldest ones until enough space is available
-            for engine_hash in engines_hash_values:
+            entries = self._entries()
+            if keep is not None:
+                entries.pop(keep, None)
+            # Other processes can share the folder, so count what is on disk now rather than
+            # trusting the running count, which never saw their entries.
+            self.available_engine_cache_size = self._available_size(entries)
+            # Oldest first.
+            for engine_hash, (engine_size, _) in sorted(
+                entries.items(), key=lambda item: item[1][1]
+            ):
                 if self.available_engine_cache_size >= needed_min_size:
                     break
                 engine_path = os.path.join(self.engine_cache_dir, engine_hash)
@@ -369,14 +391,13 @@ class DiskEngineCache(BaseEngineCache):
                     # Remove the entire directory
                     shutil.rmtree(engine_path)
                     # Update the available cache size
-                    self.available_engine_cache_size += (
-                        DiskEngineCache.dir2hash2size_map[self.engine_cache_dir].pop(
-                            engine_hash, 0
-                        )
-                    )
+                    self.available_engine_cache_size += engine_size
                     _LOGGER.debug(
                         f"Removed the engine cache at {engine_path}, available cache size: {self.available_engine_cache_size} bytes."
                     )
+                except FileNotFoundError:
+                    # Another process evicted it first, which freed its size just the same.
+                    self.available_engine_cache_size += engine_size
                 except Exception as e:
                     _LOGGER.warning(
                         f"Failed to clear the engine cache at {engine_path}: {e}"
@@ -397,28 +418,39 @@ class DiskEngineCache(BaseEngineCache):
             )
             return
 
+        entries = self._entries()
+        # The new blob replaces this entry, so the old blob must not count against it.
+        entries.pop(hash, None)
+        # Other processes can share the folder, so start from what is on disk now.
+        self.available_engine_cache_size = self._available_size(entries)
         if not self.has_available_cache_size(blob_size):
-            self.clear_cache(blob_size)
+            self.clear_cache(blob_size, keep=hash)
 
         if self.has_available_cache_size(blob_size):
-            DiskEngineCache.dir2hash2size_map[self.engine_cache_dir][hash] = blob_size
             self.available_engine_cache_size -= blob_size
             directory = os.path.join(self.engine_cache_dir, hash)
-            if not os.path.exists(directory):
-                os.makedirs(directory, exist_ok=True)
-
             blob_path = os.path.join(
                 directory,
                 "blob.bin",
             )
+            temp_path = f"{blob_path}.{uuid.uuid4().hex}.tmp"
             try:
-                with open(blob_path, "wb") as f:
+                os.makedirs(directory, exist_ok=True)
+                with open(temp_path, "xb") as f:
                     f.write(blob)
+                # Other processes then read the old blob or the new one, never part of one.
+                os.replace(temp_path, blob_path)
                 _LOGGER.debug(f"The engine added to cache, saved to {blob_path}")
-            except Exception as e:
-                del DiskEngineCache.dir2hash2size_map[self.engine_cache_dir][hash]
+            except BaseException as e:
                 self.available_engine_cache_size += blob_size
-                shutil.rmtree(directory)
+                # The cache never counts or evicts a temporary file, so it goes even on an interrupt.
+                with contextlib.suppress(OSError):
+                    os.remove(temp_path)
+                # Removes the folder only if it is empty, so never another save's blob.
+                with contextlib.suppress(OSError):
+                    os.rmdir(directory)
+                if not isinstance(e, Exception):
+                    raise
                 _LOGGER.warning(f"Failed to save the blob to {blob_path}: {e}")
 
         else:
@@ -427,12 +459,12 @@ class DiskEngineCache(BaseEngineCache):
             )
 
     def load(self, hash: str, *args: Any, **kwargs: Any) -> Optional[bytes]:
-        directory = os.path.join(self.engine_cache_dir, hash)
-        if os.path.exists(directory):
-            blob_path = os.path.join(directory, "blob.bin")
-            if os.path.exists(blob_path):
-                with open(blob_path, "rb") as f:
-                    blob = f.read()
-                _LOGGER.debug(f"Engine found in cache, loaded from {blob_path}")
-                return blob
-        return None
+        blob_path = os.path.join(self.engine_cache_dir, hash, "blob.bin")
+        try:
+            with open(blob_path, "rb") as f:
+                blob = f.read()
+        except (FileNotFoundError, NotADirectoryError):
+            # Also when another process evicts the entry just before it is read.
+            return None
+        _LOGGER.debug(f"Engine found in cache, loaded from {blob_path}")
+        return blob
