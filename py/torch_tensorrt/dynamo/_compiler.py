@@ -10,7 +10,7 @@ import logging
 import operator
 import os
 import platform
-from typing import Any, Collection, Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple, Union
 
 import sympy
 import torch
@@ -1592,12 +1592,14 @@ def compile_module(
             user_symbol_bounds=user_symbol_bounds,
             example_tensors=False,
         )
-        read: Set[int] = set()
+        release = None
         if weight_releaser is not None:
             weight_releaser.count_readers([gm])
             if weight_releaser.release_unread_storages():
                 release_host_and_device_memory()
-            read = set(weight_storages(gm))
+            release = weight_releaser.release_once_built(
+                set(weight_storages(gm)), "_run_on_acc_0"
+            )
         record_partition_inputs("_run_on_acc_0", convert_inputs)
         with report_released_weights_on_failure(weight_releaser, "_run_on_acc_0"):
             trt_module = build_engine_with_reporting(
@@ -1608,14 +1610,13 @@ def compile_module(
                 name="_run_on_acc_0",
                 engine_cache=engine_cache,
                 skip_conversion_validation=skip_conversion_validation,
+                release_weights=release,
             )
-        if (
-            weight_releaser is not None
-            and weight_releaser.release_storages_after_build(read, "_run_on_acc_0")
-        ):
-            release_host_and_device_memory()
-        if set_up_deferred_engines:
-            trt_module.setup_engine()
+            # Releases if conversion did not (tuning sweep, cache hit with strip_engine_weights=True).
+            if release is not None and release():
+                release_host_and_device_memory()
+            if set_up_deferred_engines:
+                trt_module.setup_engine()
         # save() rebuilds the model's output structure from it, which the engine does not keep.
         trt_module._out_spec = getattr(gm, "_out_spec", None)
         return trt_module
@@ -1885,10 +1886,12 @@ def compile_module(
         if not settings.dryrun:
             # Collected before conversion, which deletes the submodule's frozen parameters. Only the keys:
             # holding the storages would keep those frozen parameters alive after conversion frees them.
-            read = (
-                set(weight_storages(submodule))
+            release = (
+                weight_releaser.release_once_built(
+                    set(weight_storages(submodule)), name
+                )
                 if weight_releaser is not None
-                else set()
+                else None
             )
             with report_released_weights_on_failure(weight_releaser, name):
                 trt_module = build_engine_with_reporting(
@@ -1899,24 +1902,22 @@ def compile_module(
                     name=name,
                     engine_cache=engine_cache,
                     skip_conversion_validation=skip_conversion_validation,
+                    release_weights=release,
                 )
-
-            if (
-                (settings.lazy_engine_init or defer_engine_setup_to_load())
-                and _debugger_config
-                and (
-                    _debugger_config.save_engine_profile
-                    or _debugger_config.save_layer_info
-                )
-            ):
-                # Profiling and layer info need the engine.
-                trt_module.setup_engine()
+                # Releases if conversion did not (tuning sweep, cache hit with strip_engine_weights=True).
+                if release is not None and release():
+                    release_host_and_device_memory()
+                if (
+                    (settings.lazy_engine_init or defer_engine_setup_to_load())
+                    and _debugger_config
+                    and (
+                        _debugger_config.save_engine_profile
+                        or _debugger_config.save_layer_info
+                    )
+                ):
+                    # Profiling and layer info need the engine.
+                    trt_module.setup_engine()
             trt_modules[name] = trt_module
-            if (
-                weight_releaser is not None
-                and weight_releaser.release_storages_after_build(read, name)
-            ):
-                release_host_and_device_memory()
             plugin_ids = tuple(
                 node.meta[REGION_META_KEY]["id"]
                 for node in submodule.graph.nodes
@@ -1970,7 +1971,8 @@ def compile_module(
         setattr(partitioned_module, name, trt_module)
         if set_up_deferred_engines:
             trt_module = getattr(partitioned_module, name)
-            trt_module.setup_engine()
+            with report_released_weights_on_failure(weight_releaser, name):
+                trt_module.setup_engine()
 
     # compile() offloaded gm before this call, so the state that runs in PyTorch must go
     # back to the device: the PyTorch nodes the global partitioner leaves in this graph,
