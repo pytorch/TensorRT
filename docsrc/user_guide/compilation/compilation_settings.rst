@@ -489,17 +489,34 @@ Graph Partitioning
        type and size limits are in the ExecuTorch guide.
    * - ``collapse_high_rank_permutes``
      - ``False``
-     - Rewrite a reshape, permute, reshape chain over more than 8 dimensions
-       (TensorRT's limit) as reshapes and permutes of at most 8 dimensions that give
-       the same values. Window and patch layouts, such as neighborhood attention and
-       the Qwen2-VL image patches, build such chains. It also rewrites an unsqueeze,
-       expand, reshape chain over more than 8 dimensions into a reshape and an expand
-       on 3 dimensions, when the expand grows only the new dimension. Newer
-       transformers releases build the Qwen2-VL image patches this way. Left in
-       PyTorch, each one splits the graph, and the partitioner can then hand many
-       large tensors across one engine boundary. Only static shapes are rewritten.
-       Fewer, larger engines can need much more time and memory to build and to run,
-       so measure it.
+     - Rewrite chains over more than 8 dimensions (TensorRT's limit) as chains of at
+       most 8 dimensions that give the same values: a reshape, permute, reshape chain
+       as reshapes and permutes, and an unsqueeze, expand, reshape chain as a reshape
+       and an expand on 3 dimensions. Window and patch layouts build such chains, such
+       as neighborhood attention and the patches made by the Qwen2-VL and Qwen3-VL
+       processors in transformers. From 5.8 on, the Qwen2-VL image processor builds the
+       expand chain instead of the permute chain. These patches are in the graph only
+       when the preprocessing is exported with the model. Left in PyTorch, each chain
+       splits the graph, and the partitioner can then hand many large tensors across
+       one engine boundary.
+
+       A chain stays in PyTorch when:
+
+       * a shape in it is not static;
+       * ``torch_executed_ops`` lists one of its ops, a clone or a reshape, or
+         ``torch_executed_modules`` keeps the permute, or an op of an expand chain, in
+         PyTorch;
+       * anything but a reshape or a clone reads the permuted or repeated tensor, a
+         graph output included;
+       * in a permute chain, the reshape before the permute has another reader;
+       * in an expand chain, a shape has a size of 0, the unsqueeze has another reader,
+         the expand repeats more than the new dimension, or a reshape that reads it has
+         more than 8 dimensions.
+
+       The expand rewrite helps only when the ops that read the repeated tensor also
+       run in TensorRT. Otherwise the engine hands the larger, repeated tensor to
+       PyTorch. Fewer, larger engines can need much more time and memory to build and
+       to run, so measure it.
    * - ``convert_antialiased_resize``
      - ``False``
      - Run antialiased bilinear and bicubic resize (``F.interpolate`` with
