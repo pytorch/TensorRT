@@ -400,6 +400,7 @@ class DispatchTestCase(TRTTestCase):
         disable_tf32=False,
         convert_antialiased_resize=None,
         grouped_mm_kernel=False,
+        deduplicate_weights=False,
     ):
         # TODO: lan to remove this and set use_dynamo_traccer to True by default
         # once all the converter test files are moved to use_dynamo_tracer
@@ -415,6 +416,7 @@ class DispatchTestCase(TRTTestCase):
             disable_tf32=disable_tf32,
             convert_antialiased_resize=convert_antialiased_resize,
             grouped_mm_kernel=grouped_mm_kernel,
+            deduplicate_weights=deduplicate_weights,
         )
 
         mod = self.generate_graph(
@@ -552,6 +554,7 @@ class DispatchTestCase(TRTTestCase):
         immutable_weights=True,
         torch_export_dynamic_shapes=None,
         convert_antialiased_resize=None,
+        deduplicate_weights=False,
     ):
         # TODO: lan to remove this and set use_dynamo_traccer to True by default
         # once all the converter test files are moved to use_dynamo_tracer
@@ -563,6 +566,7 @@ class DispatchTestCase(TRTTestCase):
             truncate_double=True,
             immutable_weights=immutable_weights,
             convert_antialiased_resize=convert_antialiased_resize,
+            deduplicate_weights=deduplicate_weights,
         )
         mod = self.generate_graph(
             mod,
