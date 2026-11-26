@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import PurePosixPath
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 SCHEMA_VERSION = "0.1"
 
@@ -119,13 +119,13 @@ class Model:
         """Serialize this contract model to a validated JSON-compatible object."""
         from .serialization import to_dict
 
-        return to_dict(self)
+        return cast(dict[str, Any], to_dict(self))
 
     def to_json(self) -> str:
         """Serialize this contract model to deterministic compact JSON."""
         from .serialization import to_json
 
-        return to_json(self)
+        return cast(str, to_json(self))
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> Any:
@@ -402,7 +402,7 @@ class BenchmarkProtocol(Model):
     model_mode: str = "eval"
     input_reset: str = "alias_preserving_snapshot"
     synchronization: str = "per_invocation"
-    speedup_method: str = "reference_median_over_compiled_median"
+    speedup_method: str | None = "reference_median_over_compiled_median"
 
     def __post_init__(self) -> None:
         """Reject protocol identifiers not implemented by the current contract."""
@@ -414,7 +414,6 @@ class BenchmarkProtocol(Model):
             "model_mode": {"eval", "eval_or_frozen_export_capture"},
             "input_reset": {"alias_preserving_snapshot"},
             "synchronization": {"per_invocation", "synchronous_cpu"},
-            "speedup_method": {"reference_median_over_compiled_median"},
         }
         for name, choices in allowed.items():
             value = getattr(self, name)
@@ -423,6 +422,14 @@ class BenchmarkProtocol(Model):
                     f"BenchmarkProtocol {name} must be one of: "
                     f"{', '.join(sorted(choices))}"
                 )
+        if self.speedup_method not in {
+            None,
+            "reference_median_over_compiled_median",
+        }:
+            raise ValueError(
+                "BenchmarkProtocol speedup_method must be "
+                "reference_median_over_compiled_median or None"
+            )
         if type(self.inference_mode) is not bool or type(self.cuda_graphs) is not bool:
             raise ValueError(
                 "BenchmarkProtocol inference_mode and cuda_graphs must be booleans"

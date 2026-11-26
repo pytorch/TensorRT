@@ -182,6 +182,21 @@ def enable_cudagraphs(
 ) -> _CudagraphsContextManager:
     """Wrap ``compiled_module`` for outer torch.cuda.CUDAGraph capture/replay.
 
+    Call the module returned by ``with enable_cudagraphs(m) as cg:``. When the
+    graph has no PyTorch-executed partitions, each TensorRT engine captures its
+    own graph and ``cg`` is ``m``; otherwise ``cg`` wraps the whole module in
+    ``CudaGraphsTorchTensorRTModule``. Modules that need a dynamic output
+    allocator (data-dependent output shapes) raise ``RuntimeError``.
+
+    The first call records a graph; later calls copy inputs into the
+    persistent buffers created by that recording and replay it, re-recording
+    only after an input-shape, stream or execution-context change. Outputs are
+    copied out of the graph's buffers, so callers may keep them. Make every
+    call in the same autograd mode as the recording call: buffers recorded
+    under ``torch.inference_mode()`` are inference tensors, and a later call
+    outside inference mode fails with "Inplace update to inference tensor".
+    Exiting the context restores the previous CUDA Graphs mode.
+
     ``cuda_graph_strategy`` (TRT-RTX-only) collapses the formerly-nested
     ``runtime_config(..., cuda_graph_strategy=...)`` + ``enable_cudagraphs``
     pair into a single context manager. The strategy is applied state-only

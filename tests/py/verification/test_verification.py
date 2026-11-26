@@ -350,6 +350,34 @@ def test_cpu_benchmark_protocol_statistics_speedup_and_throughput():
         == 3 * report.throughput["compiled_invocations_per_second"]
     )
     assert not report.transfers["included"] and not report.preprocessing["included"]
+    assert report.preprocessing["reference_timed"] is True
+    assert _reporting.BenchmarkReport.from_json(report.to_json()) == report
+
+
+def test_benchmark_can_time_only_the_compiled_module():
+    class FailsIfCalled(torch.nn.Module):
+        def forward(self, x):
+            raise AssertionError("reference must not run")
+
+    report = benchmark(
+        FailsIfCalled(),
+        Identity(),
+        InputSample(args=(torch.ones(3),)),
+        warmup=1,
+        iterations=4,
+        batch_size=2,
+        time_reference=False,
+    )
+    assert report.reference is None
+    assert len(report.compiled.wall_samples_ms) == 4
+    assert report.speedup == {}
+    assert set(report.throughput) == {
+        "compiled_invocations_per_second",
+        "compiled_items_per_second",
+    }
+    assert report.preprocessing["reference_timed"] is False
+    assert report.preprocessing["speedup_method"] is None
+    assert report.protocol.speedup_method is None
     assert _reporting.BenchmarkReport.from_json(report.to_json()) == report
 
 
@@ -400,6 +428,7 @@ def test_invalid_validation_protocol_is_rejected(kwargs):
         {"percentiles": [float("inf")]},
         {"percentiles": [101]},
         {"batch_size": 0},
+        {"time_reference": 1},
     ],
 )
 def test_invalid_benchmark_protocol_is_rejected(kwargs):

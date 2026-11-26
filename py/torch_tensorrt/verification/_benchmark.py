@@ -114,6 +114,7 @@ def benchmark(
     batch_size: int | None = None,
     gpu_isolation: str = "unknown",
     job_id: str | None = None,
+    time_reference: bool = True,
 ) -> BenchmarkReport:
     """Measure prepared forward calls, with per-call synchronization on CUDA.
 
@@ -125,6 +126,10 @@ def benchmark(
     Speedup is reference median / compiled median in the same timing scope.
     Throughput is inverse serial wall latency (optionally scaled by batch_size),
     not a concurrent saturation measurement. GPU isolation is caller supplied.
+    With ``time_reference=False`` only the compiled module is timed: ``reference``
+    still determines the device and alias checks, the report's ``reference`` is
+    None, and ``speedup`` is empty. Running the reference first also warms the
+    device, so compare compiled timings only across calls with the same setting.
     """
     if not isinstance(inputs, InputSample):
         raise VerificationError("inputs must be an InputSample")
@@ -137,6 +142,8 @@ def benchmark(
         or batch_size < 1
     ):
         raise VerificationError("batch_size must be a positive integer or None")
+    if not isinstance(time_reference, bool):
+        raise VerificationError("time_reference must be a bool")
     try:
         percentiles = list(percentiles)
     except TypeError as error:
@@ -166,6 +173,9 @@ def benchmark(
         synchronization=(
             "per_invocation" if device.type == "cuda" else "synchronous_cpu"
         ),
+        speedup_method=(
+            "reference_median_over_compiled_median" if time_reference else None
+        ),
     )
     transfers = {"included": False, "inputs_prepared_on_device": True}
     preprocessing = {
@@ -178,36 +188,45 @@ def benchmark(
         "synchronization": (
             "per_invocation" if device.type == "cuda" else "synchronous_cpu"
         ),
-        "speedup_method": "reference_median_over_compiled_median",
+        "speedup_method": (
+            "reference_median_over_compiled_median" if time_reference else None
+        ),
+        "reference_timed": time_reference,
         "batch_size": batch_size,
     }
+    reference_timings: TimingMeasurements | None = None
     with _preserve_rng(seed):
-        reference_copy = _isolated_module(reference)
+        if time_reference:
+            reference_copy = _isolated_module(reference)
         compiled_copy = _isolated_module(compiled)
-        reference_timings = _measure(
-            reference_copy, inputs, device, seed, warmup, iterations, percentiles
-        )
+        if time_reference:
+            reference_timings = _measure(
+                reference_copy, inputs, device, seed, warmup, iterations, percentiles
+            )
         compiled_timings = _measure(
             compiled_copy, inputs, device, seed, warmup, iterations, percentiles
         )
     speedup = {}
     throughput = {}
-    speedup["wall"] = (
-        reference_timings.wall_statistics["median"]
-        / compiled_timings.wall_statistics["median"]
-    )
-    if (
-        reference_timings.device_samples_ms
-        and compiled_timings.device_statistics["median"] > 0
-    ):
-        speedup["device"] = (
-            reference_timings.device_statistics["median"]
-            / compiled_timings.device_statistics["median"]
+    if reference_timings is not None:
+        speedup["wall"] = (
+            reference_timings.wall_statistics["median"]
+            / compiled_timings.wall_statistics["median"]
         )
+        if (
+            reference_timings.device_samples_ms
+            and compiled_timings.device_statistics["median"] > 0
+        ):
+            speedup["device"] = (
+                reference_timings.device_statistics["median"]
+                / compiled_timings.device_statistics["median"]
+            )
     for name, measurement in (
         ("reference", reference_timings),
         ("compiled", compiled_timings),
     ):
+        if measurement is None:
+            continue
         rate = 1000 / measurement.wall_statistics["median"]
         throughput[f"{name}_invocations_per_second"] = rate
         if batch_size is not None:
