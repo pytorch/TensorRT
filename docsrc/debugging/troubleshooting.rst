@@ -258,6 +258,7 @@ Accuracy / Performance Issues
     :ref:`quantize_linear_int4_woq`, :ref:`torch_export_flux_int4_woq`, and
     :ref:`torch_export_qwen3_int4_woq`. Use symmetric INT4 (zero zero-point)
     and ``immutable_weights=True`` so engine constants stay ``Datatype: Int4``.
+    The TensorRT 11.4 issue with INT4 weights above applies here too.
 
     For **NVFP4 weight-only** quantization with TorchAO, see
     :ref:`quantize_linear_nvfp4_woq` and :ref:`torch_export_flux_nvfp4_woq`.
