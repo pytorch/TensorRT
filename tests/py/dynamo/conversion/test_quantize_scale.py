@@ -6,6 +6,7 @@ from unittest import mock
 
 import tensorrt as trt
 import torch
+from torch._subclasses.fake_tensor import FakeTensorMode
 from torch.testing._internal.common_utils import TestCase, run_tests
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.conversion import aten_ops_converters, impl
@@ -379,6 +380,48 @@ class TestQuantizeScale(TestCase):
             )
         finally:
             torch.set_default_dtype(default_dtype)
+
+    def test_groupwise_int8_outside_int4_range_runs_in_pytorch(self):
+        # Packing these values into 4 bits would silently change the weights.
+        def supported(*values, block_size=(1, 16), keywords=False, zero_point=None):
+            qdata = torch.zeros(64, 256, dtype=torch.int8)
+            qdata.view(-1)[: len(values)] = torch.tensor(values, dtype=torch.int8)
+            module = torch.nn.Module()
+            module.register_buffer("qdata", qdata)
+            graph = torch.fx.Graph()
+            args = (graph.get_attr("qdata"), list(block_size), torch.ones(64, 16))
+            if zero_point is not None:
+                module.register_buffer("zero_point", torch.full((64, 16), zero_point))
+                args += (graph.get_attr("zero_point"),)
+            kwargs = {}
+            if keywords:
+                # The converter reads these by position.
+                kwargs = dict(zip(("input", "block_size", "scale"), args))
+                args = ()
+            node = graph.call_function(torch.ops.aten.mul.Tensor, args, kwargs)
+            graph.output(node)
+            torch.fx.GraphModule(module, graph)
+            # torch.compile partitions in fake mode.
+            with FakeTensorMode(allow_non_fake_inputs=True):
+                return aten_ops_converters.torchao_dequantize_affine_validator(node)
+
+        for values in (range(-32, 32), [8], [-9]):
+            self.assertFalse(supported(*values))
+        self.assertTrue(supported(-8, 7))
+        self.assertFalse(supported(-8, 7, keywords=True))
+        # TensorRT rejects a nonzero zero-point; a zero one still converts.
+        self.assertFalse(supported(-8, 7, zero_point=1))
+        self.assertTrue(supported(-8, 7, zero_point=0))
+        # Per-row int8 weights are not packed into INT4.
+        self.assertTrue(supported(-128, 127, block_size=(1, 256)))
+        # Their dequantize ignores the zero-point.
+        self.assertFalse(supported(-128, 127, block_size=(1, 256), zero_point=3))
+        # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing.
+        with mock.patch.object(
+            aten_ops_converters, "trt_rtx_targets_turing", return_value=True
+        ):
+            self.assertFalse(supported(-8, 7))
+            self.assertTrue(supported(-128, 127, block_size=(1, 256)))
 
     def test_fp8_dequantize_keeps_its_default_output_dtype(self):
         network = trt.Builder(trt.Logger(trt.Logger.ERROR)).create_network(

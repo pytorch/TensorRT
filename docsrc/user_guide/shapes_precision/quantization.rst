@@ -214,7 +214,7 @@ Tensor Core MMA.
 TensorRT's ``IDequantizeLayer`` rejects nonzero zero-points, so examples use
 TorchAO's **symmetric** ``Int4Tensor.from_hp`` path (the float8-activation
 branch, then restore BF16 as the activation dtype). Default
-``Int4WeightOnlyConfig`` is asymmetric and will fail conversion.
+``Int4WeightOnlyConfig`` is asymmetric, so do not use it with this path.
 
 Parent ``Int4Tensor`` Linear dispatches to fused mslk kernels and never calls
 ``dequantize()``. Promote weights to ``Int4TensorNonDecomposed`` so export emits
@@ -495,8 +495,12 @@ Troubleshooting
     the converter; per-channel INT8-style DQ will not emit ``Datatype: Int4``.
     Use symmetric quantization (zero zero-point) and ``immutable_weights=True``.
 
-**"IDequantizeLayer rejects nonzero zero_point" / INT4 compile fails**
-    TorchAO's default INT4 config is asymmetric. Use
+**Asymmetric dequantize runs in PyTorch**
+    TensorRT's INT4 dequantize rejects a nonzero zero-point, and the converter
+    does not apply one for other weights. So a ``dequantize_affine`` with a
+    nonzero zero-point, for example from ``IntxWeightOnlyConfig`` with
+    ``MappingType.ASYMMETRIC``, runs in PyTorch. TorchAO's default INT4 config
+    is asymmetric too. Use
     ``quantize_linear_int4_symmetric`` (or ``convert_hub_int4_to_symmetric_trt``
     for Hub checkpoints) as in :ref:`quantize_linear_int4_woq`.
 

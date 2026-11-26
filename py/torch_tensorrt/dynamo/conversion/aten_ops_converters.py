@@ -1201,6 +1201,35 @@ if is_tensorrt_version_supported("10.8.0"):
             )
 
 
+def torchao_dequantize_affine_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # The converter reads these arguments by position.
+    if len(node.args) < 3:
+        _LOGGER.debug("%s runs in PyTorch: keyword arguments", node.name)
+        return False
+    qdata = _get_attr_value(node.args[0])
+    block_size = cast(Sequence[object], node.args[1])
+    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    if trt_rtx_targets_turing(settings) and impl.quantize.is_groupwise_int4(
+        qdata, block_size
+    ):
+        _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
+        return False
+    zero_point = node.kwargs.get("zero_point")
+    if zero_point is None and len(node.args) > 3:
+        zero_point = node.args[3]
+    # TensorRT's INT4 dequantize rejects a nonzero zero-point, and the converter
+    # drops it for the others.
+    if impl.quantize.zero_point_is_nonzero(_get_attr_value(zero_point)):
+        _LOGGER.debug("%s runs in PyTorch: zero-point may be nonzero", node.name)
+        return False
+    if impl.quantize.is_wide_groupwise_int8(qdata, block_size):
+        _LOGGER.debug("%s runs in PyTorch: int8 values outside -8..7", node.name)
+        return False
+    return True
+
+
 try:
     import torchao  # noqa: F401
 
@@ -1214,6 +1243,7 @@ else:
 
     @dynamo_tensorrt_converter(
         torch.ops.torchao.dequantize_affine.default,
+        capability_validator=torchao_dequantize_affine_validator,
         supports_dynamic_shapes=False,
     )
     def aten_ops_torchao_dequantize_affine(
