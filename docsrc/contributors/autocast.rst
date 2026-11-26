@@ -96,7 +96,10 @@ Constants Out of the Low Precision Range
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **What counts.** ``NaN`` and ``inf`` constants stay as they are, so they do
-not count.
+not count. A value that the graph computes from constants alone, with an input
+or a number above the float16 range, is a constant too, such as the
+``(running_var + eps).rsqrt()`` of a frozen BatchNorm, and so is
+``torch.full_like(x, 1e6)``, which reads only the shape of ``x``.
 
 **Masks.** A mask tensor whose largest finite magnitude is the limit of its
 type, such as ``torch.finfo(torch.float32).min``, does not count when an op
@@ -172,6 +175,11 @@ view of that tensor that it returns sees the writes after it.
 **Not covered yet.**
 
 * An integer weight, such as an int64 buffer of ``100000``.
+* A value computed from constants that all fit, such as ``x / w.sum()`` with
+  1000 weights of ``100``, or ``x / w.exp()`` with a weight of ``12``.
+* A value computed from a chunk of a constant, such as ``(var + eps).rsqrt()``
+  after ``mean, var = stats.unbind(0)``, or from a fill that reads a tensor or
+  a dynamic size, such as ``torch.full_like(x, 1e6) + 1``.
 * A number or a computed value used inside a ``torch.no_grad()`` block, which
   export keeps as one node, and a weight that such a block reads when it writes
   in place, such as ``w`` in ``y.div_(w)``: the block counts as writing every
