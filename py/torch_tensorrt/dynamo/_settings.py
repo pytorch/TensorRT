@@ -125,7 +125,7 @@ class CompilationSettings:
     Args:
         workspace_size (int): Workspace TRT is allowed to use for the module (0 is default)
         min_block_size (int): Minimum number of operators per TRT-Engine Block
-        torch_executed_ops (Collection[Target]): Collection of operations to run in Torch, regardless of converter coverage
+        torch_executed_ops (Collection[Target]): Collection of operations to run in Torch, regardless of converter coverage. Entries must be ``OpOverload`` objects or their fully qualified names (``"torch.ops.aten.relu.default"``) naming post-lowering operators; other forms match nothing and are ignored without a warning
         torch_executed_modules (Collection[str]): Collection of modules to run in Torch
         pass_through_build_failures (bool): Whether to fail on TRT engine build errors (True) or not (False)
         max_aux_streams (Optional[int]): Maximum number of allowed auxiliary TRT streams for each engine
@@ -140,7 +140,7 @@ class CompilationSettings:
         require_full_compilation (bool): Whether to require the graph is fully compiled in TensorRT.
             Only applicable for `ir="dynamo"`; has no effect for `torch.compile` path
         assume_dynamic_shape_support (bool): Setting this to true enables the converters work for both dynamic and static shapes. Default: False
-        disable_tf32 (bool): Whether to disable TF32 computation for TRT layers
+        disable_tf32 (bool): Whether to disable TF32 computation for TRT layers. TF32 rounding can grow in recurrences or triangular solves, and eager PyTorch TF32 results do not predict TensorRT's TF32 kernels
         sparse_weights (bool): Whether to allow the builder to use sparse weights
         engine_capability (trt.EngineCapability): Restrict kernel selection to safe gpu kernels or safe dla kernels
         num_avg_timing_iters (int): Number of averaging timing iterations used to select kernels

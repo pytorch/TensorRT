@@ -125,6 +125,7 @@ def has_torch_tensorrt_runtime() -> bool:
 
 
 def needs_tensorrt_rtx(f: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(f)
     def wrapper(*args: List[Any], **kwargs: Dict[str, Any]) -> Any:
         if ENABLED_FEATURES.tensorrt_rtx:
             return f(*args, **kwargs)
@@ -135,6 +136,7 @@ def needs_tensorrt_rtx(f: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def needs_not_tensorrt_rtx(f: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(f)
     def wrapper(*args: List[Any], **kwargs: Dict[str, Any]) -> Any:
         if not ENABLED_FEATURES.tensorrt_rtx:
             return f(*args, **kwargs)
@@ -147,6 +149,7 @@ def needs_not_tensorrt_rtx(f: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def needs_torch_tensorrt_runtime(f: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(f)
     def wrapper(*args: List[Any], **kwargs: Dict[str, Any]) -> Any:
         if ENABLED_FEATURES.torch_tensorrt_runtime:
             return f(*args, **kwargs)
@@ -161,6 +164,7 @@ def needs_torch_tensorrt_runtime(f: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def needs_qdp_plugin(f: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(f)
     def wrapper(*args: List[Any], **kwargs: Dict[str, Any]) -> Any:
         if ENABLED_FEATURES.qdp_plugin:
             return f(*args, **kwargs)
@@ -177,6 +181,7 @@ def needs_qdp_plugin(f: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def needs_refit(f: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(f)
     def wrapper(*args: List[Any], **kwargs: Dict[str, Any]) -> Any:
         if ENABLED_FEATURES.refit:
             return f(*args, **kwargs)
@@ -223,6 +228,7 @@ def needs_trtllm_for_nccl(f: Callable[..., Any]) -> Callable[..., Any]:
     @apbose: to discuss if this is required
     """
 
+    @functools.wraps(f)
     def wrapper(*args: List[Any], **kwargs: Dict[str, Any]) -> Any:
         if ENABLED_FEATURES.trtllm_for_nccl:
             return f(*args, **kwargs)
@@ -239,6 +245,7 @@ def needs_trtllm_for_nccl(f: Callable[..., Any]) -> Callable[..., Any]:
 
 
 def needs_native_collectives(f: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(f)
     def wrapper(*args: List[Any], **kwargs: Dict[str, Any]) -> Any:
         if ENABLED_FEATURES.native_trt_collectives:
             return f(*args, **kwargs)
