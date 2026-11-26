@@ -20,6 +20,7 @@ from dataclasses import replace
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import torch
+from torch.fx.node import _get_qualified_name
 from torch_tensorrt._Input import Input
 from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings
@@ -197,14 +198,51 @@ def _snapshot_fx_meta(module: torch.fx.GraphModule) -> Dict[str, Any]:
     """FX pickle/torch.save drops ``node.meta``; snapshot picklable fields for the child.
 
     Node names can change across ``torch.save``/``torch.load`` (e.g. ``relu`` ->
-    ``relu_default``), so metas are stored in graph order rather than by name.
+    ``relu_default``), so each meta is stored with the op, target and inputs of its
+    node, which ``_restore_node_meta`` matches.
     """
     return {
         "module_meta": _sanitize_meta_dict(dict(getattr(module, "meta", {}) or {})),
-        "node_meta_list": [
-            _sanitize_meta_dict(dict(node.meta)) for node in module.graph.nodes
+        **_node_meta_snapshot(module),
+        # The graphs of a torch.cond are converted into the same engine.
+        "submodule_snapshots": {
+            name: _node_meta_snapshot(submodule)
+            for name, submodule in module.named_modules()
+            if name and isinstance(submodule, torch.fx.GraphModule)
+        },
+    }
+
+
+def _node_meta_snapshot(module: torch.fx.GraphModule) -> Dict[str, List[Any]]:
+    index = {node: i for i, node in enumerate(module.graph.nodes)}
+    return {
+        "node_meta_list": [_sanitize_meta_dict(dict(node.meta)) for node in index],
+        "node_keys": [
+            (
+                node.op,
+                _target_name(node),
+                _input_ids([_input_id(arg, index) for arg in node.all_input_nodes]),
+            )
+            for node in index
         ],
     }
+
+
+def _target_name(node: torch.fx.Node) -> str:
+    target = node.target
+    return target if isinstance(target, str) else _get_qualified_name(target)
+
+
+def _input_id(node: torch.fx.Node, index: Dict[torch.fx.Node, int]) -> Any:
+    """A placeholder or get_attr by its target, since a loaded graph can read one
+    target through several nodes, and any other node by its saved index."""
+    if node.op in ("placeholder", "get_attr"):
+        return (node.op, node.target)
+    return index[node]
+
+
+def _input_ids(ids: List[Any]) -> List[Any]:
+    return list(dict.fromkeys(ids))
 
 
 def _restore_fx_meta(module: torch.fx.GraphModule, snapshot: Dict[str, Any]) -> None:
@@ -213,16 +251,78 @@ def _restore_fx_meta(module: torch.fx.GraphModule, snapshot: Dict[str, Any]) -> 
         if not hasattr(module, "meta") or module.meta is None:
             module.meta = {}
         module.meta.update(module_meta)
-    node_meta_list = snapshot["node_meta_list"]
-    nodes = list(module.graph.nodes)
-    if len(node_meta_list) != len(nodes):
-        raise ValueError(
-            "FX meta snapshot node count does not match the deserialized graph: "
-            f"{len(node_meta_list)} != {len(nodes)}"
-        )
-    for node, saved in zip(nodes, node_meta_list):
-        if saved:
-            node.meta.update(saved)
+    _restore_node_meta(module, snapshot)
+    for name, submodule_snapshot in snapshot["submodule_snapshots"].items():
+        _restore_node_meta(module.get_submodule(name), submodule_snapshot)
+
+
+def _restore_node_meta(module: torch.fx.GraphModule, snapshot: Dict[str, Any]) -> None:
+    """Give each node of the loaded graph the meta of the node it was saved from.
+
+    Loading runs the generated code to trace the graph again. That puts the
+    placeholders first, adds a get_attr of a plain tensor at each of its uses, and
+    runs an op that reads only such constants, so its result becomes a new
+    constant. Every other op is traced again in the same order, so it takes the
+    next saved node with its op, target and inputs. A new constant can stand for
+    an input that was folded.
+    """
+    keys, metas = snapshot["node_keys"], snapshot["node_meta_list"]
+    by_target = {
+        (op, target): i
+        for i, (op, target, _) in enumerate(keys)
+        if op in ("placeholder", "get_attr")
+    }
+    saved_index: Dict[torch.fx.Node, int] = {}
+    start = 0
+    for node in module.graph.nodes:
+        op_target = (node.op, _target_name(node))
+        if node.op in ("placeholder", "get_attr"):
+            index = by_target.get(op_target)
+        else:
+            index = _next_saved_node(
+                node, op_target, keys, start, by_target, saved_index
+            )
+            if index is not None:
+                start = index + 1
+        if index is not None:
+            saved_index[node] = index
+            node.meta.update(metas[index])
+    missing = sum(node not in saved_index for node in module.graph.nodes)
+    if missing:
+        _LOGGER.debug("FX meta not restored for %d loaded node(s)", missing)
+
+
+def _next_saved_node(
+    node: torch.fx.Node,
+    op_target: Tuple[str, str],
+    keys: List[Tuple[str, str, List[Any]]],
+    start: int,
+    by_target: Dict[Tuple[str, str], int],
+    saved_index: Dict[torch.fx.Node, int],
+) -> Optional[int]:
+    ids: List[Any] = []
+    for arg in node.all_input_nodes:
+        if arg.op in ("placeholder", "get_attr"):
+            key = (arg.op, arg.target)
+            # Otherwise a new constant, read once per use like the input it replaces.
+            ids.append(key if key in by_target else ("new", arg.target))
+        elif arg in saved_index:
+            ids.append(saved_index[arg])
+        else:
+            return None
+    inputs = _input_ids(ids)
+    for i in range(start, len(keys)):
+        op, target, saved_inputs = keys[i]
+        if (
+            (op, target) == op_target
+            and len(saved_inputs) == len(inputs)
+            and all(
+                a == b or (isinstance(a, tuple) and a[0] == "new")
+                for a, b in zip(inputs, saved_inputs)
+            )
+        ):
+            return i
+    return None
 
 
 def _empty_trial_result(
@@ -567,6 +667,21 @@ def should_run_tuning(settings: CompilationSettings) -> bool:
     return False
 
 
+def _cache_graph(
+    module: torch.fx.GraphModule, settings: CompilationSettings
+) -> torch.fx.GraphModule:
+    """The graph that keys the tuning cache of a partition."""
+    from torch_tensorrt.dynamo.lowering.passes.use_fp32_pointwise import (
+        use_fp32_pointwise,
+    )
+
+    # The engines are built from the graph the setting rewrites, so trials of
+    # engines from another graph are not reused.
+    if not settings.tuning_cache_file:
+        return module
+    return use_fp32_pointwise(module, settings)
+
+
 def tune_subgraph(
     module: torch.fx.GraphModule,
     inputs: Sequence[Input],
@@ -587,8 +702,9 @@ def tune_subgraph(
 
     sample_tensors = _materialize_sample_tensors(inputs)
     user_cache_file = settings.tuning_cache_file
+    cache_graph = _cache_graph(module, settings)
     cache_file = tuning_cache.resolve_partition_tuning_cache_path(
-        user_cache_file, module
+        user_cache_file, cache_graph
     )
     if cache_file and cache_file != user_cache_file:
         _LOGGER.info(
@@ -655,7 +771,7 @@ def tune_subgraph(
                 "searching_algorithm": effective_settings.tuning_search,
                 "tuning_expr": expression,
                 "default_build_route": db.build_default_path(),
-                "partition_key": tuning_cache.subgraph_partition_key(module),
+                "partition_key": tuning_cache.subgraph_partition_key(cache_graph),
                 "user_tuning_cache_file": user_cache_file,
             },
         )

@@ -482,6 +482,8 @@ target GPU in each child for comparison with that trial's TRT outputs. Nested
 ``list``, ``tuple``, and ``dict`` outputs are checked tensor by tensor. If any output
 has a non-finite loss or exceeds the threshold, that route cannot win. Setting
 ``accuracy_threshold=None`` skips both reference execution and accuracy checking.
+With ``use_fp32_pointwise``, the reference still comes from the model as written, so
+it keeps the 16-bit roundings that the setting removes from the engine.
 
 Supported metrics are ``l0``, ``l1``, ``l2``, ``lInf``, and ``cos``; lower is better.
 ``accuracy_atol`` and ``accuracy_rtol`` apply only to ``l0``. Each successful route is

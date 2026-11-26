@@ -148,6 +148,24 @@ Precision and Typing
        decomposed FP16 scaled dot product attention calculation runs in FP32 and only
        its final output is cast back to FP16. This option has no effect on FP32 or
        BF16 inputs and may increase memory use or reduce throughput.
+   * - ``use_fp32_pointwise``
+     - ``False``
+     - Compute chains of FP16 and BF16 pointwise ops and reductions, such as residual
+       adds, an RMSNorm or a GELU, in FP32 inside each TensorRT engine, and round to 16
+       bits only where a value leaves the chain. Views, concatenations and casts are
+       part of a chain. A matrix multiply, a softmax or any other op ends it. Casts
+       between FP16 and BF16 keep their rounding, also through FP32, views, splits,
+       copies and a multiply or divide by 1. Through other ops that do nothing, such as
+       a repeat by 1 or a roll by 0, that rounding can still be lost. A cast to 16 bits
+       of a value from outside the chain keeps its rounding. A chain that casts to 16
+       bits, and whose 16-bit inputs, if it has any, all come from such casts, is left
+       as written, as in fake quantization. In other chains, a cast to 16 bits of a
+       value that FP32 math in the chain computes is computed in FP32 with the rest of
+       the chain, so its rounding is lost. Code that runs in PyTorch is not changed.
+       With ``use_fp32_acc``, an FP16 matrix multiply still rounds its result to FP16.
+       Results are usually closer to an FP32 run, but run time and memory can grow (a
+       decomposed attention casts its whole score matrix, and a BF16 weight can be
+       stored in FP32), so measure it.
 
 ----
 
@@ -618,7 +636,8 @@ rebuilt from scratch:
 ``disabled_constant_fold_exclusions``, ``attn_bias_is_causal``,
 ``fold_shared_kv_attention``, ``deduplicate_weights``, ``build_route``,
 ``fallback_pytorch_plugin_ops``, ``collapse_high_rank_permutes``,
-``convert_antialiased_resize``, ``replace_interleave_stack_with_cat``.
+``convert_antialiased_resize``, ``replace_interleave_stack_with_cat``,
+``use_fp32_pointwise``.
 On TensorRT older than 10.14, ``strip_engine_weights`` also invalidates cached engines.
 
 Settings not in this list (e.g., ``dryrun`` and ``pass_through_build_failures``)
