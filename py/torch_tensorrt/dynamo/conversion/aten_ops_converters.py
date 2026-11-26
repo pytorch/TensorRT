@@ -1091,6 +1091,44 @@ def aten_ops_neg(
     )
 
 
+def _get_attr_value(arg: Argument) -> Argument:
+    if isinstance(arg, Node) and arg.op == "get_attr":
+        return operator.attrgetter(str(arg.target))(arg.graph.owning_module)
+    return arg
+
+
+def quantize_op_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # The converter reads these arguments by position.
+    if len(node.args) < 4:
+        _LOGGER.debug("%s runs in PyTorch: keyword arguments", node.name)
+        return False
+    if (node.args[2], node.args[3]) in ((8, 0), (8, 4)):
+        return True
+    if (node.args[2], node.args[3]) != (4, 0):
+        _LOGGER.debug("%s runs in PyTorch: unsupported precision", node.name)
+        return False
+    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    if trt_rtx_targets_turing(settings):
+        _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
+        return False
+    weight = _get_attr_value(node.args[0])
+    amax = _get_attr_value(node.args[1])
+    unsigned = node.kwargs.get("unsigned", args_bounds_check(node.args, 4, False))
+    # TensorRT keeps INT4 only for a constant weight, and its INT4 is signed.
+    if not isinstance(weight, torch.Tensor):
+        _LOGGER.debug("%s runs in PyTorch: INT4 weight is not a constant", node.name)
+        return False
+    if unsigned:
+        _LOGGER.debug("%s runs in PyTorch: unsigned INT4", node.name)
+        return False
+    if impl.quantize.int4_weight_shape(node, weight, amax) is None:
+        _LOGGER.debug("%s runs in PyTorch: no INT4 layout for this weight", node.name)
+        return False
+    return True
+
+
 try:
     import modelopt.torch.quantization as mtq  # noqa: F401
 
@@ -1102,7 +1140,9 @@ except Exception as e:
 else:
 
     @dynamo_tensorrt_converter(
-        torch.ops.tensorrt.quantize_op.default, supports_dynamic_shapes=True
+        torch.ops.tensorrt.quantize_op.default,
+        capability_validator=quantize_op_validator,
+        supports_dynamic_shapes=True,
     )
     def aten_ops_quantize_op(
         ctx: ConversionContext,
@@ -1120,6 +1160,7 @@ else:
             args[1],
             args[2],
             args[3],
+            narrow_range=kwargs.get("narrow_range", args_bounds_check(args, 5, True)),
         )
 
 
