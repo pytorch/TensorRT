@@ -226,9 +226,10 @@ weights fail with an illegal memory access when the engine runs in the process
 that built it. The same engine runs correctly in a new process, and
 ``optimization_level=1`` avoids it.
 
-Compile with ``immutable_weights=True``. The converter packs INT4 at build
-time; engine refit would push the graph's int8 qdata at an INT4 prototype
-(``refit weights data type Int8 must equal to weights prototype Int4``).
+Compile with ``immutable_weights=True``. A refittable engine can be refit, but
+it dequantizes INT4 weights in FP32, and TensorRT does not fuse that into the
+matmul. So INT4 engines that refit or use the engine cache, which needs refittable
+engines, are slower: 2 to 3 times in a measured BF16 MLP.
 
 .. code-block:: python
 
@@ -497,7 +498,9 @@ Troubleshooting
     The graph must keep ``dequantize_affine`` (same preprocess / constant-fold
     exclusion as FP8 WOQ). Group-wise INT4 also requires the INT4 pack path in
     the converter; per-channel INT8-style DQ will not emit ``Datatype: Int4``.
-    Use symmetric quantization (zero zero-point) and ``immutable_weights=True``.
+    Use symmetric quantization (zero zero-point). ``immutable_weights=True`` is
+    not needed for INT4 constants, but it lets TensorRT fuse the INT4 dequantize
+    into the matmul.
 
 **Asymmetric dequantize runs in PyTorch**
     TensorRT's INT4 dequantize rejects a nonzero zero-point, and the converter
