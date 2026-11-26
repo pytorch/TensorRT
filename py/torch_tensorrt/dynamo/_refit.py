@@ -275,7 +275,7 @@ def refit_module_weights(
         raise AssertionError(
             f"Input graph should be an ExportedProgram but got type {type(new_weight_module)}"
         )
-    new_weight_module = pre_export_lowering(new_weight_module, settings)
+    new_weight_module = pre_export_lowering(new_weight_module, settings, refit=True)
     new_weight_module = new_weight_module.run_decompositions(
         filter_decomposition_table(
             get_decompositions(
