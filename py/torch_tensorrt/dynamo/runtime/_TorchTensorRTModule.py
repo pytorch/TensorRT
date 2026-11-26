@@ -825,7 +825,12 @@ class TorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
         profiling_results_dir: Optional[str] = None,
         profile_format: str = "perfetto",
     ) -> None:
-        """Enable engine profiling (optional path prefix and format for tracing output)."""
+        """Enable engine profiling (optional path prefix and format for tracing output).
+
+        Profiling attaches a TensorRT layer profiler and records per-layer
+        timings on every call, which adds overhead; do not measure latency
+        while it is enabled.
+        """
         engine = self.get_engine()
 
         if profiling_results_dir is not None:
@@ -843,7 +848,14 @@ class TorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
         return bool(self.get_engine().are_output_tensors_unowned())
 
     def disable_profiling(self) -> None:
-        """Disable engine profiling and clear the profiling flag on this module."""
+        """Disable engine profiling and clear the profiling flag on this module.
+
+        Debug builds of the C++ runtime enable profiling on every engine they
+        construct, including deserialized engines, even though
+        ``profiling_enabled`` stays False; the overhead can dominate latency.
+        Call this on every ``TorchTensorRTModule`` before benchmarking with
+        such a build. The next call recreates the execution context.
+        """
         engine = self.get_engine()
         engine.disable_profiling()
         self.profiling_enabled = False
