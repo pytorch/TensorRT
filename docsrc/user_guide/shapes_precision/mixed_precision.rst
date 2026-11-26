@@ -181,3 +181,19 @@ FP32 or BF16 inputs.
     # ...
 
 For more information on these settings, see the explicit typing examples above.
+
+FP32 Pointwise Chains
+---------------------
+
+When ``use_fp32_pointwise=True`` is set, each TensorRT engine computes chains of FP16
+and BF16 pointwise ops and reductions, such as a residual add, an RMSNorm or a GELU,
+in FP32, and rounds a value to 16 bits only where it leaves the chain. Most casts to
+16 bits that the model writes inside such a chain are computed in FP32 too. Values
+computed only from constants, such as the weights of an exported program, are folded
+before that, in 16 bits. A matrix multiply keeps its dtype, and code that runs in
+PyTorch does not change. See :ref:`compilation_settings` for the full rules and the
+costs.
+
+.. code-block:: python
+
+    trt_gm = torch_tensorrt.dynamo.compile(ep, arg_inputs=inputs, use_fp32_pointwise=True)

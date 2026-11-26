@@ -148,6 +148,29 @@ Precision and Typing
        decomposed FP16 scaled dot product attention calculation runs in FP32 and only
        its final output is cast back to FP16. This option has no effect on FP32 or
        BF16 inputs and may increase memory use or reduce throughput.
+   * - ``use_fp32_pointwise``
+     - ``False``
+     - Compute chains of FP16 and BF16 pointwise ops and reductions, such as residual
+       adds, an RMSNorm or a GELU, in FP32 inside each TensorRT engine, and round to 16
+       bits only where a value leaves the chain. Views such as a reshape, a permute, a
+       slice or an expand, concatenations and casts are part of a chain. A split or a
+       chunk, a matrix multiply, a softmax, a reduction given its own ``dtype`` or any
+       other op ends it. Values computed only from constants, such as the weights of an
+       exported program, are folded before this setting applies, in their 16-bit dtype,
+       so there ``1 + weight`` in an RMSNorm is still rounded to 16 bits. Casts between
+       FP16 and BF16, and casts from int16, int32 or int64 to FP16 or BF16, keep their
+       rounding, also through FP32 or FP64, views, splits, copies, a concatenation of
+       one tensor and a multiply or divide by the number 1. Through other ops that do
+       nothing, such as a repeat by 1, a roll by 0 or a multiply by a constant tensor of
+       ones, that rounding can still be lost. A cast to 16 bits of a value from outside
+       the chain keeps its rounding. A chain that casts to 16 bits, and whose 16-bit
+       inputs, if it has any, all come from such casts, is left as written, as in fake
+       quantization. In other chains, a cast to 16 bits of a value that FP32 math in the
+       chain computes is computed in FP32 with the rest of the chain, so its rounding is
+       lost. Code that runs in PyTorch is not changed. With ``use_fp32_acc``, an FP16
+       matrix multiply still rounds its result to FP16. Results are usually closer to an
+       FP32 run, but run time and memory can grow (a decomposed attention casts its
+       whole score matrix, and a BF16 weight can be stored in FP32), so measure it.
 
 ----
 
@@ -676,7 +699,8 @@ rebuilt from scratch:
 ``fold_shared_kv_attention``, ``store_repeated_constants_once``,
 ``deduplicate_weights``, ``build_route``,
 ``fallback_pytorch_plugin_ops``, ``collapse_high_rank_permutes``,
-``convert_antialiased_resize``, ``replace_interleave_stack_with_cat``.
+``convert_antialiased_resize``, ``replace_interleave_stack_with_cat``,
+``use_fp32_pointwise``.
 On TensorRT older than 10.14, ``strip_engine_weights`` also invalidates cached engines.
 
 Settings not in this list (e.g., ``dryrun`` and ``pass_through_build_failures``)
