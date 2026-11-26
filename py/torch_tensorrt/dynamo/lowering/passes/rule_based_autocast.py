@@ -203,8 +203,17 @@ def rule_based_autocast(
     # Refit cannot change the engine's precisions, so it reuses the nodes that the
     # weights of the compiled program kept in high precision. An engine saved by an
     # earlier version kept none. A compile chooses them again.
+    if refit:
+        constant_nodes = settings._autocast_constant_range_nodes or frozenset()
+        missing = constant_nodes - {n.name for n in gm.graph.nodes}
+        if missing:
+            raise RuntimeError(
+                "Autocast cannot reuse the precisions that the constants chose, because "
+                f"these nodes are not in the graph: {sorted(missing)}. Compile the model "
+                "again."
+            )
     constant_rule = (
-        NodeNameSetRule(settings._autocast_constant_range_nodes or frozenset())
+        NodeNameSetRule(constant_nodes)
         if refit
         else ConstantRangeRule(autocast_low_precision_type)
     )
@@ -333,6 +342,24 @@ def rule_based_autocast(
             ):
                 kept.update(nodes)
     owners = {n for n in kept if not _returns_its_input(n) and n in traced_dtypes}
+    if refit:
+        check = ConstantRangeRule(autocast_low_precision_type)
+        check.earlier_rules = node_classifier.earlier_rules
+        # Every node in kept runs in its traced dtype.
+        low = set(low_precision_nodes) - {
+            n.name for n in kept if traced_dtypes.get(n) != autocast_low_precision_type
+        }
+        overflowing = [
+            n.name for n in gm.graph.nodes if n.name in low and check._check_inner(n)
+        ]
+        if overflowing:
+            raise RuntimeError(
+                "Refit cannot change the precisions of the engine, and these nodes run "
+                f"in {autocast_low_precision_type} but read constants with values "
+                "that become inf in it, or share memory with nodes that do: "
+                f"{overflowing}. Compile the model again to keep them in "
+                f"{autocast_high_precision_type}."
+            )
     wait_tensor = _wait_tensor_op()
     for node in list(gm.graph.nodes):
         if node.op == "call_function":
