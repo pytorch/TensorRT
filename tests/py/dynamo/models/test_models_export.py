@@ -1006,6 +1006,10 @@ def test_fp8_mha_softmax_quantizer_annotation(ir):
     torch.cuda.get_device_capability() < (8, 9),
     "FP8 quantization requires compute capability 8.9 or later",
 )
+@unittest.skipIf(
+    not quantization_available("modelopt"),
+    "the quantize_op converter needs ModelOpt",
+)
 @pytest.mark.trt_api
 @pytest.mark.unit
 def test_fp8_mha_fused_kernel(ir):
