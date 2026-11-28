@@ -22,7 +22,7 @@ if importlib.util.find_spec("torchvision"):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_base_full_compile(ir, tmpdir):
+def test_base_full_compile(tmpdir):
     """
     This tests export serde functionality on a base model
     which is fully TRT convertible
@@ -49,7 +49,6 @@ def test_base_full_compile(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -77,7 +76,7 @@ def test_base_full_compile(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_base_full_compile_multiple_outputs(ir, tmpdir):
+def test_base_full_compile_multiple_outputs(tmpdir):
     """
     This tests export serde functionality on a base model
     with multiple outputs which is fully TRT convertible
@@ -105,7 +104,6 @@ def test_base_full_compile_multiple_outputs(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -138,7 +136,7 @@ def test_base_full_compile_multiple_outputs(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_no_compile(ir, tmpdir):
+def test_no_compile(tmpdir):
     """
     This tests export serde functionality on a model
     which won't convert to TRT because of min_block_size=5 constraint
@@ -166,7 +164,6 @@ def test_no_compile(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
     }
@@ -198,7 +195,7 @@ def test_no_compile(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_hybrid_relu_fallback(ir, tmpdir):
+def test_hybrid_relu_fallback(tmpdir):
     """
     This tests export save and load functionality on a hybrid
     model with Pytorch and TRT segments. Relu (unweighted) layer is forced to
@@ -228,7 +225,6 @@ def test_hybrid_relu_fallback(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "torch_executed_ops": {"torch.ops.aten.relu.default"},
         "cache_built_engines": False,
@@ -263,7 +259,7 @@ def test_hybrid_relu_fallback(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18(ir, tmpdir):
+def test_resnet18(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model
     """
@@ -279,7 +275,6 @@ def test_resnet18(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -326,7 +321,6 @@ def test_resnet18_cpu_offload(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -365,7 +359,7 @@ def test_resnet18_cpu_offload(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18_dynamic(ir, tmpdir):
+def test_resnet18_dynamic(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model
     """
@@ -385,7 +379,6 @@ def test_resnet18_dynamic(ir, tmpdir):
                 name="x",
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -408,7 +401,7 @@ def test_resnet18_dynamic(ir, tmpdir):
 @unittest.skipIf(
     not importlib.util.find_spec("torchvision"), "torchvision not installed"
 )
-def test_resnet18_torch_exec_ops_serde(ir, tmpdir):
+def test_resnet18_torch_exec_ops_serde(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model
     """
@@ -420,7 +413,6 @@ def test_resnet18_torch_exec_ops_serde(ir, tmpdir):
 
     compile_spec = {
         "inputs": [input],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -442,7 +434,7 @@ def test_resnet18_torch_exec_ops_serde(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_hybrid_conv_fallback(ir, tmpdir):
+def test_hybrid_conv_fallback(tmpdir):
     """
     This tests export save and load functionality on a hybrid
     model where a conv (a weighted layer)  has been forced to fallback to Pytorch.
@@ -471,7 +463,6 @@ def test_hybrid_conv_fallback(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "torch_executed_ops": {"torch.ops.aten.convolution.default"},
         "cache_built_engines": False,
@@ -505,7 +496,7 @@ def test_hybrid_conv_fallback(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_hybrid_conv_fallback_cpu_offload(ir, tmpdir):
+def test_hybrid_conv_fallback_cpu_offload(tmpdir):
     """
     This tests export save and load functionality on a hybrid
     model where a conv (a weighted layer)  has been forced to fallback to Pytorch.
@@ -534,7 +525,6 @@ def test_hybrid_conv_fallback_cpu_offload(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "torch_executed_ops": {"torch.ops.aten.convolution.default"},
         "cache_built_engines": False,
@@ -569,7 +559,7 @@ def test_hybrid_conv_fallback_cpu_offload(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_arange_export(ir, tmpdir):
+def test_arange_export(tmpdir):
     """
     This tests export save and load functionality on a arange static graph
     Here the arange output is a static constant (which is registered as input to the graph)
@@ -597,7 +587,6 @@ def test_arange_export(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
