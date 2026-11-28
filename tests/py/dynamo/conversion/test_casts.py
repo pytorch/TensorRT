@@ -2,13 +2,16 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 # type: ignore
+from types import SimpleNamespace
 
 import torch
 import torch.nn as nn
 import torch_tensorrt
+from torch.fx.passes.shape_prop import ShapeProp
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
+    _float64_copy_dtype,
     to_copy_dtype_validator,
 )
 
@@ -182,12 +185,29 @@ class TestToCopyConverter(DispatchTestCase):
             def forward(self, x):
                 return (x > 0.5).to(torch.float64) * 3
 
+        # Inside the engine the moved uint8 value is int32, so only the graph's dtype
+        # shows that float32 holds it.
+        class SliceToDouble(nn.Module):
+            def forward(self, x):
+                return x[1:3].double()
+
+        class CopySliceIntoDouble(CopyIntoDouble):
+            def forward(self, x):
+                return torch.ops.aten.copy.default(self.dest, x[1:3])
+
+        frames = torch.randint(256, (4, 3, 4, 5), dtype=torch.uint8)
         cases = (
-            (CopyIntoDouble(torch.channels_last), torch.rand(2, 3, 4, 5)),
-            (CopyIntoDouble(torch.contiguous_format), torch.randint(9, (2, 3, 4, 5))),
-            (BoolToDouble(), torch.rand(2, 3, 4, 5)),
+            (CopyIntoDouble(torch.channels_last), torch.rand(2, 3, 4, 5), True),
+            (
+                CopyIntoDouble(torch.contiguous_format),
+                torch.randint(9, (2, 3, 4, 5)),
+                True,
+            ),
+            (BoolToDouble(), torch.rand(2, 3, 4, 5), False),
+            (SliceToDouble(), frames, False),
+            (CopySliceIntoDouble(torch.contiguous_format), frames, False),
         )
-        for model, x in cases:
+        for model, x, copy_in_pytorch in cases:
             with self.subTest(type(model).__name__, dtype=x.dtype):
                 model = model.eval().cuda()
                 x = x.cuda()
@@ -197,9 +217,10 @@ class TestToCopyConverter(DispatchTestCase):
                     min_block_size=1,
                     truncate_double=True,
                 )
+                names = [name for name, _ in compiled.named_children()]
+                self.assertEqual(sum("_run_on_acc" in name for name in names), 1)
                 self.assertEqual(
-                    sum("_run_on_acc" in name for name, _ in compiled.named_children()),
-                    1,
+                    any("_run_on_gpu" in name for name in names), copy_in_pytorch
                 )
                 out, expected = compiled(x), model(x)
                 torch.testing.assert_close(out, expected)
@@ -218,6 +239,37 @@ class TestToCopyConverter(DispatchTestCase):
             ToCopyReturns(),
             inputs,
         )
+
+    def test_float64_copy_reads_the_source_dtype_from_shape_propagation(self):
+        # Shape propagation gives tensor_meta and no val. A float64 copy of int32 data
+        # does not run as a float32 copy, which would round 16777217, and one of uint8
+        # data does, since float32 holds it exactly.
+        class CopyIntoDouble(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("dest", torch.zeros(3, dtype=torch.double))
+
+            def forward(self, x):
+                return torch.ops.aten.copy.default(self.dest, x)
+
+        ctx = SimpleNamespace(
+            compilation_settings=CompilationSettings(truncate_double=True)
+        )
+        for dtype, expected in (
+            (torch.int32, torch.float64),
+            (torch.uint8, torch.float32),
+        ):
+            with self.subTest(dtype=dtype):
+                graph = torch.fx.symbolic_trace(CopyIntoDouble())
+                ShapeProp(graph).propagate(torch.ones(3, dtype=dtype))
+                copy = next(
+                    n
+                    for n in graph.graph.nodes
+                    if n.target is torch.ops.aten.copy.default
+                )
+                self.assertIs(
+                    _float64_copy_dtype(ctx, torch.float64, copy.args[1]), expected
+                )
 
     def test_to_copy_validator_rejects_device_transfer(self):
         class DeviceAndDtypeCopy(nn.Module):

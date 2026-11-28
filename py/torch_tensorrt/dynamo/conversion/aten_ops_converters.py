@@ -2642,6 +2642,25 @@ def _truncatable_float64_copy(node: Node, source: Argument) -> bool:
         return False
 
 
+def _float64_copy_dtype(ctx: ConversionContext, dtype: Any, source: Argument) -> Any:
+    """Return float32 for a float64 copy with truncate_double from a graph source that
+    float32 holds exactly.
+
+    The graph's source dtype decides, as in _truncatable_float64_copy: an op inside the
+    engine that moves uint8 data makes an int32 value, which impl.cast.to_copy would
+    not truncate. Without metadata impl.cast.to_copy decides from the engine dtype. The
+    placeholder converter keeps the rule in impl.cast.to_copy, since a uint8 engine
+    input stays uint8.
+    """
+    if (
+        dtype is torch.float64
+        and ctx.compilation_settings.truncate_double
+        and node_dtype(source) in impl.cast.FLOAT64_TRUNCATABLE_SOURCES
+    ):
+        return torch.float32
+    return dtype
+
+
 def to_copy_dtype_validator(
     placeholder_only: bool, settings: Optional[CompilationSettings] = None
 ) -> Callable[[Node, CompilationSettings], bool]:
@@ -2749,7 +2768,9 @@ def aten_ops_clone_copy_dtype(
         SourceIR.ATEN,
         name,
         args[0],
-        kwargs.get("dtype", args[0].dtype),
+        _float64_copy_dtype(
+            ctx, kwargs.get("dtype", args[0].dtype), ctx.current_node.args[0]
+        ),
         force_layer=False,  # force_layer=False results in better performance
     )
 
@@ -5832,7 +5853,7 @@ def aten_ops_copy(
         SourceIR.ATEN,
         name,
         src,
-        dest.dtype,
+        _float64_copy_dtype(ctx, dest.dtype, ctx.current_node.args[1]),
         force_layer=True,
     )
 
