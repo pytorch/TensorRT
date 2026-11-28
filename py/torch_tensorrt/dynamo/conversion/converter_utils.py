@@ -277,6 +277,65 @@ def is_cpu_scalar(arg: Any) -> bool:
     )
 
 
+def _is_int8_or_int16(node: torch.fx.Node) -> bool:
+    value = node.meta.get("val", node.meta.get("tensor_meta"))
+    # A split gives a tuple, and its items are read through getitem. TensorMetadata is
+    # itself a tuple.
+    if isinstance(value, (list, tuple)) and not hasattr(value, "dtype"):
+        dtypes = [getattr(item, "dtype", None) for item in value]
+    else:
+        dtypes = [node_dtype(node)]
+    return any(dtype in (torch.int8, torch.int16) for dtype in dtypes)
+
+
+def _int8_or_int16_from_sum(arg: Any, cache: Dict[torch.fx.Node, bool]) -> bool:
+    """Whether ``arg`` is an int8 or int16 sum or product, or is computed from one in
+    the same dtype. An int8 or int16 torch.cond result counts as one, since its
+    branches can hold a sum the guard does not look into.
+
+    ``cache`` keeps the answer for each node, so a partitioner that asks for every node
+    of a long int8 chain walks it once."""
+    sources = (
+        torch.ops.aten.sum.default,
+        torch.ops.aten.sum.dim_IntList,
+        torch.ops.aten.prod.default,
+        torch.ops.aten.prod.dim_int,
+        torch.ops.higher_order.cond,
+    )
+    pending = [arg] if isinstance(arg, torch.fx.Node) else []
+    while pending:
+        node = pending[-1]
+        if node in cache:
+            pending.pop()
+        elif not _is_int8_or_int16(node) or node.target in sources:
+            cache[node] = node.target in sources and _is_int8_or_int16(node)
+            pending.pop()
+        else:
+            inputs = [i for i in node.all_input_nodes if i not in cache]
+            if inputs:
+                pending.extend(inputs)
+            else:
+                cache[node] = any(cache[i] for i in node.all_input_nodes)
+                pending.pop()
+    return isinstance(arg, torch.fx.Node) and cache[arg]
+
+
+def reads_int8_or_int16_sum(
+    node: torch.fx.Node, cache: Optional[Dict[torch.fx.Node, bool]] = None
+) -> bool:
+    """Return True if the node reads an int8 or int16 sum or product, which
+    sum_prod_validator keeps in PyTorch, or a value computed from one in that dtype.
+
+    The engine has no int8 or int16 math to wrap like PyTorch, and an int8 or int16
+    engine input fails the build, so the ops that read such a value stay in PyTorch
+    too, up to the cast that widens it.
+    """
+    cache = {} if cache is None else cache
+    return node.op in CALLABLE_NODE_OPS and any(
+        _int8_or_int16_from_sum(input, cache) for input in node.all_input_nodes
+    )
+
+
 def cast_trt_tensor(
     ctx: ConversionContext,
     input_val: TRTTensor,
@@ -1448,9 +1507,11 @@ def promote_trt_tensors_to_same_dtype(
     elif lhs.dtype == trt.bool and rhs.dtype == trt.bool:
         # Case 2: If both tensors are bool types, preserve bool
         promoted_dtype = trt.bool
+    elif trt.int64 in (lhs.dtype, rhs.dtype):
+        # Case 3: int64 with another integer or bool stays int64 instead of narrowing
+        promoted_dtype = trt.int64
     else:
-        # Case 3: If both tensors are int types (e.g., int32, int64), promote to int32
-        # (Note: TensorRT does not support int64 for many ops like select/where)
+        # Case 4: Other integer or bool pairs promote to int32
         promoted_dtype = trt.int32
 
     # Cast both tensors to the promoted dtype

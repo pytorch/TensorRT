@@ -4,6 +4,7 @@
 from typing import Optional, Union
 
 import numpy as np
+import tensorrt as trt
 import torch
 from tensorrt import ITensor as TRTTensor
 from torch.fx.node import Target
@@ -23,8 +24,15 @@ def addmm(
     *,
     beta: Union[float, int],
     alpha: Union[float, int],
+    result_dtype: Optional[torch.dtype] = None,
 ) -> TRTTensor:
-    mm = impl.matmul.matrix_multiply(ctx, target, source_ir, f"{name}_mm", mat1, mat2)
+    mm = impl.matmul.matrix_multiply(
+        ctx, target, source_ir, f"{name}_mm", mat1, mat2, result_dtype=result_dtype
+    )
+    if mm.dtype in (trt.int32, trt.int64):
+        # PyTorch converts the coefficients of an integer addmm to integers first, so
+        # 1.5 counts as 1 and -1.5 as -1.
+        alpha, beta = int(alpha), int(beta)
     if alpha != 1:
         mm = impl.elementwise.mul(
             ctx, target, SourceIR.ATEN, f"{name}_mul_alpha", mm, alpha

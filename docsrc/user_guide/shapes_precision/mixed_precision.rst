@@ -181,3 +181,33 @@ FP32 or BF16 inputs.
     # ...
 
 For more information on these settings, see the explicit typing examples above.
+
+Integer Matrix Multiply
+-----------------------
+
+TensorRT's matrix multiply layer takes no int32 or int64 inputs, and a float32 or TF32
+multiply would round integer values past 2**24 (or 2**11 for TF32). Torch-TensorRT
+therefore multiplies int32 and int64 matrices exactly: it forms the int64 products and
+sums them over the inner dimension. This is much slower than a float multiply, and the
+conversion logs a warning that names each such node. On an A100, an int32 ``torch.bmm``
+of two ``[8, 1024, 1024]`` tensors took 84.0 ms, against 1.32 ms in float32 with TF32
+off (0.34 ms with TF32 on). TensorRT fuses the two steps, so the products take no
+memory. With TensorRT 10.3, 10.13 and 11.4, at builder optimization levels 0 to 5 and
+with dynamic shapes, these engines needed no scratch memory, and an int32 ``torch.bmm``
+of two ``[64, 2048, 2048]`` tensors, whose products would take 4 TiB, ran in 5.5 s.
+
+If, for each output value, the sum of the absolute values of its products stays below
+2**24, a float32 multiply is exact and fast, as long as TF32 is off. Small inputs and a
+small result are not enough: ``[4000, 5657]`` times ``[4000, -5657]`` is -16001649, but
+float32 gives -16001648. Cast in the model and compile with ``disable_tf32=True``:
+
+.. code-block:: python
+
+    out = torch.bmm(x.float(), y.float()).to(torch.int32)
+
+An int8, int16 or uint8 multiply, and one whose products would exceed 2**40 elements or
+take more than 8 dims, is left to PyTorch. PyTorch has no CUDA integer matrix multiply,
+so on CUDA such a model compiles and then raises when it runs, as it does without
+Torch-TensorRT. The products limit uses the upper bound of each dynamic size in the
+exported program. A size with no upper bound there is checked by TensorRT against the
+``max_shape`` of the ``Input`` you pass, and an engine past the limit fails to build.

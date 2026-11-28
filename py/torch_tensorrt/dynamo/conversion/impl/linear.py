@@ -26,6 +26,7 @@ def linear(
     input: TRTTensor,
     weight: Union[TRTTensor, torch.Tensor, np.ndarray],
     bias: Optional[Union[TRTTensor, torch.Tensor, np.ndarray]],
+    result_dtype: Optional[torch.dtype] = None,
 ) -> TRTTensor:
     # Process weight terms
     weight_matrix_op = trt.MatrixOperation.TRANSPOSE
@@ -62,6 +63,7 @@ def linear(
         weight,
         input_matrix_op=trt.MatrixOperation.NONE,
         other_matrix_op=weight_matrix_op,
+        result_dtype=result_dtype,
     )
 
     if bias is not None:

@@ -31,7 +31,10 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     ConverterRegistry,
 )
-from torch_tensorrt.dynamo.conversion.converter_utils import makes_uint8_tensor
+from torch_tensorrt.dynamo.conversion.converter_utils import (
+    makes_uint8_tensor,
+    reads_int8_or_int16_sum,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +70,7 @@ class BackendOpSupportTester(ops.OperatorSupportBase):  # type: ignore
         # a random or in-place op was refused. Record those here so require_full_compilation
         # can reject them.
         self.fallback_operators: Dict[str, int] = {}
+        self._int8_or_int16_sums: Dict[torch.fx.Node, bool] = {}
         self.torch_executed_ops = torch_executed_ops
         # Map of backend names to sets of supported operators
         self.backend_support_map = backend_support_map
@@ -91,14 +95,15 @@ class BackendOpSupportTester(ops.OperatorSupportBase):  # type: ignore
             if (
                 (node_name in supported_ops or node.op == "get_attr")
                 # The converters build a TensorRT block, so a node whose converter
-                # validator refuses it, or that would make a uint8 tensor inside it,
-                # has to go to another backend.
+                # validator refuses it, that would make a uint8 tensor inside it, or
+                # that reads an int8 or int16 sum, has to go to another backend.
                 and (
                     backend_name != TRT_BACKEND_NAME
                     or node.op == "get_attr"
                     or (
                         node in CONVERTERS
                         and not makes_uint8_tensor(node)
+                        and not reads_int8_or_int16_sum(node, self._int8_or_int16_sums)
                         and getattr(quantize, "backend", TRT_BACKEND_NAME)
                         == TRT_BACKEND_NAME
                     )
