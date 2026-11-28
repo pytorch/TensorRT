@@ -576,7 +576,7 @@ def trunc(
     name: str,
     input_val: TRTTensor,
 ) -> TRTTensor:
-    if input_val.dtype not in (trt.float16, trt.float32):
+    if input_val.dtype not in (trt.float16, trt.bfloat16, trt.float32):
         return impl.cast.to_copy(
             ctx,
             target,
