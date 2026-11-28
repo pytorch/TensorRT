@@ -133,11 +133,6 @@ def prod(
     dim: Optional[Union[int, Sequence[int]]],
     keepdim: bool,
 ) -> TRTTensor:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
-    ):
-        input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
-
     if dim is None:
         dim = tuple(range(len(input_val.shape)))
 
@@ -234,7 +229,7 @@ def mean(
     keepdim: bool,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -266,18 +261,18 @@ def any(
     if (isinstance(input_val, TRTTensor)) and (input_val.dtype == trt.bool):
         input_val = cast_trt_tensor(ctx, input_val, trt.int32, f"{name}_cast")
 
-    abs_out = impl.unary.abs(
+    # abs of the int64 minimum overflows to itself, which is not above 0.
+    nonzero = cast_trt_tensor(
         ctx,
-        target,
-        source_ir,
-        f"{name}_abs",
-        input_val,
+        impl.elementwise.ne(ctx, target, source_ir, f"{name}_ne", input_val, 0),
+        trt.int32,
+        f"{name}_nonzero",
     )
     if dim is None:
         dim = []
     elif isinstance(dim, int):
         dim = [dim]
 
-    max_out = amax(ctx, target, source_ir, f"{name}_amax", abs_out, dim, keepdim)
+    max_out = amax(ctx, target, source_ir, f"{name}_amax", nonzero, dim, keepdim)
 
     return cast_trt_tensor(ctx, max_out, trt.bool, f"{name}_cast_to_bool")

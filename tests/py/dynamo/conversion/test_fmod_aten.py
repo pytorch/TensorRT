@@ -68,6 +68,22 @@ class TestFmodConverter(DispatchTestCase):
 
     @parameterized.expand(
         [
+            ("fmod", torch.ops.aten.fmod.Tensor),
+            ("remainder", torch.ops.aten.remainder.Tensor),
+        ]
+    )
+    def test_bool_by_argmax(self, _, op):
+        # The engine holds the int64 argmax in int32, and the result is still int64,
+        # so the product past 2**31 does not wrap.
+        class Mod(nn.Module):
+            def forward(self, lhs_val, rhs_val):
+                return op(lhs_val, rhs_val.argmax(-1)) * 2**30 * 3 // 2
+
+        inputs = [torch.tensor([True, False]), torch.tensor([[0.0, 0.0, 1.0]] * 2)]
+        self.run_test(Mod(), inputs, rtol=0, atol=0, use_dynamo_tracer=True)
+
+    @parameterized.expand(
+        [
             ("fmod_float16", torch.ops.aten.fmod.Scalar, torch.float16, 2 * math.pi),
             ("fmod_bfloat16", torch.ops.aten.fmod.Scalar, torch.bfloat16, 0.7),
             ("remainder_float16", torch.ops.aten.remainder.Scalar, torch.float16, 0.7),

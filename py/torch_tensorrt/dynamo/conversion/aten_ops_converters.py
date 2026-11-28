@@ -52,6 +52,7 @@ from torch_tensorrt.dynamo.conversion.converter_utils import (
     is_cpu_scalar,
     is_only_operator_on_placeholder,
     node_dtype,
+    node_meta,
 )
 from torch_tensorrt.dynamo.partitioning._global_partitioner import (
     TorchTensorRTOperatorSupport,
@@ -1757,7 +1758,7 @@ def aten_ops_where(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    return impl.condition.where(
+    output = impl.condition.where(
         ctx,
         target,
         SourceIR.ATEN,
@@ -1766,6 +1767,17 @@ def aten_ops_where(
         args[2],
         args[0],
     )
+    # In PyTorch a 0-dim int64 value does not widen a tensor with dims, so the result can
+    # be int32 where the engine promoted to int64. The engine dtype cannot tell, since an
+    # int32 engine tensor can hold an int64 argmax. The cast wraps like PyTorch, and an
+    # int8 or uint8 result stays in int32 as the engine holds it.
+    if _enums.dtype._from(output.dtype) == _enums.dtype.int64 and node_dtype(
+        ctx.current_node
+    ) in (torch.int8, torch.uint8, torch.int32):
+        output = impl.cast.to_copy(
+            ctx, target, SourceIR.ATEN, f"{name}_int32", output, torch.int32
+        )
+    return output
 
 
 @dynamo_tensorrt_converter(torch.ops.aten.clamp.default, supports_dynamic_shapes=True)
@@ -2926,9 +2938,190 @@ def aten_ops_amin(
     )
 
 
-@dynamo_tensorrt_converter(torch.ops.aten.sum.default, supports_dynamic_shapes=True)
-@dynamo_tensorrt_converter(torch.ops.aten.sum.dim_IntList, supports_dynamic_shapes=True)
-@dynamo_tensorrt_converter(torch.ops.prims.sum.default, supports_dynamic_shapes=True)
+def _empty_reduced_dims(dim: Any, shape: Sequence[Any]) -> List[int]:
+    """The dims a reduction over dim reduces, if one of them has static size 0, else no
+    dims. A dynamic size is a SymInt, or -1 in an engine shape, which is not 0 here."""
+    if not any(isinstance(size, int) and size == 0 for size in shape):
+        return []
+    # dim is one int, a list or tuple, or None or [] for every dim.
+    if dim is None or (isinstance(dim, (list, tuple)) and len(dim) == 0):
+        dim = list(range(len(shape)))
+    reduced = get_positive_dim(dim, len(shape))
+    reduced = [reduced] if isinstance(reduced, int) else list(reduced)
+    if any(isinstance(shape[d], int) and shape[d] == 0 for d in reduced):
+        return reduced
+    return []
+
+
+def sum_prod_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    """Keep a sum or product on the PyTorch path when the engine cannot give its result.
+
+    A uint8 or bool result stays in PyTorch, and the next engine can still take it as
+    an input. The engine has no int8 or int16 math, so an int8 or int16 result stays in
+    PyTorch with the ops that read it, see reads_int8_or_int16_sum. A float64 result
+    runs in TensorRT as float32 also without truncate_double, as before: in PyTorch it
+    would become a float64 input of the engine that reads it, which that engine rejects
+    without truncate_double. prims.sum runs in TensorRT whatever its result dtype, as
+    before.
+    """
+    if node.target is torch.ops.prims.sum.default:
+        return True
+    output_dtype = node_dtype(node)
+    if output_dtype in (
+        None,
+        torch.float64,
+        torch.float32,
+        torch.float16,
+        torch.bfloat16,
+        torch.int32,
+        torch.int64,
+    ):
+        return True
+    _LOGGER.debug(f"{node.target} to {output_dtype} is not supported, falling back")
+    return False
+
+
+def _sum_prod_dtypes(
+    target: Target, input_dtype: torch.dtype, requested: Optional[torch.dtype]
+) -> Tuple[torch.dtype, torch.dtype, bool]:
+    """The result dtype, the dtype to reduce in, and whether an integer total goes to
+    float64, as _sum_prod describes."""
+    exact_to_float64 = requested == torch.float64 and not input_dtype.is_floating_point
+    result_dtype = requested
+    if result_dtype is None:
+        result_dtype = input_dtype
+        if not result_dtype.is_floating_point and target != torch.ops.prims.sum.default:
+            result_dtype = torch.int64
+    elif result_dtype == torch.float64:
+        result_dtype = torch.float32
+    accumulate = (
+        result_dtype
+        if result_dtype.is_floating_point and not exact_to_float64
+        else torch.int64
+    )
+    return result_dtype, accumulate, exact_to_float64
+
+
+def _sum_prod(
+    ctx: ConversionContext,
+    target: Target,
+    name: str,
+    reduce: Callable[..., TRTTensor],
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+) -> TRTTensor:
+    """Reduce like PyTorch: a float result in its own dtype, an integer one in int64.
+
+    The result dtype is the requested dtype, else int64 for a bool or integer input.
+    prims.sum gives its output_dtype, else the input dtype. A requested float64 gives
+    float32, see sum_prod_validator. An integer total to float64 is reduced exactly in
+    int64 first, so it rounds once. When an int64 sum or any product wrapped past 2**63,
+    it is 2**63 or more away from the float32 total, which is then used instead. A sum
+    of narrower values needs 2**32 or more elements to wrap, which is not checked.
+    TensorRT may round an int32 reduction through float32 or wrap it, so an integer
+    result is reduced in int64 and then cast, which wraps an int32 result like PyTorch.
+    """
+    input_val = args[0]
+    requested = kwargs.get("dtype")
+    if kwargs.get("output_dtype") is not None:
+        requested = kwargs["output_dtype"]
+    input_dtype = _enums.dtype._from(input_val.dtype).to(torch.dtype)
+    result_dtype, accumulate, exact_to_float64 = _sum_prod_dtypes(
+        target, input_dtype, requested
+    )
+    empty_dims = _empty_reduced_dims(
+        args_bounds_check(args, 1, replacement=None), input_val.shape
+    )
+    if empty_dims:
+        # TensorRT can fail to build a reduction of an empty tensor, whose sum or
+        # product is 0 or 1.
+        keepdim = args_bounds_check(args, 2, replacement=False)
+        shape: List[Any] = []
+        for d, size in enumerate(input_val.shape):
+            if d in empty_dims:
+                if keepdim:
+                    shape.append(1)
+            elif size >= 0:
+                shape.append(size)
+            else:
+                shape.append(
+                    impl.shape.shape(
+                        ctx, target, SourceIR.ATEN, f"{name}_size_{d}", input_val, d
+                    )
+                )
+        return impl.full.full(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_empty",
+            shape,
+            int(reduce is impl.reduce.prod),
+            result_dtype,
+        )
+
+    def reduced(dtype: torch.dtype, label: str) -> TRTTensor:
+        return reduce(
+            ctx,
+            target,
+            get_ir(target),
+            f"{name}_{label}",
+            impl.cast.to_copy(
+                ctx, target, SourceIR.ATEN, f"{name}_{label}_input", input_val, dtype
+            ),
+            args_bounds_check(args, 1, replacement=None),
+            args_bounds_check(args, 2, replacement=False),
+        )
+
+    result = reduced(accumulate, "reduce")
+    # An int64 sum of 32-bit or narrower values cannot wrap below 2**32 elements.
+    if exact_to_float64 and (reduce is impl.reduce.prod or input_dtype == torch.int64):
+        rounded = reduced(torch.float32, "float32")
+        exact = impl.cast.to_copy(
+            ctx, target, SourceIR.ATEN, f"{name}_exact", result, torch.float32
+        )
+        # A wrapped int64 total is off by a multiple of 2**64, so a gap of 2**63 or
+        # more from the float32 total means it wrapped.
+        wrapped = impl.elementwise.ge(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_wrapped",
+            impl.unary.abs(
+                ctx,
+                target,
+                SourceIR.ATEN,
+                f"{name}_abs",
+                impl.elementwise.sub(
+                    ctx, target, SourceIR.ATEN, f"{name}_diff", rounded, exact
+                ),
+            ),
+            2.0**63,
+        )
+        result = impl.condition.where(
+            ctx, target, SourceIR.ATEN, f"{name}_where", rounded, exact, wrapped
+        )
+    return impl.cast.to_copy(
+        ctx, target, SourceIR.ATEN, f"{name}_output", result, result_dtype
+    )
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten.sum.default,
+    capability_validator=sum_prod_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.aten.sum.dim_IntList,
+    capability_validator=sum_prod_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.prims.sum.default,
+    capability_validator=sum_prod_validator,
+    supports_dynamic_shapes=True,
+)
 def aten_ops_sum(
     ctx: ConversionContext,
     target: Target,
@@ -2936,32 +3129,19 @@ def aten_ops_sum(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    sum_ = impl.reduce.sum(
-        ctx,
-        target,
-        get_ir(target),
-        name,
-        args[0],
-        args_bounds_check(args, 1, replacement=None),
-        args_bounds_check(args, 2, replacement=False),
-    )
-
-    if kwargs.get("output_dtype", None) is not None:
-        return impl.cast.to_copy(
-            ctx,
-            target,
-            SourceIR.ATEN,
-            name,
-            sum_,
-            kwargs["output_dtype"],
-            force_layer=False,  # force_layer=False results in better performance
-        )
-    else:
-        return sum_
+    return _sum_prod(ctx, target, name, impl.reduce.sum, args, kwargs)
 
 
-@dynamo_tensorrt_converter(torch.ops.aten.prod.default, supports_dynamic_shapes=True)
-@dynamo_tensorrt_converter(torch.ops.aten.prod.dim_int, supports_dynamic_shapes=True)
+@dynamo_tensorrt_converter(
+    torch.ops.aten.prod.default,
+    capability_validator=sum_prod_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.aten.prod.dim_int,
+    capability_validator=sum_prod_validator,
+    supports_dynamic_shapes=True,
+)
 def aten_ops_prod(
     ctx: ConversionContext,
     target: Target,
@@ -2969,15 +3149,7 @@ def aten_ops_prod(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    return impl.reduce.prod(
-        ctx,
-        target,
-        SourceIR.ATEN,
-        name,
-        args[0],
-        args_bounds_check(args, 1, replacement=None),
-        args_bounds_check(args, 2, replacement=False),
-    )
+    return _sum_prod(ctx, target, name, impl.reduce.prod, args, kwargs)
 
 
 @dynamo_tensorrt_converter(
@@ -3045,12 +3217,24 @@ def aten_ops_mean(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    input_val = args[0]
+    dtype = kwargs.get("dtype")
+    if dtype is not None:
+        # PyTorch casts the input to dtype first. float64 runs as float32, as in sum.
+        input_val = impl.cast.to_copy(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_input",
+            input_val,
+            torch.float32 if dtype == torch.float64 else dtype,
+        )
     return impl.reduce.mean(
         ctx,
         target,
         SourceIR.ATEN,
         name,
-        args[0],
+        input_val,
         args_bounds_check(args, 1, replacement=None),
         args_bounds_check(args, 2, replacement=False),
     )
@@ -3471,6 +3655,7 @@ def aten_ops_ceil(
         SourceIR.ATEN,
         name,
         args[0],
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -3488,6 +3673,7 @@ def aten_ops_floor(
         SourceIR.ATEN,
         name,
         args[0],
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -3558,6 +3744,7 @@ def aten_ops_round(
         SourceIR.ATEN,
         name,
         args[0],
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -4603,6 +4790,12 @@ def avg_pool_param_validator(
         )
         return False
 
+    dtype = node_dtype(pool_node.args[0])
+    if dtype is not None and not dtype.is_floating_point:
+        # TensorRT averages only floats, and float32 rounds an integer past 2**24.
+        _LOGGER.debug(f"Integer pooling runs in PyTorch, got dtype={dtype}.")
+        return False
+
     return True
 
 
@@ -4879,6 +5072,13 @@ def max_pool_param_validator(
         _pool_input_supported(pool_node, settings, ceil_mode)
         and _pool_within_limits(pool_node, ceil_mode)
     ):
+        return False
+
+    dtype = node_dtype(pool_node.args[0])
+    if dtype is not None and not dtype.is_floating_point and dtype != torch.int8:
+        # TensorRT max-pools int8 exactly. Other integers would pool in float32,
+        # which rounds past 2**24.
+        _LOGGER.debug(f"Integer pooling runs in PyTorch, got dtype={dtype}.")
         return False
 
     return True
@@ -5570,6 +5770,7 @@ def aten_ops_trunc(
         SourceIR.ATEN,
         name,
         args[0],
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -5661,9 +5862,29 @@ def aten_ops_remainder(
     )
 
 
-@dynamo_tensorrt_converter(torch.ops.aten.any.default, supports_dynamic_shapes=True)
-@dynamo_tensorrt_converter(torch.ops.aten.any.dim, supports_dynamic_shapes=True)
-@dynamo_tensorrt_converter(torch.ops.aten.any.dims, supports_dynamic_shapes=True)
+def any_validator(node: Node, settings: Optional[CompilationSettings] = None) -> bool:
+    # TensorRT fails to build an any over a dim of size 0.
+    input_meta = node_meta(node.args[0])
+    return input_meta is None or not _empty_reduced_dims(
+        args_bounds_check(node.args, 1, replacement=None), input_meta.shape
+    )
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten.any.default,
+    capability_validator=any_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.aten.any.dim,
+    capability_validator=any_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.aten.any.dims,
+    capability_validator=any_validator,
+    supports_dynamic_shapes=True,
+)
 def aten_ops_any(
     ctx: ConversionContext,
     target: Target,

@@ -74,6 +74,43 @@ class TestRoundConverter(DispatchTestCase):
             check_dtype=False,
         )
 
+    @parameterized.expand(
+        [
+            (torch.int8, [-56, 100]),
+            (torch.int32, [2**25 + 1, -(2**25) - 3]),
+            (torch.int64, [2**25 + 1, -(2**25) - 3]),
+        ]
+    )
+    def test_round_int_is_exact(self, dtype, values):
+        class round(nn.Module):
+            def forward(self, input):
+                return torch.ops.aten.round.default(input)
+
+        # float32 would round the int32 and int64 values, and TensorRT treats an int8
+        # engine input as quantized, so a rounding layer after a cast fails the build.
+        inputs = [torch.tensor(values, dtype=dtype)]
+        self.run_test(round(), inputs, rtol=0, atol=0)
+
+    @parameterized.expand(
+        [
+            ("round", torch.ops.aten.round.default, True),
+            ("floor", torch.ops.aten.floor.default, True),
+            ("ceil", torch.ops.aten.ceil.default, True),
+            ("trunc", torch.ops.aten.trunc.default, True),
+            ("round_without_metadata", torch.ops.aten.round.default, False),
+        ]
+    )
+    def test_rounding_an_argmax_keeps_int64(self, _, rounding, exported):
+        # The engine holds the int64 argmax in int32. Rounding an integer copies it, as
+        # int64 when the graph says int64 or has no dtype, else times 65536 the rounded
+        # index would wrap to 0.
+        class Round(nn.Module):
+            def forward(self, x):
+                return rounding(torch.ops.aten.argmax.default(x, -1)) * 65536
+
+        x = torch.eye(2, 65537).flip(-1)
+        self.run_test(Round(), [x], rtol=0, atol=0, use_dynamo_tracer=exported)
+
 
 if __name__ == "__main__":
     run_tests()
