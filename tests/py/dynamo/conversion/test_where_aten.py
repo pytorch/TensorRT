@@ -201,18 +201,36 @@ class TestWhereConverter(DispatchTestCase):
         y = torch.tensor([1, -7, 3], dtype=y_dtype)
         self.run_test(Where(), (condition, x, y), rtol=0, atol=0)
 
-    def test_0d_int64_does_not_widen_int32(self):
-        # The result is int32, so 2**32 + 1 becomes 1 before the division.
+    @parameterized.expand(
+        [
+            ("0d_second", False, True),
+            ("0d_first", True, True),
+            ("0d_second_shape_propagation", False, False),
+            ("0d_first_shape_propagation", True, False),
+        ]
+    )
+    def test_0d_int64_does_not_widen_int32(self, _, swap, exported):
+        # The result is int32, so 2**32 + 1 becomes 1.
         class Where(nn.Module):
             def forward(self, condition, x, y):
-                return torch.ops.aten.where.self(condition, x, y) // 2
+                return torch.ops.aten._to_copy.default(
+                    torch.ops.aten.where.self(condition, x, y), dtype=torch.float32
+                )
 
         condition = torch.tensor([True, False])
         x = torch.tensor([3, 7], dtype=torch.int32)
         y = torch.tensor(2**32 + 1)
-        # The converter reads the result dtype from the exported graph.
+        if swap:
+            x, y = y, x
+        # The converter reads the result dtype from the exported graph or from shape
+        # propagation.
         self.run_test(
-            Where(), (condition, x, y), rtol=0, atol=0, use_dynamo_tracer=True
+            Where(),
+            (condition, x, y),
+            rtol=0,
+            atol=0,
+            use_dynamo_tracer=exported,
+            propagate_shapes=not exported,
         )
 
 
