@@ -3,11 +3,16 @@
 
 # type: ignore
 
+
 import torch
 import torch.nn as nn
 import torch_tensorrt
+from torch.fx.passes.shape_prop import ShapeProp
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt.dynamo._settings import CompilationSettings
+from torch_tensorrt.dynamo.conversion._TRTInterpreter import (
+    UnsupportedOperatorException,
+)
 from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
     to_copy_dtype_validator,
 )
@@ -223,6 +228,149 @@ class TestToCopyConverter(DispatchTestCase):
                 torch.testing.assert_close(out, expected)
                 self.assertEqual(out.stride(), expected.stride())
 
+    def test_to_copy_uint8_stays_in_one_engine(self):
+        # PyTorch truncates toward zero, then wraps modulo 256. Values outside the int64
+        # range, infinity and NaN are unspecified: PyTorch differs on CPU and CUDA.
+        class ToUint8(nn.Module):
+            def forward(self, x):
+                return x.to(torch.uint8), x.to(torch.uint8).float() * 2
+
+        # A sum of two bools stays bool, so its cast needs no wrap.
+        class BoolAddToUint8(nn.Module):
+            def forward(self, x):
+                return (x + x).to(torch.uint8)
+
+        # A cond branch that casts to uint8 can stay in the engine too.
+        class CondCast(nn.Module):
+            def forward(self, pred, x):
+                return torch.cond(
+                    pred, lambda v: v.to(torch.uint8).float(), lambda v: v * 2, (x,)
+                )
+
+        # NHWC frames, so the uint8 value is not contiguous until the slice is copied.
+        class Tiles(nn.Module):
+            def forward(self, frames, other):
+                tiles = frames.permute(0, 3, 1, 2).round().clamp(0, 255)
+                tiles = tiles.to(torch.uint8)[..., 1:3, :].contiguous()
+                return torch.cat([tiles, other], dim=-1).float()
+
+        # 3e9 is past the int32 range, where a cast through int32 would saturate.
+        cases = (
+            (ToUint8(), (torch.tensor([256.7, -1.5, 3e9]),)),
+            (ToUint8(), (torch.tensor([300, -1, -257, 2**40 + 300]),)),
+            (ToUint8(), (torch.tensor([300, -1, -257]).int(),)),
+            (ToUint8(), (torch.tensor([256.7, -1.5, 300.0]).half(),)),
+            (ToUint8(), (torch.tensor([256.7, -1.5, 3e9]).bfloat16(),)),
+            (ToUint8(), (torch.tensor([True, False]),)),
+            (ToUint8(), (torch.empty(0, 3),)),
+            (ToUint8(), (torch.empty(3, 0, dtype=torch.int32),)),
+            (BoolAddToUint8(), (torch.tensor([True, False]),)),
+            (CondCast(), (torch.tensor(True), torch.tensor([1.5, 2.0]))),
+            (
+                Tiles(),
+                (
+                    torch.linspace(-20, 300, 2 * 4 * 5 * 3).reshape(2, 4, 5, 3),
+                    torch.arange(2 * 3 * 2 * 4, dtype=torch.uint8).reshape(2, 3, 2, 4),
+                ),
+            ),
+        )
+        for model, inputs in cases:
+            with self.subTest(type(model).__name__, dtype=inputs[-1].dtype):
+                if inputs[-1].dtype == torch.bfloat16:
+                    skip_if_trt_rtx_turing(self, "bfloat16")
+                inputs = [x.cuda() for x in inputs]
+                compiled = torch_tensorrt.dynamo.compile(
+                    torch.export.export(model, tuple(inputs)),
+                    arg_inputs=inputs,
+                    min_block_size=1,
+                )
+                names = [name for name, _ in compiled.named_children()]
+                self.assertEqual(names, ["_run_on_acc_0"])
+                torch.testing.assert_close(
+                    compiled(*inputs), model(*inputs), rtol=0, atol=0
+                )
+
+    def test_to_copy_uint8_of_int8_input_runs_in_pytorch(self):
+        # The int8 engine input is only cast or moved before the cast to uint8, but the
+        # wrap is math, which TensorRT cannot do on an int8 engine input. With
+        # require_full_compilation the compile is refused.
+        cases = (
+            lambda x: x.to(torch.int32).to(torch.uint8),
+            lambda x: x.reshape(2, 2).float().to(torch.uint8),
+            lambda x: torch.zeros(4, device=x.device).copy_(x).to(torch.uint8),
+        )
+        x = torch.tensor([-56, 100, 44, -1], dtype=torch.int8, device="cuda")
+        for index, cast in enumerate(cases):
+            with self.subTest(index):
+
+                class Cast(nn.Module):
+                    def forward(self, x):
+                        return cast(x)
+
+                compiled = torch_tensorrt.dynamo.compile(
+                    torch.export.export(Cast(), (x,)), arg_inputs=[x], min_block_size=1
+                )
+                names = [name for name, _ in compiled.named_children()]
+                self.assertTrue(any("_run_on_gpu" in name for name in names))
+                torch.testing.assert_close(compiled(x), cast(x), rtol=0, atol=0)
+                with self.assertRaisesRegex(AssertionError, "not fully supported"):
+                    torch_tensorrt.dynamo.compile(
+                        torch.export.export(Cast(), (x,)),
+                        arg_inputs=[x],
+                        min_block_size=1,
+                        require_full_compilation=True,
+                    )
+
+    def test_to_copy_uint8_of_int8_made_in_pytorch_runs_in_pytorch(self):
+        # The int8 value comes from an op that runs in PyTorch, so it reaches the engine
+        # of the casts as an int8 input.
+        class Cast(nn.Module):
+            def forward(self, x):
+                return (x.to(torch.int8) * 1).to(torch.int32).to(torch.uint8)
+
+        x = torch.tensor([-56.0, 100.0, 3.0], device="cuda")
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(Cast(), (x,)),
+            arg_inputs=[x],
+            min_block_size=1,
+            torch_executed_ops={"torch.ops.aten.mul.Tensor"},
+        )
+        torch.testing.assert_close(compiled(x), Cast()(x), rtol=0, atol=0)
+
+    def test_to_copy_uint8_of_int8_made_in_engine(self):
+        # With require_full_compilation the int8 value made in the engine is not an
+        # engine input, so the casts stay in one engine. Otherwise partitioning could
+        # make it one, so the cast to uint8 runs in PyTorch.
+        class Cast(nn.Module):
+            def forward(self, x):
+                return x.to(torch.int8).to(torch.int32).to(torch.uint8)
+
+        x = torch.tensor([-56.0, 100.0, 3.0, -1.0], device="cuda")
+        for full in (True, False):
+            with self.subTest(require_full_compilation=full):
+                compiled = torch_tensorrt.dynamo.compile(
+                    torch.export.export(Cast(), (x,)),
+                    arg_inputs=[x],
+                    min_block_size=1,
+                    require_full_compilation=full,
+                )
+                names = [name for name, _ in compiled.named_children()]
+                self.assertEqual(any("_run_on_gpu" in name for name in names), not full)
+                torch.testing.assert_close(compiled(x), Cast()(x), rtol=0, atol=0)
+
+    def test_to_copy_uint8_math_is_refused_without_fallback(self):
+        # The int32 values standing for uint8 would not wrap: 100 + 200 would give 300.
+        class AddToUint8(nn.Module):
+            def forward(self, x):
+                return (x.to(torch.uint8) + 200).float()
+
+        x = torch.tensor([100.0], device="cuda")
+        with self.assertRaises(UnsupportedOperatorException) as raised:
+            torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine(
+                torch.export.export(AddToUint8(), (x,)), inputs=[x], min_block_size=1
+            )
+        self.assertIn("computes a uint8 result", str(raised.exception.__cause__))
+
     def test_to_copy_multiple_returns(self):
         class ToCopyReturns(nn.Module):
             def forward(self, x):
@@ -236,6 +384,41 @@ class TestToCopyConverter(DispatchTestCase):
             ToCopyReturns(),
             inputs,
         )
+
+    def test_to_copy_validator_rejects_int8_and_float64_to_uint8(self):
+        class AddThenToUint8(nn.Module):
+            def forward(self, x):
+                return torch.ops.aten._to_copy.default(x + 1, dtype=torch.uint8)
+
+        validator = to_copy_dtype_validator(placeholder_only=False)
+        for dtype in (torch.int8, torch.float64):
+            with self.subTest(dtype=dtype):
+                x = torch.zeros(4, dtype=dtype)
+                exported = torch.export.export(AddThenToUint8(), (x,))
+                node = next(
+                    node
+                    for node in exported.graph.nodes
+                    if node.target is torch.ops.aten._to_copy.default
+                )
+                self.assertFalse(
+                    validator(node, CompilationSettings(truncate_double=True))
+                )
+
+    def test_to_copy_validator_reads_shape_propagation(self):
+        # Shape propagation gives tensor_meta and no val. A cast to uint8 of a bool
+        # value widened to int32 stays in the engine, and of an int8 value does not.
+        class ToUint8(nn.Module):
+            def forward(self, x):
+                wide = torch.ops.aten._to_copy.default(x, dtype=torch.int32)
+                return torch.ops.aten._to_copy.default(wide, dtype=torch.uint8)
+
+        validator = to_copy_dtype_validator(placeholder_only=False)
+        for dtype, accepted in ((torch.bool, True), (torch.int8, False)):
+            with self.subTest(dtype=dtype):
+                graph = torch.fx.symbolic_trace(ToUint8())
+                ShapeProp(graph).propagate(torch.ones(4, dtype=dtype))
+                node = list(graph.graph.nodes)[-2]
+                self.assertEqual(validator(node), accepted)
 
     def test_to_copy_validator_rejects_device_transfer(self):
         class DeviceAndDtypeCopy(nn.Module):

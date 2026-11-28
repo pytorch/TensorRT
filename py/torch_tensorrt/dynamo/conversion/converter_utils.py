@@ -208,13 +208,19 @@ def makes_uint8_tensor(node: torch.fx.Node) -> bool:
     slice_scatter that overwrites the whole tensor with a uint8 source, can hand an
     engine input through as it is, the where converter widens uint8 values first,
     and the interpreter widens the uint8 input of an op that only moves data, so
-    they are left to their converters. The quantize_decomposed converters keep their
-    integer results in float32. A get_attr is not refused: uint8 weights are packed FP4
-    that the quantization converters read themselves.
+    they are left to their converters. A cast to uint8 is left to its converter too:
+    the validator accepts it only from a source the converter turns into the widened
+    int32 value. The quantize_decomposed converters keep their integer results in
+    float32. A get_attr is not refused: uint8 weights are packed FP4 that the
+    quantization converters read themselves.
     """
     if node.op not in CALLABLE_NODE_OPS:
         return False
-    if node.target in (torch.ops.aten.clone.default, torch.ops.aten.where.self):
+    if node.target in (
+        torch.ops.aten.clone.default,
+        torch.ops.aten.where.self,
+        torch.ops.aten._to_copy.default,
+    ):
         return False
     if node.target in impl.quantize.QUANTIZED_DECOMPOSED_QUANTIZE_OPS:
         return False
@@ -404,14 +410,35 @@ def wrap_to_uint8(
 ) -> Any:
     """Return an integer value modulo 256, which is how PyTorch converts it to uint8."""
     if isinstance(value, TRTTensor):
-        quotient = impl.elementwise.floor_divide(
-            ctx, target, SourceIR.ATEN, f"{name}_floor_div", value, 256
+        # TensorRT's integer DIV truncates exactly, while its FLOOR_DIV is wrong for
+        # large values before 10.14. A negative remainder moves up by 256.
+        quotient = impl.elementwise.convert_binary_elementwise(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_div",
+            trt.ElementWiseOperation.DIV,
+            value,
+            256,
         )
         multiple = impl.elementwise.mul(
             ctx, target, SourceIR.ATEN, f"{name}_mul", quotient, 256
         )
-        return impl.elementwise.sub(
+        remainder = impl.elementwise.sub(
             ctx, target, SourceIR.ATEN, f"{name}_sub", value, multiple
+        )
+        return impl.condition.where(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_where",
+            impl.elementwise.add(
+                ctx, target, SourceIR.ATEN, f"{name}_add", remainder, 256
+            ),
+            remainder,
+            impl.elementwise.lt(
+                ctx, target, SourceIR.ATEN, f"{name}_negative", remainder, 0
+            ),
         )
     with unset_fake_temporarily():
         # 256 does not fit in an int8 constant.
