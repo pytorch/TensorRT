@@ -245,6 +245,38 @@ def makes_uint8_tensor(node: torch.fx.Node) -> bool:
     )
 
 
+def node_meta(arg: Any) -> Any:
+    """The tensor metadata of a graph value: the val export records, else the
+    tensor_meta shape propagation records. Either has a shape and a dtype."""
+    if not isinstance(arg, torch.fx.Node):
+        return None
+    for key in ("val", "tensor_meta"):
+        value = arg.meta.get(key)
+        if isinstance(getattr(value, "dtype", None), torch.dtype):
+            return value
+    return None
+
+
+def node_dtype(arg: Any) -> Optional[torch.dtype]:
+    """The dtype of a graph value from node_meta, else from its dtype argument."""
+    value = node_meta(arg)
+    if value is not None:
+        return value.dtype
+    dtype = arg.kwargs.get("dtype") if isinstance(arg, torch.fx.Node) else None
+    return dtype if isinstance(dtype, torch.dtype) else None
+
+
+def is_cpu_scalar(arg: Any) -> bool:
+    """Whether a graph value or constant is a 0-d tensor on the CPU, which PyTorch
+    divides by as by a number."""
+    value = arg.meta.get("val") if isinstance(arg, torch.fx.Node) else arg
+    return (
+        isinstance(value, torch.Tensor)
+        and value.dim() == 0
+        and value.device.type == "cpu"
+    )
+
+
 def cast_trt_tensor(
     ctx: ConversionContext,
     input_val: TRTTensor,
@@ -311,8 +343,6 @@ def wrap_to_uint8(
 ) -> Any:
     """Return an integer value modulo 256, which is how PyTorch converts it to uint8."""
     if isinstance(value, TRTTensor):
-        # remainder() goes through trunc_div, which multiplies by the divisor and overflows
-        # near the integer limits. value - floor(value / 256) * 256 stays in range.
         quotient = impl.elementwise.floor_divide(
             ctx, target, SourceIR.ATEN, f"{name}_floor_div", value, 256
         )
