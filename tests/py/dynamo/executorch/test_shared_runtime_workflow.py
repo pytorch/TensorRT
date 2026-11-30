@@ -50,12 +50,12 @@ def _assert_test_wheel_dependency(command):
 
 
 @pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
-def test_rtx_release_companion_stays_disabled_until_ci_passes(arch):
+def test_rtx_release_companion_configuration(arch):
     job = _workflow(f"release-linux-{arch}_rtx.yml")["jobs"][
         "release-rtx-wheel-artifacts"
     ]
     assert job["with"]["use-rtx"] is True
-    assert job["with"]["build-executorch-runtime"] is False
+    assert job["with"]["build-executorch-runtime"] is True
 
 
 @pytest.mark.parametrize("lane", ["fast", "full", "nightly"])
