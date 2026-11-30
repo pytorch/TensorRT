@@ -226,6 +226,10 @@ jobs:
         with:
           repository: ${{ inputs.repository  }}
           script: exec_script
+      - name: Normalize JUnit skips for the pytest reporter
+        if: always()
+        working-directory: ${{ inputs.repository }}
+        run: python tests/py/utils/normalize_junit.py "${RUNNER_TEST_RESULTS_DIR}"
       - name: Surface failing tests
         if: always()
         uses: pmeier/pytest-results-action@v0.5.0

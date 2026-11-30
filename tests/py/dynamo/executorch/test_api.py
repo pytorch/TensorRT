@@ -246,7 +246,7 @@ def test_lazy_import_error_when_executorch_missing(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
     module = importlib.import_module("torch_tensorrt.executorch")
 
-    with pytest.raises(ImportError, match=r"torch_tensorrt\[executorch\]"):
+    with pytest.raises(ImportError, match=r"torch_tensorrt(?:_rtx)?\[executorch\]"):
         _ = module.TensorRTBackend
 
     sys.modules.pop("torch_tensorrt.executorch", None)
@@ -272,7 +272,7 @@ def test_save_executorch_error_when_executorch_missing(monkeypatch, tmp_path):
 
     from torch_tensorrt._compile import save
 
-    with pytest.raises(ImportError, match=r"torch_tensorrt\[executorch\]"):
+    with pytest.raises(ImportError, match=r"torch_tensorrt(?:_rtx)?\[executorch\]"):
         save(
             torch.nn.Linear(1, 1),
             str(tmp_path / "model.pte"),
@@ -2394,7 +2394,7 @@ def test_ci_runtime_check_asserts_the_delegate_loads_and_registers():
     )
 
     for fragment in (
-        "torch_tensorrt_executorch_runtime",
+        "EXECUTORCH_COMPANION",
         "BACKEND_NAME",
         "Runtime",
         "is_available",

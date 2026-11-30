@@ -25,9 +25,14 @@ test_suite(
 
 cc_test(
     name = "test_binding_types",
-    srcs = ["test_binding_types.cpp"],
+    srcs = [
+        "test_binding_types.cpp",
+        "test_engine_family.h",
+    ],
     target_compatible_with = select({
         "//cpp:linux_x86_64": [],
+        "//cpp:rtx_sbsa": [],
+        "//cpp:rtx_x86_64": [],
         "//cpp:sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -41,6 +46,14 @@ cc_test(
         "//cpp:linux_x86_64": [
             "@cuda//:cudart",
             "@tensorrt//:nvinfer",
+        ],
+        "//cpp:rtx_sbsa": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx_sbsa//:nvinfer",
+        ],
+        "//cpp:rtx_x86_64": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx//:nvinfer",
         ],
         "//cpp:sbsa": [
             "@cuda//:cudart",
@@ -92,6 +105,7 @@ cc_test(
     srcs = [
         "execution_graph_cuda_wrappers.cpp",
         "execution_graph_cuda_wrappers.h",
+        "test_engine_family.h",
         "test_execution_graph.cpp",
     ],
     # Route CUDA calls through test wrappers to count calls and inject failures.
@@ -115,6 +129,8 @@ cc_test(
     linkstatic = True,
     target_compatible_with = select({
         "//cpp:linux_x86_64": [],
+        "//cpp:rtx_sbsa": [],
+        "//cpp:rtx_x86_64": [],
         "//cpp:sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -132,6 +148,14 @@ cc_test(
             "@cuda//:cudart",
             "@tensorrt//:nvinfer",
         ],
+        "//cpp:rtx_sbsa": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx_sbsa//:nvinfer",
+        ],
+        "//cpp:rtx_x86_64": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx//:nvinfer",
+        ],
         "//cpp:sbsa": [
             "@cuda//:cudart",
             "@tensorrt_sbsa//:nvinfer",
@@ -142,9 +166,14 @@ cc_test(
 
 cc_test(
     name = "test_optimization_profile_backend",
-    srcs = ["test_optimization_profile_backend.cpp"],
+    srcs = [
+        "test_engine_family.h",
+        "test_optimization_profile_backend.cpp",
+    ],
     target_compatible_with = select({
         "//cpp:linux_x86_64": [],
+        "//cpp:rtx_sbsa": [],
+        "//cpp:rtx_x86_64": [],
         "//cpp:sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -159,6 +188,14 @@ cc_test(
         "//cpp:linux_x86_64": [
             "@cuda//:cudart",
             "@tensorrt//:nvinfer",
+        ],
+        "//cpp:rtx_sbsa": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx_sbsa//:nvinfer",
+        ],
+        "//cpp:rtx_x86_64": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx//:nvinfer",
         ],
         "//cpp:sbsa": [
             "@cuda//:cudart",
@@ -178,6 +215,8 @@ cc_test(
     copts = ["-D_GLIBCXX_ASSERTIONS"],
     target_compatible_with = select({
         "//cpp:linux_x86_64": [],
+        "//cpp:rtx_sbsa": [],
+        "//cpp:rtx_x86_64": [],
         "//cpp:sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -208,12 +247,17 @@ cc_test(
 
 cc_test(
     name = "test_shared_engines",
-    srcs = ["test_shared_engines.cpp"],
+    srcs = [
+        "test_engine_family.h",
+        "test_shared_engines.cpp",
+    ],
     linkopts = ["-Wl,--wrap=cudaMemGetInfo"],
     # The wrapper needs the backend's CUDA reference at this executable's link.
     linkstatic = True,
     target_compatible_with = select({
         "//cpp:linux_x86_64": [],
+        "//cpp:rtx_sbsa": [],
+        "//cpp:rtx_x86_64": [],
         "//cpp:sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -231,6 +275,14 @@ cc_test(
             "@cuda//:cudart",
             "@tensorrt//:nvinfer",
         ],
+        "//cpp:rtx_sbsa": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx_sbsa//:nvinfer",
+        ],
+        "//cpp:rtx_x86_64": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx//:nvinfer",
+        ],
         "//cpp:sbsa": [
             "@cuda//:cudart",
             "@tensorrt_sbsa//:nvinfer",
@@ -244,7 +296,10 @@ cc_test(
 cc_test(
     name = "test_shared_scratch_backend",
     timeout = "long",
-    srcs = ["test_shared_scratch_backend.cpp"],
+    srcs = [
+        "test_engine_family.h",
+        "test_shared_scratch_backend.cpp",
+    ],
     # Injects allocation failures without taking real device memory.
     linkopts = ["-Wl,--wrap=cudaMalloc"],
     # The wrapper needs the backend's CUDA reference at this executable's link.
@@ -252,6 +307,8 @@ cc_test(
     tags = ["exclusive"],
     target_compatible_with = select({
         "//cpp:linux_x86_64": [],
+        "//cpp:rtx_sbsa": [],
+        "//cpp:rtx_x86_64": [],
         "//cpp:sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -271,6 +328,14 @@ cc_test(
             "@cuda//:cudart",
             "@tensorrt//:nvinfer",
         ],
+        "//cpp:rtx_sbsa": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx_sbsa//:nvinfer",
+        ],
+        "//cpp:rtx_x86_64": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx//:nvinfer",
+        ],
         "//cpp:sbsa": [
             "@cuda//:cudart",
             "@tensorrt_sbsa//:nvinfer",
@@ -283,13 +348,18 @@ cc_test(
 # the CUDA context unusable for every later case in the same process.
 cc_test(
     name = "test_unaligned_io",
-    srcs = ["test_unaligned_io.cpp"],
+    srcs = [
+        "test_engine_family.h",
+        "test_unaligned_io.cpp",
+    ],
     # Counts the 2-D copies that reorder an input.
     linkopts = ["-Wl,--wrap=cudaMemcpy2DAsync"],
     # The wrapper needs the backend's CUDA reference at this executable's link.
     linkstatic = True,
     target_compatible_with = select({
         "//cpp:linux_x86_64": [],
+        "//cpp:rtx_sbsa": [],
+        "//cpp:rtx_x86_64": [],
         "//cpp:sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -303,6 +373,14 @@ cc_test(
         "//cpp:linux_x86_64": [
             "@cuda//:cudart",
             "@tensorrt//:nvinfer",
+        ],
+        "//cpp:rtx_sbsa": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx_sbsa//:nvinfer",
+        ],
+        "//cpp:rtx_x86_64": [
+            "@cuda//:cudart",
+            "@tensorrt_rtx//:nvinfer",
         ],
         "//cpp:sbsa": [
             "@cuda//:cudart",

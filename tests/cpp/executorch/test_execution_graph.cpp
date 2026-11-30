@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 
+#include "test_engine_family.h"
+
 #include "execution_graph_cuda_wrappers.h"
 #include "torch_tensorrt/executorch/EngineHandle.h"
 #include "torch_tensorrt/executorch/ExecutionGraph.h"
@@ -89,7 +91,7 @@ std::vector<uint8_t> wrap_plan(const nvinfer1::IHostMemory& plan, const std::str
   std::memcpy(blob.data() + 16, &engine_size, sizeof(engine_size));
   std::memcpy(blob.data() + metadata_offset, metadata.data(), metadata.size());
   std::memcpy(blob.data() + engine_offset, plan.data(), plan.size());
-  return blob;
+  return executorch_test::engine_family_blob(std::move(blob));
 }
 
 std::vector<uint8_t> build_blob(bool alias, int profiles = 1) {

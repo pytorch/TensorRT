@@ -540,21 +540,29 @@ _DEVICE_EXPORT = 'python examples/torchtrt_executorch_example/export_device_resi
 _DEVICE_RUN = 'python examples/executorch_reference_runner/load_model_device_resident.py \\\n  --model_path="${RUNNER_TEMP}/torchtrt-device-resident.pte" --num_runs=2\n'
 
 
-def _assert_device_commands(tmp_path, workflow, failure=""):
+def _assert_device_commands(tmp_path, workflow, failure="", use_rtx=False):
     job = workflow["jobs"]["test"]
     assert job.get("if", "success()") in (
         "success()",
         "${{ success() }}",
     ), "the device job must not be conditional"
     assert job["uses"] == "./.github/workflows/linux-test.yml"
-    script = job["with"]["script"]
+    script = job["with"]["script"].replace(
+        "${{ inputs.use-rtx && '1' || '0' }}", "1" if use_rtx else "0"
+    )
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(parents=True)
     runner = tmp_path / "runner"
     (runner / "bin").mkdir(parents=True)
     artifacts = tmp_path / "artifacts"
     artifacts.mkdir()
-    (artifacts / "torch_tensorrt_executorch_runtime-fixture.whl").touch()
+    companion = (
+        "torch_tensorrt_executorch_rtx_runtime"
+        if use_rtx
+        else "torch_tensorrt_executorch_runtime"
+    )
+    compiler = "torch-tensorrt-rtx" if use_rtx else "torch-tensorrt"
+    (artifacts / f"{companion}-fixture.whl").touch()
     helpers = tmp_path / "tests/py/utils/ci_helpers.sh"
     helpers.parent.mkdir(parents=True)
     helpers.write_text("trt_tier_executorch() { :; }\n")
@@ -645,7 +653,7 @@ def _assert_device_commands(tmp_path, workflow, failure=""):
     assert ["python", "-"] in events
     resolve = [e for e in events if "--dry-run" in e]
     assert len(resolve) == 1, resolve
-    assert resolve[0][-1] == f"torch-tensorrt[executorch]=={runner}", resolve
+    assert resolve[0][-1] == f"{compiler}[executorch]=={runner}", resolve
     # The companion pins a development ExecuTorch from the nightly index or a release from the
     # test one, so the resolve needs both to meet the extra on either kind of branch.
     for channel in ("nightly", "test"):
@@ -714,8 +722,11 @@ def _assert_device_commands(tmp_path, workflow, failure=""):
 @pytest.mark.parametrize(
     "failure", ["", "export_device_resident.py", "load_model_device_resident.py"]
 )
-def test_device_commands_execute_and_propagate_failure(tmp_path, failure):
-    _assert_device_commands(tmp_path, _workflow("executorch-test-linux.yml"), failure)
+@pytest.mark.parametrize("use_rtx", [False, True])
+def test_device_commands_execute_and_propagate_failure(tmp_path, failure, use_rtx):
+    _assert_device_commands(
+        tmp_path, _workflow("executorch-test-linux.yml"), failure, use_rtx
+    )
 
 
 @pytest.mark.parametrize(

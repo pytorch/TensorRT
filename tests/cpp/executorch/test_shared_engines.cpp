@@ -9,6 +9,8 @@
 // every SharedEnginesTest case skips, and TORCHTRT_EXECUTORCH_REQUIRE_CUDA=1 turns that skip into a
 // failure. If TensorRT cannot build the engines, every fixture case fails. The other suites need no device.
 
+#include "test_engine_family.h"
+
 #include "torch_tensorrt/executorch/EngineHandle.h"
 #include "torch_tensorrt/executorch/SharedEngineKey.h"
 #include "torch_tensorrt/executorch/SharedEngineTestHooks.h"
@@ -99,7 +101,7 @@ std::vector<std::uint8_t> wrap_engine_plan(
   write_field(blob, 16, static_cast<std::uint64_t>(plan_size));
   std::memcpy(blob.data() + kHeaderSize, metadata.data(), metadata.size());
   std::memcpy(blob.data() + engine_offset, plan, plan_size);
-  return blob;
+  return executorch_test::engine_family_blob(std::move(blob));
 }
 
 std::size_t plan_offset(const std::vector<std::uint8_t>& blob) {
@@ -120,7 +122,7 @@ std::vector<std::uint8_t> named_engine_blob(const std::string& key) {
   auto blob =
       wrap_engine_plan(&kNoEngine, 0, metadata.substr(0, metadata.size() - 1) + R"(,"engine_key":")" + key + "\"}");
   std::memcpy(blob.data(), "TR03", 4);
-  return blob;
+  return executorch_test::engine_family_blob(std::move(blob));
 }
 
 // A program's named data, held in memory. Counts the buffers it handed out that were freed, so a case
