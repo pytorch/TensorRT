@@ -643,14 +643,10 @@ package_dir = dynamo_package_dir
 packages = dynamo_packages
 exclude_package_data = {
     "": [
-        "py/torch_tensorrt/csrc/*.cpp",
-        "torch_tensorrt/csrc/*.cpp",
         "test*",
         "*.cpp",
     ],
     "torch_tensorrt": [
-        "py/torch_tensorrt/csrc/*.cpp",
-        "torch_tensorrt/csrc/*.cpp",
         "test*",
         "*.cpp",
     ],

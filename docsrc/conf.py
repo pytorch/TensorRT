@@ -126,7 +126,11 @@ exhale_args = {
     # TIP: if using the sphinx-bootstrap-theme, you need
     # "treeViewIsBootstrap": True,
     "exhaleExecutesDoxygen": True,
-    "exhaleDoxygenStdin": "INPUT = ../cpp/include",
+    "exhaleDoxygenStdin": """
+        INPUT = ../cpp/include ../core/runtime
+        FILE_PATTERNS = *.h
+        PREDEFINED += TORCHTRT_API= TORCHTRT_HIDDEN=
+    """,
 }
 
 # Override the default "<page> — <project> <version> documentation" title,
