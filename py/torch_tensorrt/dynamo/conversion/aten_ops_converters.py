@@ -1092,6 +1092,44 @@ def aten_ops_neg(
     )
 
 
+def _get_attr_value(arg: Argument) -> Argument:
+    if isinstance(arg, Node) and arg.op == "get_attr":
+        return operator.attrgetter(str(arg.target))(arg.graph.owning_module)
+    return arg
+
+
+def quantize_op_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # The converter reads these arguments by position.
+    if len(node.args) < 4:
+        _LOGGER.debug("%s runs in PyTorch: keyword arguments", node.name)
+        return False
+    if (node.args[2], node.args[3]) in ((8, 0), (8, 4)):
+        return True
+    if (node.args[2], node.args[3]) != (4, 0):
+        _LOGGER.debug("%s runs in PyTorch: unsupported precision", node.name)
+        return False
+    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    if trt_rtx_targets_turing(settings):
+        _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
+        return False
+    weight = _get_attr_value(node.args[0])
+    amax = _get_attr_value(node.args[1])
+    unsigned = node.kwargs.get("unsigned", args_bounds_check(node.args, 4, False))
+    # TensorRT keeps INT4 only for a constant weight, and its INT4 is signed.
+    if not isinstance(weight, torch.Tensor):
+        _LOGGER.debug("%s runs in PyTorch: INT4 weight is not a constant", node.name)
+        return False
+    if unsigned:
+        _LOGGER.debug("%s runs in PyTorch: unsigned INT4", node.name)
+        return False
+    if impl.quantize.int4_weight_shape(node, weight, amax) is None:
+        _LOGGER.debug("%s runs in PyTorch: no INT4 layout for this weight", node.name)
+        return False
+    return True
+
+
 def aten_ops_quantize_op(
     ctx: ConversionContext,
     target: Target,
@@ -1108,6 +1146,7 @@ def aten_ops_quantize_op(
         args[1],
         args[2],
         args[3],
+        narrow_range=kwargs.get("narrow_range", args_bounds_check(args, 5, True)),
     )
 
 
@@ -1148,10 +1187,45 @@ def register_modelopt_converters() -> None:
         if packet is not None:
             op = packet.default
             if op not in DYNAMO_ATEN_CONVERTERS:
-                dynamo_tensorrt_converter(op, supports_dynamic_shapes=True)(converter)
+                dynamo_tensorrt_converter(
+                    op,
+                    capability_validator=(
+                        quantize_op_validator if op_name == "quantize_op" else None
+                    ),
+                    supports_dynamic_shapes=True,
+                )(converter)
 
 
 register_modelopt_converters()
+
+
+def torchao_dequantize_affine_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # The converter reads these arguments by position.
+    if len(node.args) < 3:
+        _LOGGER.debug("%s runs in PyTorch: keyword arguments", node.name)
+        return False
+    qdata = _get_attr_value(node.args[0])
+    block_size = cast(Sequence[object], node.args[1])
+    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    if trt_rtx_targets_turing(settings) and impl.quantize.is_groupwise_int4(
+        qdata, block_size
+    ):
+        _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
+        return False
+    zero_point = node.kwargs.get("zero_point")
+    if zero_point is None and len(node.args) > 3:
+        zero_point = node.args[3]
+    # TensorRT's INT4 dequantize rejects a nonzero zero-point, and the converter
+    # drops it for the others.
+    if impl.quantize.zero_point_is_nonzero(_get_attr_value(zero_point)):
+        _LOGGER.debug("%s runs in PyTorch: zero-point may be nonzero", node.name)
+        return False
+    if impl.quantize.is_wide_groupwise_int8(qdata, block_size):
+        _LOGGER.debug("%s runs in PyTorch: int8 values outside -8..7", node.name)
+        return False
+    return True
 
 
 try:
@@ -1167,6 +1241,7 @@ else:
 
     @dynamo_tensorrt_converter(
         torch.ops.torchao.dequantize_affine.default,
+        capability_validator=torchao_dequantize_affine_validator,
         supports_dynamic_shapes=False,
     )
     def aten_ops_torchao_dequantize_affine(

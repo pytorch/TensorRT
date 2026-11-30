@@ -102,6 +102,14 @@ class TestModelOptOptional(unittest.TestCase):
                         DYNAMO_ATEN_CONVERTERS,
                     )
                     assert len(DYNAMO_ATEN_CONVERTERS[op]) == 1
+                    # Late registration must retain the base branch's precision checks.
+                    graph = torch.fx.Graph()
+                    value = graph.placeholder("value")
+                    quantized = graph.call_function(op, (value, value, 3, 0))
+                    validator = DYNAMO_ATEN_CONVERTERS[op][0].capability_validator
+                    assert not validator(quantized, CompilationSettings())
+                    quantized.args = (value, value, 8, 0)
+                    assert validator(quantized, CompilationSettings())
                     assert op in _TorchTensorRTConstantFolder(gm).quantization_ops
                     assert not attempts, attempts
                     """),

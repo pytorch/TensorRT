@@ -44,7 +44,7 @@
 <link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../../_static/documentation_options.js?v=e6dfebbe"></script>
+    <script src="../../../../_static/documentation_options.js?v=dfc27693"></script>
     <script src="../../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -615,7 +615,7 @@ processed_model = pre_process_model_for_export(model)
 </section>
 <section id="Export-and-compile">
 <h2>Export and compile<a class="headerlink" href="#Export-and-compile" title="Link to this heading">#</a></h2>
-<p>Wrap export in exclude_dq_from_constant_folding so inductor does not fold dequantize_affine before Torch-TensorRT lowering. Use immutable_weights=True: the converter re-packs int8 qdata into an INT4 constant at build time, and engine refit would push unpacked int8 at an INT4 prototype.</p>
+<p>Wrap export in exclude_dq_from_constant_folding so inductor does not fold dequantize_affine before Torch-TensorRT lowering. Use immutable_weights=True, so TensorRT can fuse the INT4 dequantize into the matmul.</p>
 <div class="nbinput nblast docutils container">
 <div class="prompt highlight-none notranslate"><div class="highlight"><pre><span></span>[ ]:
 </pre></div>

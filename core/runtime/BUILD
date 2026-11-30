@@ -136,9 +136,9 @@ cc_library(
         "TRTEngineProfiler.cpp",
         "TRTRuntimeConfig.cpp",
         "execute_engine.cpp",
+        "metadata.cpp",
         "runtime.cpp",
         "runtime_utils.cpp",
-        "torch_tensorrt.cpp",
     ],
     hdrs = [
         "Platform.h",
