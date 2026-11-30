@@ -134,7 +134,8 @@ cmake --build build-torchtrt-executorch --target executorch_trt_backend -j
 
 ## Running programs from C++
 
-The delegate registers itself as `TensorRTBackend` when its library loads. After that you use the
+The delegate registers itself as `TensorRTBackend` (`TensorRTRTXBackend` for an RTX build) when
+its library loads. After that you use the
 ordinary ExecuTorch C++ API, for example `executorch::extension::Module`. The rules below are the
 ones a caller has to keep.
 
@@ -477,6 +478,7 @@ using namespace executorch::runtime;
 
 BackendOptions<1> options;
 options.set_option("use_shared_activation_scratch", true);
+// RTX builds use "TensorRTRTXBackend" as the backend name.
 const Error error = set_option("TensorRTBackend", options.view());
 ```
 
@@ -666,24 +668,40 @@ constexpr int32_t kPrefillProfile = 1;
 
 ### TensorRT-RTX engines
 
-The same delegate sources can be built against TensorRT-RTX 1.7 or newer:
+The same delegate sources can be built against TensorRT-RTX 1.7 or newer. First
+build the ExecuTorch core runtime as described in **Standalone archive** above,
+keeping `EXECUTORCH_ROOT` set to that source checkout. Then run from the
+Torch-TensorRT repository root, pointing `EXECUTORCH_EXTENSION_CUDA_LIBRARY` at
+the prebuilt shared `libextension_cuda.so` (for example, the one shipped in
+`libtorchtrt.tar.gz`):
 
 ```sh
 cmake -S cpp/src/torch_tensorrt/executorch -B build/et-rtx \
+  -DEXECUTORCH_ROOT="${EXECUTORCH_ROOT}" \
+  -DEXECUTORCH_EXTENSION_CUDA_LIBRARY=/path/to/libextension_cuda.so \
   -DTORCH_TENSORRT_EXECUTORCH_USE_RTX=ON \
-  -DTensorRTRTX_ROOT=/path/to/TensorRT-RTX \
-  -DCMAKE_PREFIX_PATH=/path/to/executorch/share/cmake
-cmake --build build/et-rtx
+  -DTensorRTRTX_ROOT=/path/to/TensorRT-RTX
+cmake --build build/et-rtx --target executorch_trt_backend -j
 ```
 
 An RTX build registers `TensorRTRTXBackend`; a standard build registers
-`TensorRTBackend`. Export automatically selects the backend matching the active
+`TensorRTBackend`. RTX applications must pass `"TensorRTRTXBackend"` to
+`executorch::runtime::set_option`, including in the option examples above and in
+`TensorRTBackend.h`. For example:
+
+```cpp
+const Error error = set_option("TensorRTRTXBackend", options.view());
+```
+
+Export automatically selects the backend matching the active
 Torch-TensorRT compiler. Engine blobs record the family and use distinct `RX01`,
 `RX02`, and `RX03` signatures. Engines cannot be exchanged between the two runtimes.
 
 RTX contexts use eager dynamic-shape specialization and disable RTX's internal
-CUDA graphs, so the delegate owns capture/replay. It waits until RTX reports the
-stream capturable before recording. Persistent RTX runtime-cache files are not
+CUDA graphs, so the delegate owns capture/replay. If RTX reports that the stream
+is not capturable, the delegate logs once and defers new recordings until the
+input shapes or optimization profile change. Existing graphs can still replay.
+Persistent RTX runtime-cache files are not
 exposed by this initial integration. TensorRT plugins and lean runtimes are not
 used by the RTX delegate. The existing output-allocator and refitting restrictions
 also apply to RTX exports.

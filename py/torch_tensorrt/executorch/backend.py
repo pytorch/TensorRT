@@ -755,8 +755,8 @@ class TensorRTRTXBackend(_TensorRTBackendImplementation, BackendDetails):  # typ
 
 def get_backend_id() -> str:
     """Select the delegate matching the TensorRT package used by the compiler."""
-    return (
-        "TensorRTRTXBackend"
+    return str(
+        TensorRTRTXBackend.__name__
         if getattr(tensorrt, "_package_name", "tensorrt") == "tensorrt_rtx"
-        else "TensorRTBackend"
+        else TensorRTBackend.__name__
     )

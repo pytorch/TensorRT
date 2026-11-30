@@ -1006,6 +1006,22 @@ def test_preprocess_rejects_a_malformed_external_engine_spec(specs, message):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("package", [None, "tensorrt", "tensorrt_rtx"])
+def test_get_backend_id_uses_the_selected_class_name(monkeypatch, package):
+    from torch_tensorrt.executorch import backend as backend_module
+    from torch_tensorrt.executorch.backend import TensorRTRTXBackend, get_backend_id
+
+    if package is None:
+        monkeypatch.delattr(tensorrt, "_package_name", raising=False)
+    else:
+        monkeypatch.setattr(tensorrt, "_package_name", package, raising=False)
+    backend = TensorRTRTXBackend if package == "tensorrt_rtx" else TensorRTBackend
+    selected_backend = type("SelectedBackend", (), {})
+    monkeypatch.setattr(backend_module, backend.__name__, selected_backend)
+    assert get_backend_id() == selected_backend.__name__
+
+
+@pytest.mark.unit
 def test_rtx_preprocess_uses_distinct_backend_and_blob(monkeypatch):
     from torch_tensorrt.executorch.backend import TensorRTRTXBackend, get_backend_id
 

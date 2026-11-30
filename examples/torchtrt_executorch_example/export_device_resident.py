@@ -14,7 +14,8 @@ a CUDA tensor back.
 Note the program carries more delegate *entries* than backends: TensorRT claims
 the operators on either side of ``erfinv``, so the graph splits into two TensorRT
 engines around one CUDA region and the delegate list reads
-``['TensorRTBackend', 'CudaBackend', 'TensorRTBackend']``. The check below is
+``['TensorRTBackend', 'CudaBackend', 'TensorRTBackend']`` (using
+``TensorRTRTXBackend`` for TensorRT-RTX). The check below is
 therefore a membership test, not a count.
 
 By default ExecuTorch inserts ``et_copy._h2d_copy`` before a delegate that
@@ -145,10 +146,7 @@ def main() -> None:
         delegates = [d.id for plan in program.execution_plan for d in plan.delegates]
         missing = [
             name
-            for name in (
-                get_backend_id(),
-                "CudaBackend",
-            )
+            for name in (get_backend_id(), CudaBackend.__name__)
             if name not in delegates
         ]
         if missing:

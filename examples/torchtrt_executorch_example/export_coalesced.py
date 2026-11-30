@@ -111,7 +111,9 @@ def main() -> None:
         program = deserialize_pte_binary(staged_path.read_bytes()).program
         delegates = [d.id for plan in program.execution_plan for d in plan.delegates]
         missing = [
-            name for name in (get_backend_id(), "CudaBackend") if name not in delegates
+            name
+            for name in (get_backend_id(), CudaBackend.__name__)
+            if name not in delegates
         ]
         if missing:
             staged_path.unlink(missing_ok=True)
