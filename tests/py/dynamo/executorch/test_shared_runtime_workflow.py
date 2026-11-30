@@ -49,6 +49,104 @@ def _assert_test_wheel_dependency(command):
     assert "0.37.1" not in requirements[0].specifier
 
 
+@pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
+def test_rtx_release_companion_stays_disabled_until_ci_passes(arch):
+    job = _workflow(f"release-linux-{arch}_rtx.yml")["jobs"][
+        "release-rtx-wheel-artifacts"
+    ]
+    assert job["with"]["use-rtx"] is True
+    assert job["with"]["build-executorch-runtime"] is False
+
+
+@pytest.mark.parametrize("lane", ["fast", "full", "nightly"])
+def test_rtx_runtime_is_scheduled_in_pr_and_nightly_ci(monkeypatch, lane):
+    monkeypatch.syspath_prepend(str(ROOT))
+    from tests.ci import runner
+
+    jobs = runner.select(lane=lane, variant="rtx", platform="linux-x86_64")
+    suite, variant = next((s, v) for s, v in jobs if s.name == "executorch-rtx")
+    args = runner.build_pytest_args(suite, variant)
+    assert "executorch/test_rtx_runtime.py" in args
+    assert suite.variants == ("rtx",)
+    build = _workflow("_test-linux.yml")["jobs"]["build"]["with"]
+    assert build["use-rtx"] == "${{ inputs.use-rtx }}"
+    assert build["build-executorch-runtime"] == "${{ !inputs.python-only }}"
+
+
+@pytest.mark.parametrize(
+    "wheel_count,preflight_fails", [(0, False), (1, False), (2, False), (1, True)]
+)
+def test_rtx_ci_installs_companion_and_requires_preflight(
+    tmp_path, wheel_count, preflight_fails
+):
+    script = _workflow("_test-linux.yml")["jobs"]["test"]["with"]["script"]
+    script = script.replace("${{ matrix.suite }}", "executorch-rtx").replace(
+        "${{ matrix.variant }}", "rtx"
+    )
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    for index in range(wheel_count):
+        (artifacts / f"torch_tensorrt_executorch_rtx_runtime-{index}.whl").touch()
+    script = script.replace("/opt/torch-tensorrt-builds", str(artifacts))
+    # Execute the workflow's shell, recording its Python invocations at the process boundary.
+    calls = tmp_path / "calls.jsonl"
+    executable = tmp_path / "python"
+    executable.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        f"with open({str(calls)!r}, 'a') as log:\n"
+        "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "if sys.argv[1:] == ['-']:\n"
+        "    source = sys.stdin.read()\n"
+        "    assert 'torch.cuda.is_available()' in source\n"
+        "    assert 'TensorRTRTXBackend' in source\n"
+        "    assert 'import executorch.exir' in source\n"
+        "    assert 'import torch_tensorrt_executorch_rtx_runtime' in source\n"
+        "    sys.exit(int(os.environ['PREFLIGHT_FAILS']))\n"
+    )
+    executable.chmod(0o755)
+    result = _run(
+        script,
+        tmp_path,
+        {
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "CU_VERSION": "cu134",
+            "PREFLIGHT_FAILS": str(int(preflight_fails)),
+        },
+    )
+    commands = (
+        [json.loads(line) for line in calls.read_text().splitlines()]
+        if calls.exists()
+        else []
+    )
+    if wheel_count != 1:
+        assert result.returncode != 0
+        assert not commands
+        return
+    assert commands[0][-2:] == ["-r", "packaging/executorch_pin.txt"]
+    assert commands[1] == [
+        "-m",
+        "pip",
+        "install",
+        "--no-deps",
+        str(artifacts / "torch_tensorrt_executorch_rtx_runtime-0.whl"),
+    ]
+    assert commands[2] == ["-"]
+    if preflight_fails:
+        assert result.returncode != 0
+        assert len(commands) == 3
+    else:
+        assert result.returncode == 0, result.stderr
+        assert commands[3] == [
+            "-m",
+            "tests.ci",
+            "run",
+            "executorch-rtx",
+            "--variant",
+            "rtx",
+        ]
+
+
 @pytest.mark.parametrize("cuda", ["cu130", "cu132"])
 def test_manifest_suite_provisions_wheel(monkeypatch, cuda):
     monkeypatch.syspath_prepend(str(ROOT))

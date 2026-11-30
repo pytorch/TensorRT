@@ -125,7 +125,8 @@ jobs:
       smoke-test-script: ${{ matrix.smoke-test-script }}
       trigger-event: ${{ github.event_name }}
       use-rtx: true
-      build-executorch-runtime: true
+      # Enable after the RTX companion build, wheel checks, and GPU CI pass.
+      build-executorch-runtime: false
       is-release-wheel: true
 concurrency:
   group: ${{ github.workflow }}-x86_64-release-${{ github.event.pull_request.number || github.ref_name }}-${{ inputs.repository }}-${{ github.event_name == 'workflow_dispatch' }}-${{ inputs.job-name }}-rtx

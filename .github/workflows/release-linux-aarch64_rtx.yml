@@ -126,7 +126,8 @@ jobs:
       smoke-test-script: ${{ matrix.smoke-test-script }}
       trigger-event: ${{ github.event_name }}
       use-rtx: true
-      build-executorch-runtime: true
+      # Enable after the RTX companion build, wheel checks, and GPU CI pass.
+      build-executorch-runtime: false
       is-release-wheel: true
       architecture: "aarch64"
 

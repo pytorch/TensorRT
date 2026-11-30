@@ -344,6 +344,15 @@ _L2: list[Suite] = [
         platforms=("linux-x86_64",),
     ),
     Suite(
+        "executorch-rtx",
+        tier="l2",
+        lanes=("fast", "full", "nightly"),
+        paths=("executorch/test_rtx_runtime.py",),
+        jobs="1",
+        variants=("rtx",),
+        platforms=("linux-x86_64",),
+    ),
+    Suite(
         "executorch-windows",
         tier="l2",
         lanes=("full", "nightly"),

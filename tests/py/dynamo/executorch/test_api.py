@@ -113,7 +113,9 @@ def test_the_install_script_does_not_install_the_companion_as_the_main_wheel(
         assert "RUNNER_ARTIFACT_DIR" in loop, loop
     for name in (
         "torch_tensorrt-2.15.0-cp312-cp312-linux_x86_64.whl",
+        "torch_tensorrt_rtx-2.15.0-cp312-cp312-linux_x86_64.whl",
         "torch_tensorrt_executorch_runtime-0.2.0-py3-none-linux_x86_64.whl",
+        "torch_tensorrt_executorch_rtx_runtime-0.2.0-py3-none-linux_x86_64.whl",
     ):
         (tmp_path / name).touch()
     result = subprocess.run(
@@ -124,7 +126,8 @@ def test_the_install_script_does_not_install_the_companion_as_the_main_wheel(
     assert result.returncode == 0, result.stderr
     selected = result.stdout.split()
     assert any("torch_tensorrt-2.15.0" in w for w in selected), selected
-    assert not any("executorch_runtime" in w for w in selected), selected
+    assert any("torch_tensorrt_rtx-2.15.0" in w for w in selected), selected
+    assert not any("executorch" in w for w in selected), selected
 
 
 @pytest.mark.unit
@@ -850,8 +853,9 @@ def test_the_build_script_never_imports_torch_tensorrt():
 
 
 @pytest.mark.unit
-def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships():
-    """Both Linux architectures build the companion inside the standard artifact job."""
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
+def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships(use_rtx):
+    """Both Linux architectures build each engine family's matching companion."""
     import yaml
 
     workflows = _REPO_ROOT / ".github/workflows"
@@ -860,10 +864,7 @@ def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships():
     ]
     assert shared["uses"] == "./.github/workflows/build_linux.yml"
     assert shared["with"]["architecture"] == "${{ inputs.architecture }}"
-    assert (
-        shared["with"]["build-executorch-runtime"]
-        == "${{ !inputs.python-only && !inputs.use-rtx }}"
-    )
+    assert shared["with"]["build-executorch-runtime"] == "${{ !inputs.python-only }}"
     for filename, arch, os_name in (
         ("ci-linux-x86_64.yml", "x86_64", "linux"),
         ("ci-sbsa.yml", "aarch64", "linux-aarch64"),
@@ -875,7 +876,7 @@ def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships():
             for job in jobs.values()
             if job.get("uses") == "./.github/workflows/_test-linux.yml"
             and not job["with"].get("python-only")
-            and not job["with"].get("use-rtx")
+            and job["with"].get("use-rtx", False) == use_rtx
         ]
         assert callers
         assert all(job["with"].get("architecture", "x86_64") == arch for job in callers)

@@ -3,6 +3,7 @@
 
 """Run with Torch-TensorRT-RTX and its separately built ExecuTorch companion."""
 
+import os
 import subprocess
 import sys
 
@@ -17,7 +18,12 @@ pytest.importorskip("torch_tensorrt_executorch_rtx_runtime")
 
 from executorch.runtime import Runtime  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires CUDA")
+
+@pytest.fixture(autouse=True)
+def requires_cuda():
+    # Remote GPU runners collect off the GPU host, so check CUDA at run time.
+    if not torch.cuda.is_available():
+        pytest.skip("Requires CUDA")
 
 
 @pytest.mark.parametrize("dynamic", [False, True])
@@ -58,6 +64,9 @@ def test_rtx_pte_inference(tmp_path, dynamic, cuda_graphs):
                 torch.testing.assert_close(actual, torch.relu(x + 1))
 
         if not dynamic and not cuda_graphs:
+            # Resolve delegate dependencies through its installed RUNPATH.
+            env = os.environ.copy()
+            env.pop("LD_LIBRARY_PATH", None)
             result = subprocess.run(
                 [
                     sys.executable,
@@ -76,6 +85,7 @@ assert not any(n == "torch_tensorrt" or n.startswith("torch_tensorrt.") for n in
 """,
                     str(path),
                 ],
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=60,

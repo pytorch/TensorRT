@@ -231,11 +231,16 @@ python -m pip wheel --no-build-isolation --no-deps \
 - A release build of the main wheel (`RELEASE=1`) reads the same variable and records the version
   for its error messages. When `TORCH_TENSORRT_EXECUTORCH_RUNTIME_CHANNEL` names a place that
   carries the pinned ExecuTorch build (`nightly` for a development build, `test` or `pypi` for a
-  release), the main wheel's `executorch` extra requires exactly this version of this wheel. A
-  Windows release wheel for PyPI records no channel, because PyPI's Windows ExecuTorch is the CPU
+  release), the standard main wheel's `executorch` extra requires exactly this version of this
+  wheel. A Windows release wheel for PyPI records no channel, because PyPI's Windows ExecuTorch is the CPU
   build. The Windows release workflow still builds and uploads the companion as a GitHub artifact,
   using ExecuTorch from the PyTorch CUDA indexes. Install that companion with the CUDA indexes
   shown below.
+- The RTX main wheel's `executorch` and `all` extras install ExecuTorch without the
+  companion for now. Automatic RTX companion dependencies must stay disabled until
+  the release team owns `torch-tensorrt-executorch-rtx-runtime` on PyPI and has
+  uploaded its first trusted wheel. Build and install the RTX companion from source
+  using the instructions below in the meantime.
 
 Install the result with PyTorch's indexes for your CUDA version. The ExecuTorch build it pins is
 on one of them: a development build on the nightly index, a release on the test and stable

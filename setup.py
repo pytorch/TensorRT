@@ -231,12 +231,15 @@ EXECUTORCH_RUNTIME_CHANNEL = (
     if EXECUTORCH_RUNTIME_VERSION
     else ""
 )
-if EXECUTORCH_RUNTIME_CHANNEL == EXECUTORCH_CHANNEL or (
-    EXECUTORCH_RUNTIME_CHANNEL == "pypi" and EXECUTORCH_CHANNEL == "test"
+# Keep the RTX companion out of published extras until its PyPI project is owned
+# by the release team and the first trusted wheel has been uploaded.
+if not USE_TRT_RTX and (
+    EXECUTORCH_RUNTIME_CHANNEL == EXECUTORCH_CHANNEL
+    or (EXECUTORCH_RUNTIME_CHANNEL == "pypi" and EXECUTORCH_CHANNEL == "test")
 ):
     for _extra in ("executorch", "all"):
         EXTRAS_REQUIRE[_extra].append(
-            f"torch-tensorrt-executorch{'-rtx' if USE_TRT_RTX else ''}-runtime=={EXECUTORCH_RUNTIME_VERSION}; "
+            f"torch-tensorrt-executorch-runtime=={EXECUTORCH_RUNTIME_VERSION}; "
             + EXECUTORCH_REQUIREMENT.partition(";")[2].strip()
         )
 
