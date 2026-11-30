@@ -3,6 +3,7 @@
 
 """CPU-only behavior checks for the companion's native artifact guard."""
 
+import ast
 import json
 import os
 import re
@@ -819,6 +820,28 @@ def test_guard_removal_controls(artifact, tmp_path, mutation):
         assert "unsupported manylinux tag" in result.stderr
     else:
         _ok(result)
+
+
+@pytest.mark.unit
+def test_every_layer_spells_the_backend_id_the_same_way() -> None:
+    """Every native registration must have a matching exporter backend class.
+
+    Check all build variants, including the RTX registration. Example delegate
+    checks are exercised by test_example_boundaries rather than source spelling.
+    """
+    native = (
+        _ROOT / "cpp/src/torch_tensorrt/executorch/TensorRTBackend.cpp"
+    ).read_text(encoding="utf-8")
+    registered = set(re.findall(r'Backend kBackendId\{\s*"([^"]+)"', native))
+    assert registered, "the native registration does not name a backend"
+    exported = ast.parse(
+        (_ROOT / "py/torch_tensorrt/executorch/backend.py").read_text(encoding="utf-8")
+    )
+    classes = {node.name for node in exported.body if isinstance(node, ast.ClassDef)}
+    assert registered <= classes, (
+        "native backend registrations have no matching Python class: "
+        f"{sorted(registered - classes)}"
+    )
 
 
 @pytest.mark.unit
