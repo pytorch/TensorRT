@@ -350,6 +350,29 @@ def test_editable_outputs_survive_backend_cleanup(
         assert Path(mapping[destination]).is_file()
 
 
+@pytest.mark.parametrize("editable", [False, True])
+@pytest.mark.parametrize("rtx", [False, True])
+def test_platform_policy_follows_install_mode(
+    packaging_build, monkeypatch, editable, rtx
+):
+    state = packaging_build
+    monkeypatch.setenv("TORCH_TENSORRT_EXECUTORCH_USE_RTX", "1" if rtx else "0")
+    # An inherited local-build setting must not weaken a regular wheel build.
+    monkeypatch.setenv("TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD", "ON")
+    monkeypatch.setattr(sys, "argv", [str(state.project / "setup.py"), "--name"])
+    runpy.run_path(str(state.project / "setup.py"), run_name="__main__")
+    command = state.builds[-1]
+    command.ensure_finalized()
+    command.editable_mode = editable
+    command.run()
+    invocation = state.calls[0]
+    assert (
+        "--action_env=TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD="
+        + ("ON" if editable else "OFF")
+    ) in invocation
+    assert ("--config=rtx" in invocation) == rtx
+
+
 def _remove_editable_fix(path):
     tree = ast.parse(path.read_text())
     build = next(
@@ -364,7 +387,13 @@ def _remove_editable_fix(path):
     ]
     branches = [
         node
-        for node in ast.walk(build)
+        for node in ast.walk(
+            next(
+                node
+                for node in build.body
+                if getattr(node, "name", None) == "_install_delegate"
+            )
+        )
         if isinstance(node, ast.IfExp)
         and isinstance(node.test, ast.Attribute)
         and node.test.attr == "editable_mode"

@@ -207,6 +207,8 @@ endif()
 #
 # This delegate requires CUDA 13, whose runtime wheel uses the shared cu13 directory.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+option(TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD
+  "Build for this development host rather than a distributable manylinux wheel" OFF)
 set(TORCH_TENSORRT_DELEGATE_RUNPATH
   "$ORIGIN"
   "$ORIGIN/../../executorch/lib"
@@ -220,6 +222,23 @@ endif()
 if(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
   list(INSERT TORCH_TENSORRT_DELEGATE_RUNPATH 2 "$ORIGIN/../../tensorrt_lean_libs")
 endif()
+if(TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD)
+  # The delegate lives in the checkout (or the strict editable link tree), not
+  # beside the dependency wheels. Local builds may name this active environment;
+  # distributable builds retain only the relocatable ORIGIN entries above.
+  set(_editable_site_packages "$<TARGET_FILE_DIR:executorch::runtime>/../..")
+  list(APPEND TORCH_TENSORRT_DELEGATE_RUNPATH
+    "$<TARGET_FILE_DIR:executorch::runtime>"
+    "${_editable_site_packages}/nvidia/cu13/lib")
+  if(TORCH_TENSORRT_EXECUTORCH_USE_RTX)
+    list(APPEND TORCH_TENSORRT_DELEGATE_RUNPATH "${_editable_site_packages}/tensorrt_rtx_libs")
+  else()
+    list(APPEND TORCH_TENSORRT_DELEGATE_RUNPATH "${_editable_site_packages}/tensorrt_libs")
+    if(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
+      list(APPEND TORCH_TENSORRT_DELEGATE_RUNPATH "${_editable_site_packages}/tensorrt_lean_libs")
+    endif()
+  endif()
+endif()
 string(JOIN ":" TORCH_TENSORRT_DELEGATE_RUNPATH_COLONS ${TORCH_TENSORRT_DELEGATE_RUNPATH})
 
 # Match the architecture-specific tags applied by the shared wheel build.
@@ -231,6 +250,13 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
   set(TORCH_TENSORRT_MANYLINUX_TAG "manylinux_2_28_x86_64")
 else()
   message(FATAL_ERROR "Unsupported companion architecture: ${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+
+if(TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD)
+  # PEP 660 installs the library into the checkout for use on this host. Its temporary
+  # linux wheel makes no manylinux promise. Retain every structural artifact check,
+  # but use a local policy that permits this environment's dependency paths.
+  set(TORCH_TENSORRT_MANYLINUX_TAG editable)
 endif()
 
 set_target_properties(executorch_backend_tensorrt PROPERTIES
@@ -328,6 +354,6 @@ if(TORCH_TENSORRT_READELF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
       # missing, and the loader cannot substitute for this check: any runner with a CUDA toolkit
       # installed resolves libcudart out of ld.so.cache whatever the RUNPATH says.
       "${TORCH_TENSORRT_DELEGATE_RUNPATH_COLONS}"
-      "${TORCH_TENSORRT_MANYLINUX_TAG}"
+      ${TORCH_TENSORRT_MANYLINUX_TAG}
     VERBATIM)
 endif()

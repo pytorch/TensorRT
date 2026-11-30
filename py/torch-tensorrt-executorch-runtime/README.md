@@ -269,6 +269,13 @@ Run this again after changing native code or CMake files. Restart any process th
 delegate, because rebuilding does not update a loaded library. Python changes are visible at once.
 For strict editable mode, add `--config-settings editable_mode=strict`.
 
+On Linux, editable installs build for the local host and do not require a manylinux release
+toolchain. Their RUNPATH includes the active environment's dependency directories because the
+delegate lives in the checkout. They still check native dependencies, shared runtime registration,
+and the requested RUNPATH.
+Regular wheel builds enforce the manylinux symbol-version policy and require the release
+toolchain described above. Set `TORCH_TENSORRT_EXECUTORCH_USE_RTX=1` for an RTX editable install.
+
 ### Lean TensorRT runtime
 
 The delegate links `libnvinfer`, the full TensorRT library. That library also holds the engine

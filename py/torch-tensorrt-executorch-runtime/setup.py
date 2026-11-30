@@ -267,6 +267,8 @@ class BazelBuild(build_py):
             f"--action_env=PYTHON_BIN_PATH={sys.executable}",
             f"--action_env=EXECUTORCH_CMAKE_PREFIX_PATH={executorch_cmake_prefix_path()}",
             f"--action_env=TORCH_TENSORRT_EXECUTORCH_BUILD_NONCE={BUILD_NONCE}",
+            "--action_env=TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD="
+            + ("ON" if self.editable_mode else "OFF"),
         ]
         if USE_RTX:
             command.append("--config=rtx")

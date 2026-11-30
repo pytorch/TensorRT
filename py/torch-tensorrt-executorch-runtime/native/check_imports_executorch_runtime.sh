@@ -20,6 +20,7 @@ target="$2"
 runtime="${3-}"
 expected_runpath="${4-}"
 manylinux_tag="${5-}"
+editable_build=no
 
 fail() {
     echo "FATAL: $*" >&2
@@ -33,6 +34,7 @@ done
 if [ "$#" -ge 5 ]; then
     case "${manylinux_tag}" in
         manylinux_2_28_x86_64|manylinux_2_35_aarch64) ;;
+        editable) editable_build=yes; manylinux_tag="" ;;
         *) fail "unsupported manylinux tag: ${manylinux_tag}" ;;
     esac
 else
@@ -161,6 +163,12 @@ fi
 absolute=$(printf '%s\n' "${runpath}" | tr ':' '\n' |
     sed 's/^$/(empty, so the loader would search the working directory)/' |
     grep -v '^\$ORIGIN\(/\|$\)' || true)
+if [ "${editable_build}" = yes ]; then
+    # A checkout is not beside its dependency wheels. Only the explicit local
+    # policy may name their absolute directories; empty or cwd-relative entries
+    # remain invalid, and expected_runpath above still checks the complete list.
+    absolute=$(printf '%s\n' "${absolute}" | grep -v '^/' || true)
+fi
 if [ -n "${absolute}" ]; then
     fail "${target} carries RUNPATH entries that are not relative to the artifact:
 ${absolute}"

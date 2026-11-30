@@ -161,6 +161,17 @@ those constraints.
 python examples/executorch_reference_runner/load_model.py --model_path=model.pte --num_runs=1
 ```
 
+The loader automatically imports the standard or RTX companion when exactly one is installed.
+It does not import the Torch-TensorRT compiler. If both companions are installed, select the
+family used to export the program explicitly:
+
+```bash
+python examples/executorch_reference_runner/load_model.py --model_path=model_rtx.pte --backend=rtx
+```
+
+Use `--backend=tensorrt` for a standard TensorRT program. Import or ABI errors from the selected
+companion are reported directly; the loader does not retry with a different engine family.
+
 For a program exported to keep its inputs and outputs on the GPU, `load_model_device_resident.py`
 passes a CUDA input and checks that a CUDA output comes back with the right values:
 
