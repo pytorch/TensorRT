@@ -54,7 +54,6 @@ from torch_tensorrt.dynamo.conversion.converter_utils import (
     is_only_operator_on_placeholder,
     node_dtype,
     node_meta,
-    set_layer_name,
 )
 from torch_tensorrt.dynamo.partitioning._global_partitioner import (
     TorchTensorRTOperatorSupport,
@@ -5054,26 +5053,20 @@ def aten_ops_adaptive_max_poolNd(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    input, output_size = args[0], args[1]
-    spatial_rank = len(output_size)
-    # The bins come from the static spatial sizes the validator checked. TensorRT can
-    # still see -1 for a size it cannot infer, such as a crop with a dynamic start.
-    if any(size == -1 for size in input.shape[-spatial_rank:]):
-        spatial_size = ctx.current_node.args[0].meta["val"].shape[-spatial_rank:]
-        input = impl.shuffle.reshape(
-            ctx,
-            target,
-            SourceIR.ATEN,
-            f"{name}_static_spatial_size",
-            input,
-            [0] * (len(input.shape) - spatial_rank) + list(spatial_size),
-        )
+    output_size = args[1]
     output = impl.pool.adaptive_max_poolNd(
         ctx,
         target,
         source_ir=SourceIR.ATEN,
         name=name,
-        input=input,
+        input=impl.shuffle.check_static_size_and_reshape(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            name,
+            args[0],
+            ctx.current_node.args[0].meta["val"].shape[-len(output_size) :],
+        ),
         output_size=output_size,
     )
     return output, None
@@ -5661,42 +5654,14 @@ def aten_ops_upsample_antialias(
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
     meta = ctx.current_node.args[0].meta
     input_val = meta.get("val", meta.get("tensor_meta"))
-    input = args[0]
-    # The weights come from the static height and width the validator checked. TensorRT
-    # can still see -1 for a size it cannot infer, such as a crop of a dynamic axis.
-    if any(size == -1 for size in input.shape[-2:]):
-        # The graph holds the sample input's sizes, and the reshape alone would accept
-        # any height and width with the same product.
-        for dim, size in enumerate(input_val.shape[-2:], start=len(input.shape) - 2):
-            same_size = impl.elementwise.eq(
-                ctx,
-                target,
-                SourceIR.ATEN,
-                f"{name}_same_size_{dim}",
-                impl.shape.shape(
-                    ctx, target, SourceIR.ATEN, f"{name}_size_{dim}", input, dim
-                ),
-                size,
-            )
-            check = ctx.net.add_assertion(
-                same_size,
-                f"{name}: input dim {dim} must be {size}, its size in the graph",
-            )
-            set_layer_name(check, target, f"{name}_check_size_{dim}", SourceIR.ATEN)
-        input = impl.shuffle.reshape(
-            ctx,
-            target,
-            SourceIR.ATEN,
-            f"{name}_static_spatial_size",
-            input,
-            [0] * (len(input.shape) - 2) + list(input_val.shape[-2:]),
-        )
     return impl.upsample.upsample_antialias(
         ctx,
         target,
         SourceIR.ATEN,
         name,
-        input,
+        impl.shuffle.check_static_size_and_reshape(
+            ctx, target, SourceIR.ATEN, name, args[0], input_val.shape[-2:]
+        ),
         size=args[1],
         align_corners=args[2],
         scales=(args_bounds_check(args, 3), args_bounds_check(args, 4)),

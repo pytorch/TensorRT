@@ -184,6 +184,40 @@ class TestAdaptiveMaxPoolEndToEnd(TestCase):
             x = torch.randn(1, 2, size, size).cuda()
             torch.testing.assert_close(trt_mod(x), model(x))
 
+    def test_input_size_differs_from_graph(self):
+        # The input spec allows 4x4 to 16x16, but the graph has its 8x8 sample's sizes.
+        # A 4x16 input has as many pixels as 8x8 and must fail, not be pooled as 8x8.
+        # The conversion warns about the spec, which compile() refuses.
+        class Model(torch.nn.Module):
+            def forward(self, x):
+                return torch.ops.aten.adaptive_max_pool2d.default(x, [3, 3])[0]
+
+        model = Model().eval().cuda()
+        x = torch.randn(1, 1, 8, 8).cuda()
+        with self.assertLogs("torch_tensorrt.dynamo._compiler", "WARNING") as logs:
+            engine = (
+                torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine(
+                    torch.export.export(model, (x,)),
+                    inputs=[
+                        Input(
+                            min_shape=(1, 1, 4, 4),
+                            opt_shape=(1, 1, 8, 8),
+                            max_shape=(1, 1, 16, 16),
+                        )
+                    ],
+                    min_block_size=1,
+                )
+            )
+        self.assertTrue(
+            any("Static dimensions must be fixed" in line for line in logs.output)
+        )
+        trt_mod = torch_tensorrt.dynamo.runtime.TorchTensorRTModule(
+            engine, ["x"], ["output0"]
+        )
+        torch.testing.assert_close(trt_mod(x), model(x))
+        with self.assertRaises(RuntimeError):
+            trt_mod(torch.randn(1, 1, 4, 16).cuda())
+
 
 if __name__ == "__main__":
     run_tests()
