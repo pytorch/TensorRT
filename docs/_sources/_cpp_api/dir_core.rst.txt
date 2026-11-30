@@ -1,0 +1,16 @@
+.. _dir_core:
+
+
+Directory core
+==============
+
+
+*Directory path:* ``core``
+
+Subdirectories
+--------------
+
+- :ref:`dir_core_runtime`
+
+
+

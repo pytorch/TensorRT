@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="_static/documentation_options.js?v=7840179e"></script>
+    <script src="_static/documentation_options.js?v=283f7d79"></script>
     <script src="_static/doctools.js?v=888ff710"></script>
     <script src="_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -230,13 +230,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -373,13 +366,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -528,8 +514,6 @@ document.write(`
   <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.memory_format.cdhw32">cdhw32 (torch_tensorrt.memory_format attribute)</a>
 </li>
-      <li><a href="py_api/ts.html#torch_tensorrt.ts.check_method_op_support">check_method_op_support() (in module torch_tensorrt.ts)</a>
-</li>
       <li><a href="py_api/executorch.html#torch_tensorrt.executorch.check_zero_copy_kv">check_zero_copy_kv() (in module torch_tensorrt.executorch)</a>
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.memory_format.chw16">chw16 (torch_tensorrt.memory_format attribute)</a>
@@ -547,10 +531,6 @@ document.write(`
       <ul>
         <li><a href="py_api/dynamo.html#torch_tensorrt.dynamo.compile">(in module torch_tensorrt.dynamo)</a>
 </li>
-        <li><a href="py_api/fx.html#torch_tensorrt.fx.compile">(in module torch_tensorrt.fx)</a>
-</li>
-        <li><a href="py_api/ts.html#torch_tensorrt.ts.compile">(in module torch_tensorrt.ts)</a>
-</li>
         <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.MutableTorchTensorRTModule.compile">(torch_tensorrt.MutableTorchTensorRTModule method)</a>
 </li>
       </ul></li>
@@ -561,11 +541,7 @@ document.write(`
       <li><a href="py_api/dynamo.html#torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine">convert_exported_program_to_serialized_trt_engine() (in module torch_tensorrt.dynamo)</a>
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.convert_method_to_trt_engine">convert_method_to_trt_engine() (in module torch_tensorrt)</a>
-
-      <ul>
-        <li><a href="py_api/ts.html#torch_tensorrt.ts.convert_method_to_trt_engine">(in module torch_tensorrt.ts)</a>
 </li>
-      </ul></li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.cross_compile_for_windows">cross_compile_for_windows() (in module torch_tensorrt)</a>
 
       <ul>
@@ -632,18 +608,16 @@ document.write(`
   <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/kernels.html#torch_tensorrt.kernels.Elementwise">Elementwise (class in torch_tensorrt.kernels)</a>
 </li>
-      <li><a href="py_api/ts.html#torch_tensorrt.ts.embed_engine_in_new_module">embed_engine_in_new_module() (in module torch_tensorrt.ts)</a>
-</li>
       <li><a href="py_api/runtime.html#torch_tensorrt.runtime.enable_cudagraphs">enable_cudagraphs() (in module torch_tensorrt.runtime)</a>
 </li>
       <li><a href="py_api/runtime.html#torch_tensorrt.runtime.enable_output_allocator">enable_output_allocator() (in module torch_tensorrt.runtime)</a>
 </li>
       <li><a href="py_api/runtime.html#torch_tensorrt.runtime.enable_pre_allocated_outputs">enable_pre_allocated_outputs() (in module torch_tensorrt.runtime)</a>
 </li>
-  </ul></td>
-  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/runtime.html#torch_tensorrt.runtime.TorchTensorRTModule.enable_profiling">enable_profiling() (torch_tensorrt.runtime.TorchTensorRTModule method)</a>
 </li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.EngineCapability">EngineCapability (class in torch_tensorrt)</a>
 </li>
       <li><a href="py_api/logging.html#torch_tensorrt.logging.errors">errors (class in torch_tensorrt.logging)</a>
@@ -736,15 +710,13 @@ document.write(`
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.dtype.i8">i8 (torch_tensorrt.dtype attribute)</a>
 </li>
-      <li><a href="py_api/logging.html#torch_tensorrt.logging.info">info (class in torch_tensorrt.logging)</a>
-</li>
   </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="py_api/logging.html#torch_tensorrt.logging.info">info (class in torch_tensorrt.logging)</a>
+</li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.Input">Input (class in torch_tensorrt)</a>
 </li>
       <li><a href="py_api/kernels.html#torch_tensorrt.kernels.InputDecl">InputDecl (class in torch_tensorrt.kernels)</a>
-</li>
-      <li><a href="py_api/fx.html#torch_tensorrt.fx.InputTensorSpec">InputTensorSpec (class in torch_tensorrt.fx)</a>
 </li>
       <li><a href="py_api/logging.html#torch_tensorrt.logging.internal_errors">internal_errors (class in torch_tensorrt.logging)</a>
 </li>
@@ -794,15 +766,11 @@ document.write(`
 </li>
         <li><a href="py_api/executorch.html#module-torch_tensorrt.executorch">torch_tensorrt.executorch</a>
 </li>
-        <li><a href="py_api/fx.html#module-torch_tensorrt.fx">torch_tensorrt.fx</a>
-</li>
         <li><a href="py_api/kernels.html#module-torch_tensorrt.kernels">torch_tensorrt.kernels</a>
 </li>
         <li><a href="py_api/logging.html#module-torch_tensorrt.logging">torch_tensorrt.logging</a>
 </li>
         <li><a href="py_api/runtime.html#module-torch_tensorrt.runtime">torch_tensorrt.runtime</a>
-</li>
-        <li><a href="py_api/ts.html#module-torch_tensorrt.ts">torch_tensorrt.ts</a>
 </li>
       </ul></li>
   </ul></td>
@@ -911,8 +879,6 @@ document.write(`
   <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/executorch.html#torch_tensorrt.executorch.TensorRTBackend">TensorRTBackend (class in torch_tensorrt.executorch)</a>
 </li>
-      <li><a href="py_api/ts.html#torch_tensorrt.ts.TensorRTCompileSpec">TensorRTCompileSpec() (in module torch_tensorrt.ts)</a>
-</li>
       <li><a href="py_api/executorch.html#torch_tensorrt.executorch.TensorRTPartitioner">TensorRTPartitioner (class in torch_tensorrt.executorch)</a>
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.DeviceType.to">to() (torch_tensorrt.DeviceType method)</a>
@@ -947,13 +913,6 @@ document.write(`
 </li>
       </ul></li>
       <li>
-    torch_tensorrt.fx
-
-      <ul>
-        <li><a href="py_api/fx.html#module-torch_tensorrt.fx">module</a>
-</li>
-      </ul></li>
-      <li>
     torch_tensorrt.kernels
 
       <ul>
@@ -974,82 +933,573 @@ document.write(`
         <li><a href="py_api/runtime.html#module-torch_tensorrt.runtime">module</a>
 </li>
       </ul></li>
-      <li>
-    torch_tensorrt.ts
-
-      <ul>
-        <li><a href="py_api/ts.html#module-torch_tensorrt.ts">module</a>
+      <li><a href="_cpp_api/variable_runtime_8h_1a5b061c0da687a4f674d128d5be41be29.html#_CPPv4N14torch_tensorrt4core7runtime11ABI_VERSIONE">torch_tensorrt::core::runtime::ABI_VERSION (C++ member)</a>
 </li>
-      </ul></li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataTypeE">torch_tensorrt::DataType (C++ class)</a>
+      <li><a href="_cpp_api/function_TRTEngine_8h_1a74149dbefaa4824aeddb1116cc68208f.html#_CPPv4N14torch_tensorrt4core7runtime22alias_kind_from_stringERKNSt6stringE">torch_tensorrt::core::runtime::alias_kind_from_string (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType8DataTypeE5Value">torch_tensorrt::DataType::DataType (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType8DataTypeEN3c1010ScalarTypeE">[1]</a>, <a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType8DataTypeEv">[2]</a>
+      <li><a href="_cpp_api/function_TRTEngine_8h_1a3367eec1db85e25ba803639214041ef7.html#_CPPv4N14torch_tensorrt4core7runtime20alias_kind_to_stringE9AliasKind">torch_tensorrt::core::runtime::alias_kind_to_string (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataTypecvbEv">torch_tensorrt::DataType::operator bool (C++ function)</a>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1AliasedIOSpec.html#_CPPv4N14torch_tensorrt4core7runtime13AliasedIOSpecE">torch_tensorrt::core::runtime::AliasedIOSpec (C++ struct)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4NK14torch_tensorrt8DataTypecv5ValueEv">torch_tensorrt::DataType::operator Value (C++ function)</a>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1AliasedIOSpec.html#_CPPv4N14torch_tensorrt4core7runtime13AliasedIOSpec18input_binding_nameE">torch_tensorrt::core::runtime::AliasedIOSpec::input_binding_name (C++ member)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4NK14torch_tensorrt8DataTypeneE8DataType">torch_tensorrt::DataType::operator!= (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4NK14torch_tensorrt8DataTypeneEN8DataType5ValueE">[1]</a>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1AliasedIOSpec.html#_CPPv4N14torch_tensorrt4core7runtime13AliasedIOSpec4kindE">torch_tensorrt::core::runtime::AliasedIOSpec::kind (C++ member)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4NK14torch_tensorrt8DataTypeeqE8DataType">torch_tensorrt::DataType::operator== (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4NK14torch_tensorrt8DataTypeeqEN8DataType5ValueE">[1]</a>
+      <li><a href="_cpp_api/enum_TRTEngine_8h_1a2c338f8fb4af573ff8161ee9ea027059.html#_CPPv4N14torch_tensorrt4core7runtime9AliasKindE">torch_tensorrt::core::runtime::AliasKind (C++ enum)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType5ValueE">torch_tensorrt::DataType::Value (C++ enum)</a>
+      <li><a href="_cpp_api/enum_TRTEngine_8h_1a2c338f8fb4af573ff8161ee9ea027059.html#_CPPv4N14torch_tensorrt4core7runtime9AliasKind14kKVCacheUpdateE">torch_tensorrt::core::runtime::AliasKind::kKVCacheUpdate (C++ enumerator)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType5Value5kBoolE">torch_tensorrt::DataType::Value::kBool (C++ enumerator)</a>
+      <li><a href="_cpp_api/enum_TRTEngine_8h_1a2c338f8fb4af573ff8161ee9ea027059.html#_CPPv4N14torch_tensorrt4core7runtime9AliasKind5kUserE">torch_tensorrt::core::runtime::AliasKind::kUser (C++ enumerator)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType5Value5kCharE">torch_tensorrt::DataType::Value::kChar (C++ enumerator)</a>
+      <li><a href="_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1afdc7ed8a56b21411e73d23931982b5a5.html#_CPPv4N14torch_tensorrt4core7runtime25all_binding_names_presentERKNSt6vectorINSt6stringEEE">torch_tensorrt::core::runtime::all_binding_names_present (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType5Value7kDoubleE">torch_tensorrt::DataType::Value::kDouble (C++ enumerator)</a>
+      <li><a href="_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1a137a19c7db73080ae23f759151363621.html#_CPPv4N14torch_tensorrt4core7runtime19append_binding_nameERNSt6vectorINSt6stringEEERKNSt6stringE">torch_tensorrt::core::runtime::append_binding_name (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType5Value6kFloatE">torch_tensorrt::DataType::Value::kFloat (C++ enumerator)</a>
+      <li><a href="_cpp_api/function_runtime_8h_1a5256b54efb87fcfed49e0610e8e89e6e.html#_CPPv4N14torch_tensorrt4core7runtime13base64_decodeERKNSt6stringE">torch_tensorrt::core::runtime::base64_decode (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType5Value5kHalfE">torch_tensorrt::DataType::Value::kHalf (C++ enumerator)</a>
+      <li><a href="_cpp_api/function_runtime_8h_1a2ae4191c9b1a9b0d46de3c25554f82c3.html#_CPPv4N14torch_tensorrt4core7runtime13base64_encodeERKNSt6stringE">torch_tensorrt::core::runtime::base64_encode (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType5Value4kIntE">torch_tensorrt::DataType::Value::kInt (C++ enumerator)</a>
+      <li><a href="_cpp_api/function_CUDAGraphUtils_8h_1a9050047326e5a94f790057c399ab4491.html#_CPPv4I0EN14torch_tensorrt4core7runtime24capture_cudagraph_safelyEvRN2at4cuda9CUDAGraphERR9CaptureFn">torch_tensorrt::core::runtime::capture_cudagraph_safely (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType5Value5kLongE">torch_tensorrt::DataType::Value::kLong (C++ enumerator)</a>
+      <li><a href="_cpp_api/variable_runtime_8h_1aac34e9336606ec11570fa7c636b9025a.html#_CPPv4N14torch_tensorrt4core7runtime15CUDAGRAPHS_MODEE">torch_tensorrt::core::runtime::CUDAGRAPHS_MODE (C++ member)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1DataType.html#_CPPv4N14torch_tensorrt8DataType5Value8kUnknownE">torch_tensorrt::DataType::Value::kUnknown (C++ enumerator)</a>
+      <li><a href="_cpp_api/enum_runtime_8h_1ac49bd96b997911a31a2d5820ba00d801.html#_CPPv4N14torch_tensorrt4core7runtime14CudaGraphsModeE">torch_tensorrt::core::runtime::CudaGraphsMode (C++ enum)</a>
 </li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6DeviceE">torch_tensorrt::Device (C++ struct)</a>
+      <li><a href="_cpp_api/enum_runtime_8h_1ac49bd96b997911a31a2d5820ba00d801.html#_CPPv4N14torch_tensorrt4core7runtime14CudaGraphsMode8STANDARDE">torch_tensorrt::core::runtime::CudaGraphsMode::STANDARD (C++ enumerator)</a>
 </li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device18allow_gpu_fallbackE">torch_tensorrt::Device::allow_gpu_fallback (C++ member)</a>
+      <li><a href="_cpp_api/enum_runtime_8h_1ac49bd96b997911a31a2d5820ba00d801.html#_CPPv4N14torch_tensorrt4core7runtime14CudaGraphsMode19SUBGRAPH_CUDAGRAPHSE">torch_tensorrt::core::runtime::CudaGraphsMode::SUBGRAPH_CUDAGRAPHS (C++ enumerator)</a>
 </li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device6DeviceEv">torch_tensorrt::Device::Device (C++ function)</a>
+      <li><a href="_cpp_api/enum_runtime_8h_1ac49bd96b997911a31a2d5820ba00d801.html#_CPPv4N14torch_tensorrt4core7runtime14CudaGraphsMode22WHOLE_GRAPH_CUDAGRAPHSE">torch_tensorrt::core::runtime::CudaGraphsMode::WHOLE_GRAPH_CUDAGRAPHS (C++ enumerator)</a>
 </li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device11device_typeE">torch_tensorrt::Device::device_type (C++ member)</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4N14torch_tensorrt4core7runtime17CudaGraphStrategyE">torch_tensorrt::core::runtime::CudaGraphStrategy (C++ class)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4N14torch_tensorrt6Device10DeviceTypeE">torch_tensorrt::Device::DeviceType (C++ class)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device10DeviceTypeE">[1]</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4N14torch_tensorrt4core7runtime17CudaGraphStrategy17CudaGraphStrategyE5Value">torch_tensorrt::core::runtime::CudaGraphStrategy::CudaGraphStrategy (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4N14torch_tensorrt4core7runtime17CudaGraphStrategy17CudaGraphStrategyEv">[1]</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4N14torch_tensorrt6Device10DeviceType10DeviceTypeE5Value">torch_tensorrt::Device::DeviceType::DeviceType (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4N14torch_tensorrt6Device10DeviceType10DeviceTypeEN3c1010DeviceTypeE">[1]</a>, <a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4N14torch_tensorrt6Device10DeviceType10DeviceTypeEv">[2]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device10DeviceType10DeviceTypeE5Value">[3]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device10DeviceType10DeviceTypeEN3c1010DeviceTypeE">[4]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device10DeviceType10DeviceTypeEv">[5]</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4N14torch_tensorrt4core7runtime17CudaGraphStrategy11from_stringENSt11string_viewE">torch_tensorrt::core::runtime::CudaGraphStrategy::from_string (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4N14torch_tensorrt6Device10DeviceTypecvbEv">torch_tensorrt::Device::DeviceType::operator bool (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device10DeviceTypecvbEv">[1]</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4N14torch_tensorrt4core7runtime17CudaGraphStrategy15from_underlyingE7int64_t">torch_tensorrt::core::runtime::CudaGraphStrategy::from_underlying (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4NK14torch_tensorrt6Device10DeviceTypecv5ValueEv">torch_tensorrt::Device::DeviceType::operator Value (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4NK14torch_tensorrt6Device10DeviceTypecv5ValueEv">[1]</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4N14torch_tensorrt4core7runtime17CudaGraphStrategycvbEv">torch_tensorrt::core::runtime::CudaGraphStrategy::operator bool (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4NK14torch_tensorrt6Device10DeviceTypeneE10DeviceType">torch_tensorrt::Device::DeviceType::operator!= (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4NK14torch_tensorrt6Device10DeviceTypeneE10DeviceType">[1]</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime17CudaGraphStrategycv5ValueEv">torch_tensorrt::core::runtime::CudaGraphStrategy::operator Value (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4NK14torch_tensorrt6Device10DeviceTypeeqE10DeviceType">torch_tensorrt::Device::DeviceType::operator== (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4NK14torch_tensorrt6Device10DeviceTypeeqE10DeviceType">[1]</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime17CudaGraphStrategyneE17CudaGraphStrategy">torch_tensorrt::core::runtime::CudaGraphStrategy::operator!= (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime17CudaGraphStrategyneE5Value">[1]</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4N14torch_tensorrt6Device10DeviceType5ValueE">torch_tensorrt::Device::DeviceType::Value (C++ enum)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device10DeviceType5ValueE">[1]</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime17CudaGraphStrategyeqE17CudaGraphStrategy">torch_tensorrt::core::runtime::CudaGraphStrategy::operator== (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime17CudaGraphStrategyeqE5Value">[1]</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4N14torch_tensorrt6Device10DeviceType5Value4kDLAE">torch_tensorrt::Device::DeviceType::Value::kDLA (C++ enumerator)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device10DeviceType5Value4kDLAE">[1]</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime17CudaGraphStrategy9to_stringEv">torch_tensorrt::core::runtime::CudaGraphStrategy::to_string (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html#_CPPv4N14torch_tensorrt6Device10DeviceType5Value4kGPUE">torch_tensorrt::Device::DeviceType::Value::kGPU (C++ enumerator)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device10DeviceType5Value4kGPUE">[1]</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime17CudaGraphStrategy13to_underlyingEv">torch_tensorrt::core::runtime::CudaGraphStrategy::to_underlying (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device8dla_coreE">torch_tensorrt::Device::dla_core (C++ member)</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4N14torch_tensorrt4core7runtime17CudaGraphStrategy5ValueE">torch_tensorrt::core::runtime::CudaGraphStrategy::Value (C++ enum)</a>
 </li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Device.html#_CPPv4N14torch_tensorrt6Device6gpu_idE">torch_tensorrt::Device::gpu_id (C++ member)</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4N14torch_tensorrt4core7runtime17CudaGraphStrategy5Value9kDISABLEDE">torch_tensorrt::core::runtime::CudaGraphStrategy::Value::kDISABLED (C++ enumerator)</a>
 </li>
-      <li><a href="_cpp_api/function_torch__tensorrt_8h_1ad6a4ee8ca6c8f6e5519eb1128ec7f4a1.html#_CPPv4N14torch_tensorrt15dump_build_infoEv">torch_tensorrt::dump_build_info (C++ function)</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html#_CPPv4N14torch_tensorrt4core7runtime17CudaGraphStrategy5Value20kWHOLE_GRAPH_CAPTUREE">torch_tensorrt::core::runtime::CudaGraphStrategy::Value::kWHOLE_GRAPH_CAPTURE (C++ enumerator)</a>
 </li>
-      <li><a href="_cpp_api/enum_torch__tensorrt_8h_1a3fbe5d72e4fc624dbd038853079620eb.html#_CPPv4N14torch_tensorrt16EngineCapabilityE">torch_tensorrt::EngineCapability (C++ enum)</a>
+      <li><a href="_cpp_api/function_runtime_8h_1ac7368439320b9cf5931c9772055960bd.html#_CPPv4N14torch_tensorrt4core7runtime22deserialize_aliased_ioERKNSt6stringE">torch_tensorrt::core::runtime::deserialize_aliased_io (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/enum_torch__tensorrt_8h_1a3fbe5d72e4fc624dbd038853079620eb.html#_CPPv4N14torch_tensorrt16EngineCapability15kDLA_STANDALONEE">torch_tensorrt::EngineCapability::kDLA_STANDALONE (C++ enumerator)</a>
+      <li><a href="_cpp_api/variable_RTDevice_8h_1aabe91743ee6de77b73d2311c6de73a13.html#_CPPv4N14torch_tensorrt4core7runtime17DEVICE_INFO_DELIME">torch_tensorrt::core::runtime::DEVICE_INFO_DELIM (C++ member)</a>
 </li>
-      <li><a href="_cpp_api/enum_torch__tensorrt_8h_1a3fbe5d72e4fc624dbd038853079620eb.html#_CPPv4N14torch_tensorrt16EngineCapability7kSAFETYE">torch_tensorrt::EngineCapability::kSAFETY (C++ enumerator)</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList.html#_CPPv4N14torch_tensorrt4core7runtime10DeviceListE">torch_tensorrt::core::runtime::DeviceList (C++ class)</a>
 </li>
-      <li><a href="_cpp_api/enum_torch__tensorrt_8h_1a3fbe5d72e4fc624dbd038853079620eb.html#_CPPv4N14torch_tensorrt16EngineCapability9kSTANDARDE">torch_tensorrt::EngineCapability::kSTANDARD (C++ enumerator)</a>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList.html#_CPPv4N14torch_tensorrt4core7runtime10DeviceList10DeviceListEv">torch_tensorrt::core::runtime::DeviceList::DeviceList (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList.html#_CPPv4N14torch_tensorrt4core7runtime10DeviceList9dump_listEv">torch_tensorrt::core::runtime::DeviceList::dump_list (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList.html#_CPPv4N14torch_tensorrt4core7runtime10DeviceList4findEi">torch_tensorrt::core::runtime::DeviceList::find (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList.html#_CPPv4N14torch_tensorrt4core7runtime10DeviceList11get_devicesEv">torch_tensorrt::core::runtime::DeviceList::get_devices (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList.html#_CPPv4N14torch_tensorrt4core7runtime10DeviceList6insertEi8RTDevice">torch_tensorrt::core::runtime::DeviceList::insert (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator.html#_CPPv4N14torch_tensorrt4core7runtime22DynamicOutputAllocatorE">torch_tensorrt::core::runtime::DynamicOutputAllocator (C++ class)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator.html#_CPPv4N14torch_tensorrt4core7runtime22DynamicOutputAllocator22DynamicOutputAllocatorERKNSt13unordered_mapINSt6stringEN2at10ScalarTypeEEE">torch_tensorrt::core::runtime::DynamicOutputAllocator::DynamicOutputAllocator (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator.html#_CPPv4NK14torch_tensorrt4core7runtime22DynamicOutputAllocator10getBuffersEv">torch_tensorrt::core::runtime::DynamicOutputAllocator::getBuffers (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator.html#_CPPv4NK14torch_tensorrt4core7runtime22DynamicOutputAllocator9getShapesEv">torch_tensorrt::core::runtime::DynamicOutputAllocator::getShapes (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator.html#_CPPv4N14torch_tensorrt4core7runtime22DynamicOutputAllocator11notifyShapeEPKcRKN8nvinfer14DimsE">torch_tensorrt::core::runtime::DynamicOutputAllocator::notifyShape (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator.html#_CPPv4N14torch_tensorrt4core7runtime22DynamicOutputAllocator21reallocateOutputAsyncEPKcPv8uint64_t8uint64_t12cudaStream_t">torch_tensorrt::core::runtime::DynamicOutputAllocator::reallocateOutputAsync (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4N14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategyE">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy (C++ class)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4N14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategy41DynamicShapesKernelSpecializationStrategyE5Value">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::DynamicShapesKernelSpecializationStrategy (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4N14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategy41DynamicShapesKernelSpecializationStrategyEv">[1]</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4N14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategy11from_stringENSt11string_viewE">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::from_string (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4N14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategy15from_underlyingE7int64_t">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::from_underlying (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4N14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategycvbEv">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::operator bool (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategycv5ValueEv">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::operator Value (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategyneE41DynamicShapesKernelSpecializationStrategy">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::operator!= (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategyneE5Value">[1]</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategyeqE41DynamicShapesKernelSpecializationStrategy">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::operator== (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategyeqE5Value">[1]</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategy9to_stringEv">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::to_string (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4NK14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategy13to_underlyingEv">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::to_underlying (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4N14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategy5ValueE">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::Value (C++ enum)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4N14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategy5Value6kEAGERE">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::Value::kEAGER (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4N14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategy5Value5kLAZYE">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::Value::kLAZY (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html#_CPPv4N14torch_tensorrt4core7runtime41DynamicShapesKernelSpecializationStrategy5Value5kNONEE">torch_tensorrt::core::runtime::DynamicShapesKernelSpecializationStrategy::Value::kNONE (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/typedef_runtime_8h_1aa04e53ccffbdbc7f8b43452abbe93a65.html#_CPPv4N14torch_tensorrt4core7runtime8EngineIDE">torch_tensorrt::core::runtime::EngineID (C++ type)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1a09109991bda0c69d69a52031f3bde76d.html#_CPPv4N14torch_tensorrt4core7runtime14execute_engineENSt6vectorIN2at6TensorEEEN3c1013intrusive_ptrI9TRTEngineEE">torch_tensorrt::core::runtime::execute_engine (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1aec77b832e84d2e08f8dfb5cac205139d.html#_CPPv4N14torch_tensorrt4core7runtime23find_compatible_devicesERK8RTDeviceb">torch_tensorrt::core::runtime::find_compatible_devices (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/typedef_TRTEngine_8h_1ac56f90618580c498449682b0a02b6ab8.html#_CPPv4N14torch_tensorrt4core7runtime14FlattenedStateE">torch_tensorrt::core::runtime::FlattenedState (C++ type)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1a00d956755e490c96ae12d03b3dd53b62.html#_CPPv4N14torch_tensorrt4core7runtime25get_available_device_listEv">torch_tensorrt::core::runtime::get_available_device_list (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1a9cd5ed085f1bbdf23de39065f56cf830.html#_CPPv4N14torch_tensorrt4core7runtime19get_cudagraphs_modeEv">torch_tensorrt::core::runtime::get_cudagraphs_mode (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1a69ff48e1e54cb1ef162c7aa6d1e56614.html#_CPPv4N14torch_tensorrt4core7runtime18get_current_deviceEv">torch_tensorrt::core::runtime::get_current_device (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_Platform_8h_1a7699ee49939561a9525a45fe8265e884.html#_CPPv4N14torch_tensorrt4core7runtime20get_current_platformEv">torch_tensorrt::core::runtime::get_current_platform (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1a2f122f23ebdd225bde4cae48bdbb26eb.html#_CPPv4N14torch_tensorrt4core7runtime21get_dla_supported_SMsEv">torch_tensorrt::core::runtime::get_dla_supported_SMs (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1afb26cc2194cd50214ec643dd6077833c.html#_CPPv4N14torch_tensorrt4core7runtime26get_most_compatible_deviceERK8RTDeviceRK8RTDeviceb">torch_tensorrt::core::runtime::get_most_compatible_device (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1aeec9e3dd08308e463e922968fe48891d.html#_CPPv4N14torch_tensorrt4core7runtime26get_multi_device_safe_modeEv">torch_tensorrt::core::runtime::get_multi_device_safe_mode (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_Platform_8h_1a2fb27dd055f5b61853952304070cb66a.html#_CPPv4N14torch_tensorrt4core7runtime21get_platform_name_mapEv">torch_tensorrt::core::runtime::get_platform_name_map (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1a2095dbb5d82ae7cd61fea50b277207fc.html#_CPPv4N14torch_tensorrt4core7runtime26infer_engine_binding_namesERKN8nvinfer111ICudaEngineER20TensorRTBindingNames">torch_tensorrt::core::runtime::infer_engine_binding_names (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_Platform_8h_1a3577bf59d73f9af14d24c00f6b0e8219.html#_CPPv4N14torch_tensorrt4core7runtime32is_supported_on_current_platformE8Platform">torch_tensorrt::core::runtime::is_supported_on_current_platform (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/variable_core_2runtime_2TensorRTBindingNames_8h_1a79822c95e00210a54278b66a1832a305.html#_CPPv4N14torch_tensorrt4core7runtime21kBindingNameDelimiterE">torch_tensorrt::core::runtime::kBindingNameDelimiter (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/variable_runtime_8h_1a4ac284d95c0ad5edaf812acf613a5fdf.html#_CPPv4N14torch_tensorrt4core7runtime25kSerializedInfoIndexNamesE">torch_tensorrt::core::runtime::kSerializedInfoIndexNames (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/variable_runtime_8h_1af9215f1209fd0f10c9bb837d2cb47536.html#_CPPv4N14torch_tensorrt4core7runtime22MULTI_DEVICE_SAFE_MODEE">torch_tensorrt::core::runtime::MULTI_DEVICE_SAFE_MODE (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1a57b4510edfc0b879626f9b93ec5cdde7.html#_CPPv4N14torch_tensorrt4core7runtime22multi_gpu_device_checkEv">torch_tensorrt::core::runtime::multi_gpu_device_check (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_RuntimeSettings_8h_1a55b64157300052885fb8ac60245112a1.html#_CPPv4N14torch_tensorrt4core7runtimelsERNSt7ostreamE17CudaGraphStrategy">torch_tensorrt::core::runtime::operator&lt;&lt; (C++ function)</a>, <a href="_cpp_api/function_RuntimeSettings_8h_1aaa9c76c1c9c1fcae925899ad7909943a.html#_CPPv4N14torch_tensorrt4core7runtimelsERNSt7ostreamERK15RuntimeSettings">[1]</a>, <a href="_cpp_api/function_RuntimeSettings_8h_1ab01c7d2f7107e5e11a86c1b7cdfa1718.html#_CPPv4N14torch_tensorrt4core7runtimelsERNSt7ostreamE41DynamicShapesKernelSpecializationStrategy">[2]</a>, <a href="_cpp_api/function_TRTRuntimeConfig_8h_1aac5c9dd1b64b80daa11cb63313ebb7bf.html#_CPPv4N14torch_tensorrt4core7runtimelsERNSt7ostreamERK16TRTRuntimeConfig">[3]</a>
+</li>
+      <li><a href="_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1aec47a18cf53f0acf0d344ed60ba43edc.html#_CPPv4N14torch_tensorrt4core7runtime19parse_binding_indexERKNSt6stringERNSt6size_tE">torch_tensorrt::core::runtime::parse_binding_index (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8PlatformE">torch_tensorrt::core::runtime::Platform (C++ struct)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8Platform9_platformE">torch_tensorrt::core::runtime::Platform::_platform (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8PlatformlsERNSt7ostreamERK8Platform">torch_tensorrt::core::runtime::Platform::operator&lt;&lt; (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8PlatformaSERK8Platform">torch_tensorrt::core::runtime::Platform::operator= (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8PlatformeqERK8PlatformRK8Platform">torch_tensorrt::core::runtime::Platform::operator== (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8Platform8PlatformE12PlatformEnum">torch_tensorrt::core::runtime::Platform::Platform (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8Platform8PlatformERKNSt6stringE">[1]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8Platform8PlatformEv">[2]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8Platform12PlatformEnumE">torch_tensorrt::core::runtime::Platform::PlatformEnum (C++ enum)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8Platform12PlatformEnum14kLINUX_AARCH64E">torch_tensorrt::core::runtime::Platform::PlatformEnum::kLINUX_AARCH64 (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8Platform12PlatformEnum13kLINUX_X86_64E">torch_tensorrt::core::runtime::Platform::PlatformEnum::kLINUX_X86_64 (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8Platform12PlatformEnum8kUNKNOWNE">torch_tensorrt::core::runtime::Platform::PlatformEnum::kUNKNOWN (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8Platform12PlatformEnum10kWIN_ARM64E">torch_tensorrt::core::runtime::Platform::PlatformEnum::kWIN_ARM64 (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4N14torch_tensorrt4core7runtime8Platform12PlatformEnum11kWIN_X86_64E">torch_tensorrt::core::runtime::Platform::PlatformEnum::kWIN_X86_64 (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html#_CPPv4NK14torch_tensorrt4core7runtime8Platform9serializeEv">torch_tensorrt::core::runtime::Platform::serialize (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDeviceE">torch_tensorrt::core::runtime::RTDevice (C++ struct)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevice11device_nameE">torch_tensorrt::core::runtime::RTDevice::device_name (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevice11device_typeE">torch_tensorrt::core::runtime::RTDevice::device_type (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4NK14torch_tensorrt4core7runtime8RTDevice15getSMCapabilityEv">torch_tensorrt::core::runtime::RTDevice::getSMCapability (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevice2idE">torch_tensorrt::core::runtime::RTDevice::id (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevice5majorE">torch_tensorrt::core::runtime::RTDevice::major (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevice5minorE">torch_tensorrt::core::runtime::RTDevice::minor (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevicelsERNSt7ostreamERK8RTDevice">torch_tensorrt::core::runtime::RTDevice::operator&lt;&lt; (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDeviceaSERK8RTDevice">torch_tensorrt::core::runtime::RTDevice::operator= (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevice8RTDeviceE7int64_tN8nvinfer110DeviceTypeE">torch_tensorrt::core::runtime::RTDevice::RTDevice (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevice8RTDeviceENSt6stringE">[1]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevice8RTDeviceERK8RTDevice">[2]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevice8RTDeviceEv">[3]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDevice9serializeEv">torch_tensorrt::core::runtime::RTDevice::serialize (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html#_CPPv4N14torch_tensorrt4core7runtime8RTDeviceD0Ev">torch_tensorrt::core::runtime::RTDevice::~RTDevice (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle.html#_CPPv4N14torch_tensorrt4core7runtime18RuntimeCacheHandleE">torch_tensorrt::core::runtime::RuntimeCacheHandle (C++ class)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle.html#_CPPv4N14torch_tensorrt4core7runtime18RuntimeCacheHandle11deserializeEN2at6TensorE">torch_tensorrt::core::runtime::RuntimeCacheHandle::deserialize (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle.html#_CPPv4NK14torch_tensorrt4core7runtime18RuntimeCacheHandle9has_cacheEv">torch_tensorrt::core::runtime::RuntimeCacheHandle::has_cache (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle.html#_CPPv4N14torch_tensorrt4core7runtime18RuntimeCacheHandle4pathE">torch_tensorrt::core::runtime::RuntimeCacheHandle::path (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle.html#_CPPv4N14torch_tensorrt4core7runtime18RuntimeCacheHandle18RuntimeCacheHandleENSt6stringE">torch_tensorrt::core::runtime::RuntimeCacheHandle::RuntimeCacheHandle (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle.html#_CPPv4NK14torch_tensorrt4core7runtime18RuntimeCacheHandle9serializeEv">torch_tensorrt::core::runtime::RuntimeCacheHandle::serialize (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings.html#_CPPv4N14torch_tensorrt4core7runtime15RuntimeSettingsE">torch_tensorrt::core::runtime::RuntimeSettings (C++ struct)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings.html#_CPPv4N14torch_tensorrt4core7runtime15RuntimeSettings19cuda_graph_strategyE">torch_tensorrt::core::runtime::RuntimeSettings::cuda_graph_strategy (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings.html#_CPPv4N14torch_tensorrt4core7runtime15RuntimeSettings45dynamic_shapes_kernel_specialization_strategyE">torch_tensorrt::core::runtime::RuntimeSettings::dynamic_shapes_kernel_specialization_strategy (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings.html#_CPPv4NK14torch_tensorrt4core7runtime15RuntimeSettingsneERK15RuntimeSettings">torch_tensorrt::core::runtime::RuntimeSettings::operator!= (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings.html#_CPPv4NK14torch_tensorrt4core7runtime15RuntimeSettingseqERK15RuntimeSettings">torch_tensorrt::core::runtime::RuntimeSettings::operator== (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings.html#_CPPv4N14torch_tensorrt4core7runtime15RuntimeSettings13runtime_cacheE">torch_tensorrt::core::runtime::RuntimeSettings::runtime_cache (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings.html#_CPPv4NK14torch_tensorrt4core7runtime15RuntimeSettings6to_strEv">torch_tensorrt::core::runtime::RuntimeSettings::to_str (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1abe41b0bfd59cbbc6d1bd85f2254f2417.html#_CPPv4N14torch_tensorrt4core7runtime20serialize_aliased_ioERKNSt13unordered_mapINSt6stringE13AliasedIOSpecEE">torch_tensorrt::core::runtime::serialize_aliased_io (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1af321aea3d1463e3a45b8e96a13375100.html#_CPPv4N14torch_tensorrt4core7runtime23serialize_binding_namesERKNSt6vectorINSt6stringEEE">torch_tensorrt::core::runtime::serialize_binding_names (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1ada1a55de2e74677bfa0d2e94665b02d5.html#_CPPv4N14torch_tensorrt4core7runtime18serialize_bindingsERKNSt6vectorINSt6stringEEE">torch_tensorrt::core::runtime::serialize_bindings (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndexE">torch_tensorrt::core::runtime::SerializedInfoIndex (C++ enum)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex14ABI_TARGET_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::ABI_TARGET_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex14ALIASED_IO_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::ALIASED_IO_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex10DEVICE_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::DEVICE_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex10ENGINE_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::ENGINE_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex17HW_COMPATIBLE_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::HW_COMPATIBLE_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex23INPUT_BINDING_NAMES_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::INPUT_BINDING_NAMES_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex8NAME_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::NAME_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex24OUTPUT_BINDING_NAMES_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::OUTPUT_BINDING_NAMES_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex31REQUIRES_NATIVE_MULTIDEVICE_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::REQUIRES_NATIVE_MULTIDEVICE_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex29REQUIRES_OUTPUT_ALLOCATOR_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::REQUIRES_OUTPUT_ALLOCATOR_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex32RESOURCE_ALLOCATION_STRATEGY_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::RESOURCE_ALLOCATION_STRATEGY_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex17SERIALIZATION_LENE">torch_tensorrt::core::runtime::SerializedInfoIndex::SERIALIZATION_LEN (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex23SERIALIZED_METADATA_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::SERIALIZED_METADATA_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html#_CPPv4N14torch_tensorrt4core7runtime19SerializedInfoIndex19TARGET_PLATFORM_IDXE">torch_tensorrt::core::runtime::SerializedInfoIndex::TARGET_PLATFORM_IDX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1a6f073a4225696273c0ed6470dbecb770.html#_CPPv4N14torch_tensorrt4core7runtime19set_cudagraphs_modeE14CudaGraphsMode">torch_tensorrt::core::runtime::set_cudagraphs_mode (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1a116a33d44e8e09622ac318a46ce66901.html#_CPPv4N14torch_tensorrt4core7runtime26set_multi_device_safe_modeEb">torch_tensorrt::core::runtime::set_multi_device_safe_mode (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_runtime_8h_1ae2d3db97374f9d79cc1f6dd627dcd1cc.html#_CPPv4N14torch_tensorrt4core7runtime13set_rt_deviceER8RTDevice">torch_tensorrt::core::runtime::set_rt_device (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1a4ac28a7de9598a9b662c7039ac921187.html#_CPPv4N14torch_tensorrt4core7runtime30split_serialized_binding_namesERKNSt6stringE">torch_tensorrt::core::runtime::split_serialized_binding_names (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TensorRTBindingNames.html#_CPPv4N14torch_tensorrt4core7runtime20TensorRTBindingNamesE">torch_tensorrt::core::runtime::TensorRTBindingNames (C++ struct)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TensorRTBindingNames.html#_CPPv4N14torch_tensorrt4core7runtime20TensorRTBindingNames9input_mapE">torch_tensorrt::core::runtime::TensorRTBindingNames::input_map (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TensorRTBindingNames.html#_CPPv4N14torch_tensorrt4core7runtime20TensorRTBindingNames11input_namesE">torch_tensorrt::core::runtime::TensorRTBindingNames::input_names (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TensorRTBindingNames.html#_CPPv4N14torch_tensorrt4core7runtime20TensorRTBindingNames10output_mapE">torch_tensorrt::core::runtime::TensorRTBindingNames::output_map (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TensorRTBindingNames.html#_CPPv4N14torch_tensorrt4core7runtime20TensorRTBindingNames12output_namesE">torch_tensorrt::core::runtime::TensorRTBindingNames::output_names (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TorchTRTRuntimeStates.html#_CPPv4N14torch_tensorrt4core7runtime21TorchTRTRuntimeStatesE">torch_tensorrt::core::runtime::TorchTRTRuntimeStates (C++ struct)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TorchTRTRuntimeStates.html#_CPPv4N14torch_tensorrt4core7runtime21TorchTRTRuntimeStates15context_changedE">torch_tensorrt::core::runtime::TorchTRTRuntimeStates::context_changed (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TorchTRTRuntimeStates.html#_CPPv4N14torch_tensorrt4core7runtime21TorchTRTRuntimeStates14old_cudagraphsE">torch_tensorrt::core::runtime::TorchTRTRuntimeStates::old_cudagraphs (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TorchTRTRuntimeStates.html#_CPPv4N14torch_tensorrt4core7runtime21TorchTRTRuntimeStates25old_pre_allocated_outputsE">torch_tensorrt::core::runtime::TorchTRTRuntimeStates::old_pre_allocated_outputs (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TorchTRTRuntimeStates.html#_CPPv4N14torch_tensorrt4core7runtime21TorchTRTRuntimeStates18set_runtime_statesEbbb">torch_tensorrt::core::runtime::TorchTRTRuntimeStates::set_runtime_states (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/enum_TRTEngineProfiler_8h_1af8df8116fa1704c408334cae1a511fd0.html#_CPPv4N14torch_tensorrt4core7runtime11TraceFormatE">torch_tensorrt::core::runtime::TraceFormat (C++ enum)</a>
+</li>
+      <li><a href="_cpp_api/enum_TRTEngineProfiler_8h_1af8df8116fa1704c408334cae1a511fd0.html#_CPPv4N14torch_tensorrt4core7runtime11TraceFormat9kPERFETTOE">torch_tensorrt::core::runtime::TraceFormat::kPERFETTO (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/enum_TRTEngineProfiler_8h_1af8df8116fa1704c408334cae1a511fd0.html#_CPPv4N14torch_tensorrt4core7runtime11TraceFormat5kTREXE">torch_tensorrt::core::runtime::TraceFormat::kTREX (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngineE">torch_tensorrt::core::runtime::TRTEngine (C++ struct)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine15__obj_flatten__Ev">torch_tensorrt::core::runtime::TRTEngine::__obj_flatten__ (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine20_native_nccl_supportE">torch_tensorrt::core::runtime::TRTEngine::_native_nccl_support (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine20active_input_tensorsE">torch_tensorrt::core::runtime::TRTEngine::active_input_tensors (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine20active_profile_indexE">torch_tensorrt::core::runtime::TRTEngine::active_profile_index (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine26active_shape_tensor_valuesE">torch_tensorrt::core::runtime::TRTEngine::active_shape_tensor_values (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine27aliased_input_binding_namesE">torch_tensorrt::core::runtime::TRTEngine::aliased_input_binding_names (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine10aliased_ioE">torch_tensorrt::core::runtime::TRTEngine::aliased_io (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine26are_output_tensors_unownedEv">torch_tensorrt::core::runtime::TRTEngine::are_output_tensors_unowned (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19auto_select_profileERKNSt6vectorIN2at6TensorEEE">torch_tensorrt::core::runtime::TRTEngine::auto_select_profile (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine20auto_select_profilesE">torch_tensorrt::core::runtime::TRTEngine::auto_select_profiles (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine13BINDING_DELIME">torch_tensorrt::core::runtime::TRTEngine::BINDING_DELIM (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine13caller_streamE">torch_tensorrt::core::runtime::TRTEngine::caller_stream (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine26clear_active_input_tensorsEv">torch_tensorrt::core::runtime::TRTEngine::clear_active_input_tensors (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine11cuda_engineE">torch_tensorrt::core::runtime::TRTEngine::cuda_engine (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine21cuda_graph_debug_pathE">torch_tensorrt::core::runtime::TRTEngine::cuda_graph_debug_path (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine9cudagraphE">torch_tensorrt::core::runtime::TRTEngine::cudagraph (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine31cudagraph_input_staging_buffersE">torch_tensorrt::core::runtime::TRTEngine::cudagraph_input_staging_buffers (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine32cudagraph_output_staging_buffersE">torch_tensorrt::core::runtime::TRTEngine::cudagraph_output_staging_buffers (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19cudagraph_workspaceE">torch_tensorrt::core::runtime::TRTEngine::cudagraph_workspace (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine14default_streamE">torch_tensorrt::core::runtime::TRTEngine::default_stream (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine11device_infoE">torch_tensorrt::core::runtime::TRTEngine::device_info (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19device_profile_pathE">torch_tensorrt::core::runtime::TRTEngine::device_profile_path (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17disable_profilingEv">torch_tensorrt::core::runtime::TRTEngine::disable_profiling (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine29disable_rtx_native_cudagraphsEv">torch_tensorrt::core::runtime::TRTEngine::disable_rtx_native_cudagraphs (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine22dump_engine_layer_infoEv">torch_tensorrt::core::runtime::TRTEngine::dump_engine_layer_info (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine30dump_engine_layer_info_to_fileERKNSt6stringE">torch_tensorrt::core::runtime::TRTEngine::dump_engine_layer_info_to_file (C++ function)</a>
+</li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17DynamicProfileDimE">torch_tensorrt::core::runtime::TRTEngine::DynamicProfileDim (C++ struct)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1DynamicProfileDim.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17DynamicProfileDimE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17DynamicProfileDim9dim_indexE">torch_tensorrt::core::runtime::TRTEngine::DynamicProfileDim::dim_index (C++ member)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1DynamicProfileDim.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17DynamicProfileDim9dim_indexE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17DynamicProfileDim14profile_rangesE">torch_tensorrt::core::runtime::TRTEngine::DynamicProfileDim::profile_ranges (C++ member)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1DynamicProfileDim.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17DynamicProfileDim14profile_rangesE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine24empty_tensor_placeholderE">torch_tensorrt::core::runtime::TRTEngine::empty_tensor_placeholder (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16enable_profilingEv">torch_tensorrt::core::runtime::TRTEngine::enable_profiling (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine13engine_streamE">torch_tensorrt::core::runtime::TRTEngine::engine_stream (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine20enqueue_profile_pathE">torch_tensorrt::core::runtime::TRTEngine::enqueue_profile_path (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine8exec_ctxEv">torch_tensorrt::core::runtime::TRTEngine::exec_ctx (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine34get_automatic_device_memory_budgetEv">torch_tensorrt::core::runtime::TRTEngine::get_automatic_device_memory_budget (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine24get_device_memory_budgetEv">torch_tensorrt::core::runtime::TRTEngine::get_device_memory_budget (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine21get_engine_layer_infoEv">torch_tensorrt::core::runtime::TRTEngine::get_engine_layer_info (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine32get_resource_allocation_strategyEv">torch_tensorrt::core::runtime::TRTEngine::get_resource_allocation_strategy (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine23get_serialized_metadataEv">torch_tensorrt::core::runtime::TRTEngine::get_serialized_metadata (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine35get_streamable_device_memory_budgetEv">torch_tensorrt::core::runtime::TRTEngine::get_streamable_device_memory_budget (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine10group_nameE">torch_tensorrt::core::runtime::TRTEngine::group_name (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19hardware_compatibleE">torch_tensorrt::core::runtime::TRTEngine::hardware_compatible (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine18has_dynamic_inputsE">torch_tensorrt::core::runtime::TRTEngine::has_dynamic_inputs (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4NK14torch_tensorrt4core7runtime9TRTEngine12has_exec_ctxEv">torch_tensorrt::core::runtime::TRTEngine::has_exec_ctx (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine14in_binding_mapE">torch_tensorrt::core::runtime::TRTEngine::in_binding_map (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16in_binding_namesE">torch_tensorrt::core::runtime::TRTEngine::in_binding_names (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine13infer_outputsENSt6vectorINSt6vectorI7int64_tEEEE">torch_tensorrt::core::runtime::TRTEngine::infer_outputs (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19input_binding_infosE">torch_tensorrt::core::runtime::TRTEngine::input_binding_infos (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine18input_profile_pathE">torch_tensorrt::core::runtime::TRTEngine::input_profile_path (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16InputBindingInfoE">torch_tensorrt::core::runtime::TRTEngine::InputBindingInfo (C++ struct)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16InputBindingInfoE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16InputBindingInfo13expected_typeE">torch_tensorrt::core::runtime::TRTEngine::InputBindingInfo::expected_type (C++ member)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16InputBindingInfo13expected_typeE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16InputBindingInfo16is_aliased_inputE">torch_tensorrt::core::runtime::TRTEngine::InputBindingInfo::is_aliased_input (C++ member)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16InputBindingInfo16is_aliased_inputE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16InputBindingInfo15is_shape_tensorE">torch_tensorrt::core::runtime::TRTEngine::InputBindingInfo::is_shape_tensor (C++ member)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16InputBindingInfo15is_shape_tensorE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16InputBindingInfo4nameE">torch_tensorrt::core::runtime::TRTEngine::InputBindingInfo::name (C++ member)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16InputBindingInfo4nameE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19invalidate_exec_ctxEv">torch_tensorrt::core::runtime::TRTEngine::invalidate_exec_ctx (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4NK14torch_tensorrt4core7runtime9TRTEngine24is_monolithic_capturableE12cudaStream_t">torch_tensorrt::core::runtime::TRTEngine::is_monolithic_capturable (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine2muE">torch_tensorrt::core::runtime::TRTEngine::mu (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine4nameE">torch_tensorrt::core::runtime::TRTEngine::name (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4NK14torch_tensorrt4core7runtime9TRTEngine30num_execution_contexts_createdEv">torch_tensorrt::core::runtime::TRTEngine::num_execution_contexts_created (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine6num_ioE">torch_tensorrt::core::runtime::TRTEngine::num_io (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine25num_optimization_profilesE">torch_tensorrt::core::runtime::TRTEngine::num_optimization_profiles (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEnginelsERNSt7ostreamERK9TRTEngine">torch_tensorrt::core::runtime::TRTEngine::operator&lt;&lt; (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine15out_binding_mapE">torch_tensorrt::core::runtime::TRTEngine::out_binding_map (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17out_binding_namesE">torch_tensorrt::core::runtime::TRTEngine::out_binding_names (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16output_allocatorE">torch_tensorrt::core::runtime::TRTEngine::output_allocator (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19output_profile_pathE">torch_tensorrt::core::runtime::TRTEngine::output_profile_path (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine26output_tensors_are_unownedE">torch_tensorrt::core::runtime::TRTEngine::output_tensors_are_unowned (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17owned_pool_streamE">torch_tensorrt::core::runtime::TRTEngine::owned_pool_stream (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine21pre_allocated_outputsE">torch_tensorrt::core::runtime::TRTEngine::pre_allocated_outputs (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine20profile_dynamic_dimsE">torch_tensorrt::core::runtime::TRTEngine::profile_dynamic_dims (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17profile_executionE">torch_tensorrt::core::runtime::TRTEngine::profile_execution (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4NK14torch_tensorrt4core7runtime9TRTEngine12profile_fitsE7int64_tRKNSt6vectorIN2at6TensorEEE">torch_tensorrt::core::runtime::TRTEngine::profile_fits (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19profile_path_prefixE">torch_tensorrt::core::runtime::TRTEngine::profile_path_prefix (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine4rankE">torch_tensorrt::core::runtime::TRTEngine::rank (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine39record_active_input_tensor_stream_usageERKN3c104cuda10CUDAStreamE">torch_tensorrt::core::runtime::TRTEngine::record_active_input_tensor_stream_usage (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine27requires_native_multideviceE">torch_tensorrt::core::runtime::TRTEngine::requires_native_multidevice (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine25requires_output_allocatorE">torch_tensorrt::core::runtime::TRTEngine::requires_output_allocator (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine26reset_active_input_tensorsEv">torch_tensorrt::core::runtime::TRTEngine::reset_active_input_tensors (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine20reset_captured_graphEv">torch_tensorrt::core::runtime::TRTEngine::reset_captured_graph (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine28resource_allocation_strategyE">torch_tensorrt::core::runtime::TRTEngine::resource_allocation_strategy (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine26ResourceAllocationStrategyE">torch_tensorrt::core::runtime::TRTEngine::ResourceAllocationStrategy (C++ enum)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine26ResourceAllocationStrategy8kDynamicE">torch_tensorrt::core::runtime::TRTEngine::ResourceAllocationStrategy::kDynamic (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine26ResourceAllocationStrategy7kStaticE">torch_tensorrt::core::runtime::TRTEngine::ResourceAllocationStrategy::kStatic (C++ enumerator)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine2rtE">torch_tensorrt::core::runtime::TRTEngine::rt (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine11runtime_cfgE">torch_tensorrt::core::runtime::TRTEngine::runtime_cfg (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine16runtime_settingsE15RuntimeSettings">torch_tensorrt::core::runtime::TRTEngine::runtime_settings (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4NK14torch_tensorrt4core7runtime9TRTEngine16runtime_settingsEv">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine14runtime_statesE">torch_tensorrt::core::runtime::TRTEngine::runtime_states (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine9serializeEv">torch_tensorrt::core::runtime::TRTEngine::serialize (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine23serialize_metadata_onlyEv">torch_tensorrt::core::runtime::TRTEngine::serialize_metadata_only (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine24serialized_engine_tensorEv">torch_tensorrt::core::runtime::TRTEngine::serialized_engine_tensor (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19serialized_metadataE">torch_tensorrt::core::runtime::TRTEngine::serialized_metadata (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine18set_active_profileE7int64_t">torch_tensorrt::core::runtime::TRTEngine::set_active_profile (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine30set_active_profile_with_streamE7int64_tRKN3c104cuda10CUDAStreamE">torch_tensorrt::core::runtime::TRTEngine::set_active_profile_with_stream (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine24set_device_memory_budgetE7int64_t">torch_tensorrt::core::runtime::TRTEngine::set_device_memory_budget (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine29set_output_tensors_as_unownedEb">torch_tensorrt::core::runtime::TRTEngine::set_output_tensors_as_unowned (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine18set_profile_formatENSt6stringE">torch_tensorrt::core::runtime::TRTEngine::set_profile_format (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19set_profiling_pathsEv">torch_tensorrt::core::runtime::TRTEngine::set_profiling_paths (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine32set_resource_allocation_strategyE26ResourceAllocationStrategy">torch_tensorrt::core::runtime::TRTEngine::set_resource_allocation_strategy (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine25setup_input_binding_infosEv">torch_tensorrt::core::runtime::TRTEngine::setup_input_binding_infos (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine27setup_optimization_profilesEv">torch_tensorrt::core::runtime::TRTEngine::setup_optimization_profiles (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine9shape_keyE">torch_tensorrt::core::runtime::TRTEngine::shape_key (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine15target_platformE">torch_tensorrt::core::runtime::TRTEngine::target_platform (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4NK14torch_tensorrt4core7runtime9TRTEngine6to_strEv">torch_tensorrt::core::runtime::TRTEngine::to_str (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine23trt_engine_profile_pathE">torch_tensorrt::core::runtime::TRTEngine::trt_engine_profile_path (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19trt_engine_profilerE">torch_tensorrt::core::runtime::TRTEngine::trt_engine_profiler (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine9TRTEngineENSt6vectorINSt6stringEEE">torch_tensorrt::core::runtime::TRTEngine::TRTEngine (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine9TRTEngineERKNSt6stringENSt11string_viewERK8RTDeviceRKNSt6vectorINSt6stringEEERKNSt6vectorINSt6stringEEERK8PlatformbbRKNSt6stringEKN9TRTEngine26ResourceAllocationStrategyE15RuntimeSettingsRKNSt13unordered_mapINSt6stringE13AliasedIOSpecEE">[1]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine9TRTEngineERKNSt6stringERK8RTDeviceRKNSt6vectorINSt6stringEEERKNSt6vectorINSt6stringEEERK8PlatformbbRKNSt6stringEKN9TRTEngine26ResourceAllocationStrategyE15RuntimeSettingsRKNSt13unordered_mapINSt6stringE13AliasedIOSpecEE">[2]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine9TRTEngineERKNSt6vectorINSt6stringEEENSt11string_viewE">[3]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine28use_output_allocator_outputsE">torch_tensorrt::core::runtime::TRTEngine::use_output_allocator_outputs (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine25use_pre_allocated_outputsE">torch_tensorrt::core::runtime::TRTEngine::use_pre_allocated_outputs (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine24verify_serialization_fmtERKNSt6vectorINSt6stringEEE">torch_tensorrt::core::runtime::TRTEngine::verify_serialization_fmt (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine10world_sizeE">torch_tensorrt::core::runtime::TRTEngine::world_size (C++ member)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngineD0Ev">torch_tensorrt::core::runtime::TRTEngine::~TRTEngine (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfilerE">torch_tensorrt::core::runtime::TRTEngineProfiler (C++ struct)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfiler10dump_traceERKNSt6stringERK17TRTEngineProfiler">torch_tensorrt::core::runtime::TRTEngineProfiler::dump_trace (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfilerlsERNSt7ostreamERK17TRTEngineProfiler">torch_tensorrt::core::runtime::TRTEngineProfiler::operator&lt;&lt; (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfiler6RecordE">torch_tensorrt::core::runtime::TRTEngineProfiler::Record (C++ struct)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler_1_1Record.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfiler6RecordE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfiler6Record5countE">torch_tensorrt::core::runtime::TRTEngineProfiler::Record::count (C++ member)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler_1_1Record.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfiler6Record5countE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfiler6Record4timeE">torch_tensorrt::core::runtime::TRTEngineProfiler::Record::time (C++ member)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler_1_1Record.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfiler6Record4timeE">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfiler15reportLayerTimeEPKcf">torch_tensorrt::core::runtime::TRTEngineProfiler::reportLayerTime (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfiler18set_profile_formatE11TraceFormat">torch_tensorrt::core::runtime::TRTEngineProfiler::set_profile_format (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html#_CPPv4N14torch_tensorrt4core7runtime17TRTEngineProfiler17TRTEngineProfilerERKNSt6stringERKNSt6vectorI17TRTEngineProfilerEE">torch_tensorrt::core::runtime::TRTEngineProfiler::TRTEngineProfiler (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html#_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfigE">torch_tensorrt::core::runtime::TRTRuntimeConfig (C++ struct)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html#_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfig24create_execution_contextEPN8nvinfer111ICudaEngineEN8nvinfer134ExecutionContextAllocationStrategyE">torch_tensorrt::core::runtime::TRTRuntimeConfig::create_execution_context (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html#_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfig18ensure_initializedEPN8nvinfer111ICudaEngineE">torch_tensorrt::core::runtime::TRTRuntimeConfig::ensure_initialized (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html#_CPPv4NK14torch_tensorrt4core7runtime16TRTRuntimeConfig24is_monolithic_capturableEbPN8nvinfer117IExecutionContextE12cudaStream_t">torch_tensorrt::core::runtime::TRTRuntimeConfig::is_monolithic_capturable (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html#_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfig5resetEv">torch_tensorrt::core::runtime::TRTRuntimeConfig::reset (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html#_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfig8settingsE15RuntimeSettings">torch_tensorrt::core::runtime::TRTRuntimeConfig::settings (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html#_CPPv4NK14torch_tensorrt4core7runtime16TRTRuntimeConfig8settingsEv">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html#_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfig16TRTRuntimeConfigE15RuntimeSettings">torch_tensorrt::core::runtime::TRTRuntimeConfig::TRTRuntimeConfig (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html#_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfig16TRTRuntimeConfigEv">[1]</a>
+</li>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html#_CPPv4NK14torch_tensorrt4core7runtime16TRTRuntimeConfig21uses_internal_captureEb">torch_tensorrt::core::runtime::TRTRuntimeConfig::uses_internal_capture (C++ function)</a>
+</li>
+      <li><a href="_cpp_api/function_torch__tensorrt_8h_1ae0ca99c9f23e4f9184f1bcd2740308ba.html#_CPPv4N14torch_tensorrt15dump_build_infoEv">torch_tensorrt::dump_build_info (C++ function)</a>
 </li>
       <li><a href="_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1AliasedBinding.html#_CPPv4N14torch_tensorrt18executorch_backend14AliasedBindingE">torch_tensorrt::executorch_backend::AliasedBinding (C++ struct)</a>
 </li>
@@ -1139,8 +1589,6 @@ document.write(`
 </li>
       <li><a href="_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1TensorRTBlobHeader.html#_CPPv4N14torch_tensorrt18executorch_backend18TensorRTBlobHeader11engine_dataEPKvRK18TensorRTBlobHeader">torch_tensorrt::executorch_backend::TensorRTBlobHeader::engine_data (C++ function)</a>
 </li>
-  </ul></td>
-  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1TensorRTBlobHeader.html#_CPPv4N14torch_tensorrt18executorch_backend18TensorRTBlobHeader10engine_keyE">torch_tensorrt::executorch_backend::TensorRTBlobHeader::engine_key (C++ member)</a>
 </li>
       <li><a href="_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1TensorRTBlobHeader.html#_CPPv4N14torch_tensorrt18executorch_backend18TensorRTBlobHeader13engine_offsetE">torch_tensorrt::executorch_backend::TensorRTBlobHeader::engine_offset (C++ member)</a>
@@ -1179,37 +1627,13 @@ document.write(`
 </li>
       <li><a href="_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1WsBudget.html#_CPPv4N14torch_tensorrt18executorch_backend8WsBudget5validE">torch_tensorrt::executorch_backend::WsBudget::valid (C++ member)</a>
 </li>
-      <li><a href="_cpp_api/function_torch__tensorrt_8h_1ac4ab8313ae72c2c899ea31548b528528.html#_CPPv4N14torch_tensorrt14get_build_infoEv">torch_tensorrt::get_build_info (C++ function)</a>
+      <li><a href="_cpp_api/function_torch__tensorrt_8h_1a35b113afbad28f19f2e7ed826cf0384b.html#_CPPv4N14torch_tensorrt14get_build_infoEv">torch_tensorrt::get_build_info (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1GraphInputs.html#_CPPv4N14torch_tensorrt11GraphInputsE">torch_tensorrt::GraphInputs (C++ struct)</a>
+      <li><a href="_cpp_api/function_logging_8h_1aeb93445e09adb61f555ce216604f7801.html#_CPPv4N14torch_tensorrt7logging24get_is_colored_output_onEv">torch_tensorrt::logging::get_is_colored_output_on (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1GraphInputs.html#_CPPv4N14torch_tensorrt11GraphInputs15input_signatureE">torch_tensorrt::GraphInputs::input_signature (C++ member)</a>
+      <li><a href="_cpp_api/function_logging_8h_1a8bc52ec4f6241943bc4aae86e824c7b3.html#_CPPv4N14torch_tensorrt7logging18get_logging_prefixEv">torch_tensorrt::logging::get_logging_prefix (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1GraphInputs.html#_CPPv4N14torch_tensorrt11GraphInputs6inputsE">torch_tensorrt::GraphInputs::inputs (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5InputE">torch_tensorrt::Input (C++ struct)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5dtypeE">torch_tensorrt::Input::dtype (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input6formatE">torch_tensorrt::Input::format (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputEN2at6TensorE">torch_tensorrt::Input::Input (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputEN3c108ArrayRefI7int64_tEE12TensorFormat">[1]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputEN3c108ArrayRefI7int64_tEE8DataType12TensorFormat">[2]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputEN3c108ArrayRefI7int64_tEE8DataTypeNSt6vectorIdEE12TensorFormat">[3]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputEN3c108ArrayRefI7int64_tEEN3c108ArrayRefI7int64_tEEN3c108ArrayRefI7int64_tEE12TensorFormat">[4]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputEN3c108ArrayRefI7int64_tEEN3c108ArrayRefI7int64_tEEN3c108ArrayRefI7int64_tEE8DataType12TensorFormat">[5]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputEN3c108ArrayRefI7int64_tEEN3c108ArrayRefI7int64_tEEN3c108ArrayRefI7int64_tEE8DataTypeNSt6vectorIdEE12TensorFormat">[6]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputEN3c108ArrayRefI7int64_tEEN3c108ArrayRefI7int64_tEEN3c108ArrayRefI7int64_tEENSt6vectorIdEE12TensorFormat">[7]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputEN3c108ArrayRefI7int64_tEENSt6vectorIdEE12TensorFormat">[8]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputENSt6vectorI7int64_tEE12TensorFormat">[9]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputENSt6vectorI7int64_tEE8DataType12TensorFormat">[10]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputENSt6vectorI7int64_tEE8DataTypeNSt6vectorIdEE12TensorFormat">[11]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputENSt6vectorI7int64_tEENSt6vectorI7int64_tEENSt6vectorI7int64_tEE12TensorFormat">[12]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputENSt6vectorI7int64_tEENSt6vectorI7int64_tEENSt6vectorI7int64_tEE8DataType12TensorFormat">[13]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputENSt6vectorI7int64_tEENSt6vectorI7int64_tEENSt6vectorI7int64_tEE8DataTypeNSt6vectorIdEE12TensorFormat">[14]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputENSt6vectorI7int64_tEENSt6vectorI7int64_tEENSt6vectorI7int64_tEENSt6vectorIdEE12TensorFormat">[15]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputENSt6vectorI7int64_tEENSt6vectorIdEE12TensorFormat">[16]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5InputEv">[17]</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input9max_shapeE">torch_tensorrt::Input::max_shape (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input9min_shapeE">torch_tensorrt::Input::min_shape (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input9opt_shapeE">torch_tensorrt::Input::opt_shape (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input5shapeE">torch_tensorrt::Input::shape (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1Input.html#_CPPv4N14torch_tensorrt5Input13tensor_domainE">torch_tensorrt::Input::tensor_domain (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/function_logging_8h_1a56e110feaaba2c3fd44bd201fd21a76a.html#_CPPv4N14torch_tensorrt7logging24get_is_colored_output_onEv">torch_tensorrt::logging::get_is_colored_output_on (C++ function)</a>
-</li>
-      <li><a href="_cpp_api/function_logging_8h_1a0593f776f469c20469e2f729fc7861a3.html#_CPPv4N14torch_tensorrt7logging18get_logging_prefixEv">torch_tensorrt::logging::get_logging_prefix (C++ function)</a>
-</li>
-      <li><a href="_cpp_api/function_logging_8h_1a0c012cb374addd90eb1f42eaec570650.html#_CPPv4N14torch_tensorrt7logging24get_reportable_log_levelEv">torch_tensorrt::logging::get_reportable_log_level (C++ function)</a>
+      <li><a href="_cpp_api/function_logging_8h_1a8d1bf4b1bca2a745764ad3991b5e9719.html#_CPPv4N14torch_tensorrt7logging24get_reportable_log_levelEv">torch_tensorrt::logging::get_reportable_log_level (C++ function)</a>
 </li>
       <li><a href="_cpp_api/enum_logging_8h_1a130f65408ad8cbaee060f05e8db69558.html#_CPPv4N14torch_tensorrt7logging5LevelE">torch_tensorrt::logging::Level (C++ enum)</a>
 </li>
@@ -1225,85 +1649,15 @@ document.write(`
 </li>
       <li><a href="_cpp_api/enum_logging_8h_1a130f65408ad8cbaee060f05e8db69558.html#_CPPv4N14torch_tensorrt7logging5Level8kWARNINGE">torch_tensorrt::logging::Level::kWARNING (C++ enumerator)</a>
 </li>
-      <li><a href="_cpp_api/function_logging_8h_1ac46ac0901cb97e3ae6e93b45f24e90b8.html#_CPPv4N14torch_tensorrt7logging3logE5LevelNSt6stringE">torch_tensorrt::logging::log (C++ function)</a>
+      <li><a href="_cpp_api/function_logging_8h_1a454927623b1ed12934c4bcc3122f2b71.html#_CPPv4N14torch_tensorrt7logging3logE5LevelNSt6stringE">torch_tensorrt::logging::log (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/function_logging_8h_1ad2efd47b6c3689e58ccc595680579ae5.html#_CPPv4N14torch_tensorrt7logging24set_is_colored_output_onEb">torch_tensorrt::logging::set_is_colored_output_on (C++ function)</a>
+      <li><a href="_cpp_api/function_logging_8h_1a7bd49a73472520b526d2c17038691560.html#_CPPv4N14torch_tensorrt7logging24set_is_colored_output_onEb">torch_tensorrt::logging::set_is_colored_output_on (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/function_logging_8h_1af8f3443813315af7901903d25dd495cc.html#_CPPv4N14torch_tensorrt7logging18set_logging_prefixENSt6stringE">torch_tensorrt::logging::set_logging_prefix (C++ function)</a>
+      <li><a href="_cpp_api/function_logging_8h_1a056f1e908007198b58fac21e695ce69d.html#_CPPv4N14torch_tensorrt7logging18set_logging_prefixENSt6stringE">torch_tensorrt::logging::set_logging_prefix (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/function_logging_8h_1a7cb50492421ea9de4e3db895819df6f2.html#_CPPv4N14torch_tensorrt7logging24set_reportable_log_levelE5Level">torch_tensorrt::logging::set_reportable_log_level (C++ function)</a>
+      <li><a href="_cpp_api/function_logging_8h_1af32f6d4ee79ba3ab12837488370677c6.html#_CPPv4N14torch_tensorrt7logging24set_reportable_log_levelE5Level">torch_tensorrt::logging::set_reportable_log_level (C++ function)</a>
 </li>
-      <li><a href="_cpp_api/function_torch__tensorrt_8h_1ad1acd06eaeaffbbcf6e7ebf426891384.html#_CPPv4N14torch_tensorrt10set_deviceEKi">torch_tensorrt::set_device (C++ function)</a>
-</li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4N14torch_tensorrt12TensorFormatE">torch_tensorrt::TensorFormat (C++ class)</a>
-</li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4N14torch_tensorrt12TensorFormatcvbEv">torch_tensorrt::TensorFormat::operator bool (C++ function)</a>
-</li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4NK14torch_tensorrt12TensorFormatcv5ValueEv">torch_tensorrt::TensorFormat::operator Value (C++ function)</a>
-</li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4NK14torch_tensorrt12TensorFormatneE12TensorFormat">torch_tensorrt::TensorFormat::operator!= (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4NK14torch_tensorrt12TensorFormatneEN12TensorFormat5ValueE">[1]</a>
-</li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4NK14torch_tensorrt12TensorFormateqE12TensorFormat">torch_tensorrt::TensorFormat::operator== (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4NK14torch_tensorrt12TensorFormateqEN12TensorFormat5ValueE">[1]</a>
-</li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4N14torch_tensorrt12TensorFormat12TensorFormatE5Value">torch_tensorrt::TensorFormat::TensorFormat (C++ function)</a>, <a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4N14torch_tensorrt12TensorFormat12TensorFormatEN2at12MemoryFormatE">[1]</a>, <a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4N14torch_tensorrt12TensorFormat12TensorFormatEv">[2]</a>
-</li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4N14torch_tensorrt12TensorFormat5ValueE">torch_tensorrt::TensorFormat::Value (C++ enum)</a>
-</li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4N14torch_tensorrt12TensorFormat5Value13kChannelsLastE">torch_tensorrt::TensorFormat::Value::kChannelsLast (C++ enumerator)</a>
-</li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4N14torch_tensorrt12TensorFormat5Value11kContiguousE">torch_tensorrt::TensorFormat::Value::kContiguous (C++ enumerator)</a>
-</li>
-      <li><a href="_cpp_api/classtorch__tensorrt_1_1TensorFormat.html#_CPPv4N14torch_tensorrt12TensorFormat5Value8kUnknownE">torch_tensorrt::TensorFormat::Value::kUnknown (C++ enumerator)</a>
-</li>
-      <li><a href="_cpp_api/function_torch__tensorrt_8h_1a5b405fd3bf3c8fc2e2a54cbbab979797.html#_CPPv4N14torch_tensorrt11torchscript29check_method_operator_supportERKN5torch3jit6ModuleENSt6stringE">torch_tensorrt::torchscript::check_method_operator_support (C++ function)</a>
-</li>
-      <li><a href="_cpp_api/function_torch__tensorrt_8h_1a6e19490a08fb1553c9dd347a5ae79db9.html#_CPPv4N14torch_tensorrt11torchscript7compileERKN5torch3jit6ModuleE11CompileSpec">torch_tensorrt::torchscript::compile (C++ function)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpecE">torch_tensorrt::torchscript::CompileSpec (C++ struct)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec19allow_shape_tensorsE">torch_tensorrt::torchscript::CompileSpec::allow_shape_tensors (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec10capabilityE">torch_tensorrt::torchscript::CompileSpec::capability (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec11CompileSpecEN5torch3jit6IValueE">torch_tensorrt::torchscript::CompileSpec::CompileSpec (C++ function)</a>, <a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec11CompileSpecENSt6vectorI5InputEE">[1]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec11CompileSpecENSt6vectorIN3c108ArrayRefI7int64_tEEEE">[2]</a>, <a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec11CompileSpecENSt6vectorINSt6vectorI7int64_tEEEE">[3]</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec5debugE">torch_tensorrt::torchscript::CompileSpec::debug (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec6deviceE">torch_tensorrt::torchscript::CompileSpec::device (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec12disable_tf32E">torch_tensorrt::torchscript::CompileSpec::disable_tf32 (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec20dla_global_dram_sizeE">torch_tensorrt::torchscript::CompileSpec::dla_global_dram_size (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec19dla_local_dram_sizeE">torch_tensorrt::torchscript::CompileSpec::dla_local_dram_size (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec13dla_sram_sizeE">torch_tensorrt::torchscript::CompileSpec::dla_sram_size (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec18enabled_precisionsE">torch_tensorrt::torchscript::CompileSpec::enabled_precisions (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec12graph_inputsE">torch_tensorrt::torchscript::CompileSpec::graph_inputs (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec14min_block_sizeE">torch_tensorrt::torchscript::CompileSpec::min_block_size (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec20num_avg_timing_itersE">torch_tensorrt::torchscript::CompileSpec::num_avg_timing_iters (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec5refitE">torch_tensorrt::torchscript::CompileSpec::refit (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec24require_full_compilationE">torch_tensorrt::torchscript::CompileSpec::require_full_compilation (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec14sparse_weightsE">torch_tensorrt::torchscript::CompileSpec::sparse_weights (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec22torch_executed_modulesE">torch_tensorrt::torchscript::CompileSpec::torch_executed_modules (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec18torch_executed_opsE">torch_tensorrt::torchscript::CompileSpec::torch_executed_ops (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec24truncate_long_and_doubleE">torch_tensorrt::torchscript::CompileSpec::truncate_long_and_double (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html#_CPPv4N14torch_tensorrt11torchscript11CompileSpec14workspace_sizeE">torch_tensorrt::torchscript::CompileSpec::workspace_size (C++ member)</a>
-</li>
-      <li><a href="_cpp_api/function_torch__tensorrt_8h_1ae8d56472106eeef37fbe51ff7f40c9b2.html#_CPPv4N14torch_tensorrt11torchscript28convert_method_to_trt_engineERKN5torch3jit6ModuleENSt6stringE11CompileSpec">torch_tensorrt::torchscript::convert_method_to_trt_engine (C++ function)</a>
-</li>
-      <li><a href="_cpp_api/function_torch__tensorrt_8h_1a81f9783517335dda877d8cfcf38987c9.html#_CPPv4N14torch_tensorrt11torchscript26embed_engine_in_new_moduleERKNSt6stringE6DeviceRKNSt6vectorINSt6stringEEERKNSt6vectorINSt6stringEEE">torch_tensorrt::torchscript::embed_engine_in_new_module (C++ function)</a>
+      <li><a href="_cpp_api/function_torch__tensorrt_8h_1a796049b2f9f98beb39dbc13ef1f6cadb.html#_CPPv4N14torch_tensorrt10set_deviceEi">torch_tensorrt::set_device (C++ function)</a>
 </li>
       <li><a href="_cpp_api/define_macros_8h_1a31398a6d4d27e28817afb0f0139e909e.html#c.TORCH_TENSORRT_MAJOR_VERSION">TORCH_TENSORRT_MAJOR_VERSION (C macro)</a>
 </li>
@@ -1322,12 +1676,6 @@ document.write(`
       <li><a href="py_api/dynamo.html#torch_tensorrt.dynamo.trace">trace() (in module torch_tensorrt.dynamo)</a>
 </li>
       <li><a href="py_api/kernels.html#torch_tensorrt.kernels.triton_op">triton_op() (in module torch_tensorrt.kernels)</a>
-</li>
-      <li><a href="py_api/fx.html#torch_tensorrt.fx.TRTInterpreter">TRTInterpreter (class in torch_tensorrt.fx)</a>
-</li>
-      <li><a href="py_api/fx.html#torch_tensorrt.fx.TRTInterpreterResult">TRTInterpreterResult (class in torch_tensorrt.fx)</a>
-</li>
-      <li><a href="py_api/fx.html#torch_tensorrt.fx.TRTModule">TRTModule (class in torch_tensorrt.fx)</a>
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.DeviceType.try_from">try_from() (torch_tensorrt.DeviceType class method)</a>
 

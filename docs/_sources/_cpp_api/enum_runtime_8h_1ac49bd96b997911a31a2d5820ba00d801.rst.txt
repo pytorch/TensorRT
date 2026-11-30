@@ -1,0 +1,14 @@
+.. _exhale_enum_runtime_8h_1ac49bd96b997911a31a2d5820ba00d801:
+
+Enum CudaGraphsMode
+===================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Enum Documentation
+------------------
+
+
+.. doxygenenum:: torch_tensorrt::core::runtime::CudaGraphsMode
+   :project: Torch-TensorRT

@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1a00d956755e490c96ae12d03b3dd53b62:
+
+Function torch_tensorrt::core::runtime::get_available_device_list
+=================================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::get_available_device_list()
+   :project: Torch-TensorRT

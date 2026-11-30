@@ -1,0 +1,14 @@
+.. _exhale_variable_runtime_8h_1a5b061c0da687a4f674d128d5be41be29:
+
+Variable torch_tensorrt::core::runtime::ABI_VERSION
+===================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Variable Documentation
+----------------------
+
+
+.. doxygenvariable:: torch_tensorrt::core::runtime::ABI_VERSION
+   :project: Torch-TensorRT

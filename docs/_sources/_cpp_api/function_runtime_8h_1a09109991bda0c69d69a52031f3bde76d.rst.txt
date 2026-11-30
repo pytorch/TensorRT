@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1a09109991bda0c69d69a52031f3bde76d:
+
+Function torch_tensorrt::core::runtime::execute_engine
+======================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::execute_engine(std::vector<at::Tensor>, c10::intrusive_ptr<TRTEngine>)
+   :project: Torch-TensorRT

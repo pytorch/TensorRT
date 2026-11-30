@@ -1,0 +1,14 @@
+.. _exhale_function_logging_8h_1a056f1e908007198b58fac21e695ce69d:
+
+Function torch_tensorrt::logging::set_logging_prefix
+====================================================
+
+- Defined in :ref:`file_cpp_include_torch_tensorrt_logging.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::logging::set_logging_prefix(std::string)
+   :project: Torch-TensorRT

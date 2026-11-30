@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=7840179e"></script>
+    <script src="../../../_static/documentation_options.js?v=283f7d79"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -230,13 +230,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -373,13 +366,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -985,8 +971,7 @@ document.write(`
 <span class="sd">    ``GraphModule``).</span>
 
 <span class="sd">    Accepts an ``nn.Module``, a ``torch.export.ExportedProgram``, or a</span>
-<span class="sd">    sequence of those.  Results are deduped by ``id(engine)``.  A</span>
-<span class="sd">    ``torch.jit.ScriptModule`` target raises :exc:`TypeError`.</span>
+<span class="sd">    sequence of those. Results are deduped by ``id(engine)``.</span>
 <span class="sd">    """</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.runtime._TorchTensorRTModule</span><span class="w"> </span><span class="kn">import</span> <span class="n">TorchTensorRTModule</span>
 
@@ -1021,13 +1006,6 @@ document.write(`
     <span class="k">def</span><span class="w"> </span><span class="nf">_visit_one</span><span class="p">(</span><span class="n">t</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">ExportedProgram</span><span class="p">):</span>
             <span class="k">yield from</span> <span class="n">_visit_ep</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
-        <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">ScriptModule</span><span class="p">):</span>
-            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
-                <span class="sa">f</span><span class="s2">"_iter_trt_engines(): TorchScript modules are not supported; "</span>
-                <span class="sa">f</span><span class="s2">"got </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">t</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">. Save the compiled model with "</span>
-                <span class="s1">'output_format="exported_program" and pass the '</span>
-                <span class="s2">"torch_tensorrt.load() result or its .module()."</span>
-            <span class="p">)</span>
         <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">):</span>
             <span class="k">yield from</span> <span class="n">_visit_module</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
@@ -1072,9 +1050,6 @@ document.write(`
 <span class="sd">    * :class:`torch.export.ExportedProgram` -- loaded result of</span>
 <span class="sd">      :func:`torch_tensorrt.load`.</span>
 <span class="sd">    * A sequence (list / tuple) of the above.</span>
-
-<span class="sd">    A :class:`torch.jit.ScriptModule` (a TorchScript artifact loaded by</span>
-<span class="sd">    :func:`torch_tensorrt.load`) is not supported and raises :exc:`TypeError`.</span>
 
 <span class="sd">    **Ownership rule for module-less engines** (e.g. an AOT-loaded artifact):</span>
 <span class="sd">    ``settings.runtime_cache`` must be ``None`` or a :class:`RuntimeCache` you</span>

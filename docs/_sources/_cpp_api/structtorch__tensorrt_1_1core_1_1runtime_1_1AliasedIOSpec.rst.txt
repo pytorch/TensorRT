@@ -1,0 +1,17 @@
+.. _exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1AliasedIOSpec:
+
+Struct AliasedIOSpec
+====================
+
+- Defined in :ref:`file_core_runtime_TRTEngine.h`
+
+
+Struct Documentation
+--------------------
+
+
+.. doxygenstruct:: torch_tensorrt::core::runtime::AliasedIOSpec
+   :project: Torch-TensorRT
+   :members:
+   :protected-members:
+   :undoc-members:

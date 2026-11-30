@@ -1,0 +1,36 @@
+.. _exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler:
+
+Struct TRTEngineProfiler
+========================
+
+- Defined in :ref:`file_core_runtime_TRTEngineProfiler.h`
+
+
+Nested Relationships
+--------------------
+
+
+Nested Types
+************
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler_1_1Record`
+
+
+Inheritance Relationships
+-------------------------
+
+Base Type
+*********
+
+- ``public IProfiler``
+
+
+Struct Documentation
+--------------------
+
+
+.. doxygenstruct:: torch_tensorrt::core::runtime::TRTEngineProfiler
+   :project: Torch-TensorRT
+   :members:
+   :protected-members:
+   :undoc-members:

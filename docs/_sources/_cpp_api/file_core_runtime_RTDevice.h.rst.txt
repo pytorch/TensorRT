@@ -1,0 +1,75 @@
+
+.. _file_core_runtime_RTDevice.h:
+
+File RTDevice.h
+===============
+
+|exhale_lsh| :ref:`Parent directory <dir_core_runtime>` (``core/runtime``)
+
+.. |exhale_lsh| unicode:: U+021B0 .. UPWARDS ARROW WITH TIP LEFTWARDS
+
+
+
+Native runtime device description using TensorRT device types. 
+ 
+
+.. contents:: Contents
+   :local:
+   :backlinks: none
+
+Definition (``core/runtime/RTDevice.h``)
+----------------------------------------
+
+
+.. toctree::
+   :maxdepth: 1
+
+   program_listing_file_core_runtime_RTDevice.h.rst
+
+
+
+
+
+Includes
+--------
+
+
+- ``NvInfer.h``
+
+- ``string``
+
+
+
+Included By
+-----------
+
+
+- :ref:`file_core_runtime_runtime.h`
+
+
+
+
+Namespaces
+----------
+
+
+- :ref:`namespace_torch_tensorrt`
+
+- :ref:`namespace_torch_tensorrt__core`
+
+- :ref:`namespace_torch_tensorrt__core__runtime`
+
+
+Classes
+-------
+
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice`
+
+
+Variables
+---------
+
+
+- :ref:`exhale_variable_RTDevice_8h_1aabe91743ee6de77b73d2311c6de73a13`
+

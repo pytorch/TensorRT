@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=7840179e"></script>
+    <script src="../_static/documentation_options.js?v=283f7d79"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -233,13 +233,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -381,13 +374,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
   </ul>
 </nav></div>
           
@@ -457,7 +443,6 @@ document.write(`
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="lowering_passes.html">Built-in Dynamo Lowering Passes</a></li>
 <li class="toctree-l1"><a class="reference internal" href="observer.html">Observer / Callback System</a></li>
-<li class="toctree-l1"><a class="reference internal" href="ts_converters.html">Writing TorchScript Converters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="useful_links.html">Useful Links for Torch-TensorRT Development</a></li>
 </ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Feature Design</span></p>
@@ -534,8 +519,8 @@ document.write(`
                   
   <section id="conversion-phase">
 <span id="conversion"></span><h1>Conversion Phase<a class="headerlink" href="#conversion-phase" title="Link to this heading">#</a></h1>
-<p>The conversion phase translates each TensorRT-targeted subgraph (an <code class="docutils literal notranslate"><span class="pre">torch.fx.Graph</span></code>
-or, in the legacy path, a TorchScript block) into a TensorRT <code class="docutils literal notranslate"><span class="pre">INetworkDefinition</span></code>
+<p>The conversion phase translates each TensorRT-targeted subgraph (a <code class="docutils literal notranslate"><span class="pre">torch.fx.Graph</span></code>)
+into a TensorRT <code class="docutils literal notranslate"><span class="pre">INetworkDefinition</span></code>
 which is then compiled into a serializable <code class="docutils literal notranslate"><span class="pre">ICudaEngine</span></code>.</p>
 <section id="dynamo-conversion-primary-path">
 <h2>Dynamo Conversion (Primary Path)<a class="headerlink" href="#dynamo-conversion-primary-path" title="Link to this heading">#</a></h2>
@@ -635,41 +620,7 @@ composed to build converters without writing raw TensorRT API calls.</p>
     <span class="k">return</span> <span class="n">mul</span><span class="p">(</span><span class="n">x7</span><span class="p">,</span> <span class="n">x14</span><span class="p">)</span>
 </pre></div>
 </div>
-</section>
-</section>
 <hr class="docutils" />
-<section id="torchscript-conversion-legacy-ts-path">
-<h2>TorchScript Conversion (Legacy <code class="docutils literal notranslate"><span class="pre">ts</span></code> Path)<a class="headerlink" href="#torchscript-conversion-legacy-ts-path" title="Link to this heading">#</a></h2>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>The following describes the legacy TorchScript conversion path. For new
-development use the Dynamo path above.</p>
-</div>
-<p>Once the TorchScript graph has been simplified by the lowering phase, a conversion
-context is created to manage construction of a TensorRT <code class="docutils literal notranslate"><span class="pre">INetworkDefinition</span></code> from the
-graph blocks. The conversion context records converted nodes, block inputs/outputs, and
-build-time weights.</p>
-<p>The block converter iterates over nodes and assembles inputs in one of four states:</p>
-<ul class="simple">
-<li><p><strong>Block parameter</strong> — stored as an <code class="docutils literal notranslate"><span class="pre">IValue</span></code> in <code class="docutils literal notranslate"><span class="pre">evaluated_value_map</span></code>; passed
-directly to the converter.</p></li>
-<li><p><strong>Output of a previously converted node</strong> — <code class="docutils literal notranslate"><span class="pre">ITensor</span></code> retrieved from
-<code class="docutils literal notranslate"><span class="pre">value_tensor_map</span></code>.</p></li>
-<li><p><strong>Static value node</strong> (e.g. <code class="docutils literal notranslate"><span class="pre">prim::Constant</span></code>, <code class="docutils literal notranslate"><span class="pre">prim::ListConstruct</span></code>) — evaluated
-at conversion time via the evaluator registry; result stored in <code class="docutils literal notranslate"><span class="pre">evaluated_value_map</span></code>.</p></li>
-<li><p><strong>Unconverted node</strong> — Torch-TensorRT errors out.</p></li>
-</ul>
-<section id="node-evaluators">
-<h3>Node Evaluators<a class="headerlink" href="#node-evaluators" title="Link to this heading">#</a></h3>
-<p>Some nodes produce static data (parameters for operators) that can be resolved at
-compile time. Any node kind can have a compile-time evaluator as long as it produces a
-static <code class="docutils literal notranslate"><span class="pre">IValue</span></code>. Common types are <code class="docutils literal notranslate"><span class="pre">prim::Constant</span></code> and <code class="docutils literal notranslate"><span class="pre">prim::ListConstruct</span></code>.</p>
-</section>
-<section id="node-converters">
-<h3>Node Converters<a class="headerlink" href="#node-converters" title="Link to this heading">#</a></h3>
-<p>Node converters map TorchScript nodes to TensorRT layers, associating TRT outputs back
-to TorchScript graph values in the conversion context so downstream nodes can consume
-them. For more information see <span class="xref std std-ref">writing_converters</span>.</p>
 </section>
 </section>
 </section>
@@ -726,11 +677,6 @@ them. For more information see <span class="xref std std-ref">writing_converters
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#engine-caching">Engine Caching</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#converters">Converters</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#example">Example</a></li>
-</ul>
-</li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#torchscript-conversion-legacy-ts-path">TorchScript Conversion (Legacy <code class="docutils literal notranslate"><span class="pre">ts</span></code> Path)</a><ul class="visible nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#node-evaluators">Node Evaluators</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#node-converters">Node Converters</a></li>
 </ul>
 </li>
 </ul>

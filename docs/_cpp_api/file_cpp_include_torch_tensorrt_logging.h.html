@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=7840179e"></script>
+    <script src="../_static/documentation_options.js?v=283f7d79"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -231,13 +231,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -379,13 +372,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
   </ul>
 </nav></div>
           
@@ -502,14 +488,16 @@ document.write(`
   <section id="file-logging-h">
 <span id="file-cpp-include-torch-tensorrt-logging-h"></span><h1>File logging.h<a class="headerlink" href="#file-logging-h" title="Link to this heading">#</a></h1>
 <p>↰ <a class="reference internal" href="dir_cpp_include_torch_tensorrt.html#dir-cpp-include-torch-tensorrt"><span class="std std-ref">Parent directory</span></a> (<code class="docutils literal notranslate"><span class="pre">cpp/include/torch_tensorrt</span></code>)</p>
+<p>Controls for the logger shared with the native TensorRT runtime.</p>
 <nav class="contents local" id="contents">
 <p class="topic-title">Contents</p>
 <ul class="simple">
 <li><p><a class="reference internal" href="#definition-cpp-include-torch-tensorrt-logging-h" id="id1">Definition (<code class="docutils literal notranslate"><span class="pre">cpp/include/torch_tensorrt/logging.h</span></code>)</a></p></li>
 <li><p><a class="reference internal" href="#includes" id="id2">Includes</a></p></li>
-<li><p><a class="reference internal" href="#namespaces" id="id3">Namespaces</a></p></li>
-<li><p><a class="reference internal" href="#enums" id="id4">Enums</a></p></li>
-<li><p><a class="reference internal" href="#functions" id="id5">Functions</a></p></li>
+<li><p><a class="reference internal" href="#included-by" id="id3">Included By</a></p></li>
+<li><p><a class="reference internal" href="#namespaces" id="id4">Namespaces</a></p></li>
+<li><p><a class="reference internal" href="#enums" id="id5">Enums</a></p></li>
+<li><p><a class="reference internal" href="#functions" id="id6">Functions</a></p></li>
 </ul>
 </nav>
 <section id="definition-cpp-include-torch-tensorrt-logging-h">
@@ -525,6 +513,12 @@ document.write(`
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">string</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">torch_tensorrt/macros.h</span></code> (<a class="reference internal" href="file_cpp_include_torch_tensorrt_macros.h.html#file-cpp-include-torch-tensorrt-macros-h"><span class="std std-ref">File macros.h</span></a>)</p></li>
+</ul>
+</section>
+<section id="included-by">
+<h2>Included By<a class="headerlink" href="#included-by" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p><a class="reference internal" href="file_cpp_include_torch_tensorrt_torch_tensorrt.h.html#file-cpp-include-torch-tensorrt-torch-tensorrt-h"><span class="std std-ref">File torch_tensorrt.h</span></a></p></li>
 </ul>
 </section>
 <section id="namespaces">
@@ -543,13 +537,13 @@ document.write(`
 <section id="functions">
 <h2>Functions<a class="headerlink" href="#functions" title="Link to this heading">#</a></h2>
 <ul class="simple">
-<li><p><a class="reference internal" href="function_logging_8h_1a56e110feaaba2c3fd44bd201fd21a76a.html#exhale-function-logging-8h-1a56e110feaaba2c3fd44bd201fd21a76a"><span class="std std-ref">Function torch_tensorrt::logging::get_is_colored_output_on</span></a></p></li>
-<li><p><a class="reference internal" href="function_logging_8h_1a0593f776f469c20469e2f729fc7861a3.html#exhale-function-logging-8h-1a0593f776f469c20469e2f729fc7861a3"><span class="std std-ref">Function torch_tensorrt::logging::get_logging_prefix</span></a></p></li>
-<li><p><a class="reference internal" href="function_logging_8h_1a0c012cb374addd90eb1f42eaec570650.html#exhale-function-logging-8h-1a0c012cb374addd90eb1f42eaec570650"><span class="std std-ref">Function torch_tensorrt::logging::get_reportable_log_level</span></a></p></li>
-<li><p><a class="reference internal" href="function_logging_8h_1ac46ac0901cb97e3ae6e93b45f24e90b8.html#exhale-function-logging-8h-1ac46ac0901cb97e3ae6e93b45f24e90b8"><span class="std std-ref">Function torch_tensorrt::logging::log</span></a></p></li>
-<li><p><a class="reference internal" href="function_logging_8h_1ad2efd47b6c3689e58ccc595680579ae5.html#exhale-function-logging-8h-1ad2efd47b6c3689e58ccc595680579ae5"><span class="std std-ref">Function torch_tensorrt::logging::set_is_colored_output_on</span></a></p></li>
-<li><p><a class="reference internal" href="function_logging_8h_1af8f3443813315af7901903d25dd495cc.html#exhale-function-logging-8h-1af8f3443813315af7901903d25dd495cc"><span class="std std-ref">Function torch_tensorrt::logging::set_logging_prefix</span></a></p></li>
-<li><p><a class="reference internal" href="function_logging_8h_1a7cb50492421ea9de4e3db895819df6f2.html#exhale-function-logging-8h-1a7cb50492421ea9de4e3db895819df6f2"><span class="std std-ref">Function torch_tensorrt::logging::set_reportable_log_level</span></a></p></li>
+<li><p><a class="reference internal" href="function_logging_8h_1aeb93445e09adb61f555ce216604f7801.html#exhale-function-logging-8h-1aeb93445e09adb61f555ce216604f7801"><span class="std std-ref">Function torch_tensorrt::logging::get_is_colored_output_on</span></a></p></li>
+<li><p><a class="reference internal" href="function_logging_8h_1a8bc52ec4f6241943bc4aae86e824c7b3.html#exhale-function-logging-8h-1a8bc52ec4f6241943bc4aae86e824c7b3"><span class="std std-ref">Function torch_tensorrt::logging::get_logging_prefix</span></a></p></li>
+<li><p><a class="reference internal" href="function_logging_8h_1a8d1bf4b1bca2a745764ad3991b5e9719.html#exhale-function-logging-8h-1a8d1bf4b1bca2a745764ad3991b5e9719"><span class="std std-ref">Function torch_tensorrt::logging::get_reportable_log_level</span></a></p></li>
+<li><p><a class="reference internal" href="function_logging_8h_1a454927623b1ed12934c4bcc3122f2b71.html#exhale-function-logging-8h-1a454927623b1ed12934c4bcc3122f2b71"><span class="std std-ref">Function torch_tensorrt::logging::log</span></a></p></li>
+<li><p><a class="reference internal" href="function_logging_8h_1a7bd49a73472520b526d2c17038691560.html#exhale-function-logging-8h-1a7bd49a73472520b526d2c17038691560"><span class="std std-ref">Function torch_tensorrt::logging::set_is_colored_output_on</span></a></p></li>
+<li><p><a class="reference internal" href="function_logging_8h_1a056f1e908007198b58fac21e695ce69d.html#exhale-function-logging-8h-1a056f1e908007198b58fac21e695ce69d"><span class="std std-ref">Function torch_tensorrt::logging::set_logging_prefix</span></a></p></li>
+<li><p><a class="reference internal" href="function_logging_8h_1af32f6d4ee79ba3ab12837488370677c6.html#exhale-function-logging-8h-1af32f6d4ee79ba3ab12837488370677c6"><span class="std std-ref">Function torch_tensorrt::logging::set_reportable_log_level</span></a></p></li>
 </ul>
 </section>
 </section>
@@ -584,6 +578,7 @@ document.write(`
     <ul class="visible nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#definition-cpp-include-torch-tensorrt-logging-h">Definition (<code class="docutils literal notranslate"><span class="pre">cpp/include/torch_tensorrt/logging.h</span></code>)</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#includes">Includes</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#included-by">Included By</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#namespaces">Namespaces</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#enums">Enums</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#functions">Functions</a></li>
