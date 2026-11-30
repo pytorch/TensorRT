@@ -25,7 +25,7 @@ cc_library(
     deps = [
         ":api_headers",
         "//core/runtime",
-        "//core/util:prelude",
+        "//core/util/logging",
     ],
     alwayslink = True,
 )
