@@ -189,12 +189,6 @@ Error ExecutionGraph::enqueue(
   if (addresses.size() != count || binding_bytes.size() != count) {
     return Error::InvalidArgument;
   }
-#ifdef TRT_MAJOR_RTX
-  if (!handle.exec_ctx->isStreamCapturable(stream)) {
-    reset_graph();
-    return enqueue_plain(*handle.exec_ctx, stream);
-  }
-#endif
   CUcontext stream_context = nullptr;
   CUgreenCtx stream_green = nullptr;
   unsigned long long stream_green_id = 0;
@@ -551,7 +545,7 @@ Error ExecutionGraph::enqueue_in(
     cudaGraphExec_t exec = nullptr;
     cudaError_t error = cudaErrorDeviceUninitialized;
     bool enqueued = true;
-    bool refused_by_a_capture = false;
+    bool capture_deferred = false;
     {
       // The engine is captured on a stream of its own in record_context. The scope ends before the launch
       // below, which runs on the caller's stream, in whichever context it belongs to.
@@ -562,10 +556,20 @@ Error ExecutionGraph::enqueue_in(
       }
       // Only this handle can submit to this stream, so capture cannot absorb another caller's work.
       if (error == cudaSuccess) {
-        error = cudaStreamBeginCapture(capture_stream, cudaStreamCaptureModeThreadLocal);
+#ifdef TRT_MAJOR_RTX
+        // RTX reports whether the next enqueue on this stream can be recorded. A refusal is
+        // temporary and says nothing about graphs already recorded, including in other contexts.
+        if (!context.isStreamCapturable(capture_stream)) {
+          error = cudaErrorStreamCaptureUnsupported;
+          capture_deferred = true;
+        }
+#endif
         if (error == cudaSuccess) {
-          enqueued = context.enqueueV3(capture_stream);
-          error = cudaStreamEndCapture(capture_stream, &graph);
+          error = cudaStreamBeginCapture(capture_stream, cudaStreamCaptureModeThreadLocal);
+          if (error == cudaSuccess) {
+            enqueued = context.enqueueV3(capture_stream);
+            error = cudaStreamEndCapture(capture_stream, &graph);
+          }
         }
         // The graph does not need its stream, and a stream kept in a green context could not be freed
         // once that context is destroyed.
@@ -576,7 +580,7 @@ Error ExecutionGraph::enqueue_in(
         error = cudaGraphInstantiate(&exec, graph, nullptr, nullptr, 0);
         // A global capture on another thread refuses this, which says nothing about whether the engine can be
         // recorded, so it does not count toward turning replay off.
-        refused_by_a_capture = error == cudaErrorStreamCaptureUnsupported;
+        capture_deferred = error == cudaErrorStreamCaptureUnsupported;
       }
       if (graph != nullptr) {
         cudaGraphDestroy(graph);
@@ -591,7 +595,7 @@ Error ExecutionGraph::enqueue_in(
             enqueued ? cudaGetErrorString(error) : "TensorRT refused the enqueue");
         cudaGetLastError();
       } else if (enqueued) {
-        fall_back("capture failed", error);
+        fall_back(capture_deferred ? "capture temporarily unavailable" : "capture failed", error);
       } else {
         ET_LOG(
             Info, "TensorRTBackend::execute: TensorRT refused the enqueue during CUDA graph capture; using enqueueV3");
@@ -616,7 +620,7 @@ Error ExecutionGraph::enqueue_in(
       if (records_for_other_context) {
         return Error::InvalidState;
       }
-      if (!refused_by_a_capture && ++failed_captures_ == kMaxCaptureAttempts) {
+      if (!capture_deferred && ++failed_captures_ == kMaxCaptureAttempts) {
         ET_LOG(
             Error,
             "TensorRTBackend::execute: CUDA graph recording failed %d times; until its input shapes or profile "
