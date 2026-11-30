@@ -51,8 +51,6 @@ def _assert_test_wheel_dependency(command):
 
 
 def test_junit_collection_skips_are_reportable_without_changing_failures(tmp_path):
-    import runpy
-
     path = tmp_path / "nested/results.xml"
     path.parent.mkdir()
     path.write_text("""<testsuites><testsuite tests="4" failures="1" skipped="3">
@@ -62,10 +60,22 @@ def test_junit_collection_skips_are_reportable_without_changing_failures(tmp_pat
       <testcase name="failed"><failure message="real failure">traceback</failure></testcase>
     </testsuite></testsuites>""")
     original_failure = ET.tostring(ET.parse(path).find(".//failure"))
-    normalize = runpy.run_path(str(ROOT / "tests/py/utils/normalize_junit.py"))[
-        "normalize"
-    ]
-    assert normalize(tmp_path) == 1
+    steps = _workflow("linux-test.yml")["jobs"]["test"]["steps"]
+    normalization = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("name") == "Normalize JUnit skips for the pytest reporter"
+    )
+    step = steps[normalization]
+    assert step["working-directory"] == "${{ runner.temp }}"
+    assert step["run"].startswith('python -I - "${RUNNER_TEST_RESULTS_DIR}"')
+
+    def normalize():
+        result = _run_normalization(step["run"], tmp_path)
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    assert "Normalized 1 " in normalize()
     root = ET.parse(path)
     assert [node.get("type") for node in root.iter("skipped")] == [
         "pytest.skip",
@@ -73,16 +83,42 @@ def test_junit_collection_skips_are_reportable_without_changing_failures(tmp_pat
         "pytest.xfail",
     ]
     assert ET.tostring(root.find(".//failure")) == original_failure
-    assert normalize(tmp_path) == 0
-    steps = _workflow("linux-test.yml")["jobs"]["test"]["steps"]
-    normalization = next(
-        i for i, step in enumerate(steps) if "normalize_junit.py" in step.get("run", "")
-    )
+    assert "Normalized 0 " in normalize()
     reporter = next(
         i for i, step in enumerate(steps) if step.get("name") == "Surface failing tests"
     )
     assert normalization < reporter
     assert steps[normalization]["if"] == "always()"
+
+
+def _run_normalization(script, results_dir, **env):
+    return subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script],
+        cwd=results_dir,
+        env={**os.environ, "RUNNER_TEST_RESULTS_DIR": str(results_dir), **env},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_junit_normalization_does_not_import_checkout_code(tmp_path):
+    steps = _workflow("linux-test.yml")["jobs"]["test"]["steps"]
+    step = next(
+        s
+        for s in steps
+        if s.get("name") == "Normalize JUnit skips for the pytest reporter"
+    )
+    # These would run on Python startup or shadow stdlib imports without -I.
+    payload = 'raise RuntimeError("untrusted checkout code executed")\n'
+    for name in ("sitecustomize.py", "pathlib.py", "xml.py"):
+        (tmp_path / name).write_text(payload)
+    (tmp_path / "results.xml").write_text(
+        "<testsuite><testcase><skipped/></testcase></testsuite>"
+    )
+    result = _run_normalization(step["run"], tmp_path, PYTHONPATH=str(tmp_path))
+    assert result.returncode == 0, result.stderr
+    assert "Normalized 1 " in result.stdout
 
 
 @pytest.mark.parametrize("arch", ["x86_64", "aarch64"])

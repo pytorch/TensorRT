@@ -228,8 +228,29 @@ jobs:
           script: exec_script
       - name: Normalize JUnit skips for the pytest reporter
         if: always()
-        working-directory: ${{ inputs.repository }}
-        run: python tests/py/utils/normalize_junit.py "${RUNNER_TEST_RESULTS_DIR}"
+        working-directory: ${{ runner.temp }}
+        # Do not execute checkout files outside run-script-with-cache. Isolated
+        # Python also excludes checkout modules and PYTHONPATH from imports.
+        run: |
+          python -I - "${RUNNER_TEST_RESULTS_DIR}" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          changed = 0
+          for path in sorted(Path(sys.argv[1]).rglob("*.xml")):
+              tree = ET.parse(path)
+              skips = [
+                  node for node in tree.iter("skipped")
+                  if node.get("type") not in {"pytest.skip", "pytest.xfail"}
+              ]
+              if skips:
+                  for node in skips:
+                      node.set("type", "pytest.skip")
+                  tree.write(path, encoding="utf-8", xml_declaration=True)
+                  changed += len(skips)
+          print(f"Normalized {changed} generic JUnit skip entries")
+          PY
       - name: Surface failing tests
         if: always()
         uses: pmeier/pytest-results-action@v0.5.0
