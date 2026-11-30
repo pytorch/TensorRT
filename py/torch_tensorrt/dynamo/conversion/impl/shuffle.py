@@ -58,6 +58,51 @@ def reshape(
     return layer.get_output(0)
 
 
+def check_static_size_and_reshape(
+    ctx: ConversionContext,
+    target: Union[Target, str],
+    source_ir: Optional[SourceIR],
+    name: str,
+    input: TRTTensor,
+    sizes: Sequence[int],
+) -> TRTTensor:
+    """Require the trailing axes of ``input`` to have ``sizes``, their static sizes in
+    the graph, and reshape them to these sizes, if TensorRT sees any of them as -1.
+
+    TensorRT sees -1 when an input spec allows other sizes than the graph's, or when it
+    cannot infer a size, such as a crop whose start depends on the input size. TensorRT
+    can turn the check into a fixed input size, so a wrong size fails when it is set on
+    the engine instead of when the engine runs.
+    """
+    if all(size != -1 for size in input.shape[-len(sizes) :]):
+        return input
+    first = len(input.shape) - len(sizes)
+    # The graph holds the sample input's sizes, and the reshape alone would accept any
+    # sizes with the same product.
+    for dim, size in enumerate(sizes, start=first):
+        same_size = impl.elementwise.eq(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_same_size_{dim}",
+            impl.shape.shape(ctx, target, source_ir, f"{name}_size_{dim}", input, dim),
+            size,
+        )
+        check = ctx.net.add_assertion(
+            same_size,
+            f"{name}: input dim {dim} must be {size}, its size in the graph",
+        )
+        set_layer_name(check, target, f"{name}_check_size_{dim}", source_ir)
+    return reshape(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_static_spatial_size",
+        input,
+        [0] * first + list(sizes),
+    )
+
+
 def pixel_shuffle(
     ctx: ConversionContext,
     target: Union[Target, str],
