@@ -19,6 +19,18 @@ and run it from Python and C++. To install, follow its
 [Installation](https://docs.pytorch.org/TensorRT/user_guide/runtime_performance/executorch.html#installation)
 section.
 
+## CI coverage
+
+The Linux `executorch-runtime-test` and `executorch-rtx-runtime-test` jobs run the same
+Python suite, native C++ suite, export/load examples, packaged reference runner, and
+CMake consumer against their respective compiler and companion wheels. The RTX job
+selects `torch_tensorrt_executorch_rtx_runtime` and the RTX SDK throughout.
+
+Native tests report skips for unavailable SDK or device capabilities. In particular,
+RTX replay tests skip when the runtime reports the fixture's stream as non-capturable;
+inference through the enqueue fallback is tested separately. The NonZero-based
+scratch-size failure fixture also skips on RTX, which does not support that layer.
+
 ## Version matching
 
 This wheel has to match its Torch-TensorRT wheel: the same PyTorch, ExecuTorch, CUDA and TensorRT,

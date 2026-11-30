@@ -175,7 +175,12 @@ jobs:
           "${EXECUTORCH_COMPILER_PROJECT}[executorch]==${built}"
 
         source tests/py/utils/ci_helpers.sh
-        trt_tier_executorch
+        # Packaging unit tests select their own build flavor. Runtime tests detect
+        # the installed compiler, independently of this companion build switch.
+        (
+          export TORCH_TENSORRT_EXECUTORCH_USE_RTX=0
+          trt_tier_executorch
+        )
 
         bazel build //:libtorchtrt --compilation_mode opt "${bazel_flags[@]}"
         # Execute the delegate C++ unit tests as well as building the Python

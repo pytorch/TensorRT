@@ -491,6 +491,18 @@ TEST(ExecutionGraphDeathTest, ConcurrentCallerFinishesWhileMissingDriverLogIsBlo
   if (!pools) {
     GTEST_SKIP() << "This GPU has no stream-ordered memory, so replay stays off";
   }
+#ifdef TRT_MAJOR_RTX
+  runtime_init();
+  LoadedGraphEngine probe;
+  const auto blob = build_blob(false);
+  ASSERT_FALSE(blob.empty());
+  ASSERT_EQ(probe.load(blob), Error::Ok);
+  std::vector<float> input(16, 1.0f), output(16);
+  ASSERT_EQ(probe.run(input.data(), output.data(), 2, 8), Error::Ok);
+  if (!probe.handle()->exec_ctx->isStreamCapturable(cudaStreamPerThread)) {
+    GTEST_SKIP() << "RTX reports this fixture as non-capturable; the driver replay path is not reached";
+  }
+#endif
   // Re-exec keeps the cached entry and once-only log fresh, including under --gtest_repeat.
   ::testing::GTEST_FLAG(death_test_style) = "threadsafe";
   ASSERT_EXIT(
@@ -723,8 +735,32 @@ class ExecutionGraphReplayTest : public ExecutionGraphTest {
     if (!IsSkipped() && !HasFatalFailure() && !memory_pools_) {
       GTEST_SKIP() << "This GPU has no stream-ordered memory, so replay stays off";
     }
+#ifdef TRT_MAJOR_RTX
+    if (!IsSkipped() && !HasFatalFailure()) {
+      LoadedGraphEngine probe;
+      ASSERT_NO_FATAL_FAILURE(load_graph(probe));
+      ASSERT_EQ(probe.run(inputs_[0], outputs_[0], 2, 8, streams_[0]), Error::Ok);
+      ASSERT_EQ(cudaStreamSynchronize(streams_[0]), cudaSuccess);
+      if (!probe.handle()->exec_ctx->isStreamCapturable(streams_[0])) {
+        GTEST_SKIP() << "RTX reports this fixture as non-capturable; plain enqueue is tested separately";
+      }
+    }
+#endif
   }
 };
+
+#ifdef TRT_MAJOR_RTX
+TEST_F(ExecutionGraphTest, RtxNonCapturableStreamKeepsInferenceCorrect) {
+  LoadedGraphEngine graph;
+  ASSERT_NO_FATAL_FAILURE(load_graph(graph));
+  for (int i = 0; i < 4; ++i) {
+    ASSERT_NO_FATAL_FAILURE(run_and_check(graph, 0, 0, 2, 8, i));
+    if (!graph.handle()->exec_ctx->isStreamCapturable(streams_[0])) {
+      EXPECT_FALSE(graph.is_captured());
+    }
+  }
+}
+#endif
 
 TEST_F(ExecutionGraphTest, DisabledByDefault) {
   EXPECT_FALSE(default_has_graph_);

@@ -11,7 +11,11 @@
 #include <vector>
 
 namespace executorch_test {
-
+#ifdef TRT_MAJOR_RTX
+inline constexpr const char* backend_name = "TensorRTRTXBackend";
+#else
+inline constexpr const char* backend_name = "TensorRTBackend";
+#endif
 // Runtime tests build real engines with the selected SDK. Match the envelope to
 // that family; parser-only tests retain their explicit TR/RX corruption fixtures.
 inline std::vector<std::uint8_t> engine_family_blob(std::vector<std::uint8_t> blob) {

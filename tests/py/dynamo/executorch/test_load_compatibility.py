@@ -601,7 +601,14 @@ def test_the_forwarder_tells_absent_apart_from_too_old(monkeypatch, installed) -
             sys.modules, "torch_tensorrt", types.ModuleType("torch_tensorrt")
         )
     else:
-        monkeypatch.setattr(sys, "path", [])
+        # Editable installations can resolve through a meta-path finder even
+        # with an empty sys.path. Block resolution before those finders run.
+        class AbsentCompiler:
+            def find_spec(self, fullname, path=None, target=None):
+                if fullname == "torch_tensorrt":
+                    raise ModuleNotFoundError(fullname, name=fullname)
+
+        monkeypatch.setattr(sys, "meta_path", [AbsentCompiler(), *sys.meta_path])
 
     raised = []
     with warnings.catch_warnings():

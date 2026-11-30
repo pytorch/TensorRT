@@ -12,6 +12,7 @@ import subprocess
 import sys
 import types
 import warnings
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -47,6 +48,41 @@ def _assert_test_wheel_dependency(command):
     assert len(requirements) == 1, "ExecuTorch tests require wheel>=0.40"
     assert "0.40.0" in requirements[0].specifier
     assert "0.37.1" not in requirements[0].specifier
+
+
+def test_junit_collection_skips_are_reportable_without_changing_failures(tmp_path):
+    import runpy
+
+    path = tmp_path / "nested/results.xml"
+    path.parent.mkdir()
+    path.write_text("""<testsuites><testsuite tests="4" failures="1" skipped="3">
+      <testcase name="collection"><skipped message="collection skipped"/></testcase>
+      <testcase name="skip"><skipped type="pytest.skip" message="no GPU"/></testcase>
+      <testcase name="xfail"><skipped type="pytest.xfail" message="known failure"/></testcase>
+      <testcase name="failed"><failure message="real failure">traceback</failure></testcase>
+    </testsuite></testsuites>""")
+    original_failure = ET.tostring(ET.parse(path).find(".//failure"))
+    normalize = runpy.run_path(str(ROOT / "tests/py/utils/normalize_junit.py"))[
+        "normalize"
+    ]
+    assert normalize(tmp_path) == 1
+    root = ET.parse(path)
+    assert [node.get("type") for node in root.iter("skipped")] == [
+        "pytest.skip",
+        "pytest.skip",
+        "pytest.xfail",
+    ]
+    assert ET.tostring(root.find(".//failure")) == original_failure
+    assert normalize(tmp_path) == 0
+    steps = _workflow("linux-test.yml")["jobs"]["test"]["steps"]
+    normalization = next(
+        i for i, step in enumerate(steps) if "normalize_junit.py" in step.get("run", "")
+    )
+    reporter = next(
+        i for i, step in enumerate(steps) if step.get("name") == "Surface failing tests"
+    )
+    assert normalization < reporter
+    assert steps[normalization]["if"] == "always()"
 
 
 @pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
@@ -654,6 +690,22 @@ def _assert_device_commands(tmp_path, workflow, failure="", use_rtx=False):
     resolve = [e for e in events if "--dry-run" in e]
     assert len(resolve) == 1, resolve
     assert resolve[0][-1] == f"{compiler}[executorch]=={runner}", resolve
+    wheel_installs = [
+        e for e in events if e[:5] == ["python", "-m", "pip", "install", "--no-deps"]
+    ]
+    assert any(
+        e[-1] == str(artifacts / f"{companion}-fixture.whl") for e in wheel_installs
+    )
+    native = [e for e in events if e[:2] in (["bazel", "build"], ["bazel", "test"])]
+    assert len(native) == (1 if failure else 2)
+    assert all(("--config=rtx" in e) == use_rtx for e in native)
+    configures = [e for e in events if e[:2] == ["cmake", "-S"]]
+    if not failure:
+        assert len(configures) == 1
+        assert (
+            f"-DTORCH_TENSORRT_EXECUTORCH_USE_RTX={'ON' if use_rtx else 'OFF'}"
+            in configures[0]
+        )
     # The companion pins a development ExecuTorch from the nightly index or a release from the
     # test one, so the resolve needs both to meet the extra on either kind of branch.
     for channel in ("nightly", "test"):
@@ -1059,3 +1111,22 @@ def test_the_coalesced_program_is_run_on_a_caller_stream(
         assert result.returncode != 0, result.stdout + result.stderr
     else:
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_both_runtime_jobs_are_required_and_select_matching_artifacts():
+    jobs = _workflow("ci-linux-x86_64.yml")["jobs"]
+    for name, channel in (
+        ("executorch-runtime-test", "standard"),
+        ("executorch-rtx-runtime-test", "rtx"),
+    ):
+        job = jobs[name]
+        assert channel in job["needs"]
+        assert f"needs.{channel}.result != 'cancelled'" in job["if"]
+        assert job["uses"] == "./.github/workflows/executorch-test-linux.yml"
+        assert job["with"].get("use-rtx", False) == (channel == "rtx")
+        assert name in jobs["gate"]["needs"]
+        assert name in jobs["report"]["needs"]
+    assert (
+        _workflow("executorch-test-linux.yml")["jobs"]["test"]["with"]["use-rtx"]
+        == "${{ inputs.use-rtx }}"
+    )

@@ -317,8 +317,7 @@ void tap_log(
   if (line.find(kBudgetLine) != std::string_view::npos) {
     budget_lines.fetch_add(1);
   }
-  if (stall_armed.load() && line.rfind("TensorRT: ", 0) == 0 &&
-      line.find("deserializeCudaEngine") != std::string_view::npos) {
+  if (stall_armed.load() && line.rfind("TensorRTBackend::init: failed to deserialize TensorRT engine", 0) == 0) {
     logger_stalled.store(true);
     const std::lock_guard<std::mutex> wait(stall_gate);
   }
@@ -1040,7 +1039,7 @@ TEST(SharedEngineOptionsTest, SetOptionRejectsTheLoadOnlySharingKey) {
   ::executorch::runtime::runtime_init();
   for (bool enabled : {false, true}) {
     BackendOption option = sharing_option(enabled);
-    EXPECT_EQ(::executorch::runtime::set_option("TensorRTBackend", {&option, 1}), Error::InvalidArgument);
+    EXPECT_EQ(::executorch::runtime::set_option(executorch_test::backend_name, {&option, 1}), Error::InvalidArgument);
   }
 }
 
@@ -1058,7 +1057,7 @@ TEST_F(SharedEnginesTest, RejectingTheLoadOnlyKeyDoesNotApplyOtherOptions) {
   } reset{scratch};
   scratch.value = true;
   BackendOption options[] = {scratch, sharing_option(false)};
-  EXPECT_EQ(::executorch::runtime::set_option("TensorRTBackend", {options, 2}), Error::InvalidArgument);
+  EXPECT_EQ(::executorch::runtime::set_option(executorch_test::backend_name, {options, 2}), Error::InvalidArgument);
   Handle handle;
   ASSERT_EQ(handle.load(blob_), Error::Ok);
   EXPECT_FALSE(handle.handle().shared_scratch);

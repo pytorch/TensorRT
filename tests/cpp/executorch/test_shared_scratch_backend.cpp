@@ -2001,6 +2001,9 @@ TEST_F(SharedScratchBackendTest, AFailedPooledAllocationLeavesTheDeviceLockFreeA
 // shows. It runs the second profile, whose bound is the smaller, so a bound read
 // from the first profile, or the largest over both, shows too.
 TEST_F(SharedScratchBackendTest, AnEngineWhoseSizeQueryFailsRunsWithThePoolEnabled) {
+#ifdef TRT_MAJOR_RTX
+  GTEST_SKIP() << "TensorRT-RTX 1.7 has no NonZero implementation for this size-query failure fixture";
+#endif
   const std::vector<std::uint8_t> blob = build_data_dependent_size_engine_blob();
   ASSERT_FALSE(blob.empty()) << "TensorRT could not build the data-dependent-size engine";
   const std::int64_t profile_bytes = engine_scratch_requirement(blob);
