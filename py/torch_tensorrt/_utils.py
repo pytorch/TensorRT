@@ -116,6 +116,8 @@ def executorch_install_command() -> str:
     Naming the recorded delegate keeps the ExecuTorch build it pins where the extra leaves the
     delegate out. --pre permits prerelease candidates.
     """
+    if _executorch_uses_rtx():
+        return executorch_runtime_install_command()
     channel = executorch_install_channel()
     if channel is None or not is_platform_supported_for_executorch():
         return (
@@ -139,6 +141,16 @@ def executorch_runtime_install_command() -> str:
     The build records the companion built beside this wheel. Where the executorch extra can find
     it, the extra requires exactly that version; otherwise a hand install has to name it.
     """
+    if _executorch_uses_rtx():
+        # The RTX project name is not reserved on PyPI yet. A recorded build version
+        # does not make that name a trusted install source, including for release wheels.
+        # TODO: Once torch-tensorrt-executorch-rtx-runtime is reserved and published on
+        # PyPI, remove this fallback so the install command below names that distribution.
+        return (
+            "torch-tensorrt-executorch-rtx-runtime is not published for installation. "
+            "Build it from source with TORCH_TENSORRT_EXECUTORCH_USE_RTX=1; see "
+            "py/torch-tensorrt-executorch-runtime/README.md in the Torch-TensorRT repository."
+        )
     version = _build_record("__executorch_runtime_version__")
     if not version:
         return (

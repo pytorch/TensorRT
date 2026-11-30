@@ -3393,17 +3393,41 @@ def test_every_requirement_file_install_names_both_executorch_channels():
 
 
 @pytest.mark.unit
-def test_rtx_install_guidance_names_matching_companion():
+@pytest.mark.parametrize(
+    "version, channel",
+    [
+        (None, None),
+        ("", ""),
+        ("0.3.0", "pypi"),
+        ("0.3.0", ""),
+        ("0.3.0+cu134", "test"),
+        ("0.3.0.dev20261126+cu134", "nightly"),
+    ],
+)
+@pytest.mark.parametrize(
+    "platform, machine",
+    [("linux", "x86_64"), ("linux", "aarch64"), ("windows", "AMD64")],
+)
+def test_rtx_install_guidance_requires_a_source_build(
+    version, channel, platform, machine
+):
     namespace = _utils_namespace(
         "13.4",
+        platform=platform,
+        machine=machine,
         rtx=True,
-        recorded={"__executorch_runtime_version__": "0.3.0+cu134"},
+        recorded={
+            "__executorch_runtime_version__": version,
+            "__executorch_runtime_channel__": channel,
+        },
     )
-    command = namespace["executorch_runtime_install_command"]()
-    assert "torch-tensorrt-executorch-rtx-runtime==0.3.0+cu134" in command
-    command = namespace["executorch_install_command"]()
-    assert "torch_tensorrt_rtx[executorch]" in command
-    assert "torch-tensorrt-executorch-rtx-runtime==0.3.0+cu134" in command
+    for helper in ("executorch_runtime_install_command", "executorch_install_command"):
+        message = namespace[helper]()
+        assert "Build it from source" in message
+        assert "TORCH_TENSORRT_EXECUTORCH_USE_RTX=1" in message
+        assert "py/torch-tensorrt-executorch-runtime/README.md" in message
+        assert "pip install" not in message
+        assert "torch-tensorrt-executorch-rtx-runtime is not published" in message
 
 
 @pytest.mark.unit
