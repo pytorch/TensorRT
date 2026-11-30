@@ -546,6 +546,7 @@ def _device_extra_check() -> str:
     return script[start : script.index("\nPY\n", start)]
 
 
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
 @pytest.mark.parametrize(
     "channel, executorch, pin, passes",
     [
@@ -564,26 +565,33 @@ def _device_extra_check() -> str:
     ],
 )
 def test_the_device_job_checks_the_published_extra(
-    tmp_path, channel, executorch, pin, passes
+    tmp_path, channel, executorch, pin, passes, use_rtx
 ):
     """Run the device job's metadata check against installed wheels with known extras.
 
     A wheel must require exactly the companion built beside it when its own index also carries
     the ExecuTorch build that companion pins. Anywhere else pip could not meet that requirement,
-    and would quietly pick another wheel, so the wheel must not name it.
+    and would quietly pick another wheel, so the wheel must not name it. RTX extras remain
+    unpinned until the first trusted companion is published.
     """
+    compiler_project = "torch-tensorrt-rtx" if use_rtx else "torch-tensorrt"
+    companion_project = (
+        "torch-tensorrt-executorch-rtx-runtime"
+        if use_rtx
+        else "torch-tensorrt-executorch-runtime"
+    )
+    if use_rtx:
+        passes = pin is None
     suffix = ".dev20261019" if channel == "nightly" else ""
     companion = f"0.3.0{suffix}+cu132"
     pins = {"built": companion, "other": f"0.3.0{suffix}+cu134"}
     requires = [f"executorch>={executorch},<1.7; extra == 'executorch'"]
     if pin:
-        requires.append(
-            f"torch-tensorrt-executorch-runtime=={pins[pin]}; extra == 'executorch'"
-        )
+        requires.append(f"{companion_project}=={pins[pin]}; extra == 'executorch'")
     for name, version, deps in (
-        ("torch_tensorrt", f"2.16.0{suffix}+cu132", requires),
+        (compiler_project.replace("-", "_"), f"2.16.0{suffix}+cu132", requires),
         (
-            "torch_tensorrt_executorch_runtime",
+            companion_project.replace("-", "_"),
             companion,
             ["torch", f"executorch=={executorch}+cu132"],
         ),
@@ -597,7 +605,13 @@ def test_the_device_job_checks_the_published_extra(
     result = subprocess.run(
         [sys.executable, "-"],
         input=_device_extra_check(),
-        env={**os.environ, "PYTHONPATH": str(tmp_path), "CHANNEL": channel},
+        env={
+            **os.environ,
+            "PYTHONPATH": str(tmp_path),
+            "CHANNEL": channel,
+            "EXECUTORCH_COMPILER_PROJECT": compiler_project,
+            "EXECUTORCH_COMPANION_PROJECT": companion_project,
+        },
         # "python -" puts the working directory first on sys.path, where a built checkout's own
         # egg-info would shadow the fake metadata.
         cwd=tmp_path,

@@ -3222,6 +3222,7 @@ def _elf_object(architecture: str) -> bytes:
     [
         ("well_formed", True),
         ("well_formed_rtx", True),
+        ("well_formed_rtx_aarch64", True),
         ("rtx_with_standard_dependency", False),
         ("aarch64_tag", True),
         # A wheel for PyPI has no label, and its ExecuTorch requirement must not have one either.
@@ -3334,7 +3335,7 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
     purelib, tag, arch = "false", "manylinux_2_28_x86_64", "x86_64"
     elf_machine = None
 
-    if case == "aarch64_tag":
+    if case in {"aarch64_tag", "well_formed_rtx_aarch64"}:
         tag, arch = "manylinux_2_35_aarch64", "aarch64"
     elif case == "payload_for_the_other_architecture":
         # The tag is a claim about the payload. Nothing read the payload to check it, so a wheel
@@ -3505,7 +3506,11 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
                 + "".join(f"Requires-Dist: {r}\n" for r in requires),
             )
 
-    if case in {"well_formed_rtx", "rtx_with_standard_dependency"}:
+    if case in {
+        "well_formed_rtx",
+        "well_formed_rtx_aarch64",
+        "rtx_with_standard_dependency",
+    }:
         import zipfile
 
         rtx_version = _pin("__tensorrt_rtx_version__")
@@ -3527,7 +3532,7 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
                         "torch-tensorrt-executorch-runtime",
                         "torch-tensorrt-executorch-rtx-runtime",
                     )
-                    if case == "well_formed_rtx":
+                    if case in {"well_formed_rtx", "well_formed_rtx_aarch64"}:
                         text = re.sub(
                             r"tensorrt-cu13==[^\n]+",
                             f"tensorrt-rtx-cu13=={rtx_version}",
@@ -3619,9 +3624,10 @@ def test_the_wheel_checker_rejects_removed_exactness(tmp_path):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
 @pytest.mark.parametrize("mutation", ["false-condition", "removed", "disabled-step"])
 def test_installed_check_rejects_disabled_resolution_guard(
-    tmp_path, monkeypatch, mutation
+    tmp_path, monkeypatch, mutation, use_rtx
 ):
     steps = _runtime_build_steps()
     step = next(
@@ -3646,17 +3652,18 @@ def test_installed_check_rejects_disabled_resolution_guard(
     )
     with pytest.raises(AssertionError):
         test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
-            tmp_path, "not found", "x86_64"
+            tmp_path, "not found", "x86_64", use_rtx
         )
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
 @pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
 @pytest.mark.parametrize(
     "failure", ["", "not found", "undefined symbol", "ldd", "import"]
 )
 def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
-    tmp_path, failure, arch
+    tmp_path, failure, arch, use_rtx
 ):
     """Execute the shared check step with fake tools to verify ordering and failure propagation."""
     step = next(
@@ -3667,19 +3674,25 @@ def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
     assert step["if"] == "${{ steps.executorch-runtime.outcome == 'success' }}"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    test_the_wheel_checker_rejects_a_bad_wheel(
-        tmp_path, "aarch64_tag" if arch == "aarch64" else "well_formed", True
+    module = (
+        "torch_tensorrt_executorch_rtx_runtime"
+        if use_rtx
+        else "torch_tensorrt_executorch_runtime"
     )
+    case = "well_formed_rtx" if use_rtx else "well_formed"
+    if arch == "aarch64":
+        case = "well_formed_rtx_aarch64" if use_rtx else "aarch64_tag"
+    test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, True)
     dist = tmp_path / "dist"
     dist.mkdir()
-    wheel = next(tmp_path.glob("*.whl"))
+    wheel = next(tmp_path.glob(f"{module}-*.whl"))
     wheel.rename(dist / wheel.name)
     checker = tmp_path / ".github/scripts/check-executorch-runtime-wheel.py"
     checker.parent.mkdir(parents=True)
     checker.symlink_to(_REPO_ROOT / ".github/scripts/check-executorch-runtime-wheel.py")
     delegate = (
         tmp_path
-        / "installed/torch_tensorrt_executorch_runtime/lib/libexecutorch_backend_tensorrt.so"
+        / f"installed/{module}/lib/libexecutorch_backend_tensorrt{'_rtx' if use_rtx else ''}.so"
     )
     env_file = tmp_path / "build-env"
     env_file.write_text("export CONDA_RUN=''\n")
@@ -3697,12 +3710,12 @@ def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
         "elif args[:4] == ['-m', 'pip', 'install', '--no-deps']:\n"
         "    with WheelFile(args[4]) as wheel: wheel.extractall('installed')\n"
         "    event = 'installed'\n"
-        "elif args == ['-c', 'import torch_tensorrt_executorch_runtime as m; print(m._delegate_path())']:\n"
+        f"elif args == ['-c', 'import {module} as m; print(m._delegate_path())']:\n"
         "    assert os.environ.get('TORCH_TENSORRT_SKIP_DELEGATE_REGISTRATION') == '1'\n"
         "    assert delegate.is_file()\n"
         "    event = 'path'; print(delegate)\n"
         "else:\n"
-        "    assert args == ['-c', 'import torch_tensorrt_executorch_runtime']\n"
+        f"    assert args == ['-c', 'import {module}']\n"
         "    assert 'LD_LIBRARY_PATH' not in os.environ\n"
         # The prefix, not the whole file. The fixture's payload grew a full header when the checker
         # started reading the machine type, and comparing every byte made this fail for a reason that
@@ -3739,6 +3752,7 @@ def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
             "DELEGATE": str(delegate),
             "PYTHONPATH": str(tmp_path),
             "LD_LIBRARY_PATH": "/build-only",
+            "USE_TRT_RTX": "true" if use_rtx else "false",
         },
         timeout=30,
     )
