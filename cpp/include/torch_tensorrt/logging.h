@@ -12,13 +12,17 @@
  */
 #pragma once
 
+/** @file logging.h
+ * @brief Controls for the logger shared with the native TensorRT runtime.
+ */
+
 #include <string>
 #include "torch_tensorrt/macros.h"
 
 namespace torch_tensorrt {
 namespace logging {
 /**
- * Emum for setting message severity
+ * @brief Message severity in increasing order of verbosity.
  */
 enum Level {
   /// Only print messages for internal errors
@@ -31,20 +35,23 @@ enum Level {
   kINFO,
   /// Print all debug info, info, warnings and errors
   kDEBUG,
-  /// Print everything including the intermediate graphs of the lowering phase
+  /// Print all messages, including graph diagnostics when available
   kGRAPH,
 };
 
-// Are these ones necessary for the user?
+/** @brief Return the prefix prepended to runtime log messages. */
 TORCHTRT_API std::string get_logging_prefix();
+/**
+ * @brief Set the prefix prepended to runtime log messages.
+ * @param prefix Prefix shared by application and native runtime messages.
+ */
 TORCHTRT_API void set_logging_prefix(std::string prefix);
 
 /**
  * @brief Sets the level that logging information needs to be to be added to the
  * log
  *
- * @param lvl: torch_tensorrt::logging::Level - Level that messages need to be at or
- * above to be added to the log
+ * @param lvl Most verbose severity to report. More severe messages are also logged.
  */
 TORCHTRT_API void set_reportable_log_level(Level lvl);
 
@@ -52,31 +59,30 @@ TORCHTRT_API void set_reportable_log_level(Level lvl);
  * @brief Sets if logging prefix will be colored (helpful when debugging but not
  * always supported by terminal)
  *
- * @param colored_output_on: bool - If the output will be colored or not
+ * @param colored_output_on Whether to color the logging prefix.
  */
 TORCHTRT_API void set_is_colored_output_on(bool colored_output_on);
 
 /**
  * @brief Get the current reportable log level
  *
- * @return TORCHTRT_API get_reportable_log_level
+ * @return The most verbose severity currently reported.
  */
 TORCHTRT_API Level get_reportable_log_level();
 
 /**
  * @brief Is colored output enabled?
  *
- * @return TORCHTRT_API get_is_colored_output_on
+ * @return True if the logging prefix is colored.
  */
 TORCHTRT_API bool get_is_colored_output_on();
 
 /**
  * @brief Adds a message to the global log
  *
- * @param lvl: torch_tensorrt::logging::Level - Severity of the message
- * @param msg: std::string - Message to be logged
+ * @param lvl Severity of the message.
+ * @param msg Message to write to standard error if its severity is reportable.
  */
-// Dont know if we want this?
 TORCHTRT_API void log(Level lvl, std::string msg);
 } // namespace logging
 } // namespace torch_tensorrt
