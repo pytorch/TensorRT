@@ -25,6 +25,7 @@ import torch
 import torch.nn.functional as F
 import torch_tensorrt
 from torch.nn.attention.varlen import varlen_attn
+from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
 
 
 class PackedWindows(torch.nn.Module):
@@ -47,7 +48,7 @@ class PackedWindows(torch.nn.Module):
                 v[start:end].float().transpose(0, 1).unsqueeze(0),
             )
             windows.append(out.squeeze(0).transpose(0, 1))
-        return torch.cat(windows).reshape(256, 512).to(x.dtype)
+        return torch.cat(windows).reshape(256, 512)
 
 
 def measure(
@@ -76,6 +77,9 @@ def measure(
 
 
 def main() -> None:
+    # Import after torch_tensorrt has selected the standard or RTX backend.
+    import tensorrt as trt
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dtype", choices=("fp16", "bf16"), default="fp16")
     parser.add_argument("--warmup", type=int, default=20)
@@ -98,7 +102,7 @@ def main() -> None:
     with torch.no_grad():
         eager = module(inputs)
         reference = module.reference(inputs)
-        torch.testing.assert_close(eager, reference, atol=2e-2, rtol=2e-2)
+        torch.testing.assert_close(eager.float(), reference, atol=2e-2, rtol=2e-2)
         exported = torch.export.export(module, (inputs,))
         torch.cuda.synchronize()
         start = time.perf_counter()
@@ -107,15 +111,20 @@ def main() -> None:
             arg_inputs=(inputs,),
             min_block_size=1,
             require_full_compilation=True,
-            use_python_runtime=True,
-            enabled_precisions={dtype},
         )
         torch.cuda.synchronize()
         compile_seconds = time.perf_counter() - start
         actual = compiled(inputs)
         torch.testing.assert_close(actual, eager, atol=2e-2, rtol=2e-2)
-        torch.testing.assert_close(actual, reference, atol=2e-2, rtol=2e-2)
-        if any("_run_on_gpu" in name for name, _ in compiled.named_children()):
+        torch.testing.assert_close(actual.float(), reference, atol=2e-2, rtol=2e-2)
+        engines = {
+            name or "<root>": part
+            for name, part in compiled.named_modules()
+            if isinstance(part, TorchTensorRTModule)
+        }
+        if not engines:
+            raise AssertionError("compiled model contains no TensorRT partition")
+        if any("_run_on_gpu" in name for name, _ in compiled.named_modules()):
             raise AssertionError("unexpected PyTorch partition in compiled model")
         eager_timings = measure(lambda: module(inputs), args.warmup, args.iterations)
         compiled_timings = measure(
@@ -128,6 +137,9 @@ def main() -> None:
             "python": platform.python_version(),
             "torch": torch.__version__,
             "torch_tensorrt": torch_tensorrt.__version__,
+            "torch_tensorrt_source": torch_tensorrt.__file__,
+            "tensorrt": trt.__version__,
+            "tensorrt_backend": trt._package_name,
             "cuda": torch.version.cuda,
             "gpu": properties.name,
             "compute_capability": list(torch.cuda.get_device_capability()),
@@ -138,10 +150,17 @@ def main() -> None:
         "input_shape": list(inputs.shape),
         "iterations": args.iterations,
         "warmup": args.warmup,
+        "seed": 0,
+        "timing_method": "CUDA events around each call, including host dispatch gaps",
         "compile_seconds": compile_seconds,
         "correctness": {
             "atol": 2e-2,
             "rtol": 2e-2,
+            "reference_dtype": str(reference.dtype),
+            "max_abs_error_varlen_vs_fp32_reference": (eager.float() - reference)
+            .abs()
+            .max()
+            .item(),
             "max_abs_error_vs_fp32_reference": (actual.float() - reference.float())
             .abs()
             .max()
@@ -155,7 +174,8 @@ def main() -> None:
         "tensorrt": compiled_timings,
         "median_speedup": eager_timings["median_gpu_ms"]
         / compiled_timings["median_gpu_ms"],
-        "partitions": [name for name, _ in compiled.named_children()],
+        "partitions": list(engines),
+        "engine_names": [part.name for part in engines.values()],
     }
     report = json.dumps(result, indent=2)
     print(report)

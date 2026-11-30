@@ -15,6 +15,7 @@ from torch_tensorrt.dynamo.lowering import get_decompositions, post_lowering
 from torch_tensorrt.dynamo.lowering.passes.decompose_varlen_attention import (
     decompose_varlen_attention,
 )
+from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
 
 VARLEN = torch.ops.torch_attn._varlen_attn.default
 SDPA = torch.ops.aten.scaled_dot_product_attention.default
@@ -267,8 +268,6 @@ class TestVarlenAttentionTensorRT(unittest.TestCase):
                 arg_inputs=inputs,
                 min_block_size=1,
                 require_full_compilation=True,
-                use_python_runtime=True,
-                enabled_precisions={dtype},
             )
             actual = compiled(*inputs)
         torch.testing.assert_close(actual, expected, atol=2e-2, rtol=2e-2)
@@ -279,10 +278,10 @@ class TestVarlenAttentionTensorRT(unittest.TestCase):
             rtol=2e-2,
         )
         self.assertTrue(
-            any("_run_on_acc" in name for name, _ in compiled.named_children())
+            any(isinstance(part, TorchTensorRTModule) for part in compiled.modules())
         )
         self.assertFalse(
-            any("_run_on_gpu" in name for name, _ in compiled.named_children())
+            any("_run_on_gpu" in name for name, _ in compiled.named_modules())
         )
 
 

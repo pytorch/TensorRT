@@ -1,6 +1,7 @@
 # Packed variable-length attention: implementation and validation
 
-Status: **CPU validation passed; CUDA/TensorRT engine validation is pending.**
+Status: **29 tests passed on RTX 5070 Ti, including both CUDA/TensorRT tests.
+FP16/BF16 correctness and performance measurements completed with TensorRT-RTX.**
 
 Issue: <https://github.com/pytorch/TensorRT/issues/5039>
 
@@ -29,9 +30,9 @@ attention, KV cache options, explicit split-KV configuration, live auxiliary
 outputs, refit, and explicit PyTorch execution exclusions. Invalid boundaries
 and a live query with no keys are declined. This dense lowering has a
 `total_q * total_k` mask and is intended for short packed windows; a speedup over
-the dedicated varlen kernel has not been established.
+the dedicated varlen kernel was not observed in the local measurements below.
 
-## Completed checks
+## Earlier CPU checks
 
 Environment: Python 3.12.14, PyTorch `2.16.0.dev20261129+cpu`, TensorRT-RTX Python
 bindings `1.7.1.116`, no NVIDIA GPU, no CUDA toolkit. Python modules were loaded
@@ -84,31 +85,125 @@ raise SystemExit(pytest.main([
 ]))
 ```
 
-## Run on the RTX 5070 Ti
+## RTX 5070 Ti validation — 2026-11-30
 
-Use the source-build instructions and dependency pins of this checkout in a
-CUDA-enabled environment. The current main branch requires PyTorch 2.16 nightly;
-the CUDA test commands below assume that this checkout's Torch-TensorRT Python
-sources and a compatible TensorRT or TensorRT-RTX SDK are installed. The
-`PYTHON_ONLY=1` build mode is sufficient for these tests because they explicitly
-use the Python runtime.
+### Environment
+
+| Component | Observed value |
+| --- | --- |
+| OS | Ubuntu 24.04.4 LTS, x86-64 |
+| GPU | NVIDIA GeForce RTX 5070 Ti, compute capability 12.0 |
+| Driver | 595.99.02; `nvidia-smi` reports CUDA 13.2 and 16303 MiB framebuffer memory |
+| Python | 3.12.3, isolated venv at `/tmp/varlen-5039-venv` |
+| PyTorch | `2.16.0.dev20261129+cu132` |
+| CUDA runtime / toolkit wheels | 13.2.86 / 13.2.2 |
+| TensorRT backend | **TensorRT-RTX 1.7.1.116** |
+| Torch-TensorRT | Editable Python-only build from this checkout, `CU_VERSION=cu132`, `USE_TRT_RTX=1` |
+| Dependency consistency | `python -m pip check`: no broken requirements |
+
+The initial sandbox hid `/dev/nvidia*`, causing `nvidia-smi` to fail there.
+GPU validation ran outside that sandbox with actual device access; the host
+driver was healthy and was not changed. No standalone `nvcc` was in PATH;
+the Python-only build used CUDA libraries supplied by wheels. The merged runtime
+automatically selected its Python implementation because no native Torch-TensorRT
+runtime was built.
+
+The existing `nlp5070` Conda environment was inspected as requested: Python
+3.10.22, PyTorch `2.7.1+cu128`, no `torch.nn.attention.varlen`, and no TensorRT.
+It cannot run this checkout, which requires Python >=3.11 and PyTorch 2.16
+nightly. Its packages were left unchanged.
+
+The PyTorch wheel was resumed through the official `download.pytorch.org`
+endpoint after the `download-r2.pytorch.org` transfer slowed down. Its SHA256
+matched the official response metadata:
+`0e82f85c15ae494d8673d73b71075cabd4e0febf253c14cbf60999e753b4b6f6`.
+
+### Failures, fixes, and regression result
+
+| Run | Actual result | Diagnosis / correction |
+| --- | --- | --- |
+| Initial GPU run | 27 passed, 2 failed | Both GPU cases rejected removed `enabled_precisions` and `use_python_runtime` compiler options. Removed these options from the tests and example; precision comes from model tensors and runtime selection is automatic. |
+| After compiler-option fix | 27 passed, 2 failed | Both numerical comparisons passed, but the old child-name assertion failed: full compilation now returns a root `TorchTensorRTModule` directly. Check actual runtime module types, including the root, and continue rejecting `_run_on_gpu` modules. |
+| After runtime assertion fix | **29 passed in 5.36 s; 0 skipped** | Both FP16/BF16 cases built and executed real TensorRT engines, matched native varlen and independent per-window references, and had no PyTorch fallback partitions. |
+
+No lowering implementation change was required by these failures. The example
+now retains the independent attention reference in FP32 instead of rounding it
+back to the input dtype before comparison, and records both native-varlen and
+TensorRT errors. The QKV projection feeding this reference still uses the model's
+FP16/BF16 precision. All comparisons use `atol=0.02`, `rtol=0.02`.
+
+Final checks on the updated example and regression test passed with Black
+26.10.1, isort 9.0.2, and Ruff 0.17.6. Mypy 2.4.1 also passed on both lowering
+source files. Black was run one file at a time because its multi-file worker
+pool stalled in the sandbox. `git diff --check` passed.
+
+### Three-window projection example
+
+Input `(256, 512)`, window lengths `64, 32, 160`, 8 heads of dimension 64,
+seed 0. Both dtypes compiled into one root `TorchTensorRTModule`, engine name
+`_run_on_acc_0`, with **no PyTorch fallback**.
+
+| Measurement | FP16 | BF16 |
+| --- | ---: | ---: |
+| TensorRT max absolute error vs FP32 attention reference | 0.000554875 | 0.002341092 |
+| Native varlen max absolute error vs FP32 attention reference | 0.000179261 | 0.001307517 |
+| TensorRT max absolute error vs native varlen | 0.000610352 | 0.002197266 |
+| Compilation, seconds | 0.329154 | 0.312919 |
+| Native varlen median / p95, ms | 0.087008 / 0.097888 | 0.085888 / 0.096352 |
+| TensorRT median / p95, ms | 0.097408 / 0.106304 | 0.098016 / 0.108320 |
+| Native / TensorRT median latency ratio | **0.8932x** | **0.8763x** |
+
+**This run showed no speedup:** TensorRT median latency was approximately 12.0%
+higher for FP16 and 14.1% higher for BF16. These results establish conversion and
+correctness for this workload, not a performance improvement over native varlen.
+
+Each implementation received 200 warmup calls followed by 1000 samples. Timing
+uses CUDA events around each ordinary Python call and includes GPU stream gaps
+caused by host dispatch; it is not an isolated kernel benchmark or a CUDA Graph
+replay measurement. Compilation is measured separately around
+`torch_tensorrt.dynamo.compile`, excluding export and the first compiled model
+execution. Engine caching/reuse was disabled by the repository defaults. The GPU
+also drove the desktop; clocks were not locked and the two dtypes ran sequentially.
+One process run per dtype was measured. No serving, throughput, peak-memory,
+or standard TensorRT 11.4 measurements were performed.
+
+Raw artifacts:
+
+- [FP16 JSON](validation/varlen_5039/rtx5070ti-fp16.json)
+- [BF16 JSON](validation/varlen_5039/rtx5070ti-bf16.json)
+- [Final pytest output](validation/varlen_5039/pytest.txt)
+- [Installed package snapshot](validation/varlen_5039/environment-freeze.txt)
+
+The package snapshot is a raw `pip freeze` record, including the local wheel
+path and editable checkout. The JSON build version `2.16.0.dev0+e851ad49f5`
+was generated when installing the branch before the validation fixes; all runs
+loaded the edited sources from the checkout path recorded in each JSON.
+
+### Reproduction
+
+From the repository root, use a CUDA-enabled environment with compatible pins.
+For the backend validated here:
 
 ```bash
-python -m pytest -o addopts='' tests/py/dynamo/lowering/test_decompose_varlen_attention.py -q
-python examples/dynamo/packed_varlen_attention.py --dtype fp16 --output /tmp/varlen-fp16.json
-python examples/dynamo/packed_varlen_attention.py --dtype bf16 --output /tmp/varlen-bf16.json
+/usr/bin/python3 -m venv /tmp/varlen-5039-venv
+source /tmp/varlen-5039-venv/bin/activate
+python -m pip install --pre 'torch==2.16.0.dev20261129+cu132' \
+  --index-url https://download.pytorch.org/whl/nightly/cu132
+python -m pip install 'tensorrt-rtx==1.7.1.116' 'pytest==9.2.0' \
+  'parameterized==0.9.0' numpy packaging pyyaml dllist psutil \
+  'filelock>=4.2.1' 'setuptools>=77' wheel ninja 'pybind11==2.6.2'
+PYTHON_ONLY=1 USE_TRT_RTX=1 CU_VERSION=cu132 \
+  python -m pip install --no-build-isolation --no-deps -e .
+python -m pip check
+python -m pytest -o addopts='' \
+  tests/py/dynamo/lowering/test_decompose_varlen_attention.py -q --tb=short
+python examples/dynamo/packed_varlen_attention.py --dtype fp16 \
+  --warmup 200 --iterations 1000 --output /tmp/varlen-fp16.json
+python examples/dynamo/packed_varlen_attention.py --dtype bf16 \
+  --warmup 200 --iterations 1000 --output /tmp/varlen-bf16.json
 ```
 
-The example downloads no model weights. It requires full TensorRT compilation,
-compares outputs against both native PyTorch varlen attention and an independent
-per-window FP32 reference, and reports compilation time separately from warmed
-CUDA-event latency. It records actual GPU/framework versions and the partition
-names in the JSON output. The reported timings are GPU execution timings, not
-HTTP serving latency or throughput.
-
-Before an upstream PR is marked ready, run the CUDA tests and example on real
-hardware, inspect the JSON results, and confirm that there is no PyTorch fallback
-partition. No CUDA correctness, speedup, memory, or deployment measurements are
-claimed by the completed CPU checks.
+The example downloads no model weights and requires full compilation. Run GPU
+commands with device access; a CUDA skip is not an engine-validation result.
 
 Implementation and review were assisted by OpenAI Codex.
