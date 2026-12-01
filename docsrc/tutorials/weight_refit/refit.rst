@@ -125,6 +125,11 @@ run in TensorRT than ``min_block_size``. The engines would otherwise keep the ol
 weights. Compile the module again in that case. In the ``min_block_size`` case
 with ``in_place=False``, the new graph is returned and runs in PyTorch.
 
+A program saved by an earlier release with ``assume_dynamic_shape_support=True``
+cannot be refitted if one of its engines holds an ``aten._grouped_mm`` with a
+dynamic row count. Its new graph is partitioned
+differently, so the refit fails as not compatible. Compile it again.
+
 ----
 
 Output Verification

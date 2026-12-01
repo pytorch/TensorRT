@@ -389,7 +389,7 @@ def refit_module_weights(
         # Check the number of partitions and name
         assert {sm[0] for sm in new_partitioned_module.named_children()} == set(
             compiled_submodules_map.keys()
-        ), "New weights module is not compatible with previously compiled Torch-TensorRT module"
+        ), "New weights module is not compatible with previously compiled Torch-TensorRT module. Compile it again."
     else:
         # Match compiled_module, whose guard fn modules were deleted above
         for name, submodule in list(new_partitioned_module.named_children()):
@@ -405,7 +405,7 @@ def refit_module_weights(
         }
         assert {sm[0] for sm in new_partitioned_module.named_children()} == {
             sm[0] for sm in compiled_module.named_children() if sm[0] in used
-        }, "New weights module is not compatible with previously compiled Torch-TensorRT module"
+        }, "New weights module is not compatible with previously compiled Torch-TensorRT module. Compile it again."
     # 2. TODO: Check the hash of source fx.Graph and new fx.Graph
 
     # Iterate over all components that can be accelerated
