@@ -109,7 +109,7 @@ static auto TORCHTRT_UNUSED TRTEngineTSRegistrtion =
         .def("enable_profiling", &TRTEngine::enable_profiling)
         .def("set_profile_format", &TRTEngine::set_profile_format)
         .def("disable_profiling", &TRTEngine::disable_profiling)
-        .def_readwrite("profile_path_prefix", &TRTEngine::profile_path_prefix)
+        .def_property("profile_path_prefix", &TRTEngine::get_profile_path_prefix, &TRTEngine::set_profile_path_prefix)
         .def("dump_engine_layer_info_to_file", &TRTEngine::dump_engine_layer_info_to_file)
         .def("dump_engine_layer_info", &TRTEngine::dump_engine_layer_info)
         .def("get_engine_layer_info", &TRTEngine::get_engine_layer_info)

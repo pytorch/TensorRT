@@ -50,24 +50,27 @@ also affect engines in ordinary ``TorchTensorRTModule`` instances in the same
 process.
 
 Each global setter publishes a new configuration generation. Each engine checks
-that generation immediately before execution. If it has changed, the engine
-applies the global configuration: it replaces its output path, enables or disables
-profiling, and, when profiling is enabled, applies the global trace format.
-Changing only the global enabled flag can therefore also overwrite a custom
-per-engine output path.
+that generation before execution and before a local profiling change. If it has
+changed, the engine applies the global configuration: it replaces its output
+path, enables or disables profiling, and selects the global trace format.
+
+Local setters synchronize **before** applying the requested change. This applies
+to assigning ``engine.profile_path_prefix`` and calling ``enable_profiling()``,
+``disable_profiling()``, or ``set_profile_format()`` on the engine. You can therefore
+set globals first and then customize an accessible engine, without a warm-up
+execution. A format selected while profiling is disabled is retained for the next
+local enablement.
 
 .. important::
 
-    Setting globals before per-engine settings is not sufficient while a global
-    update is still pending. For example, setting a local path after
-    ``set_profile_execution(True)`` but before the next engine execution still
-    results in the global path taking precedence.
+    Local settings persist until a **later global update** is applied. Changing
+    only the global enabled flag still publishes the entire configuration and
+    can overwrite an earlier local path or format. These are ordered settings,
+    not persistent per-engine overrides.
 
-    Per-engine changes made **after that engine has applied the global update**
-    persist until another global setter is called and the engine executes again.
-    Each engine synchronizes independently; executing one does not synchronize
-    other engines. Calling a setter again, even with the same value, publishes
-    another update.
+    Each engine synchronizes independently; executing or configuring one does
+    not synchronize other engines. Calling a global setter again, even with the
+    same value, publishes another update.
 
 For an accessible ``TorchTensorRTModule`` named ``engine_module``, the following
 ordering preserves a custom path until the next global update:
@@ -78,15 +81,18 @@ ordering preserves a custom path until the next global update:
     local_dir.mkdir(parents=True, exist_ok=True)
 
     torch.ops.tensorrt.set_profile_execution(True)
-    engine_module(*engine_inputs)  # Apply the pending global configuration.
-
+    # Synchronize this engine first, then apply its local path.
     engine_module.engine.profile_path_prefix = str(local_dir)
-    engine_module(*engine_inputs)  # No new global update: keep the local path.
+    engine_module(*engine_inputs)  # First execution already uses the local path.
+
+The module-level ``engine_module.enable_profiling(profiling_results_dir=...,
+profile_format=...)`` method uses these same setters.
 
 The usual AOTInductor runner interface does not expose these per-engine handles.
 Use the global controls for its hidden engines. Applications temporarily changing
 the process-wide configuration should save and restore all three values; restoring
-them also publishes updates that engines apply on their next execution.
+them also publishes updates that engines apply on their next execution or local
+profiling change.
 
 ----
 

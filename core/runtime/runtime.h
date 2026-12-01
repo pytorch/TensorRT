@@ -47,13 +47,13 @@ extern CudaGraphsMode CUDAGRAPHS_MODE;
 
 // Process-wide profiling configuration. Unlike the per-engine TorchBind methods,
 // this state is reachable when engines are owned by an opaque AOTInductor package.
-// Engines compare ``generation`` immediately before execution and apply a newer
-// snapshot lazily, so changing the setting works both before and after package
-// loading without maintaining a global registry of engine pointers.
+// Engines compare ``generation`` before execution or a local profiling change
+// and apply a newer snapshot, so changing the setting works both before and
+// after package loading without maintaining a global registry of engine pointers.
 // Every global setter publishes a snapshot for all native-runtime engines, not
 // just AOTI engines. A pending snapshot overwrites per-engine profiling settings
-// at the next execution, even if those settings were changed after the setter.
-// Local changes made after synchronization persist until the next global update.
+// at the next execution or local setter. Local setters synchronize first, then
+// apply the requested change, which persists until the next global update.
 struct GlobalProfilingConfig {
   bool enabled;
   std::string profile_format;

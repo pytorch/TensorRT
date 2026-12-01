@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
+import json
 import os
 import subprocess
 import sys
@@ -11,12 +12,14 @@ import torch
 from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
 
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.skipif(
+        not ENABLED_FEATURES.torch_tensorrt_runtime, reason="Requires the C++ runtime"
+    ),
+]
 
-@pytest.mark.unit
-@pytest.mark.skipif(
-    not ENABLED_FEATURES.torch_tensorrt_runtime,
-    reason="Requires the C++ runtime",
-)
+
 @pytest.mark.parametrize("temp_path_kind", ["missing", "file", "directory"])
 def test_global_profiling_import_with_temp_directory(tmp_path, temp_path_kind):
     """An invalid profiling default must not abort library initialization."""
@@ -67,14 +70,10 @@ def test_global_profiling_import_with_temp_directory(tmp_path, temp_path_kind):
     )
 
 
-@pytest.mark.unit
-@pytest.mark.skipif(
-    not ENABLED_FEATURES.torch_tensorrt_runtime,
-    reason="Requires the C++ runtime",
-)
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires a CUDA device")
-def test_global_profiling_overrides_local_settings_on_next_execution(tmp_path):
-    """Each engine applies global updates lazily, then preserves local changes."""
+@pytest.fixture
+def profiling_setup(tmp_path):
+    if not torch.cuda.is_available():
+        pytest.skip("Requires a CUDA device")
     import tensorrt as trt
 
     logger = trt.Logger(trt.Logger.ERROR)
@@ -99,7 +98,6 @@ def test_global_profiling_overrides_local_settings_on_next_execution(tmp_path):
     ]
     engines = [module.engine for module in modules]
     input_tensor = torch.randn(8, 16, device="cuda")
-    expected_output = torch.relu(input_tensor)
     global_dir = tmp_path / "global"
     local_dirs = [tmp_path / f"engine{i}" for i in range(2)]
     for directory in [global_dir, *local_dirs]:
@@ -114,37 +112,7 @@ def test_global_profiling_overrides_local_settings_on_next_execution(tmp_path):
         torch.ops.tensorrt.set_profile_path_prefix(str(global_dir))
         torch.ops.tensorrt.set_profile_format("perfetto")
         torch.ops.tensorrt.set_profile_execution(False)
-        for module, engine, local_dir in zip(modules, engines, local_dirs):
-            torch.testing.assert_close(module(input_tensor), expected_output)
-            engine.profile_path_prefix = str(local_dir)
-
-        # Changing only the enabled flag still publishes the entire configuration.
-        torch.ops.tensorrt.set_profile_execution(True)
-        # Setting a local path after the global setter does not avoid the overwrite.
-        engines[0].profile_path_prefix = str(local_dirs[0])
-        assert engines[0].profile_path_prefix == str(local_dirs[0])
-        assert engines[1].profile_path_prefix == str(local_dirs[1])
-
-        torch.testing.assert_close(modules[0](input_tensor), expected_output)
-        assert engines[0].profile_path_prefix == str(global_dir)
-        assert engines[1].profile_path_prefix == str(local_dirs[1])
-        torch.testing.assert_close(modules[1](input_tensor), expected_output)
-        assert engines[1].profile_path_prefix == str(global_dir)
-        assert len(list(global_dir.glob("*_engine_execution_profile.trace"))) == 2
-
-        # Once synchronized, each engine retains its local path across executions.
-        for module, engine, local_dir in zip(modules, engines, local_dirs):
-            engine.profile_path_prefix = str(local_dir)
-            for _ in range(2):
-                torch.testing.assert_close(module(input_tensor), expected_output)
-                assert engine.profile_path_prefix == str(local_dir)
-            assert len(list(local_dir.glob("*_engine_execution_profile.trace"))) == 1
-
-        # A later update to a different global field overwrites both paths again.
-        torch.ops.tensorrt.set_profile_format("trex")
-        for module, engine in zip(modules, engines):
-            torch.testing.assert_close(module(input_tensor), expected_output)
-            assert engine.profile_path_prefix == str(global_dir)
+        yield modules, input_tensor, global_dir, local_dirs
     finally:
         for engine in engines:
             engine.disable_profiling()
@@ -152,3 +120,90 @@ def test_global_profiling_overrides_local_settings_on_next_execution(tmp_path):
         torch.ops.tensorrt.set_profile_format(original_format)
         torch.ops.tensorrt.set_profile_path_prefix(original_path)
         torch.ops.tensorrt.set_cudagraphs_mode(original_cudagraphs)
+
+
+def _read_layer_trace(directory):
+    traces = list(directory.glob("*_engine_execution_profile.trace"))
+    assert len(traces) == 1
+    events = json.loads(traces[0].read_text())
+    assert events
+    return events
+
+
+def test_local_path_syncs_pending_global_settings(profiling_setup):
+    modules, input_tensor, global_dir, local_dirs = profiling_setup
+    engines = [module.engine for module in modules]
+    expected_output = torch.relu(input_tensor)
+    for engine, local_dir in zip(engines, local_dirs):
+        engine.profile_path_prefix = str(local_dir)
+
+    torch.ops.tensorrt.set_profile_execution(True)
+    # No warm-up execution: assigning this engine's path must synchronize first.
+    engines[0].profile_path_prefix = str(local_dirs[0])
+    for _ in range(2):
+        torch.testing.assert_close(modules[0](input_tensor), expected_output)
+        assert engines[0].profile_path_prefix == str(local_dirs[0])
+    assert all(event["ph"] == "X" for event in _read_layer_trace(local_dirs[0]))
+    assert not list(global_dir.iterdir())
+
+    # The other engine still applies the pending global update on execution.
+    assert engines[1].profile_path_prefix == str(local_dirs[1])
+    torch.testing.assert_close(modules[1](input_tensor), expected_output)
+    assert engines[1].profile_path_prefix == str(global_dir)
+    _read_layer_trace(global_dir)
+
+    # A later global update still takes precedence over previous local settings.
+    torch.ops.tensorrt.set_profile_format("trex")
+    for module, engine in zip(modules, engines):
+        torch.testing.assert_close(module(input_tensor), expected_output)
+        assert engine.profile_path_prefix == str(global_dir)
+    assert len(list(global_dir.glob("*_engine_execution_profile.trace"))) == 2
+
+
+@pytest.mark.parametrize("local_enabled", [False, True])
+def test_local_profiling_toggle_syncs_pending_global_settings(
+    profiling_setup, local_enabled
+):
+    modules, input_tensor, global_dir, _ = profiling_setup
+    module = modules[0]
+    torch.ops.tensorrt.set_profile_execution(not local_enabled)
+    if local_enabled:
+        module.engine.enable_profiling()
+    else:
+        module.engine.disable_profiling()
+
+    torch.testing.assert_close(module(input_tensor), torch.relu(input_tensor))
+    assert (
+        bool(list(global_dir.glob("*_engine_execution_profile.trace"))) == local_enabled
+    )
+
+
+@pytest.mark.parametrize("global_enabled", [False, True])
+def test_local_format_syncs_pending_global_settings(profiling_setup, global_enabled):
+    modules, input_tensor, global_dir, _ = profiling_setup
+    module = modules[0]
+    torch.ops.tensorrt.set_profile_execution(global_enabled)
+    module.engine.set_profile_format("trex")
+    if not global_enabled:
+        # A format can be selected while disabled and used on local enablement.
+        torch.testing.assert_close(module(input_tensor), torch.relu(input_tensor))
+        assert not list(global_dir.iterdir())
+        module.engine.enable_profiling()
+    torch.testing.assert_close(module(input_tensor), torch.relu(input_tensor))
+    assert all("averageMs" in event for event in _read_layer_trace(global_dir))
+
+
+@pytest.mark.parametrize("recreate_context", [False, True])
+def test_module_profiling_settings_before_first_execution(
+    profiling_setup, recreate_context
+):
+    modules, input_tensor, global_dir, local_dirs = profiling_setup
+    module = modules[0]
+    module.enable_profiling(str(local_dirs[0]), profile_format="trex")
+    if recreate_context:
+        # Early profiling configuration must survive a later context rebuild.
+        module.use_dynamically_allocated_resources(True)
+    torch.testing.assert_close(module(input_tensor), torch.relu(input_tensor))
+    assert module.engine.profile_path_prefix == str(local_dirs[0])
+    assert all("averageMs" in event for event in _read_layer_trace(local_dirs[0]))
+    assert not list(global_dir.iterdir())
