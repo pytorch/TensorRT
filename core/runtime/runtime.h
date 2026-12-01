@@ -50,6 +50,10 @@ extern CudaGraphsMode CUDAGRAPHS_MODE;
 // Engines compare ``generation`` immediately before execution and apply a newer
 // snapshot lazily, so changing the setting works both before and after package
 // loading without maintaining a global registry of engine pointers.
+// Every global setter publishes a snapshot for all native-runtime engines, not
+// just AOTI engines. A pending snapshot overwrites per-engine profiling settings
+// at the next execution, even if those settings were changed after the setter.
+// Local changes made after synchronization persist until the next global update.
 struct GlobalProfilingConfig {
   bool enabled;
   std::string profile_format;
