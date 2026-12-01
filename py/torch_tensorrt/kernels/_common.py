@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 from math import prod
@@ -17,6 +18,7 @@ from typing import (
     NamedTuple,
     Optional,
     Sequence,
+    Set,
     Tuple,
 )
 
@@ -76,6 +78,106 @@ def check_aot_dtypes(
     return checked
 
 
+# TensorRT launches AOT plugin kernels without CUDA's opt-in for large shared
+# memory, so a launch gets at most the CUDA driver's default dynamic shared
+# memory limit for its kernel, usually 48 KiB minus the kernel's static arrays,
+# and the driver reports the exact limit for each kernel. A larger launch fails
+# when the engine runs, and TensorRT reports no reason.
+# TODO(upstream-trt): https://github.com/pytorch/TensorRT/issues/5010. When a
+# TensorRT release lifts the limit, skip the check on that release and newer
+# instead of deleting it, because older releases keep the limit.
+AOT_MAX_SHARED_MEM = 48 * 1024
+AOT_SHARED_MEM_ISSUE = "https://github.com/pytorch/TensorRT/issues/5010"
+
+
+def shared_mem_limit_message(shared_mem: int, max_shared_mem: int) -> str:
+    """Say why a launch with ``shared_mem`` bytes of dynamic shared memory fails."""
+    return (
+        f"needs {shared_mem} bytes of dynamic shared memory, but it can use at most "
+        f"{max_shared_mem} bytes, because TensorRT launches plugin kernels without "
+        f"CUDA's opt-in for large shared memory ({AOT_SHARED_MEM_ISSUE})"
+    )
+
+
+def read_max_shared_mem(ptx: str, kernel_name: str) -> Optional[int]:
+    """Read the entry's dynamic shared memory limit from the CUDA driver.
+
+    Loading the PTX creates a CUDA context on the current GPU, so callers read
+    the limit only while a graph is converted or an engine is built. A limit
+    that was read is kept per kernel and GPU. Returns None, after one warning,
+    when cuda-python is missing or fails, or the driver cannot load the PTX,
+    and the next call tries again.
+    """
+    # load_ptx reads on the current GPU, so the GPU is part of the cache key.
+    device = torch.cuda.current_device() if torch.cuda.is_available() else None
+    try:
+        return _read_max_shared_mem(ptx, kernel_name, device)
+    except RuntimeError as exc:
+        if (ptx, kernel_name, device) not in _UNREAD_SHARED_MEM_LIMITS:
+            _UNREAD_SHARED_MEM_LIMITS.add((ptx, kernel_name, device))
+            _LOGGER.warning(
+                "Could not read the shared memory limit of kernel '%s', because %s. A "
+                "launch over the limit, usually 48 KiB minus the kernel's static shared "
+                "memory, fails when the engine runs (%s).",
+                kernel_name,
+                exc,
+                AOT_SHARED_MEM_ISSUE,
+            )
+        return None
+
+
+# Kernels (PTX, entry, GPU) whose limit could not be read, already reported.
+_UNREAD_SHARED_MEM_LIMITS: Set[Tuple[str, str, Optional[int]]] = set()
+
+
+@functools.lru_cache(maxsize=None)
+def _read_max_shared_mem(ptx: str, kernel_name: str, device: Optional[int]) -> int:
+    # Raises instead of returning a failure, because lru_cache would keep it.
+    try:
+        error, max_shared_mem = load_ptx(ptx, kernel_name)
+    except ImportError as exc:
+        raise RuntimeError("cuda-python is not installed") from exc
+    except Exception as exc:
+        # For example cuda-python bindings that do not match the driver. The
+        # limit only adds a check, so failing to read it must not fail a build.
+        raise RuntimeError(f"cuda-python failed: {exc}") from exc
+    if int(error):
+        raise RuntimeError(f"the CUDA driver could not load its PTX ({error})")
+    return int(max_shared_mem)
+
+
+def require_eager_fn_above_shared_mem_limit(
+    op_name: str,
+    frontend: str,
+    shared_mem: int,
+    eager_fn: Optional[Callable[..., Any]],
+    max_shared_mem: int = AOT_MAX_SHARED_MEM,
+) -> None:
+    """Fail registration when neither TensorRT nor PyTorch could run the op.
+
+    ``max_shared_mem`` is the most dynamic shared memory the kernel can launch with.
+    """
+    if shared_mem <= max_shared_mem:
+        return
+    reason = shared_mem_limit_message(shared_mem, max_shared_mem)
+    if eager_fn is not None:
+        _LOGGER.info(
+            "%s '%s' %s, so the op is never lowered to TensorRT and can only run "
+            "through its eager_fn. To run it in TensorRT, use a kernel "
+            "configuration that needs less, for example fewer pipeline stages or "
+            "smaller tiles.",
+            frontend,
+            op_name,
+            reason,
+        )
+        return
+    raise RuntimeError(
+        f"{frontend} '{op_name}' {reason}, and without an eager_fn the op has no "
+        "PyTorch fallback. Use a kernel configuration that needs less, for "
+        "example fewer pipeline stages or smaller tiles, or pass an eager_fn."
+    )
+
+
 def make_dtype_capability_validator(
     op_name: str,
     frontend: str,
@@ -84,8 +186,15 @@ def make_dtype_capability_validator(
     user_validator: Optional[Callable[..., bool]] = None,
     *,
     target_validator: Optional[Callable[[Any], None]] = None,
+    shared_mem: int = 0,
+    max_shared_mem: Optional[Callable[[], int]] = None,
 ) -> Callable[..., bool]:
-    """Decline conversion unless every tensor matches the compiled kernel ABI."""
+    """Decline conversion unless every tensor matches the compiled kernel ABI.
+
+    Also declines a kernel whose dynamic ``shared_mem`` is over the most it can
+    launch with in TensorRT: ``max_shared_mem()``, called only for a kernel that
+    needs some, or 48 KiB without it.
+    """
 
     def _value(node: Any) -> Any:
         meta = getattr(node, "meta", None)
@@ -112,6 +221,14 @@ def make_dtype_capability_validator(
                 "its PTX targets one GPU architecture and cannot run in a "
                 "hardware-compatible engine."
             )
+        if shared_mem:
+            limit = AOT_MAX_SHARED_MEM if max_shared_mem is None else max_shared_mem()
+            if shared_mem > limit:
+                return _reject(
+                    "its kernel %s. Use a kernel configuration that needs less, for "
+                    "example fewer pipeline stages or smaller tiles.",
+                    shared_mem_limit_message(shared_mem, limit),
+                )
         if user_validator is not None and not user_validator(node, settings):
             return False
 
@@ -562,8 +679,12 @@ def parse_reqntid(ptx: str) -> Optional[Tuple[int, int, int]]:
     return _ptx_int(x), _ptx_int(y), _ptx_int(z)
 
 
-def load_ptx(ptx: str, kernel_name: str) -> Any:
-    """Ask the driver to JIT the module and resolve its expected entry."""
+def load_ptx(ptx: str, kernel_name: str) -> Tuple[Any, int]:
+    """JIT the module with the driver and resolve its expected entry.
+
+    Returns the driver's result and the most dynamic shared memory in bytes that
+    the entry can launch with without CUDA's opt-in, which is 0 on an error.
+    """
     try:
         from cuda.bindings import driver as cuda
     except ImportError:  # cuda-python < 12.8
@@ -576,9 +697,17 @@ def load_ptx(ptx: str, kernel_name: str) -> Any:
 
     err, module = cuda.cuModuleLoadData(ptx.encode("utf-8"))
     if err != cuda.CUresult.CUDA_SUCCESS:
-        return err
+        return err, 0
     try:
-        err, _function = cuda.cuModuleGetFunction(module, kernel_name.encode())
+        err, function = cuda.cuModuleGetFunction(module, kernel_name.encode())
+        if err != cuda.CUresult.CUDA_SUCCESS:
+            return err, 0
+        err, max_shared_mem = cuda.cuFuncGetAttribute(
+            cuda.CUfunction_attribute.CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
+            function,
+        )
+        if err != cuda.CUresult.CUDA_SUCCESS:
+            return err, 0
+        return err, max_shared_mem
     finally:
         cuda.cuModuleUnload(module)
-    return err
