@@ -59,6 +59,7 @@ import torch_tensorrt
 from executorch.backends.cuda.cuda_backend import CudaBackend
 from executorch.backends.cuda.cuda_partitioner import CudaPartitioner
 from executorch.exir._serialize._program import deserialize_pte_binary
+from torch_tensorrt.executorch.backend import get_backend_id
 
 SHAPE = (64, 64)
 
@@ -111,7 +112,9 @@ def main() -> None:
         program = deserialize_pte_binary(staged_path.read_bytes()).program
         delegates = [d.id for plan in program.execution_plan for d in plan.delegates]
         missing = [
-            name for name in ("TensorRTBackend", "CudaBackend") if name not in delegates
+            name
+            for name in (get_backend_id(), CudaBackend.__name__)
+            if name not in delegates
         ]
         if missing:
             staged_path.unlink(missing_ok=True)

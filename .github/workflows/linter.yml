@@ -131,6 +131,7 @@ jobs:
             tests/py/dynamo/executorch/test_packaging.py \
             tests/py/dynamo/executorch/test_artifact_guard.py \
             tests/py/dynamo/executorch/test_shared_runtime_workflow.py \
+            tests/py/dynamo/executorch/test_rtx_capture_retry.py \
             tests/py/dynamo/executorch/test_example_boundaries.py \
             tests/py/dynamo/executorch/test_cmake_runtime.py \
             tests/py/dynamo/executorch/test_python_runtime.py \
