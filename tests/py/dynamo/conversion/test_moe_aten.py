@@ -2,6 +2,8 @@ import torch
 import torch.nn as nn
 from parameterized import parameterized
 from torch.testing._internal.common_utils import run_tests
+from torch_tensorrt.dynamo._settings import CompilationSettings
+from torch_tensorrt.dynamo.conversion.aten_ops_converters import grouped_mm_validator
 
 from .harness import DispatchTestCase, skip_if_trt_rtx_turing
 
@@ -106,6 +108,40 @@ class TestGroupedMMConverter(DispatchTestCase):
             [x],
             use_dynamo_tracer=True,
         )
+
+    def test_grouped_mm_validator_declines_dynamic_rows(self):
+        class GroupedMM(nn.Module):
+            def forward(self, x, w, offs):
+                return torch.ops.aten._grouped_mm.default(x, w, offs)
+
+        args = (
+            torch.empty(64, 32, device="meta", dtype=torch.bfloat16),
+            torch.empty(4, 32, 24, device="meta", dtype=torch.bfloat16),
+            torch.empty(4, device="meta", dtype=torch.int32),
+        )
+        rows = torch.export.Dim("rows", min=2, max=4096)
+        ep = torch.export.export(
+            GroupedMM(), args, dynamic_shapes=({0: rows}, None, None)
+        )
+        node = next(
+            nd
+            for nd in ep.graph.nodes
+            if nd.target == torch.ops.aten._grouped_mm.default
+        )
+        # The dense lowering would pin the row count, even where the settings would
+        # otherwise keep the op in TensorRT.
+        settings = CompilationSettings(
+            assume_dynamic_shape_support=True, require_full_compilation=True
+        )
+        # The registry asks more than once per node, and the op leaves the engine, so
+        # one warning per node says why.
+        with self.assertLogs(
+            "torch_tensorrt.dynamo.conversion.aten_ops_converters", level="WARNING"
+        ) as logs:
+            self.assertFalse(grouped_mm_validator(node, settings))
+            self.assertFalse(grouped_mm_validator(node, settings))
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn("needs static shapes", logs.output[0])
 
 
 if __name__ == "__main__":

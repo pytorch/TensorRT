@@ -7,6 +7,7 @@ import functools
 import logging
 import math
 import operator
+import weakref
 from typing import (
     Any,
     Callable,
@@ -5508,12 +5509,29 @@ def grouped_mm_validator(
         val = arg.meta.get("val")
         if val is None:
             return False
-        try:
-            shapes.append(tuple(int(d) for d in val.shape))
-        except (TypeError, ValueError):  # SymInt
+        # int() of a SymInt would pin it to the example size for the whole graph.
+        if any(isinstance(d, torch.SymInt) for d in val.shape):
+            _warn_grouped_mm_left_to_pytorch(
+                node, "the dense lowering needs static shapes", ""
+            )
             return False
+        shapes.append(tuple(int(d) for d in val.shape))
     # Only the (rows, K) x (experts, K, N) form.
     return len(shapes[0]) == 2 and len(shapes[1]) == 3
+
+
+# The registry runs a validator more than once per node, so warn once per node. Each
+# compile has its own graph, so each compile warns again.
+_grouped_mm_left_to_pytorch_warned: "weakref.WeakSet[Node]" = weakref.WeakSet()
+
+
+def _warn_grouped_mm_left_to_pytorch(node: Node, reason: str, advice: str) -> None:
+    if node in _grouped_mm_left_to_pytorch_warned:
+        return
+    _grouped_mm_left_to_pytorch_warned.add(node)
+    _LOGGER.warning(
+        "%s: not converting aten._grouped_mm: %s.%s", node.name, reason, advice
+    )
 
 
 @dynamo_tensorrt_converter(
