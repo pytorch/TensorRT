@@ -24,6 +24,9 @@ from torch_tensorrt.dynamo.conversion._conversion import infer_module_output_dty
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     DYNAMO_CONVERTERS as CONVERTERS,
 )
+from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+    with_new_validator_state,
+)
 from torch_tensorrt.dynamo.conversion._TRTInterpreter import TRTInterpreter
 from torch_tensorrt.dynamo.conversion.truncate_double import repair_double_inputs
 from torch_tensorrt.dynamo.lowering import (
@@ -111,7 +114,18 @@ def _refit_single_trt_engine_with_gm(
         trt_wt_location = trt.TensorLocation.HOST
         for layer_name in weight_list:
             if layer_name not in mapping:
-                raise AssertionError(f"{layer_name} is not found in weight mapping")
+                message = f"{layer_name} is not found in weight mapping"
+                if settings.grouped_mm_kernel and any(
+                    node.target == torch.ops.aten._grouped_mm.default
+                    for node in new_gm.graph.nodes
+                ):
+                    message += (
+                        ": the new weights module was converted differently from the "
+                        "engine, for example because the grouped GEMM kernel takes "
+                        "aten._grouped_mm now but did not at compile. Compile the "
+                        "module again."
+                    )
+                raise AssertionError(message)
             # Use Tensor to create weights
             weight = mapping[layer_name]
             trt_dtype = dtype._from(weight.dtype).to(trt.DataType)
@@ -140,6 +154,7 @@ def _refit_single_trt_engine_with_gm(
 
 
 @needs_refit  # type: ignore[misc]
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def refit_module_weights(
     compiled_module: torch.fx.GraphModule | ExportedProgram,
     new_weight_module: ExportedProgram,
