@@ -72,14 +72,14 @@ def test_compile_settings_hold_the_given_settings_and_the_defaults():
     )
 
 
-def test_model_weights_on_meta_keeps_offload_module_to_cpu_on(caplog):
+def test_stream_weights_from_disk_keeps_offload_module_to_cpu_on(caplog):
     with caplog.at_level(logging.WARNING, logger="torch_tensorrt.dynamo._low_memory"):
-        block = low_memory(model_weights_on_meta=True, offload_module_to_cpu=False)
+        block = low_memory(stream_weights_from_disk=True, offload_module_to_cpu=False)
     assert block.compile_settings["offload_module_to_cpu"] is True
     assert "device mismatch" in caplog.text
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="torch_tensorrt.dynamo._low_memory"):
-        block = low_memory(model_weights_on_meta=True)
+        block = low_memory(stream_weights_from_disk=True)
     assert block.compile_settings["offload_module_to_cpu"] is True
     assert not caplog.records
 
@@ -89,7 +89,7 @@ def test_the_settings_are_compile_settings():
     block = {
         name
         for name, p in inspect.signature(low_memory).parameters.items()
-        if p.kind is p.KEYWORD_ONLY and name != "model_weights_on_meta"
+        if p.kind is p.KEYWORD_ONLY and name != "stream_weights_from_disk"
     }
     assert block and block <= set(
         inspect.signature(torch_tensorrt.dynamo.compile).parameters
@@ -133,7 +133,7 @@ def test_map_weights_on_windows_raises_while_settings_only_block_works(monkeypat
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_compile_inside_low_memory_without_map_weights():
     x = torch.randn(3, 8)
-    # 1. Default model_weights_on_meta=False: construct/load and compile a normal model inside the block without map_weights.
+    # 1. Default stream_weights_from_disk=False: construct/load and compile a normal model inside the block without map_weights.
     with low_memory() as low_mem:
         torch.manual_seed(0)
         inside_model = _Model().eval()
@@ -150,12 +150,12 @@ def test_compile_inside_low_memory_without_map_weights():
         trt_inside(x.cuda()).cpu(), expected_inside, rtol=1e-3, atol=1e-3
     )
 
-    # 2. model_weights_on_meta=True: a model already built outside the block still compiles inside it
+    # 2. stream_weights_from_disk=True: a model already built outside the block still compiles inside it
     #    without calling map_weights (compile automatically stops meta parameter placement).
     outside_model = _loaded()
     with torch.no_grad():
         expected_outside = outside_model(x)
-    with low_memory(model_weights_on_meta=True) as low_mem:
+    with low_memory(stream_weights_from_disk=True) as low_mem:
         trt_outside = torch_tensorrt.dynamo.compile(
             torch.export.export(outside_model, (x,)),
             inputs=[x.cuda()],
@@ -184,7 +184,7 @@ def test_creating_a_model_inside_the_block_places_only_parameters_on_meta_until_
     ref = TiedModel().eval()
     save_file({"embed.weight": ref.embed.weight}, str(tmp_path / "model.safetensors"))
 
-    with low_memory(model_weights_on_meta=True) as low_mem:
+    with low_memory(stream_weights_from_disk=True) as low_mem:
         model = TiedModel().eval()
         # Parameters land on meta and stay tied; buffers stay real.
         assert model.embed.weight.is_meta
@@ -205,7 +205,7 @@ def test_creating_a_model_inside_the_block_places_only_parameters_on_meta_until_
 @needs_file_deletion
 def test_exception_before_map_weights_restores_normal_parameter_registration():
     with pytest.raises(RuntimeError, match="early boom"):
-        with low_memory(model_weights_on_meta=True):
+        with low_memory(stream_weights_from_disk=True):
             inside = torch.nn.Linear(4, 4)
             assert inside.weight.is_meta
             raise RuntimeError("early boom")
@@ -231,17 +231,17 @@ def test_from_pretrained_warns_that_feature_is_not_effective(caplog):
             instance.name_or_path = path
             return instance
 
-    # 1. Constructing via from_config under model_weights_on_meta=True emits no warning.
+    # 1. Constructing via from_config under stream_weights_from_disk=True emits no warning.
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="torch_tensorrt.dynamo._low_memory"):
-        with low_memory(model_weights_on_meta=True):
+        with low_memory(stream_weights_from_disk=True):
             PretrainedDummy.from_config()
     assert "from_pretrained" not in caplog.text
 
-    # 2. Calling from_pretrained inside low_memory(model_weights_on_meta=True) warns once per class.
+    # 2. Calling from_pretrained inside low_memory(stream_weights_from_disk=True) warns once per class.
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="torch_tensorrt.dynamo._low_memory"):
-        with low_memory(model_weights_on_meta=True):
+        with low_memory(stream_weights_from_disk=True):
             PretrainedDummy.from_pretrained("some/repo")
     warnings = [r for r in caplog.records if "not effective" in r.message]
     assert len(warnings) == 1
@@ -265,7 +265,7 @@ def test_huggingface_config_source_is_used_when_checkpoint_is_omitted(tmp_path):
     with torch.no_grad():
         expected = reference(x)
 
-    with low_memory(model_weights_on_meta=True) as low_mem:
+    with low_memory(stream_weights_from_disk=True) as low_mem:
         model = _Model().eval()
         model.config = SimpleNamespace(_name_or_path=str(tmp_path))
         assert model.proj.weight.is_meta and not model.scale.is_meta
@@ -323,7 +323,7 @@ def test_hub_repo_id_downloads_single_and_sharded_checkpoints(tmp_path, monkeypa
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake_download)
 
     for repo_id in ("org/single-model", "org/sharded-model"):
-        with low_memory(model_weights_on_meta=True) as low_mem:
+        with low_memory(stream_weights_from_disk=True) as low_mem:
             model = _Model().eval()
             low_mem.map_weights(model, checkpoint=repo_id)
             torch.testing.assert_close(
@@ -414,7 +414,7 @@ def test_an_expanded_buffer_is_not_reported(caplog):
 @needs_file_deletion
 def test_a_model_on_meta_without_a_checkpoint_raises():
     with pytest.raises(ValueError, match="meta device.*proj.weight.*checkpoint="):
-        with low_memory(model_weights_on_meta=True) as low_mem:
+        with low_memory(stream_weights_from_disk=True) as low_mem:
             model = _Model().eval()
             low_mem.map_weights(model)
 
@@ -425,7 +425,7 @@ def test_a_model_on_meta_reads_its_weights_from_the_checkpoint(tmp_path):
     save_file(reference.state_dict(), str(tmp_path / "model.safetensors"))  # float32
     x = torch.randn(3, 8)
     # The folder, as Hugging Face saves a checkpoint; each tensor is cast to the model's dtype.
-    with low_memory(model_weights_on_meta=True) as low_mem:
+    with low_memory(stream_weights_from_disk=True) as low_mem:
         model = _Model().to(torch.bfloat16).eval()
         low_mem.map_weights(model, checkpoint=tmp_path)
         assert not any(t.is_meta for t in _tensors(model))
@@ -443,7 +443,7 @@ def test_checkpoint_key_gives_the_checkpoints_names(tmp_path):
     reference = _loaded()
     whole_model = {f"model.{k}": v for k, v in reference.state_dict().items()}
     save_file(whole_model, str(tmp_path / "whole.safetensors"))
-    with low_memory(model_weights_on_meta=True) as low_mem:
+    with low_memory(stream_weights_from_disk=True) as low_mem:
         model = _Model().eval()
         low_mem.map_weights(
             model,
@@ -471,7 +471,7 @@ def test_a_tensor_on_meta_the_checkpoint_does_not_store_raises(tmp_path):
 @needs_file_deletion
 def test_a_missing_checkpoint_raises(tmp_path):
     with pytest.raises(FileNotFoundError, match="No safetensors checkpoint"):
-        with low_memory(model_weights_on_meta=True) as low_mem:
+        with low_memory(stream_weights_from_disk=True) as low_mem:
             model = _Model().eval()
             low_mem.map_weights(model, checkpoint=tmp_path / "missing.safetensors")
 
@@ -485,7 +485,7 @@ def test_compile_a_model_built_inside_the_block_from_its_checkpoint(tmp_path):
     x = torch.randn(3, 8)
     with torch.no_grad():
         expected = reference(x)
-    with low_memory(model_weights_on_meta=True) as low_mem:
+    with low_memory(stream_weights_from_disk=True) as low_mem:
         model = _Model().eval()
         low_mem.map_weights(model, checkpoint=tmp_path / "model.safetensors")
         trt_model = torch_tensorrt.dynamo.compile(
@@ -821,7 +821,7 @@ class _Big(torch.nn.Module):
 def test_the_weights_file_leaves_memory(tmp_path):
     save_file(_Big().eval().state_dict(), str(tmp_path / "model.safetensors"))
     x = torch.randn(3, 512)
-    with low_memory(model_weights_on_meta=True) as low_mem:
+    with low_memory(stream_weights_from_disk=True) as low_mem:
         model = _Big().eval()
         low_mem.map_weights(model, checkpoint=tmp_path)
         path = os.path.realpath(low_mem.weights_file)

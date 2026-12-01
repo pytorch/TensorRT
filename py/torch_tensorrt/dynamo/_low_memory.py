@@ -63,7 +63,7 @@ _meta_parameter_context: ContextVar[Optional[_MetaParameterContext]] = ContextVa
 def _warn_if_called_from_pretrained(
     module: torch.nn.Module, ctx: _MetaParameterContext
 ) -> None:
-    """Warn once per root loader class when ``from_pretrained`` runs under ``model_weights_on_meta=True``."""
+    """Warn once per root loader class when ``from_pretrained`` runs under ``stream_weights_from_disk=True``."""
     frame: Optional[FrameType] = sys._getframe(2)
     while frame is not None:
         if frame.f_code.co_name == "from_pretrained":
@@ -72,9 +72,9 @@ def _warn_if_called_from_pretrained(
             if key not in ctx.warned_classes:
                 ctx.warned_classes.add(key)
                 logger.warning(
-                    f"{key.__name__}.from_pretrained(...) was called inside low_memory(model_weights_on_meta=True). "
+                    f"{key.__name__}.from_pretrained(...) was called inside low_memory(stream_weights_from_disk=True). "
                     "from_pretrained still loads checkpoint weights into host memory before they are "
-                    "discarded onto meta, so model_weights_on_meta=True is not effective. Initialize from a config "
+                    "discarded onto meta, so stream_weights_from_disk=True is not effective. Initialize from a config "
                     f"instead (for example AutoModel.from_config(config) or {key.__name__}(config)), then "
                     "call low_mem.map_weights(model)."
                 )
@@ -116,7 +116,7 @@ def _warn_if_loaded_via_from_pretrained(model: torch.nn.Module) -> None:
         logger.warning(
             f"{cls_name} appears to have been loaded from a checkpoint (e.g. from_pretrained), which "
             "already materialized all weights in memory before map_weights offloaded them. To avoid peak "
-            "weight memory during model initialization, pass model_weights_on_meta=True to low_memory(...) and "
+            "weight memory during model initialization, pass stream_weights_from_disk=True to low_memory(...) and "
             f"construct the model from its config (e.g. {cls_name}.from_config(config) or {cls_name}(config)) "
             "before calling low_mem.map_weights(model)."
         )
@@ -125,7 +125,7 @@ def _warn_if_loaded_via_from_pretrained(model: torch.nn.Module) -> None:
 class low_memory:
     """Compile a model with low memory, streaming weights from a checkpoint without loading them into RAM.
 
-    To avoid allocating weights during both model initialization and compilation, pass ``model_weights_on_meta=True``
+    To avoid allocating weights during both model initialization and compilation, pass ``stream_weights_from_disk=True``
     and **construct the model from its config** (e.g. ``AutoModelForCausalLM.from_config(config)`` or
     ``MyModel(config)`` — **do not** use ``from_pretrained``, which loads the full checkpoint into memory
     first). Entering the block places newly registered ``nn.Parameter`` tensors on ``meta`` while keeping
@@ -133,7 +133,7 @@ class low_memory:
     the checkpoint in 64 MiB chunks into a memory-mapped cache file::
 
         config = AutoConfig.from_pretrained("meta-llama/Llama-3.2-1B")
-        with torch_tensorrt.dynamo.low_memory(model_weights_on_meta=True) as low_mem:
+        with torch_tensorrt.dynamo.low_memory(stream_weights_from_disk=True) as low_mem:
             model = AutoModelForCausalLM.from_config(config, dtype=torch.bfloat16).eval()
             low_mem.map_weights(model)  # reads checkpoint from model.config._name_or_path
             exported = torch.export.export(model, (example,))
@@ -145,14 +145,14 @@ class low_memory:
     ``checkpoint`` (a safetensors file, sharded ``model.safetensors.index.json``, local folder, or Hugging
     Face Hub repo id) and optional ``checkpoint_key`` to :meth:`map_weights`::
 
-        with torch_tensorrt.dynamo.low_memory(model_weights_on_meta=True) as low_mem:
+        with torch_tensorrt.dynamo.low_memory(stream_weights_from_disk=True) as low_mem:
             policy = PI05Policy(config).eval()
             low_mem.map_weights(
                 policy, "lerobot/pi05_base", checkpoint_key=pi05_checkpoint_key
             )
             ...
 
-    By default (``model_weights_on_meta=False``), entering the block leaves model construction untouched so
+    By default (``stream_weights_from_disk=False``), entering the block leaves model construction untouched so
     ``low_memory()`` can be used purely for ``low_mem.compile_settings`` without :meth:`map_weights`::
 
         with torch_tensorrt.dynamo.low_memory() as low_mem:
@@ -162,7 +162,7 @@ class low_memory:
 
     :meth:`map_weights` can also offload an already-allocated model to disk when ``checkpoint`` is omitted,
     freeing its tensors before compilation — though loading via ``from_pretrained`` still pays full model
-    memory during initialization (and logs a warning recommending ``from_config`` + ``model_weights_on_meta=True``).
+    memory during initialization (and logs a warning recommending ``from_config`` + ``stream_weights_from_disk=True``).
     Anything outside a loaded model that still holds its tensors (an autograd graph, ``state_dict`` copy,
     or optimizer) keeps them in memory, and a warning says how much, from 1 MiB.
 
@@ -172,12 +172,13 @@ class low_memory:
     is not supported on Windows, which can't delete a memory-mapped file.
 
     Args:
-        model_weights_on_meta: place newly registered ``nn.Parameter`` tensors on ``meta`` upon entering the block
-            until :meth:`map_weights` or compilation runs. ``False`` by default; pass ``True`` when
-            constructing a model from its config without allocating weights before :meth:`map_weights`.
+        stream_weights_from_disk: build the model without allocating its weights, so that they come only
+            from the file :meth:`map_weights` streams the checkpoint into. Parameters created inside the
+            block go on ``meta`` (buffers stay real) until :meth:`map_weights` or compilation runs. ``False``
+            by default; pass ``True`` when constructing the model from its config.
         offload_module_to_cpu: move the model's weights to the CPU before the engines are built, and move
             the weights of PyTorch fallback partitions to the GPU afterwards. On by default, and always on
-            with ``model_weights_on_meta=True``, which ignores ``False`` with a warning: mapped weights are
+            with ``stream_weights_from_disk=True``, which ignores ``False`` with a warning: mapped weights are
             CPU tensors, so a fallback partition runs on the GPU only once this moves its weights there.
         enable_resource_partitioning: split TensorRT subgraphs into engines small enough to build within
             ``cpu_memory_budget``. On by default.
@@ -201,7 +202,7 @@ class low_memory:
     def __init__(
         self,
         *,
-        model_weights_on_meta: bool = False,
+        stream_weights_from_disk: bool = False,
         offload_module_to_cpu: Optional[bool] = None,
         enable_resource_partitioning: Optional[bool] = None,
         cpu_memory_budget: Optional[int] = None,
@@ -209,9 +210,9 @@ class low_memory:
         release_weights_after_build: Optional[bool] = None,
     ) -> None:
         offload = True if offload_module_to_cpu is None else bool(offload_module_to_cpu)
-        if model_weights_on_meta and not offload:
+        if stream_weights_from_disk and not offload:
             logger.warning(
-                "low_memory(model_weights_on_meta=True) keeps offload_module_to_cpu on: map_weights maps the "
+                "low_memory(stream_weights_from_disk=True) keeps offload_module_to_cpu on: map_weights maps the "
                 "weights as CPU tensors, and offload_module_to_cpu is what moves the weights of the parts that "
                 "run in PyTorch to the GPU once the engines are built. Without it those parts keep CPU weights, "
                 "and calling the compiled model with GPU inputs fails with a device mismatch."
@@ -232,7 +233,7 @@ class low_memory:
                 else bool(release_weights_after_build)
             ),
         }
-        self._model_weights_on_meta = bool(model_weights_on_meta)
+        self._stream_weights_from_disk = bool(stream_weights_from_disk)
         self._mapped_models: List[torch.nn.Module] = []
         self.compile_settings: Mapping[str, Any] = MappingProxyType(
             {k: v for k, v in settings.items() if v is not None}
@@ -242,7 +243,7 @@ class low_memory:
         self.report: Optional[MappedWeights] = None
 
     def __enter__(self) -> "low_memory":
-        if self._model_weights_on_meta:
+        if self._stream_weights_from_disk:
             _meta_parameter_context.set(_MetaParameterContext())
         return self
 
@@ -273,7 +274,7 @@ class low_memory:
             raise NotImplementedError(
                 "low_memory.map_weights keeps the model's weights in a memory-mapped file, which Windows "
                 "can't delete; map a weights file you keep with torch_tensorrt.dynamo.tools.map_weights "
-                "instead, or use low_memory(model_weights_on_meta=False) for compile_settings only."
+                "instead, or use low_memory(stream_weights_from_disk=False) for compile_settings only."
             )
 
         tensors = list(itertools.chain(model.named_parameters(), model.named_buffers()))
@@ -340,7 +341,7 @@ class low_memory:
         exc: Optional[BaseException],
         tb: Optional[TracebackType],
     ) -> None:
-        if self._model_weights_on_meta:
+        if self._stream_weights_from_disk:
             stop_placing_parameters_on_meta()
         if self.compile_settings.get("release_weights_after_build") is not False:
             for mapped_model in self._mapped_models:
