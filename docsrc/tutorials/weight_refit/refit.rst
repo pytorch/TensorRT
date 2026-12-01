@@ -119,6 +119,11 @@ API
 
 **Returns** ``torch.fx.GraphModule`` — the refitted compiled module.
 
+**Raises** ``AssertionError`` when the new weights cannot go into the compiled
+engines, for example when fewer operations of the new graph can run in TensorRT
+than ``min_block_size``. An in-place refit would otherwise keep the old weights.
+Compile the module again in that case.
+
 ----
 
 Output Verification
