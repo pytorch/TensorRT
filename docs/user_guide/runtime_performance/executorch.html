@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=283f7d79"></script>
+    <script src="../../_static/documentation_options.js?v=458aa298"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -1315,6 +1315,22 @@ model with 3.6 billion parameters, as one program that predicts a chunk of 50 ac
 <p><code class="docutils literal notranslate"><span class="pre">examples/executorch_reference_runner/</span></code> loads and runs a <code class="docutils literal notranslate"><span class="pre">.pte</span></code> from Python and from C++,
 including optimization profiles and the green context option.</p>
 </section>
+<section id="tensorrt-rtx">
+<h2>TensorRT-RTX<a class="headerlink" href="#tensorrt-rtx" title="Link to this heading">#</a></h2>
+<p>The ExecuTorch export path also supports Torch-TensorRT-RTX. Compile the model
+with the RTX compiler and save it with <code class="docutils literal notranslate"><span class="pre">output_format=&quot;executorch&quot;</span></code> as above;
+the partitioner emits <code class="docutils literal notranslate"><span class="pre">TensorRTRTXBackend</span></code> delegates automatically.</p>
+<p>Install the separately built <code class="docutils literal notranslate"><span class="pre">torch-tensorrt-executorch-rtx-runtime</span></code> companion
+and import <code class="docutils literal notranslate"><span class="pre">torch_tensorrt_executorch_rtx_runtime</span></code> before loading the program
+with ExecuTorch’s <code class="docutils literal notranslate"><span class="pre">Runtime</span></code>. This companion links TensorRT-RTX rather than
+standard TensorRT. Native source builds select it with
+<code class="docutils literal notranslate"><span class="pre">TORCH_TENSORRT_EXECUTORCH_USE_RTX=1</span></code>; see
+<code class="docutils literal notranslate"><span class="pre">py/torch-tensorrt-executorch-runtime/README.md</span></code> for the build commands.</p>
+<p>RTX programs carry a different engine-family signature and require the RTX
+delegate. Existing TensorRT engines must be rebuilt using RTX. CUDA fallback
+partitioners remain available for operators outside the RTX partitions.
+Persistent RTX runtime-cache files are not exposed by this integration yet.</p>
+</section>
 </section>
 
 
@@ -1390,6 +1406,7 @@ including optimization profiles and the green context option.</p>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#comparison-pte-vs-pt2">Comparison: .pte vs .pt2</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#examples">Examples</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tensorrt-rtx">TensorRT-RTX</a></li>
 </ul>
   </nav></div>
 
