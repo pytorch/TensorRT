@@ -9,7 +9,7 @@ Compiling from Memory-Mapped Weights
 ====================================
 
 To compile a model, all of its weights normally have to be loaded into host memory first and stay
-there while every TensorRT engine is built. With ``torch_tensorrt.dynamo.low_memory(model_weights_on_meta=True)``,
+there while every TensorRT engine is built. With ``torch_tensorrt.dynamo.low_memory(stream_weights_from_disk=True)``,
 you **construct the model from its config** (for example ``AutoModelForCausalLM.from_config(config)`` or
 ``MLP()``, **not** ``from_pretrained``): newly registered ``nn.Parameter`` tensors land on ``meta`` so no
 weights are allocated in RAM, while computed buffers stay real. Calling ``low_mem.map_weights(model, ...)``
@@ -25,12 +25,12 @@ memory budget, so only about one engine's weights are resident at a time.
 
    Initialize the model from its **config** (``AutoModel.from_config(config)`` or ``MyModel(config)``),
    **not** ``from_pretrained(...)``. Calling ``from_pretrained`` loads the entire checkpoint into memory
-   before ``low_memory`` can stream it, defeating ``model_weights_on_meta=True``.
+   before ``low_memory`` can stream it, defeating ``stream_weights_from_disk=True``.
 
 This example:
 
 1. saves a reference checkpoint on disk (standing in for a downloaded safetensors checkpoint);
-2. enters ``low_memory(model_weights_on_meta=True)``, constructs ``MLP()`` from its config with zero weight
+2. enters ``low_memory(stream_weights_from_disk=True)``, constructs ``MLP()`` from its config with zero weight
    allocation, maps weights from the checkpoint via ``low_mem.map_weights``, and compiles within a CPU
    memory budget while watching how much of the weights file is resident;
 3. checks the compiled model against the reference outputs.
@@ -130,7 +130,7 @@ del reference
 # Construct from config (not ``from_pretrained``), map weights, and compile
 # -------------------------------------------------------------------------
 #
-# With ``model_weights_on_meta=True``, constructing ``MLP()`` inside ``low_memory`` places every parameter on
+# With ``stream_weights_from_disk=True``, constructing ``MLP()`` inside ``low_memory`` places every parameter on
 # ``meta`` — allocating 0 MiB of weights — instead of loading a checkpoint via ``from_pretrained``.
 # ``low_mem.map_weights(model, checkpoint=checkpoint_dir)`` then turns ``meta`` creation off, streams the
 # checkpoint in 64 MiB chunks into Torch-TensorRT's cache file, and points ``model``'s tensors at views of
@@ -139,7 +139,7 @@ del reference
 anon_before = anonymous_mib()
 with (
     torch_tensorrt.dynamo.low_memory(
-        model_weights_on_meta=True,
+        stream_weights_from_disk=True,
         cpu_memory_budget=psutil.Process().memory_info().rss + weights_bytes,
     ) as low_mem,
     torch.no_grad(),

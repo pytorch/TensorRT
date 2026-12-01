@@ -197,9 +197,8 @@ Compiling from Memory-Mapped Weights
 .. note::
 
    ``low_memory``, ``map_weights``, ``save_weights_for_mapping`` and ``checkpoint_source`` are
-   **experimental**. In 2.16, ``low_memory`` maps weights via ``low_mem.map_weights(model)`` (with
-   optional ``model_weights_on_meta=True`` to construct parameters on ``meta`` inside the block); in 2.15 it took
-   a function that builds the model and a weights file.
+   **experimental**. In 2.15, ``low_memory`` took a function that builds the model and a weights file.
+   In 2.16 you build the model inside the block and pass it to ``low_mem.map_weights``.
 
 To compile, a model's weights normally have to be loaded into host memory first, all of them, before
 the first engine is built. ``torch_tensorrt.dynamo.tools.map_weights`` instead points the model's weights at
@@ -210,23 +209,17 @@ zero-copy views of a safetensors file:
 - The pages are dropped again once the last engine that reads the weight is built. A mapped weight stays
   valid; its pages are read back if it is used again.
 
-``torch_tensorrt.dynamo.low_memory`` does all of it in one block. Pass ``model_weights_on_meta=True`` and
-**initialize the model from its config** (``AutoModelForCausalLM.from_config(config)`` or
-``MyModel(config)``): entering places newly created ``nn.Parameter`` tensors on ``meta`` while keeping
-buffers real, and ``low_mem.map_weights(model)`` turns ``meta`` creation off, streams the checkpoint in
-64 MiB chunks into a file in Torch-TensorRT's cache directory (casting each chunk to the model's dtype),
-and points the model's tensors at views of that file. For Hugging Face models built from
-``AutoConfig.from_pretrained(...)``, ``map_weights`` finds the checkpoint automatically from
-``model.config._name_or_path``; otherwise pass ``checkpoint`` (a safetensors file, sharded
-``model.safetensors.index.json``, local folder, or Hugging Face Hub repo id) and optional
-``checkpoint_key`` to ``low_mem.map_weights(...)``:
+``torch_tensorrt.dynamo.low_memory`` sets this up in one ``with`` block. With
+``stream_weights_from_disk=True``, parameters of a model built inside the block are created on ``meta`` device,
+so building it allocates no memory for its weights. Buffers are created as usual.
+After that, ``low_mem.map_weights(model)`` copies the checkpoint into a file in Torch-TensorRT's cache
+directory, 64 MiB at a time and cast to the model's dtype, and points the model's weights at that file.
 
-.. warning::
-
-   Always construct the model from its **config** (``from_config(config)`` or ``MyModel(config)``) —
-   **do not** call ``from_pretrained(...)``. ``from_pretrained`` reads and materializes the full
-   checkpoint in memory even inside ``low_memory(model_weights_on_meta=True)``, making the feature ineffective
-   for avoiding initialization peak memory; ``low_memory`` detects ``from_pretrained`` and logs a warning.
+For a Hugging Face model built with ``from_config``, ``map_weights`` finds the checkpoint from
+``model.config._name_or_path``. For other models, pass ``checkpoint``: a safetensors file, a sharded
+checkpoint's ``model.safetensors.index.json``, a folder holding either, or a Hugging Face Hub repo id. If
+the checkpoint names its tensors differently from the model, also pass ``checkpoint_key``, a function
+from a model tensor's name to the checkpoint's.
 
 .. code-block:: python
 
@@ -236,7 +229,7 @@ and points the model's tensors at views of that file. For Hugging Face models bu
 
     config = AutoConfig.from_pretrained("meta-llama/Llama-3.2-1B")
     with torch_tensorrt.dynamo.low_memory(
-        model_weights_on_meta=True, cpu_memory_budget=8 << 30
+        stream_weights_from_disk=True, cpu_memory_budget=8 << 30
     ) as low_mem:
         model = AutoModelForCausalLM.from_config(config, dtype=torch.bfloat16).eval()
         low_mem.map_weights(model)
@@ -245,47 +238,70 @@ and points the model's tensors at views of that file. For Hugging Face models bu
             exported, inputs=[example.cuda()], **low_mem.compile_settings
         )
 
-``cpu_memory_budget`` is the host memory the compiling process may use, counting what it already uses,
-and each engine gets up to a quarter of what's left. In :ref:`compile_from_mapped_weights`, a model with
-192 MiB of weights built this way as 12 engines had at most 16 MiB of its weights file resident while
-compiling, against all 192 MiB when built as one engine. To split the same way on every run, set
-``max_partition_size``, the weight bytes per engine, instead of ``cpu_memory_budget``.
+.. warning::
 
-``low_memory`` takes the compile settings that lower memory during compilation:
+   Build the model with ``from_config(config)`` or ``MyModel(config)``, not ``from_pretrained(...)``.
+   ``from_pretrained`` still reads the whole checkpoint into memory, only for its weights to be
+   discarded onto ``meta``, so the memory is spent anyway. ``low_memory`` logs a warning when this happens.
+
+``cpu_memory_budget`` is the host memory the compiling process may use, including what it already uses.
+Each engine gets up to a quarter of what is left. In :ref:`compile_from_mapped_weights`, a model with
+192 MiB of weights built this way as 12 engines never had more than 16 MiB of its weights file resident
+while compiling, compared with all 192 MiB when built as one engine. To get the same split on every run,
+set ``max_partition_size`` (weight bytes per engine) instead of ``cpu_memory_budget``.
+
+``low_memory`` accepts the compile settings that reduce memory during compilation:
 ``offload_module_to_cpu``, ``enable_resource_partitioning``, ``cpu_memory_budget``,
-``max_partition_size`` and ``release_weights_after_build``. ``compile_settings`` holds the ones given, with the first two on unless
-set. With ``model_weights_on_meta=True``, ``offload_module_to_cpu`` stays on even when set to ``False``, with a
-warning: the mapped weights are CPU tensors, and it is what moves the weights of the parts that run in PyTorch
-to the GPU. They apply only to the calls they're passed to: another model compiled inside the block keeps its
-own settings.
+``max_partition_size`` and ``release_weights_after_build``. ``low_mem.compile_settings`` holds the ones
+you set, and turns on ``offload_module_to_cpu`` and ``enable_resource_partitioning`` unless you set them.
+With ``stream_weights_from_disk=True``, ``offload_module_to_cpu`` can't be turned off (``False`` is
+ignored with a warning): the mapped weights are on the CPU, and offloading is what moves the weights of
+the parts that run in PyTorch to the GPU once the engines are built. The settings only apply to the
+``compile`` calls you pass them to; other models compiled inside the block keep their own.
 
-The checkpoint is read with plain reads, one chunk at a time, so none of it stays in the process's memory.
-Compiling then peaks while one engine builds, so the peak depends on the engine size, not on the model's.
-For a Llama-shaped model in bfloat16 saved with ``torch_tensorrt.compile_and_save`` as 0.5 GiB engines (A40,
-warm timing cache), the whole compilation, from starting Python to the saved program, peaked at 4.63, 4.64
-and 4.75 GiB of host and GPU memory with 2.00, 3.88 and 8.03 GiB of weights. Loaded normally with
-``from_pretrained`` and compiled with the same settings, the same models peaked at 5.72, 7.38 and
-11.79 GiB, since every weight TensorRT reads stays resident. Writing the file peaked at 1.20 to 1.26 GiB of
-host memory at each size. About 3.4 GiB of the peak doesn't depend on
-the model (the Python, PyTorch and TensorRT libraries, the CUDA context, and TensorRT's build memory), so a
-model with less than about 4.7 GiB of weights needs more memory than its weights to compile, and a larger
-one less. Smaller engines lower the peak: with 0.25 GiB engines, the 2.00 GiB model peaked at 4.11 GiB. For
-pi0.5, writing the file from its 14.5 GB float32 checkpoint peaked at 2.00 GiB of host and GPU memory, in
-22 s, and the whole warm-cache export peaked at 5.49 GiB.
+Because the checkpoint is read in chunks with plain file reads, it doesn't accumulate in the process's
+memory, and peak memory is set by the largest single engine build rather than by the model size. Peak
+host plus GPU memory, from starting Python to the saved program, for a Llama-shaped bfloat16 model saved
+with ``torch_tensorrt.compile_and_save`` as 0.5 GiB engines (A40, warm timing cache):
 
-By default (``model_weights_on_meta=False``), entering ``low_memory`` leaves model construction untouched so
-``low_mem.compile_settings`` can be used on its own without ``map_weights``. Calling
-``low_mem.map_weights(model)`` on an already-allocated model also writes its tensors to the file and
-replaces them with views to free the loaded copy before compilation — though if that model was loaded
-from a checkpoint (such as ``from_pretrained``), initialization already paid full weight memory and
-``map_weights`` logs a warning recommending ``from_config`` with ``model_weights_on_meta=True``. Anything outside
-the model that still holds those tensors (an autograd graph, ``state_dict`` copy, or optimizer) keeps them
-in memory, and a warning says how much, from 1 MiB.
+.. list-table::
+   :header-rows: 1
 
-The file goes to Torch-TensorRT's per-user cache directory, ``<TMPDIR>/torch_tensorrt_<user>/offloaded_weights``,
-which must be on a disk: on a RAM-backed tmpfs the file takes the memory this frees. It is deleted once the
-model no longer uses it, or when Python exits, and a file a killed process left behind is deleted the next
-time. ``low_mem.map_weights`` raises on Windows, which can't delete a memory-mapped file.
+   * - Weights
+     - ``low_memory``
+     - ``from_pretrained``, same engines
+   * - 2.00 GiB
+     - 4.63 GiB
+     - 5.72 GiB
+   * - 3.88 GiB
+     - 4.64 GiB
+     - 7.38 GiB
+   * - 8.03 GiB
+     - 4.75 GiB
+     - 11.79 GiB
+
+With ``from_pretrained``, every weight TensorRT reads stays resident. About 3.4 GiB of the
+``low_memory`` peak is fixed: the Python, PyTorch and TensorRT libraries, the CUDA context and
+TensorRT's builder memory. Models with more than about 4.7 GiB of weights therefore compile in less
+memory than their weights take. Smaller engines lower the peak further; with 0.25 GiB engines the
+2.00 GiB model peaked at 4.11 GiB. Writing the weights file peaked at 1.20 to 1.26 GiB of host memory
+at every size. For pi0.5, writing the file from its 14.5 GB float32 checkpoint took 22 s and peaked at
+2.00 GiB, and the full export with a warm timing cache peaked at 5.49 GiB.
+
+Without ``stream_weights_from_disk``, ``low_memory`` doesn't change how the model is built, and
+``low_mem.compile_settings`` works without calling ``map_weights``. You can still call
+``low_mem.map_weights(model)`` on a model that is already loaded: it writes the model's weights to the
+file and swaps them for views of it, which frees the loaded copy before compilation. That doesn't undo
+the memory spent loading the model, so ``map_weights`` logs a warning if the model came from
+``from_pretrained``. If something outside the model still references the loaded weights, such as an
+autograd graph, a ``state_dict`` copy or an optimizer, they stay in memory, and ``map_weights`` warns
+when that adds up to 1 MiB or more.
+
+The file is written to Torch-TensorRT's per-user cache directory,
+``<TMPDIR>/torch_tensorrt_<user>/offloaded_weights``. That directory needs to be on disk: on a RAM-backed
+tmpfs, the file uses up the memory it was meant to save. The file is deleted once the model stops using
+it or Python exits, and files left behind by killed processes are deleted the next time ``map_weights``
+runs. ``low_mem.map_weights`` isn't supported on Windows, which can't delete a memory-mapped file.
 
 **What to know:**
 
