@@ -217,7 +217,8 @@ numerically sensitive. Enable it with ``enable_autocast=True``.
    * - ``autocast_excluded_ops``
      - ``set()``
      - Set of ``torch.ops`` targets always kept in FP32 regardless of other autocast
-       decisions. Example: ``{torch.ops.aten.softmax.int}``.
+       decisions. Example: ``{torch.ops.aten.softmax.int}``. A ``type_as`` that changes
+       the dtype becomes ``aten.to.other``, and either target matches it.
    * - ``autocast_max_output_threshold``
      - ``512.0``
      - Nodes whose outputs exceed this absolute value are kept in FP32. Guards against

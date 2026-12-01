@@ -1730,6 +1730,12 @@ def test_inline_autocast_regions():
     pos = torch.tensor([1, 3], device="cuda")
     gm = torch.export.export(Model().cuda().eval(), (x, pos)).graph_module
     inline_autocast_regions(gm)
+    # z.float() copied in its region, so it keeps copy=True. The casts that inlining
+    # adds at the boundary of a region do not get it.
+    casts = gm.graph.find_nodes(op="call_function", target=torch.ops.aten.to.dtype)
+    assert [n.args[0].target for n in casts if n.kwargs.get("copy")] == [
+        torch.ops.aten.matmul.default
+    ]
     nodes = {n.target: n for n in gm.graph.nodes}
     # Under the region the linear and the division ran in float16, now in float32
     # like the inputs of the linear. Autocast does not cast the inputs of a
@@ -3349,7 +3355,10 @@ def test_autocast_model_regions_excludes_nodes_by_name(pattern, dtype):
 
 
 @pytest.mark.unit
-def test_autocast_model_regions_excludes_a_type_as_by_op():
+@pytest.mark.parametrize(
+    "op", [torch.ops.aten.type_as.default, torch.ops.aten.to.other]
+)
+def test_autocast_model_regions_excludes_a_type_as_by_op(op):
     class Model(nn.Module):
         def forward(self, x):
             with torch.autocast(x.device.type, dtype=torch.bfloat16):
@@ -3361,12 +3370,9 @@ def test_autocast_model_regions_excludes_a_type_as_by_op():
         enable_autocast=True,
         autocast_low_precision_type=torch.float16,
         autocast_model_regions="reclassify",
-        autocast_excluded_ops={
-            torch.ops.aten.matmul.default,
-            torch.ops.aten.type_as.default,
-        },
+        autocast_excluded_ops={torch.ops.aten.matmul.default, op},
     )
-    # Inlining makes the type_as a to, which the exclusion keeps in float32 too.
+    # pre_export_lowering makes the type_as a to.other, which either entry matches.
     ep = pre_export_lowering(torch.export.export(Model(), (x,)), settings)
     torch.testing.assert_close(ep.module()(x), torch.full_like(x, 131072.0))
 
@@ -3563,14 +3569,16 @@ def test_autocast_logs_a_nested_disabled_region(mode, caplog):
 
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    "case",
+    "mode, case",
     [
-        "region_in_low_precision_type",
-        "in_a_region_that_writes_a_buffer",
-        "in_no_grad",
+        ("keep", "region_in_low_precision_type"),
+        ("keep", "in_no_grad"),
+        ("reclassify", "region_in_low_precision_type"),
+        ("reclassify", "in_a_region_that_writes_a_buffer"),
+        ("reclassify", "in_no_grad"),
     ],
 )
-def test_autocast_does_not_warn_about_regions_it_would_not_change(case, caplog):
+def test_autocast_does_not_warn_about_regions_it_would_not_change(mode, case, caplog):
     class Model(nn.Module):
         def __init__(self):
             super().__init__()
@@ -3597,7 +3605,7 @@ def test_autocast_does_not_warn_about_regions_it_would_not_change(case, caplog):
         Model().cuda().eval(),
         torch.randn(2, 16, device="cuda"),
         caplog,
-        autocast_model_regions="reclassify",
+        autocast_model_regions=mode,
     )
 
 
@@ -3653,6 +3661,198 @@ def test_autocast_model_regions_rejects_unknown_values():
     assert CompilationSettings().autocast_model_regions == "keep"
     with pytest.raises(ValueError, match="autocast_model_regions"):
         CompilationSettings(autocast_model_regions="inline")
+
+
+@pytest.mark.unit
+@pytest.mark.critical
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        torch.float16,
+        pytest.param(
+            torch.float32,
+            marks=pytest.mark.xfail(
+                raises=AssertionError,
+                strict=True,
+                reason="h.float() returns h when traced, but copies once autocast makes h "
+                "float16, so the write into it no longer reaches g. Also wrong before this "
+                "change.",
+            ),
+        ),
+    ],
+)
+def test_autocast_keeps_the_copy_an_in_place_op_writes(dtype):
+    class Model(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.conv1 = nn.Conv2d(4, 8, 3, padding=1)
+            self.conv2 = nn.Conv2d(8, 8, 3, padding=1)
+
+        def forward(self, x):
+            h = self.conv1(x)
+            g = h.transpose(2, 3)
+            # h.float() of a float16 h is a copy, so the write must not reach g, a view
+            # of h. Of a float32 h it is h, so in eager the write reaches g.
+            y = h.float()
+            y.add_(10.0)
+            # y.half() is a copy, so this write must not reach y.
+            z = y.half()
+            z.mul_(2.0)
+            return self.conv2(g).float() + y + z
+
+    model = Model().cuda().to(dtype).eval()
+    x = torch.randn(1, 4, 16, 16, device="cuda", dtype=dtype)
+    trt_model = torch_tensorrt.dynamo.compile(
+        torch.export.export(model, (x,)),
+        arg_inputs=[x],
+        min_block_size=1,
+        enable_autocast=True,
+        autocast_low_precision_type=torch.float16,
+    )
+    torch.testing.assert_close(
+        trt_model(x).float(), model(x).float(), rtol=1e-2, atol=5e-2
+    )
+    # Each cast that copied when traced keeps copy=True.
+    settings = CompilationSettings(
+        enable_autocast=True, autocast_low_precision_type=torch.float16
+    )
+    graph = pre_export_lowering(torch.export.export(model, (x,)), settings).graph
+    casts = graph.find_nodes(op="call_function", target=torch.ops.aten.to.dtype)
+    copied = ["conv2d", "add_", "conv2d_1"] if dtype == torch.float16 else ["add_"]
+    assert [n.args[0].name for n in casts if n.kwargs.get("copy")] == copied
+
+
+@pytest.mark.unit
+@pytest.mark.critical
+@pytest.mark.parametrize("case", ["dropout", "atleast_1d", "region"])
+def test_autocast_keeps_the_copy_of_a_cast_an_op_passes_on(case):
+    class Model(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.lin = nn.Linear(16, 16)
+            self.drop = nn.Dropout(0.5)
+
+        def forward(self, x):
+            h = self.lin(x)
+            # h.half() is a copy, so the write must not reach h. These ops return their
+            # input, though their schemas do not say so.
+            z = h.half()
+            if case == "dropout":
+                z = self.drop(z)
+            elif case == "atleast_1d":
+                z = torch.atleast_1d(z)
+            else:
+                with torch.autocast("cuda", enabled=False):
+                    z = z[:, :8]
+            z.mul_(2.0)
+            return h + z.sum(-1, keepdim=True).float()
+
+    model = Model().cuda().eval()
+    x = torch.randn(4, 16, device="cuda")
+    settings = CompilationSettings(
+        enable_autocast=True, autocast_low_precision_type=torch.float16
+    )
+    with torch.no_grad():
+        ep = pre_export_lowering(torch.export.export(model, (x,)), settings)
+        torch.testing.assert_close(
+            ep.module()(x).float(), model(x), rtol=1e-2, atol=5e-2
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.critical
+@pytest.mark.parametrize(
+    "case",
+    [
+        "written",
+        "input_written",
+        "alias",
+        "no_grad",
+        "view_dtype",
+    ],
+)
+def test_autocast_keeps_the_copy_of_type_as(case):
+    class Model(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.conv = nn.Conv2d(4, 8, 3, padding=1)
+
+        def forward(self, x):
+            h = self.conv(x)
+            if case == "no_grad":
+                y = x.half()
+                with torch.no_grad():
+                    z = h.type_as(y)
+                    z.add_(10.0)
+                return h + z
+            if case == "alias":
+                # type_as returns h when traced, so the write must reach g, a view of h.
+                g = h.transpose(2, 3)
+                z = h.type_as(x)
+                z.add_(10.0)
+                return h.float() + g.transpose(2, 3)
+            if case == "view_dtype":
+                # z must stay float32, the dtype view(torch.int32) reads. Adding 1 << 23
+                # to the bits of a float32 adds 1 to its exponent, so it doubles z.
+                z = x[:, :1].half().type_as(h)
+                z.view(torch.int32).add_(1 << 23)
+                return h + z
+            # type_as copies when traced. Of the float16 h that autocast makes, it would
+            # return h, and the write would reach z through h or h through z.
+            z = h.type_as(x.half())
+            (h if case == "input_written" else z).add_(10.0)
+            return h + z
+
+    dtype = torch.float16 if case == "alias" else torch.float32
+    model = Model().cuda().to(dtype).eval()
+    x = torch.randn(1, 4, 16, 16, device="cuda", dtype=dtype)
+    with torch.no_grad():
+        ref = model(x).float()
+    trt_model = torch_tensorrt.dynamo.compile(
+        torch.export.export(model, (x,)),
+        arg_inputs=[x],
+        min_block_size=1,
+        enable_autocast=True,
+        autocast_low_precision_type=torch.float16,
+    )
+    with torch.no_grad():
+        torch.testing.assert_close(trt_model(x).float(), ref, rtol=1e-2, atol=5e-2)
+
+
+@pytest.mark.unit
+@pytest.mark.critical
+@pytest.mark.parametrize("op", ["chunk", "split", "unbind"])
+def test_autocast_keeps_the_copy_a_write_into_a_piece_needs(op):
+    class Model(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.lin = nn.Linear(16, 16)
+
+        def forward(self, x):
+            a = self.lin(x)
+            # a.half() is a copy, so a write into a piece of it must not reach a.
+            if op == "chunk":
+                pieces = a.half().chunk(2, -1)
+            elif op == "split":
+                pieces = a.half().split(8, -1)
+            else:
+                pieces = a.half().unbind(-1)
+            pieces[0].mul_(2.0)
+            join = torch.stack if op == "unbind" else torch.cat
+            return a.float() + join(pieces, -1).float()
+
+    model = Model().cuda().eval()
+    x = torch.randn(4, 16, device="cuda")
+    # Autograd refuses in-place writes into the pieces of chunk.
+    with torch.no_grad():
+        trt_model = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, (x,)),
+            arg_inputs=[x],
+            min_block_size=1,
+            enable_autocast=True,
+            autocast_low_precision_type=torch.float16,
+        )
+        torch.testing.assert_close(trt_model(x).float(), model(x), rtol=1e-2, atol=5e-2)
 
 
 @pytest.mark.unit
