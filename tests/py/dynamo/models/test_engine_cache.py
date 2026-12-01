@@ -22,7 +22,11 @@ from torch_tensorrt.dynamo._engine_cache import (
     _canonicalize_setting_value,
 )
 from torch_tensorrt.dynamo._settings import CompilationSettings
-from torch_tensorrt.dynamo.utils import COSINE_THRESHOLD, cosine_similarity
+from torch_tensorrt.dynamo.utils import (
+    COSINE_THRESHOLD,
+    cosine_similarity,
+    parse_dynamo_kwargs,
+)
 
 assertions = unittest.TestCase()
 
@@ -513,6 +517,35 @@ class TestDiskEngineCacheEviction(TestCase):
             self.assertEqual(cache.load("third"), b"t" * 400)
 
 
+@pytest.mark.critical
+class TestTorchCompileEngineCacheOptions(TestCase):
+    def test_torch_compile_takes_the_engine_cache_options(self):
+        with tempfile.TemporaryDirectory() as cache_dir:
+            _, engine_cache = parse_dynamo_kwargs(
+                {
+                    "options": {
+                        "cache_built_engines": True,
+                        "engine_cache_dir": cache_dir,
+                        "engine_cache_size": 1 << 20,
+                    }
+                }
+            )
+            self.assertIsInstance(engine_cache, DiskEngineCache)
+            self.assertEqual(engine_cache.engine_cache_dir, cache_dir)
+            self.assertEqual(engine_cache.total_engine_cache_size, 1 << 20)
+            _, custom_cache = parse_dynamo_kwargs(
+                {
+                    "options": {
+                        "cache_built_engines": True,
+                        "custom_engine_cache": engine_cache,
+                    }
+                }
+            )
+            self.assertIs(custom_cache, engine_cache)
+            with self.assertRaisesRegex(TypeError, "Did you mean 'engine_cache_dir'"):
+                parse_dynamo_kwargs({"options": {"engine_cache_dirr": cache_dir}})
+
+
 class TestEngineCache(TestCase):
     @pytest.mark.xfail
     @unittest.skipIf(
@@ -731,7 +764,6 @@ class TestEngineCache(TestCase):
     @unittest.skipIf(
         not importlib.util.find_spec("torchvision"), "torchvision not installed"
     )
-    @pytest.mark.xfail
     def test_torch_compile_with_default_disk_engine_cache(self):
         # Custom Engine Cache
         model = models.resnet18(pretrained=True).eval().to("cuda")
