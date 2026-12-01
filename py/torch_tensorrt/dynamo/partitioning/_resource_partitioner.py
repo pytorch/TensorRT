@@ -69,7 +69,10 @@ from torch_tensorrt.dynamo.conversion import impl
 from torch_tensorrt.dynamo.partitioning._atomic_subgraphs import (
     get_node_in_fusion_pattern,
 )
-from torch_tensorrt.dynamo.partitioning.common import recompute_input_only_nodes
+from torch_tensorrt.dynamo.partitioning.common import (
+    recompute_input_only_nodes,
+    sort_key_group,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +218,11 @@ class ResourcePartitioner(_SplitterBase):  # type: ignore
                 self.fusion_patterns.setdefault(node, set()).update(
                     dequantizes | {node}
                 )
+            # A split can fall after any node of a sort_key_group, so each one carries it.
+            sort_group = sort_key_group(node)
+            if sort_group is not None:
+                for n in sort_group:
+                    self.fusion_patterns.setdefault(n, set()).update(sort_group)
 
         return subgraphs
 
