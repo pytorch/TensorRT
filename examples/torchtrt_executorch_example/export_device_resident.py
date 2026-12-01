@@ -107,7 +107,6 @@ def main() -> None:
             exported_program,
             arg_inputs=example_input,
             min_block_size=1,
-            truncate_double=True,
         )
         # Write beside the target and move it into place only after the checks below pass. Saving
         # straight over the target would let a rejected export replace a good program, and leave

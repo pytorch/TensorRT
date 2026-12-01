@@ -8,6 +8,8 @@
 // policy alone. The engine has two profiles with disjoint ranges, so which one ran
 // is observable from which shapes succeed as well as from profiles.active.
 
+#include "test_engine_family.h"
+
 #include "torch_tensorrt/executorch/EngineHandle.h"
 #include "torch_tensorrt/executorch/TensorRTBackend.h"
 
@@ -100,7 +102,7 @@ std::vector<uint8_t> build_blob(bool two_profiles, bool softmax = false) {
   std::memcpy(blob.data() + 16, &engine_size, sizeof(engine_size));
   std::memcpy(blob.data() + metadata_offset, metadata.data(), metadata.size());
   std::memcpy(blob.data() + engine_offset, plan->data(), plan->size());
-  return blob;
+  return executorch_test::engine_family_blob(std::move(blob));
 }
 
 std::vector<float> expected_output(const std::vector<float>& x, int rows, int cols, bool softmax) {

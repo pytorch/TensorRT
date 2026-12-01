@@ -74,7 +74,7 @@ if [[ ${PLATFORM} == win32 ]]; then
     wheels=""
     for wheel in "${RUNNER_ARTIFACT_DIR}"/torch_tensorrt*.whl; do
         case "${wheel}" in
-            *executorch_runtime*) continue ;;
+            *executorch*runtime*) continue ;;
         esac
         wheels="${wheels} ${wheel}"
     done
@@ -96,7 +96,7 @@ else
     wheels=""
     for wheel in /opt/torch-tensorrt-builds/torch_tensorrt*.whl; do
         case "${wheel}" in
-            *executorch_runtime*) continue ;;
+            *executorch*runtime*) continue ;;
         esac
         wheels="${wheels} ${wheel}"
     done

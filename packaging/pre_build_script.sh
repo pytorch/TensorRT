@@ -27,9 +27,13 @@ fi
 
 
 if [[ ${IS_AARCH64} == true ]]; then
-    # aarch64 does not have envsubst pre-installed in the image, install it here
-    curl -L  https://github.com/a8m/envsubst/releases/download/v1.4.2/envsubst-Linux-arm64 -o envsubst \
-    && mv envsubst /usr/bin/envsubst && chmod +x /usr/bin/envsubst
+    # gettext normally supplies envsubst; install its provider explicitly if needed.
+    if ! command -v envsubst >/dev/null 2>&1; then
+        yum install -y /usr/bin/envsubst
+        hash -r
+    fi
+    # Also reject a broken executable before starting the CUDA/toolchain setup.
+    envsubst --version
     # install cuda for SBSA
     if [[ ${IS_SBSA} == true ]]; then
         rm -rf /opt/openssl # Not sure whats up with the openssl mismatch

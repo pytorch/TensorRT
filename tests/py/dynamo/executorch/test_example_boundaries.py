@@ -70,6 +70,9 @@ def _export(
 
     namespace = {
         "argparse": argparse,
+        "importlib": SimpleNamespace(import_module=lambda name: None),
+        "os": SimpleNamespace(environ={}),
+        "get_backend_id": lambda: "TensorRTBackend",
         "Path": Path,
         "sys": sys,
         "CoalescedModel": Model,
@@ -238,6 +241,9 @@ def test_the_cuda_gate_precedes_the_load(monkeypatch, optimize, is_cuda, remove_
 
     namespace = {
         "argparse": argparse,
+        "importlib": SimpleNamespace(import_module=lambda name: None),
+        "os": SimpleNamespace(environ={}),
+        "get_backend_id": lambda: "TensorRTBackend",
         "Path": Path,
         "torch": SimpleNamespace(
             float32=object(),
@@ -330,6 +336,9 @@ def test_the_runner_rejects_an_output_that_came_back_on_the_host(
     )
     namespace = {
         "argparse": argparse,
+        "importlib": SimpleNamespace(import_module=lambda name: None),
+        "os": SimpleNamespace(environ={}),
+        "get_backend_id": lambda: "TensorRTBackend",
         "Path": Path,
         "torch": SimpleNamespace(
             float32=object(),
@@ -366,6 +375,9 @@ def test_the_runner_refuses_to_start_without_cuda(monkeypatch):
     ]
     namespace = {
         "argparse": argparse,
+        "importlib": SimpleNamespace(import_module=lambda name: None),
+        "os": SimpleNamespace(environ={}),
+        "get_backend_id": lambda: "TensorRTBackend",
         "Path": Path,
         "torch": SimpleNamespace(
             float32=object(),

@@ -113,7 +113,9 @@ def test_the_install_script_does_not_install_the_companion_as_the_main_wheel(
         assert "RUNNER_ARTIFACT_DIR" in loop, loop
     for name in (
         "torch_tensorrt-2.15.0-cp312-cp312-linux_x86_64.whl",
+        "torch_tensorrt_rtx-2.15.0-cp312-cp312-linux_x86_64.whl",
         "torch_tensorrt_executorch_runtime-0.2.0-py3-none-linux_x86_64.whl",
+        "torch_tensorrt_executorch_rtx_runtime-0.2.0-py3-none-linux_x86_64.whl",
     ):
         (tmp_path / name).touch()
     result = subprocess.run(
@@ -124,7 +126,8 @@ def test_the_install_script_does_not_install_the_companion_as_the_main_wheel(
     assert result.returncode == 0, result.stderr
     selected = result.stdout.split()
     assert any("torch_tensorrt-2.15.0" in w for w in selected), selected
-    assert not any("executorch_runtime" in w for w in selected), selected
+    assert any("torch_tensorrt_rtx-2.15.0" in w for w in selected), selected
+    assert not any("executorch" in w for w in selected), selected
 
 
 @pytest.mark.unit
@@ -243,7 +246,7 @@ def test_lazy_import_error_when_executorch_missing(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
     module = importlib.import_module("torch_tensorrt.executorch")
 
-    with pytest.raises(ImportError, match=r"torch_tensorrt\[executorch\]"):
+    with pytest.raises(ImportError, match=r"torch_tensorrt(?:_rtx)?\[executorch\]"):
         _ = module.TensorRTBackend
 
     sys.modules.pop("torch_tensorrt.executorch", None)
@@ -269,7 +272,7 @@ def test_save_executorch_error_when_executorch_missing(monkeypatch, tmp_path):
 
     from torch_tensorrt._compile import save
 
-    with pytest.raises(ImportError, match=r"torch_tensorrt\[executorch\]"):
+    with pytest.raises(ImportError, match=r"torch_tensorrt(?:_rtx)?\[executorch\]"):
         save(
             torch.nn.Linear(1, 1),
             str(tmp_path / "model.pte"),
@@ -850,8 +853,9 @@ def test_the_build_script_never_imports_torch_tensorrt():
 
 
 @pytest.mark.unit
-def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships():
-    """Both Linux architectures build the companion inside the standard artifact job."""
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
+def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships(use_rtx):
+    """Both Linux architectures build each engine family's matching companion."""
     import yaml
 
     workflows = _REPO_ROOT / ".github/workflows"
@@ -860,10 +864,7 @@ def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships():
     ]
     assert shared["uses"] == "./.github/workflows/build_linux.yml"
     assert shared["with"]["architecture"] == "${{ inputs.architecture }}"
-    assert (
-        shared["with"]["build-executorch-runtime"]
-        == "${{ !inputs.python-only && !inputs.use-rtx }}"
-    )
+    assert shared["with"]["build-executorch-runtime"] == "${{ !inputs.python-only }}"
     for filename, arch, os_name in (
         ("ci-linux-x86_64.yml", "x86_64", "linux"),
         ("ci-sbsa.yml", "aarch64", "linux-aarch64"),
@@ -875,7 +876,7 @@ def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships():
             for job in jobs.values()
             if job.get("uses") == "./.github/workflows/_test-linux.yml"
             and not job["with"].get("python-only")
-            and not job["with"].get("use-rtx")
+            and job["with"].get("use-rtx", False) == use_rtx
         ]
         assert callers
         assert all(job["with"].get("architecture", "x86_64") == arch for job in callers)
@@ -1033,7 +1034,7 @@ def test_the_wheel_ships_a_cmake_package_for_cpp_consumers():
     # setup.py has to actually ship both files, and put the library where the config looks.
     setup_text = (package_dir / "setup.py").read_text(encoding="utf-8")
     for fragment in (
-        "lib/cmake/executorch_backend_tensorrt/*.cmake",
+        "lib/cmake/{CMAKE_PACKAGE}/*.cmake",
         "lib/{DELEGATE_LIBRARY}",
     ):
         assert (
@@ -1045,14 +1046,14 @@ def test_the_wheel_ships_a_cmake_package_for_cpp_consumers():
     # consumer fails at find_package. Asserting the path components rather than a joined string,
     # since setup.py builds it with pathlib.
     assert re.search(
-        r'cmake_dir\s*=\s*package_dir\s*/\s*"lib"\s*/\s*"cmake"\s*/\s*"executorch_backend_tensorrt"',
+        r'cmake_dir\s*=\s*package_dir\s*/\s*"lib"\s*/\s*"cmake"\s*/\s*CMAKE_PACKAGE',
         setup_text,
     ), (
         "setup.py writes the CMake package somewhere other than lib/cmake/executorch_backend_tensorrt, so "
         "it no longer agrees with the path package_data collects and the wheel would ship no "
         "CMake package"
     )
-    assert "executorch_backend_tensorrt-config-version.cmake" in setup_text, (
+    assert "{CMAKE_PACKAGE}-config-version.cmake" in setup_text, (
         "setup.py writes no version file, so find_package(executorch_backend_tensorrt 2.15) would match "
         "any version at all"
     )
@@ -2134,6 +2135,8 @@ def test_cmake_version_uses_the_companion_distribution(tmp_path, requested):
     )
     namespace = {
         "build_py": object,
+        "CMAKE_PACKAGE": "executorch_backend_tensorrt",
+        "USE_RTX": False,
         "pathlib": pathlib,
         "shutil": shutil,
         "re": re,
@@ -2391,7 +2394,7 @@ def test_ci_runtime_check_asserts_the_delegate_loads_and_registers():
     )
 
     for fragment in (
-        "torch_tensorrt_executorch_runtime",
+        "EXECUTORCH_COMPANION",
         "BACKEND_NAME",
         "Runtime",
         "is_available",
@@ -3218,6 +3221,9 @@ def _elf_object(architecture: str) -> bytes:
     "case,should_pass",
     [
         ("well_formed", True),
+        ("well_formed_rtx", True),
+        ("well_formed_rtx_aarch64", True),
+        ("rtx_with_standard_dependency", False),
         ("aarch64_tag", True),
         # A wheel for PyPI has no label, and its ExecuTorch requirement must not have one either.
         ("pypi_release", True),
@@ -3329,7 +3335,7 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
     purelib, tag, arch = "false", "manylinux_2_28_x86_64", "x86_64"
     elf_machine = None
 
-    if case == "aarch64_tag":
+    if case in {"aarch64_tag", "well_formed_rtx_aarch64"}:
         tag, arch = "manylinux_2_35_aarch64", "aarch64"
     elif case == "payload_for_the_other_architecture":
         # The tag is a claim about the payload. Nothing read the payload to check it, so a wheel
@@ -3500,6 +3506,49 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
                 + "".join(f"Requires-Dist: {r}\n" for r in requires),
             )
 
+    if case in {
+        "well_formed_rtx",
+        "well_formed_rtx_aarch64",
+        "rtx_with_standard_dependency",
+    }:
+        import zipfile
+
+        rtx_version = _pin("__tensorrt_rtx_version__")
+        info = tmp_path / f"tensorrt_rtx_cu13-{rtx_version}.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: tensorrt-rtx-cu13\nVersion: {rtx_version}\n"
+        )
+        rtx_wheel = wheel.with_name(
+            wheel.name.replace("executorch_runtime", "executorch_rtx_runtime")
+        )
+        with zipfile.ZipFile(wheel) as source, WheelFile(rtx_wheel, "w") as destination:
+            for filename in source.namelist():
+                if filename.endswith("/RECORD"):
+                    continue
+                data = source.read(filename)
+                if filename.endswith("/METADATA"):
+                    text = data.decode().replace(
+                        "torch-tensorrt-executorch-runtime",
+                        "torch-tensorrt-executorch-rtx-runtime",
+                    )
+                    if case in {"well_formed_rtx", "well_formed_rtx_aarch64"}:
+                        text = re.sub(
+                            r"tensorrt-cu13==[^\n]+",
+                            f"tensorrt-rtx-cu13=={rtx_version}",
+                            text,
+                        )
+                    data = text.encode()
+                filename = filename.replace(
+                    "torch_tensorrt_executorch_runtime",
+                    "torch_tensorrt_executorch_rtx_runtime",
+                )
+                filename = filename.replace(
+                    "executorch_backend_tensorrt", "executorch_backend_tensorrt_rtx"
+                )
+                destination.writestr(filename, data)
+        wheel = rtx_wheel
+
     completed = subprocess.run(
         [sys.executable, str(checker), str(wheel), "--architecture", arch],
         cwd=_REPO_ROOT,
@@ -3575,9 +3624,10 @@ def test_the_wheel_checker_rejects_removed_exactness(tmp_path):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
 @pytest.mark.parametrize("mutation", ["false-condition", "removed", "disabled-step"])
 def test_installed_check_rejects_disabled_resolution_guard(
-    tmp_path, monkeypatch, mutation
+    tmp_path, monkeypatch, mutation, use_rtx
 ):
     steps = _runtime_build_steps()
     step = next(
@@ -3602,17 +3652,18 @@ def test_installed_check_rejects_disabled_resolution_guard(
     )
     with pytest.raises(AssertionError):
         test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
-            tmp_path, "not found", "x86_64"
+            tmp_path, "not found", "x86_64", use_rtx
         )
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
 @pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
 @pytest.mark.parametrize(
     "failure", ["", "not found", "undefined symbol", "ldd", "import"]
 )
 def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
-    tmp_path, failure, arch
+    tmp_path, failure, arch, use_rtx
 ):
     """Execute the shared check step with fake tools to verify ordering and failure propagation."""
     step = next(
@@ -3623,19 +3674,25 @@ def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
     assert step["if"] == "${{ steps.executorch-runtime.outcome == 'success' }}"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    test_the_wheel_checker_rejects_a_bad_wheel(
-        tmp_path, "aarch64_tag" if arch == "aarch64" else "well_formed", True
+    module = (
+        "torch_tensorrt_executorch_rtx_runtime"
+        if use_rtx
+        else "torch_tensorrt_executorch_runtime"
     )
+    case = "well_formed_rtx" if use_rtx else "well_formed"
+    if arch == "aarch64":
+        case = "well_formed_rtx_aarch64" if use_rtx else "aarch64_tag"
+    test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, True)
     dist = tmp_path / "dist"
     dist.mkdir()
-    wheel = next(tmp_path.glob("*.whl"))
+    wheel = next(tmp_path.glob(f"{module}-*.whl"))
     wheel.rename(dist / wheel.name)
     checker = tmp_path / ".github/scripts/check-executorch-runtime-wheel.py"
     checker.parent.mkdir(parents=True)
     checker.symlink_to(_REPO_ROOT / ".github/scripts/check-executorch-runtime-wheel.py")
     delegate = (
         tmp_path
-        / "installed/torch_tensorrt_executorch_runtime/lib/libexecutorch_backend_tensorrt.so"
+        / f"installed/{module}/lib/libexecutorch_backend_tensorrt{'_rtx' if use_rtx else ''}.so"
     )
     env_file = tmp_path / "build-env"
     env_file.write_text("export CONDA_RUN=''\n")
@@ -3653,12 +3710,12 @@ def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
         "elif args[:4] == ['-m', 'pip', 'install', '--no-deps']:\n"
         "    with WheelFile(args[4]) as wheel: wheel.extractall('installed')\n"
         "    event = 'installed'\n"
-        "elif args == ['-c', 'import torch_tensorrt_executorch_runtime as m; print(m._delegate_path())']:\n"
+        f"elif args == ['-c', 'import {module} as m; print(m._delegate_path())']:\n"
         "    assert os.environ.get('TORCH_TENSORRT_SKIP_DELEGATE_REGISTRATION') == '1'\n"
         "    assert delegate.is_file()\n"
         "    event = 'path'; print(delegate)\n"
         "else:\n"
-        "    assert args == ['-c', 'import torch_tensorrt_executorch_runtime']\n"
+        f"    assert args == ['-c', 'import {module}']\n"
         "    assert 'LD_LIBRARY_PATH' not in os.environ\n"
         # The prefix, not the whole file. The fixture's payload grew a full header when the checker
         # started reading the machine type, and comparing every byte made this fail for a reason that
@@ -3695,6 +3752,7 @@ def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
             "DELEGATE": str(delegate),
             "PYTHONPATH": str(tmp_path),
             "LD_LIBRARY_PATH": "/build-only",
+            "USE_TRT_RTX": "true" if use_rtx else "false",
         },
         timeout=30,
     )

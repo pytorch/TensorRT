@@ -394,7 +394,7 @@ def test_runtime_callers_use_the_shared_pinned_build(caller, job):
     assert build["uses"] == "./.github/workflows/build_linux.yml"
     assert build["with"]["build-executorch-runtime"] in (
         True,
-        "${{ !inputs.python-only && !inputs.use-rtx }}",
+        "${{ !inputs.python-only }}",
     )
     shared = yaml.safe_load(
         (REPO_ROOT / ".github/workflows/build_linux.yml").read_text()
@@ -578,6 +578,7 @@ def _published_extras(
     release: bool = True,
     channel: str | None = "nightly",
     executorch_version: str | None = None,
+    rtx: bool = False,
 ) -> dict:
     """Run setup.py's companion requirement block with what the workflow named.
 
@@ -606,6 +607,7 @@ def _published_extras(
         "__executorch_version__": executorch_version
         or _versions()["__executorch_version__"],
         "RELEASE": release,
+        "USE_TRT_RTX": rtx,
         "EXECUTORCH_REQUIREMENT": requirement,
         "EXTRAS_REQUIRE": {"executorch": [requirement], "all": [requirement]},
     }
@@ -618,7 +620,11 @@ def _companion_requirements(extras: dict) -> list:
         Requirement(r)
         for name in ("executorch", "all")
         for r in extras[name]
-        if r.startswith("torch-tensorrt-executorch-runtime")
+        if Requirement(r).name
+        in {
+            "torch-tensorrt-executorch-runtime",
+            "torch-tensorrt-executorch-rtx-runtime",
+        }
     ]
 
 
@@ -627,6 +633,7 @@ _RELEASE_PIN = "1.6.0"
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("rtx", [False, True], ids=["standard", "rtx"])
 @pytest.mark.parametrize(
     "build_version, cuda, release_wheel, channel, pin, required",
     [
@@ -647,7 +654,7 @@ _RELEASE_PIN = "1.6.0"
     ],
 )
 def test_published_extras_require_the_companion_built_beside_them(
-    monkeypatch, build_version, cuda, release_wheel, channel, pin, required
+    monkeypatch, build_version, cuda, release_wheel, channel, pin, required, rtx
 ):
     """A wheel requires exactly the companion its own job built, CUDA label included, where it can.
 
@@ -665,10 +672,11 @@ def test_published_extras_require_the_companion_built_beside_them(
     ).marker
     requirements = _companion_requirements(
         _published_extras(
-            monkeypatch, companion, channel=channel, executorch_version=pin
+            monkeypatch, companion, channel=channel, executorch_version=pin, rtx=rtx
         )
     )
-    assert len(requirements) == (2 if required else 0), requirements
+    # RTX's project must be owned and published before extras can name it.
+    assert len(requirements) == (2 if required and not rtx else 0), requirements
     for requirement in requirements:
         assert str(requirement.specifier) == f"=={companion}"
         assert str(requirement.marker) == str(marker)
@@ -1165,6 +1173,7 @@ def _utils_namespace(
     platform: str = "linux",
     machine: str = "x86_64",
     recorded: dict | None = None,
+    rtx: bool = False,
 ) -> dict:
     """Execute the real helpers without importing their torch and TensorRT dependencies.
 
@@ -1175,6 +1184,8 @@ def _utils_namespace(
     wanted = {
         "_build_record",
         "_executorch_index_options",
+        "_executorch_uses_rtx",
+        "_executorch_companion_distribution",
         "executorch_install_channel",
         "executorch_install_command",
         "executorch_runtime_install_command",
@@ -1213,7 +1224,14 @@ def _utils_namespace(
     namespace: dict[str, object] = {
         "torch": type("torch", (), {"version": _Version}),
         # Match the platform and architecture consulted by the support helper.
-        "sys": type("sys", (), {"platform": platform}),
+        "sys": types.SimpleNamespace(
+            platform=platform,
+            modules={
+                "torch_tensorrt._features": types.SimpleNamespace(
+                    ENABLED_FEATURES=types.SimpleNamespace(tensorrt_rtx=rtx)
+                )
+            },
+        ),
         "platform": types.SimpleNamespace(
             system=lambda: {"linux": "Linux", "win32": "Windows", "darwin": "Darwin"}[
                 platform
@@ -3372,3 +3390,49 @@ def test_every_requirement_file_install_names_both_executorch_channels():
     assert _git(
         "grep", "-lI", "-e", "-r packaging/executorch_"
     ).strip(), "no requirement-file install found, so this test is not looking"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "version, channel",
+    [
+        (None, None),
+        ("", ""),
+        ("0.3.0", "pypi"),
+        ("0.3.0", ""),
+        ("0.3.0+cu134", "test"),
+        ("0.3.0.dev20261126+cu134", "nightly"),
+    ],
+)
+@pytest.mark.parametrize(
+    "platform, machine",
+    [("linux", "x86_64"), ("linux", "aarch64"), ("windows", "AMD64")],
+)
+def test_rtx_install_guidance_requires_a_source_build(
+    version, channel, platform, machine
+):
+    namespace = _utils_namespace(
+        "13.4",
+        platform=platform,
+        machine=machine,
+        rtx=True,
+        recorded={
+            "__executorch_runtime_version__": version,
+            "__executorch_runtime_channel__": channel,
+        },
+    )
+    for helper in ("executorch_runtime_install_command", "executorch_install_command"):
+        message = namespace[helper]()
+        assert "Build it from source" in message
+        assert "TORCH_TENSORRT_EXECUTORCH_USE_RTX=1" in message
+        assert "py/torch-tensorrt-executorch-runtime/README.md" in message
+        assert "pip install" not in message
+        assert "torch-tensorrt-executorch-rtx-runtime is not published" in message
+
+
+@pytest.mark.unit
+def test_rtx_published_extras_omit_unpublished_companion(monkeypatch):
+    extras = _published_extras(monkeypatch, "0.3.0.dev20261126+cu134", rtx=True)
+    for requirements in extras.values():
+        assert len(requirements) == 1
+        assert Requirement(requirements[0]).name == "executorch"

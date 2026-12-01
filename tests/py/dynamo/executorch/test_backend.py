@@ -38,6 +38,14 @@ from torch_tensorrt.executorch.serialization import (  # noqa: E402
 )
 
 
+@pytest.fixture(autouse=True)
+def standard_preprocess_fixtures(monkeypatch):
+    # These unit fixtures construct standard TensorRT envelopes without compiling
+    # engines. Keep that independent of the installed SDK; the explicit RTX cases
+    # below select RTX and check its distinct envelope and cross-family rejection.
+    monkeypatch.setattr(tensorrt, "_package_name", "tensorrt")
+
+
 class _SchemaTarget:
     """Callable stand-in for a tensorrt:: op overload carrying a `_schema`.
 
