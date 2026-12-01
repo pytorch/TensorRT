@@ -1,17 +1,60 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
+import contextlib
+import copy
+import logging
+import operator
 import unittest
+from unittest import mock
 
 import torch
 import torch.nn as nn
 import torch_tensorrt
 from parameterized import parameterized
 from torch.testing._internal.common_utils import TestCase, run_tests
-from torch_tensorrt import Input
-from torch_tensorrt.dynamo.conversion.aten_ops_converters import sort_validator
+from torch_tensorrt import ENABLED_FEATURES, Input
+from torch_tensorrt._utils import is_tensorrt_version_supported
+from torch_tensorrt.dynamo import partitioning
+from torch_tensorrt.dynamo._meta_keys import NUM_SORT_KEY_VALUES, key_chain
+from torch_tensorrt.dynamo._settings import CompilationSettings
+from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+    DYNAMO_ATEN_CONVERTERS,
+    DYNAMO_CONVERTERS,
+    ConverterSupport,
+)
+from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
+    sort_stable_validator,
+    sort_validator,
+)
+from torch_tensorrt.dynamo.conversion.impl.topk import counting_sort
+from torch_tensorrt.dynamo.lowering import get_decompositions, post_lowering
+from torch_tensorrt.dynamo.lowering.passes._aten_lowering_pass import (
+    _aten_lowering_pass,
+    _remove_lowering_pass,
+)
+from torch_tensorrt.dynamo.lowering.passes.annotate_sort_num_keys import (
+    _num_index_values,
+    annotate_sort_num_keys,
+)
+from torch_tensorrt.dynamo.partitioning._adjacency_partitioner import (
+    OpSupportTester,
+    TRTPartitioner,
+)
+from torch_tensorrt.dynamo.partitioning._hierarchical_partitioner import (
+    BackendOpSupportTester,
+    HierarchicalAdjacencyPartitioner,
+)
+from torch_tensorrt.dynamo.partitioning._resource_partitioner import (
+    resource_partition,
+)
 
 from .harness import DispatchTestCase
+
+_NEEDS_STABLE_SORT_CONVERTER = unittest.skipIf(
+    ENABLED_FEATURES.tensorrt_rtx or not is_tensorrt_version_supported("10.8.0"),
+    "the stable sort converter needs TensorRT 10.8 or newer, and not TensorRT-RTX",
+)
 
 
 class TestSortConverter(DispatchTestCase):
@@ -182,6 +225,1202 @@ class TestSortValidator(unittest.TestCase):
         node = self._sort_node(lambda x: torch.sort(x, 0))
         self.assertGreaterEqual(len(node.args), 2)
         self.assertTrue(sort_validator(node))
+
+
+@_NEEDS_STABLE_SORT_CONVERTER
+class TestSortStableConverter(DispatchTestCase):
+    """Stable sort of the indices that topk or argmax return, as mixture-of-experts routing does."""
+
+    @parameterized.expand(
+        [
+            # 8000 keys, above the 3840 elements a TopK layer can sort, in 62.5 tiles
+            ("partial_tile", (1000, 16), 8, None, False, False),
+            ("whole_tiles_descending_int32", (512, 16), 8, None, True, True),
+            ("dim_not_last", (300, 1, 32), 1, 0, False, False),
+            # The largest sorts the validator accepts: 2**24 counts, and 2**13 key values.
+            ("most_counts", (16384, 128), 8, None, False, False),
+            ("most_key_values", (16, 8192), 8, None, False, False),
+            ("one_key_value", (500, 1), 1, None, False, False),
+        ]
+    )
+    def test_sort_stable(self, _, shape, k, dim, descending, int32):
+        class Sort(nn.Module):
+            def forward(self, x):
+                ids = torch.topk(x, k, dim=-1)[1]
+                if dim is None:
+                    ids = ids.reshape(-1)
+                if int32:
+                    ids = ids.to(torch.int32)
+                return torch.ops.aten.sort.stable(
+                    ids,
+                    stable=True,
+                    dim=-1 if dim is None else dim,
+                    descending=descending,
+                )
+
+        self.run_test(
+            Sort(),
+            [torch.randn(shape)],
+            rtol=0,
+            atol=0,
+            enable_passes=True,
+            use_dynamo_tracer=True,
+        )
+
+    def test_tiles_of_one_key(self):
+        # Nearly every key is 0, so most tiles hold one key and its count reaches the tile size.
+        class Sort(nn.Module):
+            def forward(self, x):
+                return torch.ops.aten.sort.stable(x.argmax(-1), stable=True)
+
+        self.run_test(
+            Sort(),
+            [torch.randn(3000, 4) + torch.tensor([8.0, 0.0, 0.0, 0.0])],
+            rtol=0,
+            atol=0,
+            enable_passes=True,
+            use_dynamo_tracer=True,
+        )
+
+
+_CONVERTERS_LOGGER = "torch_tensorrt.dynamo.conversion.aten_ops_converters"
+
+
+def _stable_sort_node(fn, x, dynamic_shapes=None):
+    class Mod(nn.Module):
+        def forward(self, x):
+            return fn(x)
+
+    # Partitioning sees the graph after decompositions and lowering passes.
+    ep = torch.export.export(Mod(), (x,), dynamic_shapes=dynamic_shapes)
+    gm = post_lowering(
+        ep.run_decompositions(get_decompositions(False)).module(),
+        CompilationSettings(),
+    )
+    return next(
+        n
+        for n in reversed(gm.graph.nodes)
+        if n.op == "call_function" and n.target is torch.ops.aten.sort.stable
+    )
+
+
+def _topk_ids(x):
+    return torch.topk(x, 2)[1].reshape(-1)
+
+
+def _rotate(x):
+    pairs = torch.view_as_complex(x.reshape(4, 4, 2))
+    return torch.view_as_real(pairs * pairs).reshape(4, 8)
+
+
+class TestSortStableAnyTensorRT(unittest.TestCase):
+    """These tests build no engine. They make the build checks pass, so they run on any TensorRT."""
+
+    def setUp(self):
+        gates = "torch_tensorrt.dynamo.conversion.aten_ops_converters"
+        for patcher in (
+            mock.patch(
+                f"{gates}.ENABLED_FEATURES",
+                ENABLED_FEATURES._replace(tensorrt_rtx=False),
+            ),
+            mock.patch(f"{gates}.is_tensorrt_version_supported", return_value=True),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_old_tensorrt(self):
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+        )
+        with (
+            mock.patch(
+                "torch_tensorrt.dynamo.conversion.aten_ops_converters.is_tensorrt_version_supported",
+                return_value=False,
+            ),
+            self.assertLogs(_CONVERTERS_LOGGER, level="DEBUG") as logs,
+        ):
+            self.assertFalse(sort_stable_validator(node))
+        self.assertIn("needs TensorRT 10.8", logs.output[0])
+
+    def test_tensorrt_rtx(self):
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+        )
+        with (
+            mock.patch(
+                "torch_tensorrt.dynamo.conversion.aten_ops_converters.ENABLED_FEATURES",
+                ENABLED_FEATURES._replace(tensorrt_rtx=True),
+            ),
+            self.assertLogs(_CONVERTERS_LOGGER, level="DEBUG") as logs,
+        ):
+            self.assertFalse(sort_stable_validator(node))
+        self.assertIn("TensorRT-RTX", logs.output[0])
+
+    def test_topk_dim_keyword(self):
+        graph = torch.fx.Graph()
+        x = graph.placeholder("x")
+        topk = graph.call_function(torch.ops.aten.topk.default, (x, 2), {"dim": 0})
+        self.assertEqual(_num_index_values(topk, torch.empty(4, 8)), 4)
+
+    def test_getitem_of_tuple(self):
+        graph = torch.fx.Graph()
+        x = graph.placeholder("x")
+        ids = graph.call_function(operator.getitem, ((x, x), 1))
+        self.assertIsNone(key_chain(ids))
+
+    def test_stale_range_cleared(self):
+        node = _stable_sort_node(
+            lambda x: torch.sort(x.int().reshape(-1), stable=True), torch.randn(4, 8)
+        )
+        node.meta[NUM_SORT_KEY_VALUES] = 8
+        annotate_sort_num_keys(node.graph.owning_module, CompilationSettings())
+        self.assertNotIn(NUM_SORT_KEY_VALUES, node.meta)
+
+    @parameterized.expand(
+        [
+            ("opt_out", {"torch_executed_ops": {torch.ops.aten.sort.stable}}, {}),
+            (
+                "opt_out_name",
+                {"torch_executed_ops": {"torch.ops.aten.sort.stable"}},
+                {},
+            ),
+            ("tensorrt_rtx", {}, {"ENABLED_FEATURES": True}),
+            ("old_tensorrt", {}, {"is_tensorrt_version_supported": False}),
+        ]
+    )
+    def test_no_range_without_the_converter(self, _, settings, patches):
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+        )
+        module = "torch_tensorrt.dynamo.lowering.passes.annotate_sort_num_keys"
+        gates = "torch_tensorrt.dynamo.conversion.aten_ops_converters"
+        with contextlib.ExitStack() as stack:
+            if "ENABLED_FEATURES" in patches:
+                stack.enter_context(
+                    mock.patch(
+                        f"{gates}.ENABLED_FEATURES",
+                        ENABLED_FEATURES._replace(tensorrt_rtx=True),
+                    )
+                )
+            if "is_tensorrt_version_supported" in patches:
+                stack.enter_context(
+                    mock.patch(
+                        f"{gates}.is_tensorrt_version_supported", return_value=False
+                    )
+                )
+            fresh = stack.enter_context(mock.patch(f"{module}._FreshValues"))
+            annotate_sort_num_keys(
+                node.graph.owning_module, CompilationSettings(**settings)
+            )
+        fresh.assert_not_called()
+        self.assertNotIn(NUM_SORT_KEY_VALUES, node.meta)
+
+    def test_user_sort_converter(self):
+        # A sort converter that the user registered converted the sort before this one existed,
+        # also when an op that makes its keys runs in PyTorch.
+        converters = DYNAMO_ATEN_CONVERTERS[torch.ops.aten.sort.stable]
+        user = ConverterSupport(converter_implementation=mock.Mock())
+        converters.insert(0, user)
+        self.addCleanup(converters.remove, user)
+        DYNAMO_CONVERTERS.set_compilation_settings(CompilationSettings())
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+        )
+        partitioned, _ = partitioning.fast_partition(
+            node.graph.owning_module,
+            min_block_size=1,
+            torch_executed_ops={torch.ops.aten.topk.default},
+        )
+        converted = [
+            "_run_on_acc_" in name
+            for name, sub in partitioned.named_children()
+            for n in sub.graph.nodes
+            if n.target is torch.ops.aten.sort.stable
+        ]
+        self.assertEqual(converted, [True])
+
+    @parameterized.expand(
+        [
+            ("topk", torch.ops.aten.topk.default, _topk_ids),
+            ("argmax", torch.ops.aten.argmax.default, lambda x: x.argmax(-1)),
+            (
+                "expand",
+                torch.ops.aten.expand.default,
+                lambda x: x.argmax(-1, keepdim=True).expand(4, 2).reshape(-1),
+            ),
+            (
+                "to_copy",
+                torch.ops.aten._to_copy.default,
+                lambda x: _topk_ids(x).to(torch.int32),
+            ),
+        ]
+    )
+    def test_user_key_op_converter(self, _, target, keys):
+        # A converter that the user registered for an op that makes or moves the keys may add
+        # layers that do not lead to the TopK layer, where the sort converter finds the range,
+        # so the sort runs in PyTorch.
+        converters = DYNAMO_ATEN_CONVERTERS[target]
+        user = ConverterSupport(converter_implementation=mock.Mock())
+        converters.insert(0, user)
+        self.addCleanup(converters.remove, user)
+        node = _stable_sort_node(
+            lambda x: torch.sort(keys(x), stable=True), torch.randn(4, 8)
+        )
+        self.assertNotIn(NUM_SORT_KEY_VALUES, node.meta)
+
+    def test_size_computed_from_the_topk(self):
+        # A partitioner keeps the topk, the reshape and the sort in one engine, which would wait
+        # for a size computed from the topk outside it.
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+        )
+        gm = node.graph.owning_module
+        reshape, _, topk = key_chain(node.args[0])
+        with gm.graph.inserting_after(topk):
+            values = gm.graph.call_function(operator.getitem, (topk, 0))
+        with gm.graph.inserting_after(values):
+            size = gm.graph.call_function(torch.ops.aten.sym_numel.default, (values,))
+        values.meta["val"] = topk.meta["val"][0]
+        size.meta["val"] = values.meta["val"].numel()
+        reshape.update_arg(1, [size])
+        gm.recompile()
+        annotate_sort_num_keys(gm, CompilationSettings())
+        self.assertNotIn(NUM_SORT_KEY_VALUES, node.meta)
+
+    def test_sizes_computed_from_each_others_topk(self):
+        # Two engines, each holding a sort with its key ops, would wait for each other.
+        class Mod(nn.Module):
+            def forward(self, x, y):
+                a, b = torch.topk(x, 2)[1], torch.topk(y, 2)[1]
+                return (
+                    torch.sort(a.reshape(-1), stable=True)[1],
+                    torch.sort(b.reshape(-1), stable=True)[1],
+                )
+
+        ep = torch.export.export(Mod(), (torch.randn(4, 8), torch.randn(4, 8)))
+        gm = post_lowering(
+            ep.run_decompositions(get_decompositions(False)).module(),
+            CompilationSettings(),
+        )
+        sorts = gm.graph.find_nodes(
+            op="call_function", target=torch.ops.aten.sort.stable
+        )
+        chains = [key_chain(s.args[0]) for s in sorts]
+        for chain, other in zip(chains, reversed(chains)):
+            reshape, topk = chain[0], other[-1]
+            with gm.graph.inserting_before(reshape):
+                values = gm.graph.call_function(operator.getitem, (topk, 0))
+                size = gm.graph.call_function(
+                    torch.ops.aten.sym_numel.default, (values,)
+                )
+            values.meta["val"] = topk.meta["val"][0]
+            size.meta["val"] = values.meta["val"].numel()
+            reshape.update_arg(1, [size])
+        gm.recompile()
+        annotate_sort_num_keys(gm, CompilationSettings())
+        self.assertEqual([s.meta.get(NUM_SORT_KEY_VALUES) for s in sorts], [None, None])
+
+    def test_sorted_tensor_by_keyword(self):
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+        )
+        node.kwargs = {**node.kwargs, "self": node.args[0]}
+        node.args = ()
+        annotate_sort_num_keys(node.graph.owning_module, CompilationSettings())
+        self.assertNotIn(NUM_SORT_KEY_VALUES, node.meta)
+        self.assertFalse(sort_stable_validator(node))
+
+    def test_fake_failure_in_a_key_op(self):
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+        )
+        gm = node.graph.owning_module
+        reshape, _, topk = key_chain(node.args[0])
+        # A weight of the wrong shape makes the size that the reshape reads fail on fake tensors.
+        gm.register_buffer("broken", torch.randn(3, 5))
+        with gm.graph.inserting_before(topk):
+            broken = gm.graph.get_attr("broken")
+            product = gm.graph.call_function(
+                torch.ops.aten.mm.default, (broken, broken)
+            )
+            size = gm.graph.call_function(torch.ops.aten.sym_numel.default, (product,))
+        reshape.update_arg(1, [size])
+        gm.recompile()
+        with self.assertLogs(
+            "torch_tensorrt.dynamo.lowering.passes.annotate_sort_num_keys",
+            level=logging.WARNING,
+        ) as logs:
+            annotate_sort_num_keys(gm, CompilationSettings())
+        self.assertNotIn(NUM_SORT_KEY_VALUES, node.meta)
+        self.assertIn("cannot run on fake tensors", logs.output[0])
+        self.assertIn(product.name, logs.output[0])
+
+    def test_keys_from_placeholder(self):
+        # How the validator sees a sort in a TensorRT subgraph that partitioning cut from its keys.
+        graph = torch.fx.Graph()
+        ids = graph.placeholder("ids")
+        ids.meta["val"] = torch.empty(16, dtype=torch.int64)
+        sort = graph.call_function(torch.ops.aten.sort.stable, (ids,), {"stable": True})
+        sort.meta[NUM_SORT_KEY_VALUES] = 8
+        with self.assertLogs(_CONVERTERS_LOGGER, level="DEBUG") as logs:
+            self.assertFalse(sort_stable_validator(sort))
+        self.assertIn("not made by a topk", logs.output[0])
+
+    @parameterized.expand(
+        [
+            ("in_place", False),
+            # The cond node then keeps the lowered copy of each branch.
+            ("new_module", True),
+        ]
+    )
+    def test_no_range_across_cond(self, _, copy_module):
+        # A pass that edits a branch leaves the old shapes in the meta of the cond and of the
+        # branch inputs, so neither a sort in a branch nor one of keys made after the cond
+        # trusts its range. A sort of keys made before the cond keeps it.
+        class Mod(nn.Module):
+            def forward(self, x):
+                def double(x):
+                    return torch.sort(_topk_ids(x), stable=True)[1], x * 2
+
+                def shift(x):
+                    return torch.sort(_topk_ids(x), stable=True)[1], x - 1
+
+                ids = _topk_ids(x)
+                order, scores = torch.cond(x.sum() > 0, double, shift, (x,))
+                return (
+                    order,
+                    torch.sort(_topk_ids(scores), stable=True)[1],
+                    torch.sort(ids, stable=True)[1],
+                )
+
+        ep = torch.export.export(Mod(), (torch.randn(4, 8),))
+        if copy_module:
+            _aten_lowering_pass(lambda gm, settings: copy.deepcopy(gm))
+        try:
+            gm = post_lowering(
+                ep.run_decompositions(get_decompositions(False)).module(),
+                CompilationSettings(),
+            )
+        finally:
+            if copy_module:
+                _remove_lowering_pass(index=-1)
+
+        def ranges(module):
+            return [
+                n.meta.get(NUM_SORT_KEY_VALUES)
+                for n in module.graph.find_nodes(
+                    op="call_function", target=torch.ops.aten.sort.stable
+                )
+            ]
+
+        # The sort of keys made after the cond, then the one of keys made before it.
+        self.assertEqual(ranges(gm), [None, 8])
+        branches = [m for m in gm.children() if isinstance(m, torch.fx.GraphModule)]
+        self.assertEqual([ranges(b) for b in branches], [[None], [None]])
+
+    def test_masked_keys_leave_no_pending_symbol(self):
+        # Computing the range runs the masking again on fake tensors, which makes a new unbacked
+        # symbol. Left pending, it would fail a later fake tensor update of the graph.
+        node = _stable_sort_node(
+            lambda x: torch.topk(x[x[:, 0] > 0].sum(0), 2)[1].argsort(stable=True),
+            torch.randn(6, 8),
+        )
+        self.assertEqual(node.meta.get(NUM_SORT_KEY_VALUES), 8)
+        gm = node.graph.owning_module
+        fake_mode = torch._export.utils._detect_fake_mode_from_gm(gm)
+        self.assertEqual(fake_mode.shape_env.pending_fresh_unbacked_symbols, [])
+
+    @parameterized.expand([("static_rows", False), ("masked_rows", True)])
+    def test_stale_shape_of_the_sorted_tensor(self, _, masked):
+        # A registered pass that gives the sort more rows, in a new module that the refresh
+        # does not update, so the meta the validator reads still shows one row.
+        @_aten_lowering_pass
+        def more_rows(gm, settings):
+            gm = copy.deepcopy(gm)
+            # Rows of the keys, or rows of the topk input that a mask picks, so their number
+            # depends on the data.
+            user = next(
+                n
+                for n in gm.graph.nodes
+                if n.target
+                is (
+                    torch.ops.aten.topk.default
+                    if masked
+                    else torch.ops.aten.sort.stable
+                )
+            )
+            data = user.args[0]
+            with gm.graph.inserting_before(user):
+                rows = gm.graph.call_function(
+                    torch.ops.aten.expand.default,
+                    (data, [3, data.meta["val"].shape[1]]),
+                )
+                added = [rows]
+                if masked:
+                    first = gm.graph.call_function(
+                        torch.ops.aten.select.int, (rows, 1, 0)
+                    )
+                    mask = gm.graph.call_function(torch.ops.aten.ge.Scalar, (first, 0))
+                    rows = gm.graph.call_function(
+                        torch.ops.aten.index.Tensor, (rows, [mask])
+                    )
+                    added += [first, mask, rows]
+            for n in added:
+                n.meta = dict(data.meta)
+            user.replace_input_with(data, rows)
+            gm.recompile()
+            return gm
+
+        try:
+            with self.assertLogs(
+                "torch_tensorrt.dynamo.lowering.passes.annotate_sort_num_keys",
+                level=logging.DEBUG,
+            ) as logs:
+                node = _stable_sort_node(
+                    lambda x: torch.sort(torch.topk(x, 4)[1], stable=True),
+                    torch.randn(1, 8),
+                )
+        finally:
+            _remove_lowering_pass(index=-1)
+        self.assertNotIn(NUM_SORT_KEY_VALUES, node.meta)
+        self.assertIn("out of date", logs.output[-1])
+
+    def test_fake_failure_drops_one_range(self):
+        class TwoRouters(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.first = nn.Linear(32, 8)
+                self.second = nn.Linear(32, 8)
+
+            def forward(self, x):
+                return tuple(
+                    torch.sort(_topk_ids(router(x)), stable=True)[1]
+                    for router in (self.first, self.second)
+                )
+
+        ep = torch.export.export(TwoRouters().eval(), (torch.randn(4, 32),))
+        gm = post_lowering(
+            ep.run_decompositions(get_decompositions(False)).module(),
+            CompilationSettings(),
+        )
+        first, second = gm.graph.find_nodes(
+            op="call_function", target=torch.ops.aten.sort.stable
+        )
+
+        def weights(node):
+            seen, stack = set(), [node]
+            while stack:
+                n = stack.pop()
+                if n not in seen:
+                    seen.add(n)
+                    stack.extend(n.all_input_nodes)
+            return {n.target for n in seen if n.op == "get_attr"}
+
+        # A weight of the wrong shape makes its matrix product fail on fake tensors.
+        broken = next(
+            name
+            for name in weights(second) - weights(first)
+            if operator.attrgetter(name)(gm).dim() == 2
+        )
+        *path, name = broken.split(".")
+        module = gm.get_submodule(".".join(path))
+        delattr(module, name)
+        setattr(module, name, torch.randn(3, 5))
+        with self.assertLogs(
+            "torch_tensorrt.dynamo.lowering.passes.annotate_sort_num_keys",
+            level=logging.WARNING,
+        ) as logs:
+            annotate_sort_num_keys(gm, CompilationSettings())
+        self.assertEqual(first.meta.get(NUM_SORT_KEY_VALUES), 8)
+        self.assertNotIn(NUM_SORT_KEY_VALUES, second.meta)
+        self.assertEqual(len(logs.records), 1)
+        self.assertIn(second.name, logs.output[0])
+
+    @parameterized.expand(
+        [
+            # The refresh fixes the meta here, so this row checks that the range is recorded
+            # after the registered passes.
+            ("in_place", False),
+            # The refresh updates only the module it was made for, so the old shape stays.
+            ("new_module", True),
+        ]
+    )
+    def test_range_after_pass_widens_scores(self, _, copy_module):
+        # A registered pass that widens the topk input but keeps its old shape in meta.
+        @_aten_lowering_pass
+        def widen_scores(gm, settings):
+            if copy_module:
+                gm = copy.deepcopy(gm)
+            topk = next(
+                n for n in gm.graph.nodes if n.target is torch.ops.aten.topk.default
+            )
+            scores = topk.args[0]
+            with gm.graph.inserting_before(topk):
+                doubled = gm.graph.call_function(torch.ops.aten.mul.Tensor, (scores, 2))
+                wide = gm.graph.call_function(
+                    torch.ops.aten.cat.default, ([scores, doubled], 1)
+                )
+            doubled.meta["val"] = wide.meta["val"] = scores.meta["val"]
+            topk.replace_input_with(scores, wide)
+            gm.recompile()
+            return gm
+
+        try:
+            node = _stable_sort_node(
+                lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+            )
+        finally:
+            _remove_lowering_pass(index=-1)
+        self.assertEqual(node.meta.get(NUM_SORT_KEY_VALUES), 16)
+
+    def test_range_after_pass_edits_a_node(self):
+        # A registered pass that widens a slice and updates its meta, in a new module that the
+        # refresh does not update, so the multiply keeps its old shape in its meta.
+        @_aten_lowering_pass
+        def widen_slice(gm, settings):
+            gm = copy.deepcopy(gm)
+            sliced = next(
+                n for n in gm.graph.nodes if n.target is torch.ops.aten.slice.Tensor
+            )
+            sliced.update_arg(3, 16)
+            x = sliced.args[0].meta["val"]
+            with x.fake_mode:
+                sliced.meta["val"] = torch.ops.aten.slice.Tensor(x, 1, 0, 16)
+            gm.recompile()
+            return gm
+
+        try:
+            node = _stable_sort_node(
+                lambda x: torch.sort(
+                    torch.topk(x[:, :8] * 2, 2)[1].reshape(-1), stable=True
+                ),
+                torch.randn(4, 16),
+            )
+        finally:
+            _remove_lowering_pass(index=-1)
+        self.assertEqual(node.meta.get(NUM_SORT_KEY_VALUES), 16)
+
+
+@_NEEDS_STABLE_SORT_CONVERTER
+class TestSortStableValidator(unittest.TestCase):
+    def setUp(self):
+        # Partitioning asks the converter registry, which keeps the settings of the last compile
+        # in this process.
+        DYNAMO_CONVERTERS.set_compilation_settings(CompilationSettings())
+
+    @parameterized.expand(
+        [
+            ("topk", _topk_ids, 8),
+            # torch.export passes the dim of topk by position.
+            ("topk_dim_0", lambda x: torch.topk(x, 2, dim=0)[1].reshape(-1), 4),
+            ("argmax_int32", lambda x: x.argmax(-1).to(torch.int32), 8),
+            ("argmax_flat", lambda x: x.argmax().reshape(1), 32),
+            ("argmax_scalar", lambda x: x.sum().argmax(0).reshape(1), 1),
+            ("argmin", lambda x: x.argmin(-1), 8),
+            ("permute", lambda x: torch.topk(x, 2)[1].permute(1, 0).reshape(-1), 8),
+            ("select", lambda x: torch.topk(x, 2)[1][1], 8),
+            # The complex lowering returns a new module.
+            ("after_complex", lambda x: _topk_ids(_rotate(x)), 8),
+        ]
+    )
+    def test_known_range(self, _, keys, num_key_values):
+        node = _stable_sort_node(
+            lambda x: torch.sort(keys(x), stable=True), torch.randn(4, 8)
+        )
+        self.assertEqual(node.meta[NUM_SORT_KEY_VALUES], num_key_values)
+        self.assertTrue(sort_stable_validator(node))
+
+    def test_long_dynamic_length(self):
+        # Top-8 of 8 experts: at most 24000 elements, under the counts cap.
+        node = _stable_sort_node(
+            lambda x: torch.sort(torch.topk(x, 8)[1].reshape(-1), stable=True),
+            torch.randn(4, 8),
+            {"x": {0: torch.export.Dim("tokens", min=2, max=3000)}},
+        )
+        self.assertTrue(sort_stable_validator(node))
+
+    def test_resource_partitioning(self):
+        # The weights of big come between the topk and the sort, so a split by size falls there.
+        class Routing(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.router = nn.Linear(32, 8)
+                self.big = nn.Linear(32, 64)
+
+            def forward(self, x):
+                experts = torch.topk(self.router(x), 2)[1].reshape(-1)
+                y = self.big(x)
+                return experts.argsort(stable=True), y
+
+        ep = torch.export.export(Routing().eval(), (torch.randn(4, 32),))
+        gm = post_lowering(
+            ep.run_decompositions(get_decompositions(False)).module(),
+            CompilationSettings(),
+        )
+        partitioned, _ = partitioning.fast_partition(gm, min_block_size=1)
+        partitioned = resource_partition(
+            partitioned, cpu_memory_budget=None, max_partition_size=4096
+        )
+        engines = [
+            sub for name, sub in partitioned.named_children() if "_run_on_acc" in name
+        ]
+        self.assertGreater(len(engines), 1)
+        sort = next(
+            n
+            for sub in engines
+            for n in sub.graph.nodes
+            if n.target is torch.ops.aten.sort.stable
+        )
+        self.assertTrue(
+            sort_stable_validator(sort, CompilationSettings(max_partition_size=4096))
+        )
+
+    @parameterized.expand(
+        [
+            # topk goes to the inductor block, which comes first, so the sort runs in PyTorch.
+            ("split", ["inductor", "tensorrt"], None),
+            ("kept", ["tensorrt", "inductor"], "tensorrt"),
+        ]
+    )
+    def test_hierarchical_partitioner(self, _, priority, sort_backend):
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+        )
+        partitioned, _ = partitioning.hierarchical_adjacency_partition(
+            node.graph.owning_module,
+            min_block_size=1,
+            backend_support_map={
+                "inductor": {torch.ops.aten.topk.default},
+                "tensorrt": DYNAMO_CONVERTERS.keys(),
+            },
+            backend_priority=priority,
+        )
+        backends = {"tensorrt", "inductor"}
+        placed = {
+            next((b for b in backends if b in name), None)
+            for name, sub in partitioned.named_children()
+            for n in sub.graph.nodes
+            if n.target is torch.ops.aten.sort.stable
+        }
+        if any(n.target is torch.ops.aten.sort.stable for n in partitioned.graph.nodes):
+            placed.add(None)
+        self.assertEqual(placed, {sort_backend})
+
+    def test_sort_and_its_keys_fuse(self):
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+        )
+        gm = node.graph.owning_module
+        group = {node, *key_chain(node.args[0])}
+        # Even without the fusion groups the splitter finds on its own.
+        fast = TRTPartitioner(gm, OpSupportTester(), skip_fusion=True)
+        self.assertLessEqual(group, fast.fusions[node])
+        hierarchical = HierarchicalAdjacencyPartitioner(
+            gm,
+            BackendOpSupportTester(
+                backend_support_map={"tensorrt": DYNAMO_CONVERTERS.keys()},
+                backend_priority=["tensorrt"],
+            ),
+            backend_support_map={"tensorrt": DYNAMO_CONVERTERS.keys()},
+            backend_priority=["tensorrt"],
+            skip_fusion=True,
+        )
+        self.assertLessEqual(group, hierarchical.fusions[node])
+
+    def test_two_sorts_of_the_same_keys(self):
+        # Both groups hold the topk, so they are joined into one.
+        def keys(x):
+            ids = _topk_ids(x)
+            return (
+                torch.sort(ids, stable=True)[1],
+                torch.sort(ids, stable=True, descending=True)[0],
+            )
+
+        node = _stable_sort_node(keys, torch.randn(4, 8))
+        partitioned, _ = partitioning.fast_partition(
+            node.graph.owning_module, min_block_size=1
+        )
+        placed = [
+            "_run_on_acc_" in name
+            for name, sub in partitioned.named_children()
+            for n in sub.graph.nodes
+            if n.target is torch.ops.aten.sort.stable
+        ]
+        self.assertEqual(placed, [True, True])
+
+    def test_sort_refused_with_its_keys(self):
+        # A rank-9 topk runs in PyTorch, so the fast partitioner refuses the sort and the getitem
+        # that reads it. The range stays on the sort, because compile() partitions the same graph
+        # again when the fast partitioner fails.
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True)[1],
+            torch.randn((1,) * 7 + (4, 8)),
+        )
+        gm = node.graph.owning_module
+        (order,) = node.users
+        partitioned, support = partitioning.fast_partition(gm, min_block_size=1)
+        self.assertEqual(
+            support.node_reasons[node.name],
+            {"a key op of the stable sort runs in PyTorch"},
+        )
+        self.assertFalse(support.node_support[order.name])
+        self.assertFalse(
+            any(
+                n.target is torch.ops.aten.sort.stable
+                for name, sub in partitioned.named_children()
+                if "_run_on_acc" in name
+                for n in sub.graph.nodes
+            )
+        )
+        self.assertEqual(node.meta.get(NUM_SORT_KEY_VALUES), 8)
+        partitioned, _ = partitioning.global_partition(gm, min_block_size=1)
+        self.assertIn(
+            torch.ops.aten.sort.stable, [n.target for n in partitioned.graph.nodes]
+        )
+        self.assertEqual(node.meta.get(NUM_SORT_KEY_VALUES), 8)
+
+    def test_getitem_of_a_sort_its_converter_refuses(self):
+        # Over the key values cap, with its topk in TensorRT: the getitem keeps the reason its
+        # own validator gives, not one about the key ops.
+        node = _stable_sort_node(
+            lambda x: torch.sort(torch.topk(x, 2)[1].reshape(-1), stable=True)[1],
+            torch.randn(4, 16384),
+        )
+        (order,) = node.users
+        _, support = partitioning.fast_partition(
+            node.graph.owning_module, min_block_size=1
+        )
+        self.assertFalse(support.node_support[order.name])
+        self.assertNotIn(
+            "a key op of the stable sort runs in PyTorch",
+            support.node_reasons.get(order.name, set()),
+        )
+
+    @parameterized.expand(
+        [
+            ("float_keys", "int32 or", lambda x: _topk_ids(x).float()),
+            ("scalar", "int32 or", lambda x: x.argmax()),
+            ("empty_row", "empty row", _topk_ids, (0, 8)),
+            ("many_rows", "one row", lambda x: torch.topk(x, 8)[1], (4, 300)),
+            ("unbacked_rows", "one row", lambda x: torch.topk(x[x[:, 0] > 0], 2)[1]),
+            (
+                "unbacked_length",
+                "empty row",
+                lambda x: torch.topk(x[x[:, 0] > 0], 2)[1].reshape(-1),
+            ),
+            # A sort's own positions are not taken: sorting a row of them again would need counts
+            # that grow with the square of its length.
+            ("sort_indices", "Cannot tell", lambda x: torch.sort(x)[1].reshape(-1)),
+            ("shifted", "Cannot tell", lambda x: _topk_ids(x) + 1),
+            # int8 wraps the 300 positions around.
+            (
+                "int8_cast",
+                "Cannot tell",
+                lambda x: _topk_ids(x).to(torch.int8).to(torch.int32),
+                (4, 300),
+            ),
+            (
+                "topk_values",
+                "Cannot tell",
+                lambda x: torch.topk(x, 2)[0].long().reshape(-1),
+            ),
+            (
+                "dynamic_key_range",
+                "Cannot tell",
+                _topk_ids,
+                (4, 8),
+                {"x": {1: torch.export.Dim("keys", min=2, max=64)}},
+            ),
+            (
+                "unbounded_length",
+                "The length of",
+                _topk_ids,
+                (4, 8),
+                {"x": {0: torch.export.Dim("tokens", min=2)}},
+            ),
+            (
+                "large_dynamic_max",
+                "counts, where",
+                _topk_ids,
+                (4, 8),
+                {"x": {0: torch.export.Dim("tokens", min=2, max=2_200_000)}},
+            ),
+            # 16,386 elements pad to 16,512, times 1024 key values: just past 2**24 counts.
+            ("too_many_counts", "counts, where", _topk_ids, (8193, 1024)),
+            (
+                "too_many_key_values",
+                "more than 8192",
+                lambda x: x.argmax(-1),
+                (4, 16384),
+            ),
+        ]
+    )
+    def test_refused(self, _, message, keys, shape=(4, 8), dynamic_shapes=None):
+        node = _stable_sort_node(
+            lambda x: torch.sort(keys(x), stable=True),
+            torch.randn(shape),
+            dynamic_shapes,
+        )
+        with self.assertLogs(_CONVERTERS_LOGGER, level="DEBUG") as logs:
+            self.assertFalse(sort_stable_validator(node))
+        self.assertIn(message, logs.output[0])
+        self.assertEqual(logs.records[0].levelname, "DEBUG")
+
+
+@_NEEDS_STABLE_SORT_CONVERTER
+@unittest.skipIf(not torch.cuda.is_available(), "Skip because CUDA is not available")
+class TestSortStableCompile(TestCase):
+    def _compile(self, mod, inputs, **kwargs):
+        trt_mod = torch_tensorrt.compile(
+            mod, ir="dynamo", inputs=inputs, min_block_size=1, **kwargs
+        )
+        # The global partitioner leaves PyTorch ops in the top graph, the fast one in submodules.
+        in_pytorch = [
+            node.target
+            for sub in trt_mod.modules()
+            if isinstance(sub, torch.fx.GraphModule)
+            for node in sub.graph.nodes
+            if node.op == "call_function" and node.target is not operator.getitem
+        ]
+        return trt_mod, in_pytorch
+
+    @parameterized.expand(
+        [
+            # The multiply that runs in PyTorch reads the keys and feeds the add that reads the
+            # order, so the global partitioner cannot put the keys in the engine of the sort.
+            (
+                "global_partitioner",
+                (64, 8),
+                {
+                    "use_fast_partitioner": False,
+                    "torch_executed_ops": {"torch.ops.aten.mul.Tensor"},
+                },
+                "stable sort split from the op that makes its keys",
+            ),
+            # TensorRT takes at most 8 dims, so the fast partitioner runs topk in PyTorch, and
+            # refuses the sort before it partitions.
+            (
+                "rank_9_scores",
+                (1,) * 7 + (64, 8),
+                {},
+                "a key op of the stable sort runs in PyTorch",
+            ),
+        ]
+    )
+    def test_sort_split_from_keys(self, _, shape, settings, reason):
+        class Routing(nn.Module):
+            def forward(self, scores):
+                experts = torch.topk(scores, 2, dim=-1)[1].reshape(-1)
+                return experts.argsort(stable=True) + experts * 3
+
+        mod = Routing().eval().cuda()
+        scores = torch.randn(shape).cuda()
+        with self.assertLogs("torch_tensorrt.dynamo._compiler", logging.INFO) as logs:
+            trt_mod, in_pytorch = self._compile(mod, [scores], **settings)
+        self.assertIn(torch.ops.aten.sort.stable, in_pytorch)
+        self.assertIn(reason, "\n".join(logs.output))
+        torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
+
+    def test_sort_outputs_keep_int64(self):
+        # TensorRT holds topk indices and the order in int32, and these products need int64.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                experts = torch.topk(scores, 2, dim=-1)[1].reshape(-1)
+                values, order = torch.sort(experts, stable=True)
+                return values * 2**30, order * 2**30
+
+        mod = Routing().eval().cuda()
+        scores = torch.randn(64, 8).cuda()
+        trt_mod, in_pytorch = self._compile(mod, [scores])
+        self.assertEqual(in_pytorch, [])
+        torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
+
+    def test_range_that_disagrees_with_the_engine(self):
+        # Clamping keys into a range smaller than the engine's argmax gives would sort them
+        # wrongly, so the build fails instead.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                return scores.argmax(-1).argsort(stable=True)
+
+        scores = torch.randn(64, 8).cuda()
+        with mock.patch(
+            "torch_tensorrt.dynamo.lowering.passes.annotate_sort_num_keys._num_index_values",
+            return_value=4,
+        ):
+            with self.assertRaisesRegex(
+                Exception, r"\[0, 4\).*\[0, 8\).*torch\.ops\.aten\.sort\.stable"
+            ):
+                self._compile(Routing().eval().cuda(), [scores])
+
+    def test_range_the_engine_cannot_confirm(self):
+        # The TopK layer that makes the keys may not be found, or may have a dynamic size.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                return scores.argmax(-1).argsort(stable=True)
+
+        mod = Routing().eval().cuda()
+        scores = torch.randn(64, 8).cuda()
+        with mock.patch(
+            "torch_tensorrt.dynamo.conversion.impl.topk.index_source_size",
+            return_value=None,
+        ):
+            trt_mod, in_pytorch = self._compile(mod, [scores])
+        self.assertEqual(in_pytorch, [])
+        torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
+
+    @parameterized.expand(
+        [
+            ("argmin", lambda s: s.argmin(-1)),
+            ("select", lambda s: torch.topk(s, 2)[1][:, 1]),
+            ("slice", lambda s: torch.topk(s, 2)[1].reshape(-1)[:100]),
+            ("expand", lambda s: s.argmax(-1, keepdim=True).expand(64, 2).reshape(-1)),
+            ("squeeze", lambda s: torch.topk(s, 1)[1].squeeze(-1)),
+        ]
+    )
+    def test_key_chain(self, _, keys):
+        # The converter follows the layers of these ops back to the TopK layer of the keys.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                return keys(scores).argsort(stable=True)
+
+        mod = Routing().eval().cuda()
+        scores = torch.randn(64, 8).cuda()
+        trt_mod, in_pytorch = self._compile(mod, [scores])
+        self.assertEqual(in_pytorch, [])
+        torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
+
+    def test_long_routing_sort(self):
+        # 5000 tokens times top-8 of 128 experts: 40,000 keys and more than 2**22 counts.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                experts = torch.topk(scores, 8, dim=-1)[1].reshape(-1)
+                return torch.sort(experts, stable=True)
+
+        mod = Routing().eval().cuda()
+        scores = torch.randn(5000, 128).cuda()
+        trt_mod, in_pytorch = self._compile(mod, [scores])
+        self.assertEqual(in_pytorch, [])
+        torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
+
+    def test_offloaded_weight(self):
+        # offload_module_to_cpu leaves the folded weight on the CPU while the graph runs on CUDA.
+        class Routing(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.router = nn.Parameter(torch.eye(8, 32))
+
+            def forward(self, x):
+                return (x @ self.router.T).argmax(-1).argsort(stable=True)
+
+        mod = Routing().eval().cuda()
+        # Distinct whole-number scores stay exact in TF32, so argmax picks the same expert as eager.
+        x = torch.zeros(64, 32)
+        x[:, :8] = torch.stack([torch.randperm(8) for _ in range(64)])
+        x = x.cuda()
+        # Offloading moves the module itself to the CPU, so the reference runs first.
+        expected = mod(x)
+        trt_mod, in_pytorch = self._compile(mod, [x], offload_module_to_cpu=True)
+        self.assertEqual(in_pytorch, [])
+        torch.testing.assert_close(trt_mod(x), expected, rtol=0, atol=0)
+
+    @parameterized.expand(
+        [
+            ("fast_partitioner", True),
+            ("global_partitioner", False),
+        ]
+    )
+    def test_order_read_by_a_later_engine(self, _, use_fast_partitioner):
+        # The keys come from the graph input alone, so the add's engine would recompute the order
+        # if it could, with a sort whose keys it does not make.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                experts = torch.topk(scores, 2, dim=-1)[1].reshape(-1)
+                order = experts.argsort(stable=True)
+                return order + order * 3
+
+        mod = Routing().eval().cuda()
+        scores = torch.randn(64, 8).cuda()
+        trt_mod, in_pytorch = self._compile(
+            mod,
+            [scores],
+            use_fast_partitioner=use_fast_partitioner,
+            torch_executed_ops={"torch.ops.aten.mul.Tensor"},
+        )
+        self.assertEqual(in_pytorch, [torch.ops.aten.mul.Tensor])
+        torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
+
+    def test_two_sorts_one_split_from_its_keys(self):
+        # Each sort is judged on its own: the argmax runs in PyTorch, so only its sort does too.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                experts = torch.topk(scores, 2, dim=-1)[1].reshape(-1)
+                best = scores.argmax(-1)
+                return experts.argsort(stable=True), best.argsort(stable=True)
+
+        mod = Routing().eval().cuda()
+        scores = torch.randn(64, 8).cuda()
+        trt_mod, in_pytorch = self._compile(
+            mod,
+            [scores],
+            use_fast_partitioner=False,
+            torch_executed_ops={"torch.ops.aten.argmax.default"},
+        )
+        self.assertEqual(
+            sorted(map(str, in_pytorch)),
+            ["aten.argmax.default", "aten.sort.stable"],
+        )
+        torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
+
+    def test_torch_compile(self):
+        # torch.compile lowers the graph on its own path, which must record the key range too.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                return torch.topk(scores, 2, dim=-1)[1].reshape(-1).argsort(stable=True)
+
+        mod = Routing().eval().cuda()
+        scores = torch.randn(64, 8).cuda()
+        torch._dynamo.reset()
+        with mock.patch(
+            "torch_tensorrt.dynamo.conversion.impl.topk.counting_sort",
+            wraps=counting_sort,
+        ) as converted:
+            trt_mod = torch_tensorrt.compile(
+                mod,
+                ir="torch_compile",
+                inputs=[scores],
+                min_block_size=1,
+                # Otherwise a failed conversion runs the graph in PyTorch.
+                pass_through_build_failures=True,
+            )
+            torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
+        self.assertEqual(converted.call_count, 1)
+        torch._dynamo.reset()
+
+    def test_weight_replaced_by_a_pass(self):
+        # The pass gives the router 8 more experts that never win, which shifts every expert id
+        # by 8 and keeps the order. The refresh then leaves the old shapes in the meta of the
+        # nodes that read the weight: it changes no node when it swaps the weight in place,
+        # whether or not it updates the meta of the get_attr node, and a new get_attr node
+        # carries the meta of the one it replaces. The range must come from the new weight.
+        def add_experts(gm, how):
+            for node in list(gm.graph.nodes):
+                if node.op != "get_attr":
+                    continue
+                *path, name = node.target.split(".")
+                owner = gm.get_submodule(".".join(path))
+                value = getattr(owner, name)
+                if value.shape == (8,):
+                    wide = torch.cat([torch.full_like(value, -1e4), value])
+                elif value.shape == (8, 32):
+                    wide = torch.cat([torch.zeros_like(value), value])
+                elif value.shape == (32, 8):
+                    wide = torch.cat([torch.zeros_like(value), value], 1)
+                else:
+                    continue
+                if how == "new_attribute":
+                    setattr(
+                        owner, f"{name}_wide", nn.Parameter(wide, requires_grad=False)
+                    )
+                    with gm.graph.inserting_after(node):
+                        wide_node = gm.graph.get_attr(f"{node.target}_wide")
+                    wide_node.meta = dict(node.meta)
+                    node.replace_all_uses_with(wide_node)
+                elif how == "data":
+                    value.data = wide
+                else:
+                    setattr(owner, name, nn.Parameter(wide, requires_grad=False))
+                if how == "update_meta":
+                    node.meta["val"] = node.meta["val"].fake_mode.from_tensor(wide)
+            gm.recompile()
+            return gm
+
+        class Routing(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.router = nn.Linear(32, 8)
+
+            def forward(self, x):
+                experts = torch.topk(self.router(x), 2, dim=-1)[1].reshape(-1)
+                return experts.argsort(stable=True)
+
+        mod = Routing().eval()
+        with torch.no_grad():
+            mod.router.weight.copy_(torch.eye(8, 32))
+            mod.router.bias.zero_()
+        mod = mod.cuda()
+        # Distinct whole-number scores stay exact in TF32, so topk picks the same experts as eager.
+        x = torch.zeros(64, 32)
+        x[:, :8] = torch.stack([torch.randperm(8) for _ in range(64)])
+        x = x.cuda()
+        trt_mod, in_pytorch = self._compile(mod, [x])
+        self.assertEqual(in_pytorch, [])
+        torch.testing.assert_close(trt_mod(x), mod(x), rtol=0, atol=0)
+        for how in ("in_place", "update_meta", "new_attribute", "data"):
+            with self.subTest(how=how):
+                # A strict export makes a fake tensor for the weight that a resize through
+                # .data leaves out of date, and the pass resizes the module's own weight.
+                program = (
+                    torch.export.export(copy.deepcopy(mod), (x,), strict=True)
+                    if how == "data"
+                    else mod
+                )
+                _aten_lowering_pass(lambda gm, settings: add_experts(gm, how))
+                try:
+                    trt_mod, in_pytorch = self._compile(program, [x])
+                finally:
+                    _remove_lowering_pass(index=-1)
+                self.assertEqual(in_pytorch, [])
+                torch.testing.assert_close(trt_mod(x), mod(x), rtol=0, atol=0)
+
+    def test_dynamic_length_at_tile_edges(self):
+        # Argmax gives one key per token, so these lengths end just before, on and just after
+        # the first tile boundary.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                return scores.argmax(-1).argsort(stable=True)
+
+        mod = Routing().eval().cuda()
+        inputs = [
+            torch_tensorrt.Input(
+                min_shape=(1, 8), opt_shape=(128, 8), max_shape=(300, 8)
+            )
+        ]
+        trt_mod, in_pytorch = self._compile(mod, inputs)
+        self.assertEqual(in_pytorch, [])
+        for tokens in (127, 128, 129):
+            scores = torch.randn(tokens, 8).cuda()
+            torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
+
+    @parameterized.expand(
+        [
+            ("fast_partitioner", {}, False, False),
+            ("global_partitioner", {"use_fast_partitioner": False}, False, False),
+            # The keys flip for a descending sort, and the order goes back to rank 2.
+            ("descending_column", {}, True, True),
+        ]
+    )
+    def test_dynamic_length_at_every_size(self, _, settings, descending, column):
+        class Routing(nn.Module):
+            def forward(self, scores):
+                experts = torch.topk(scores, 8, dim=-1)[1]
+                if column:
+                    return experts.reshape(-1, 1).argsort(
+                        dim=0, stable=True, descending=descending
+                    )
+                return experts.reshape(-1).argsort(stable=True, descending=descending)
+
+        mod = Routing().eval().cuda()
+        inputs = [
+            torch_tensorrt.Input(
+                min_shape=(1, 128), opt_shape=(500, 128), max_shape=(1000, 128)
+            )
+        ]
+        trt_mod, in_pytorch = self._compile(mod, inputs, **settings)
+        self.assertEqual(in_pytorch, [])
+        # One partial tile, whole tiles (4096 keys) and the largest size.
+        for tokens in (1, 512, 1000):
+            scores = torch.randn(tokens, 128).cuda()
+            torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
 
 
 if __name__ == "__main__":

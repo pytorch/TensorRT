@@ -6,8 +6,10 @@ import operator
 from typing import (
     TYPE_CHECKING,
     Any,
+    Callable,
     Collection,
     Dict,
+    Iterable,
     List,
     Optional,
     Sequence,
@@ -21,6 +23,7 @@ from torch._subclasses.fake_tensor import FakeTensor
 from torch.fx.experimental.proxy_tensor import unset_fake_temporarily
 from torch.fx.passes.splitter_base import Subgraph
 from torch_tensorrt._Input import Input
+from torch_tensorrt.dynamo._meta_keys import NUM_SORT_KEY_VALUES, key_chain
 from torch_tensorrt.dynamo.utils import (
     COMPLEX_TO_REAL_DTYPE,
     contains_sym_int,
@@ -146,6 +149,93 @@ def node_in_torch_executed_module(
             )
             return True
     return False
+
+
+def sort_key_group(node: torch.fx.Node) -> Optional[Set[torch.fx.Node]]:
+    """A stable sort with a recorded key range, with the ops that make its keys, else None.
+
+    The converter trusts the range of the keys only when those ops run in the same engine (see
+    sort_stable_validator), so every partitioner keeps these nodes in one engine or the sort
+    in PyTorch.
+    """
+    if (
+        node.target != torch.ops.aten.sort.stable
+        or NUM_SORT_KEY_VALUES not in node.meta
+    ):
+        return None
+    chain = key_chain(node.args[0]) if node.args else None
+    return None if chain is None else {node, *chain}
+
+
+def sort_keys_supported(
+    node: torch.fx.Node, is_supported: Callable[[torch.fx.Node], bool]
+) -> bool:
+    """False for a sort with a sort_key_group when one of its key ops is not supported, and for
+    a getitem of such a sort, so that the sort runs in PyTorch.
+
+    A sort that its own converter refuses needs no answer here: getitem_validator then refuses
+    its getitems. The support testers ask about the nodes in graph order, so ``is_supported``
+    reads the answers already given for the key ops.
+    """
+    sort = node
+    if node.target is operator.getitem and isinstance(node.args[0], torch.fx.Node):
+        sort = node.args[0]
+    group = sort_key_group(sort)
+    return group is None or all(is_supported(n) for n in group if n is not sort)
+
+
+def add_sort_key_fusions(
+    fusions: Dict[torch.fx.Node, Set[torch.fx.Node]],
+    nodes: Iterable[torch.fx.Node],
+) -> None:
+    """Makes the sort_key_group of each of ``nodes`` a fusion group of the splitter, joined with
+    the groups it shares a node with, so that the splitter puts it in one subgraph.
+
+    sort_keys_supported leaves a sort in ``nodes`` only with all its key ops.
+    """
+    for node in nodes:
+        group = sort_key_group(node)
+        if group is not None:
+            group = group.union(*(fusions[n] for n in group if n in fusions))
+            for n in group:
+                fusions[n] = group
+
+
+def sorts_split_from_keys(
+    groups: Iterable[Collection[torch.fx.Node]],
+    refused: Collection[torch.fx.Node],
+) -> Set[torch.fx.Node]:
+    """The stable sorts that partitioning put in a TensorRT engine without their keys, with the
+    getitems that read them.
+
+    The global partitioner merges partitions without fusion groups and asks about the nodes in
+    reverse graph order, so it checks sort_key_group after partitioning instead. ``groups`` are
+    the nodes of each proposed TensorRT engine. The caller partitions again with these nodes
+    excluded from TensorRT, until none is left. ``refused`` are the nodes excluded so far;
+    finding a sort of them in an engine again would make that loop endless, so it raises
+    instead.
+    """
+    split = set()
+    for group in groups:
+        for node in group:
+            key_group = sort_key_group(node)
+            if key_group is None:
+                continue
+            if node in refused:
+                raise RuntimeError(
+                    f"{node.name} was excluded from TensorRT, but the operator support "
+                    "check put it in a TensorRT engine again."
+                )
+            if not key_group <= set(group):
+                logger.debug(
+                    f"Partitioning did not put {node.name} in the TensorRT engine that makes "
+                    "its keys, so aten.sort.stable will not be converted."
+                )
+                split.add(node)
+                # The partitioner already keeps a getitem with its sort. Excluding the getitems
+                # too makes the support overview list them with the reason of their sort.
+                split.update(u for u in node.users if u.target is operator.getitem)
+    return split
 
 
 def _example_kwargs(example_tensors: bool, is_shape_tensor: bool) -> Dict[str, Any]:
@@ -619,7 +709,8 @@ def recompute_input_only_nodes(
       small data a mask or cos/sin is expanded from.
     - What a chain may contain. As in `should_ban_recomputation` [3], no op that is impure (random, in
       place, an assert) or a collective; also no op that runs in PyTorch, since TensorRT couldn't build
-      its copy, and no weight. A weight is told by where it comes from, not its size: a parameter, or a
+      its copy, no converted stable sort, whose copy could be cut off from the ops that make its keys,
+      and no weight. A weight is told by where it comes from, not its size: a parameter, or a
       constant that constant folding built from one (`w.T`, `w.to(dtype)`). Any other constant is copied
       into each engine that recomputes from it: a buffer (rotary's `inv_freq`), a tensor constant, or a
       value constant folding built without reading a parameter (an attention mask's causal part). One of
@@ -670,6 +761,8 @@ def recompute_input_only_nodes(
                 and node.op == "call_function"
                 and not node.is_impure()  # random, in place, or an assert
                 and not str(node.target).startswith(COLLECTIVE_OP_PREFIXES)
+                # A copy of a converted sort could be cut off from the ops that make its keys.
+                and sort_key_group(node) is None
                 and all(input_only[i] for i in node._input_nodes)
             )
 

@@ -33,6 +33,7 @@ from torch_tensorrt._utils import (
     trt_rtx_targets_turing,
 )
 from torch_tensorrt.dynamo import _defaults
+from torch_tensorrt.dynamo._meta_keys import NUM_SORT_KEY_VALUES, key_chain
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion import impl
@@ -48,6 +49,7 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 from torch_tensorrt.dynamo.conversion.converter_utils import (
     UINT8_DATA_MOVEMENT_OPS,
     args_bounds_check,
+    cast_trt_tensor,
     enforce_tensor_types,
     extend_attr_to_tuple,
     get_positive_dim,
@@ -5986,6 +5988,182 @@ def aten_ops_sort(
         dim=args_bounds_check(args, 1, -1),
         descending=args_bounds_check(args, 2, False),
     )
+
+
+# Caps the engine device memory of one sort, which grows with its counts. A dynamic length counts
+# at its upper bound. The cap also keeps the int32 flat index into the counts below 2**31.
+_MAX_SORT_COUNTS = 2**24
+# Past this many key values the sort is slower than in PyTorch at all but the shortest rows.
+_MAX_SORT_KEY_VALUES = 2**13
+
+
+def _sort_counts(length: int, num_key_values: int) -> int:
+    """The counts of a sort: one per key value for each element of the row, padded to whole
+    tiles."""
+    tile = impl.topk._COUNTING_SORT_TILE
+    return (length + tile - 1) // tile * tile * num_key_values
+
+
+def sort_converter_unavailable() -> Optional[str]:
+    """Why this build converts no stable sort, else None. The annotate_sort_num_keys pass skips
+    its work then."""
+    # The converter has not been tested on TensorRT-RTX.
+    if ENABLED_FEATURES.tensorrt_rtx:
+        return "is not converted on TensorRT-RTX"
+    # Before 10.8 each cumulative sum in the converter is a loop over the summed dim.
+    if not is_tensorrt_version_supported("10.8.0"):
+        return "needs TensorRT 10.8 or newer to be converted"
+    return None
+
+
+def sort_stable_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    """A stable sort of integer positions in one row, such as expert ids in mixture-of-experts routing.
+
+    The converter counts keys, so it needs the number of key values, which the
+    annotate_sort_num_keys lowering pass records when it can prove it. It holds one count per
+    key value for every element of the sorted dim, padded to whole tiles. A dynamic length needs
+    an upper bound: for an nn.Module the max_shape of its Input gives one, and an
+    ExportedProgram needs a bounded dim such as torch.export.Dim(max=...). An Input longer than
+    that bound, which only convert_exported_program_to_serialized_trt_engine accepts, is not
+    supported once the length times the number of key values reaches 2**31.
+    """
+    unavailable = sort_converter_unavailable()
+    if unavailable is not None:
+        _LOGGER.debug(
+            f"[sort.stable validator] {node.name} {unavailable}; "
+            "aten.sort.stable will run in PyTorch."
+        )
+        return False
+    # The converter reads the sorted tensor at args[0], and a pass can pass it by keyword.
+    data = node.args[0].meta.get("val") if node.args else None
+    if (
+        not isinstance(data, torch.Tensor)
+        or data.dim() == 0
+        or data.dtype not in (torch.int32, torch.int64)
+    ):
+        _LOGGER.debug(
+            f"[sort.stable validator] {node.name} does not sort int32 or int64 keys of rank 1 "
+            "or more; aten.sort.stable will run in PyTorch."
+        )
+        return False
+    dim = get_positive_dim(node.kwargs.get("dim", -1), data.dim())
+    # The converter flattens its input into one row, so it cannot sort more than one.
+    if not all(
+        statically_known_true(size == 1)
+        for d, size in enumerate(data.shape)
+        if d != dim
+    ):
+        _LOGGER.debug(
+            f"[sort.stable validator] {node.name} may sort more than one row, and the "
+            "converter sorts a single row; aten.sort.stable will run in PyTorch."
+        )
+        return False
+    num_key_values = node.meta.get(NUM_SORT_KEY_VALUES)
+    if num_key_values is None:
+        _LOGGER.debug(
+            f"[sort.stable validator] Cannot tell the range of the keys of {node.name}: "
+            "annotate_sort_num_keys recorded none (see its debug log). Only positions along a "
+            "dim of known size, such as topk indices, are supported; aten.sort.stable will run "
+            "in PyTorch."
+        )
+        return False
+    # The range holds for the shapes the keys were made from at compile time. Keys made in
+    # PyTorch, or passed into the engine, come from whatever the caller passes, so a wider input
+    # would give keys past the range. The partitioners send a sort to PyTorch when they do not
+    # put it in the engine that makes its keys, and in that engine the keys are made by its ops.
+    if key_chain(node.args[0]) is None:
+        _LOGGER.debug(
+            f"[sort.stable validator] The keys of {node.name} are not made by a topk, argmax or "
+            "argmin in its engine; aten.sort.stable will run in PyTorch."
+        )
+        return False
+    # An empty row gives the converter zero-size tiles, which fail the engine build. A plain
+    # comparison raises when the length depends on the data; this never guards.
+    length = data.shape[dim]
+    if not statically_known_true(length > 0):
+        _LOGGER.debug(
+            f"[sort.stable validator] {node.name} may sort an empty row; "
+            "aten.sort.stable will run in PyTorch."
+        )
+        return False
+    if num_key_values > _MAX_SORT_KEY_VALUES:
+        _LOGGER.debug(
+            f"[sort.stable validator] The keys of {node.name} take {num_key_values} values, "
+            f"more than {_MAX_SORT_KEY_VALUES}, where PyTorch sorts them faster; "
+            "aten.sort.stable will run in PyTorch."
+        )
+        return False
+    # The device memory of a dynamic length is set by its upper bound.
+    if not isinstance(length, int):
+        length = extract_var_range_info(length)["max"]
+        if length is None:
+            _LOGGER.debug(
+                f"[sort.stable validator] The length of {node.name} has no upper bound; "
+                "aten.sort.stable will run in PyTorch."
+            )
+            return False
+    if _sort_counts(length, num_key_values) > _MAX_SORT_COUNTS:
+        _LOGGER.debug(
+            f"[sort.stable validator] {node.name} needs more than {_MAX_SORT_COUNTS} counts, "
+            "where the sort would hold too much device memory; aten.sort.stable will run in "
+            "PyTorch."
+        )
+        return False
+    return True
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten.sort.stable,
+    capability_validator=sort_stable_validator,
+    supports_dynamic_shapes=True,
+)
+@enforce_tensor_types(
+    {
+        0: (TRTTensor,),
+    }
+)
+def aten_ops_sort_stable(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    # Keys past the range would be clamped into it, which gives an order that is not sorted. So
+    # check the range against the TopK layer that makes the keys in this engine. The validator
+    # found the op that makes them in this engine, so the recorded range holds when that layer
+    # cannot be found or its size is dynamic.
+    num_key_values = ctx.current_node.meta[NUM_SORT_KEY_VALUES]
+    built = impl.topk.index_source_size(ctx, args[0])
+    if built is not None and built != num_key_values:
+        raise RuntimeError(
+            f"The keys of {name} were recorded to lie in [0, {num_key_values}), but the TopK "
+            f"layer that makes them gives positions in [0, {built}). To run the sort in "
+            'PyTorch, pass torch_executed_ops={"torch.ops.aten.sort.stable"}.'
+        )
+    values, indices = impl.topk.counting_sort(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        name,
+        args[0],
+        dim=kwargs.get("dim", -1),
+        descending=kwargs.get("descending", False),
+        num_key_values=num_key_values,
+    )
+    # int64 keys from topk, argmax or argmin are int32 in TensorRT, which arithmetic on the
+    # sorted values could overflow.
+    values = cast_trt_tensor(
+        ctx,
+        values,
+        ctx.current_node.args[0].meta["val"].dtype,
+        f"{name}_values_dtype",
+        target,
+        SourceIR.ATEN,
+    )
+    return values, indices
 
 
 def _arg_or_kwarg(

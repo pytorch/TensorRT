@@ -32,6 +32,7 @@ from torch_tensorrt.dynamo.partitioning.common import (
     get_node_module_types,
     node_in_torch_executed_module,
     recompute_input_only_nodes,
+    sorts_split_from_keys,
 )
 from torch_tensorrt.dynamo.utils import COMPLEX_DTYPES, to_torch_device
 
@@ -187,6 +188,7 @@ class TorchTensorRTOperatorSupport(OperatorSupport):  # type: ignore[misc]
         support_dict: Optional[SupportDict] = None,
         torch_executed_ops: Collection[Target] = set(),
         torch_executed_modules: Collection[str] = set(),
+        split_sorts: Collection[torch.fx.Node] = (),
     ):
         super().__init__(support_dict)
 
@@ -202,6 +204,7 @@ class TorchTensorRTOperatorSupport(OperatorSupport):  # type: ignore[misc]
         self.torch_executed_ops: Collection[Target] = torch_executed_ops
         self._non_target_device_cache: Dict[torch.fx.Node, bool] = {}
         self.torch_executed_modules: Collection[str] = torch_executed_modules
+        self.split_sorts = split_sorts
 
     @staticmethod
     def _has_complex_dtype(node: torch.fx.Node) -> bool:
@@ -445,6 +448,17 @@ class TorchTensorRTOperatorSupport(OperatorSupport):  # type: ignore[misc]
             )
             return False
 
+        if node in self.split_sorts:
+            # Partitioning put it in an engine without the op that makes its keys, so its range
+            # cannot be trusted there (see sorts_split_from_keys).
+            self.unsupported_operators[node_name] = (
+                self.unsupported_operators.get(node_name, 0) + 1
+            )
+            self._record_fallback(
+                node, node_name, "stable sort split from the op that makes its keys"
+            )
+            return False
+
         if (
             (node in CONVERTERS or node.op == "get_attr")
             and node_name not in self.torch_executed_ops
@@ -544,20 +558,28 @@ def partition(
                 f"{unmatched}. Ensure the module names are fully-qualified class names."
             )
 
-    supported_ops = TorchTensorRTOperatorSupport(
-        torch_executed_ops=torch_executed_ops,
-        torch_executed_modules=torch_executed_modules,
-    )
-    partitioner = TRTPartitioner(
-        gm,
-        supported_ops,
-        min_block_size=min_block_size,
-        require_full_compilation=require_full_compilation,
-    )
-
     # Determine partitions based on user specifications and operator support
     # Then, fuse partitions and display overview of supported/unsupported operators
-    partitions = partitioner.propose_partitions()
+    split_sorts: Set[torch.fx.Node] = set()
+    while True:
+        supported_ops = TorchTensorRTOperatorSupport(
+            torch_executed_ops=torch_executed_ops,
+            torch_executed_modules=torch_executed_modules,
+            split_sorts=split_sorts,
+        )
+        partitioner = TRTPartitioner(
+            gm,
+            supported_ops,
+            min_block_size=min_block_size,
+            require_full_compilation=require_full_compilation,
+        )
+        partitions = partitioner.propose_partitions()
+        split = sorts_split_from_keys((p.nodes for p in partitions), split_sorts)
+        if not split:
+            break
+        split_sorts |= split
+        # It holds the dependents of every node, so free it before building the next one.
+        del partitioner
     fused_graph = partitioner.fuse_partitions(partitions, prefix="_run_on_acc_")
     supported_ops.print_support_overview(len(partitions))
 
