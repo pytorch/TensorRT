@@ -196,6 +196,10 @@ jobs:
       ARCH: ${{ inputs.architecture }}
       BUILD_TARGET: ${{ inputs.build-target }}
       USE_TRT_RTX: ${{ inputs.use-rtx }}
+      # torch nightlies since dev20261126 exhaust aarch64's static TLS reserve
+      # when loading libgomp. Remove after https://github.com/pytorch/pytorch/issues/207185
+      # is fixed. Set before process startup so pip build subprocesses inherit it.
+      GLIBC_TUNABLES: ${{ inputs.architecture == 'aarch64' && 'glibc.rtld.optional_static_tls=4096' || '' }}
     name: build-wheel-${{ matrix.python_version }}-${{ matrix.desired_cuda }}-${{ matrix.gpu_arch_type }}-${{ inputs.architecture }}-${{ inputs.use-rtx }}-${{ inputs.is-jetpack }}
     runs-on: ${{ (inputs.runner != '' && inputs.runner) || matrix.validation_runner }}
     environment: ${{(inputs.trigger-event == 'schedule' || (inputs.trigger-event == 'push' && (startsWith(github.event.ref, 'refs/heads/nightly') || startsWith(github.event.ref, 'refs/tags/v')))) && 'pytorchbot-env' || ''}}

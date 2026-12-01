@@ -1,0 +1,14 @@
+.. _exhale_function_Platform_8h_1a2fb27dd055f5b61853952304070cb66a:
+
+Function torch_tensorrt::core::runtime::get_platform_name_map
+=============================================================
+
+- Defined in :ref:`file_core_runtime_Platform.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::get_platform_name_map()
+   :project: Torch-TensorRT

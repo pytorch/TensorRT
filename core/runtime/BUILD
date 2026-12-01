@@ -136,6 +136,7 @@ cc_library(
         "TRTEngineProfiler.cpp",
         "TRTRuntimeConfig.cpp",
         "execute_engine.cpp",
+        "metadata.cpp",
         "runtime.cpp",
         "runtime_utils.cpp",
     ],
@@ -171,6 +172,7 @@ cc_library(
         ":tensorrt_binding_names",
         "//core/plugins:torch_tensorrt_plugins",
         "//core/util:prelude",
+        "//cpp:api_headers",
     ] + if_torch_nccl(["@torch_nccl//:nccl_headers"]) + select({
         ":jetpack": ["@tensorrt_l4t//:nvinfer"],
         ":rtx_sbsa": ["@tensorrt_rtx_sbsa//:nvinfer"],

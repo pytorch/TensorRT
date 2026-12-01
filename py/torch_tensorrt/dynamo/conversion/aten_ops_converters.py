@@ -35,6 +35,7 @@ from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion import impl
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+    DYNAMO_ATEN_CONVERTERS,
     DYNAMO_CONVERTERS,
     ConverterPriority,
     dynamo_tensorrt_converter,
@@ -1091,73 +1092,140 @@ def aten_ops_neg(
     )
 
 
-try:
-    import modelopt.torch.quantization as mtq  # noqa: F401
+def _get_attr_value(arg: Argument) -> Argument:
+    if isinstance(arg, Node) and arg.op == "get_attr":
+        return operator.attrgetter(str(arg.target))(arg.graph.owning_module)
+    return arg
 
-    assert torch.ops.tensorrt.quantize_op.default
-except Exception as e:
-    _LOGGER.warning(
-        "Unable to import quantization op. Please install modelopt library (https://github.com/NVIDIA/TensorRT-Model-Optimizer?tab=readme-ov-file#installation) to add support for compiling quantized models"
+
+def quantize_op_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # The converter reads these arguments by position.
+    if len(node.args) < 4:
+        _LOGGER.debug("%s runs in PyTorch: keyword arguments", node.name)
+        return False
+    if (node.args[2], node.args[3]) in ((8, 0), (8, 4)):
+        return True
+    if (node.args[2], node.args[3]) != (4, 0):
+        _LOGGER.debug("%s runs in PyTorch: unsupported precision", node.name)
+        return False
+    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    if trt_rtx_targets_turing(settings):
+        _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
+        return False
+    weight = _get_attr_value(node.args[0])
+    amax = _get_attr_value(node.args[1])
+    unsigned = node.kwargs.get("unsigned", args_bounds_check(node.args, 4, False))
+    # TensorRT keeps INT4 only for a constant weight, and its INT4 is signed.
+    if not isinstance(weight, torch.Tensor):
+        _LOGGER.debug("%s runs in PyTorch: INT4 weight is not a constant", node.name)
+        return False
+    if unsigned:
+        _LOGGER.debug("%s runs in PyTorch: unsigned INT4", node.name)
+        return False
+    if impl.quantize.int4_weight_shape(node, weight, amax) is None:
+        _LOGGER.debug("%s runs in PyTorch: no INT4 layout for this weight", node.name)
+        return False
+    return True
+
+
+def aten_ops_quantize_op(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    return impl.quantize.quantize(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        name,
+        args[0],
+        args[1],
+        args[2],
+        args[3],
+        narrow_range=kwargs.get("narrow_range", args_bounds_check(args, 5, True)),
     )
-else:
 
-    @dynamo_tensorrt_converter(
-        torch.ops.tensorrt.quantize_op.default, supports_dynamic_shapes=True
+
+def aten_ops_dynamic_block_quantize_op(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    return impl.dynamic_block_quantize.quantize(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        name,
+        args[0],
+        args[1],
+        args[2],
+        args[3],
+        args[4],
+        args[5],
+        args[6],
     )
-    def aten_ops_quantize_op(
-        ctx: ConversionContext,
-        target: Target,
-        args: Tuple[Argument, ...],
-        kwargs: Dict[str, Argument],
-        name: str,
-    ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-        return impl.quantize.quantize(
-            ctx,
-            target,
-            SourceIR.ATEN,
-            name,
-            args[0],
-            args[1],
-            args[2],
-            args[3],
+
+
+def register_modelopt_converters() -> None:
+    """Register available quantization ops without importing ModelOpt.
+
+    Called again before compilation to handle ModelOpt imported after Torch-TensorRT.
+    """
+    converters = [("quantize_op", aten_ops_quantize_op)]
+    if is_tensorrt_version_supported("10.8.0"):
+        converters.append(
+            ("dynamic_block_quantize_op", aten_ops_dynamic_block_quantize_op)
         )
+    for op_name, converter in converters:
+        packet = getattr(torch.ops.tensorrt, op_name, None)
+        if packet is not None:
+            op = packet.default
+            if op not in DYNAMO_ATEN_CONVERTERS:
+                dynamo_tensorrt_converter(
+                    op,
+                    capability_validator=(
+                        quantize_op_validator if op_name == "quantize_op" else None
+                    ),
+                    supports_dynamic_shapes=True,
+                )(converter)
 
 
-if is_tensorrt_version_supported("10.8.0"):
-    try:
-        import modelopt.torch.quantization as mtq  # noqa: F401
+register_modelopt_converters()
 
-        assert torch.ops.tensorrt.dynamic_block_quantize_op.default
-    except Exception as e:
-        _LOGGER.warning(
-            "Unable to import quantize op. Please install modelopt library (https://github.com/NVIDIA/TensorRT-Model-Optimizer?tab=readme-ov-file#installation) to add support for compiling quantized models"
-        )
-    else:
 
-        @dynamo_tensorrt_converter(
-            torch.ops.tensorrt.dynamic_block_quantize_op.default,
-            supports_dynamic_shapes=True,
-        )
-        def aten_ops_dynamic_block_quantize_op(
-            ctx: ConversionContext,
-            target: Target,
-            args: Tuple[Argument, ...],
-            kwargs: Dict[str, Argument],
-            name: str,
-        ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-            return impl.dynamic_block_quantize.quantize(
-                ctx,
-                target,
-                SourceIR.ATEN,
-                name,
-                args[0],
-                args[1],
-                args[2],
-                args[3],
-                args[4],
-                args[5],
-                args[6],
-            )
+def torchao_dequantize_affine_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # The converter reads these arguments by position.
+    if len(node.args) < 3:
+        _LOGGER.debug("%s runs in PyTorch: keyword arguments", node.name)
+        return False
+    qdata = _get_attr_value(node.args[0])
+    block_size = cast(Sequence[object], node.args[1])
+    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    if trt_rtx_targets_turing(settings) and impl.quantize.is_groupwise_int4(
+        qdata, block_size
+    ):
+        _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
+        return False
+    zero_point = node.kwargs.get("zero_point")
+    if zero_point is None and len(node.args) > 3:
+        zero_point = node.args[3]
+    # TensorRT's INT4 dequantize rejects a nonzero zero-point, and the converter
+    # drops it for the others.
+    if impl.quantize.zero_point_is_nonzero(_get_attr_value(zero_point)):
+        _LOGGER.debug("%s runs in PyTorch: zero-point may be nonzero", node.name)
+        return False
+    if impl.quantize.is_wide_groupwise_int8(qdata, block_size):
+        _LOGGER.debug("%s runs in PyTorch: int8 values outside -8..7", node.name)
+        return False
+    return True
 
 
 try:
@@ -1173,6 +1241,7 @@ else:
 
     @dynamo_tensorrt_converter(
         torch.ops.torchao.dequantize_affine.default,
+        capability_validator=torchao_dequantize_affine_validator,
         supports_dynamic_shapes=False,
     )
     def aten_ops_torchao_dequantize_affine(
@@ -5848,7 +5917,7 @@ def _pass_through_source(arg: Argument) -> Argument:
 
 def _is_bf16(arg: Argument) -> bool:
     val = arg.meta.get("val") if isinstance(arg, Node) else None
-    return getattr(val, "dtype", None) == torch.bfloat16
+    return bool(getattr(val, "dtype", None) == torch.bfloat16)
 
 
 def _shares_bf16_query_with_another_attention(node: Node) -> bool:

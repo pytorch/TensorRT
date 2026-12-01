@@ -1,0 +1,152 @@
+
+.. _file_core_runtime_runtime.h:
+
+File runtime.h
+==============
+
+|exhale_lsh| :ref:`Parent directory <dir_core_runtime>` (``core/runtime``)
+
+.. |exhale_lsh| unicode:: U+021B0 .. UPWARDS ARROW WITH TIP LEFTWARDS
+
+
+
+Native runtime execution, CUDA graph, and device controls. 
+ 
+
+.. contents:: Contents
+   :local:
+   :backlinks: none
+
+Definition (``core/runtime/runtime.h``)
+---------------------------------------
+
+
+.. toctree::
+   :maxdepth: 1
+
+   program_listing_file_core_runtime_runtime.h.rst
+
+
+
+
+
+Includes
+--------
+
+
+- ``ATen/core/function_schema.h``
+
+- ``NvInfer.h``
+
+- ``array``
+
+- ``core/runtime/Platform.h`` (:ref:`file_core_runtime_Platform.h`)
+
+- ``core/runtime/RTDevice.h`` (:ref:`file_core_runtime_RTDevice.h`)
+
+- ``core/runtime/TRTEngine.h`` (:ref:`file_core_runtime_TRTEngine.h`)
+
+- ``core/util/prelude.h``
+
+- ``map``
+
+- ``memory``
+
+- ``mutex``
+
+- ``torch/custom_class.h``
+
+- ``unordered_map``
+
+- ``utility``
+
+
+
+
+
+
+Namespaces
+----------
+
+
+- :ref:`namespace_torch_tensorrt`
+
+- :ref:`namespace_torch_tensorrt__core`
+
+- :ref:`namespace_torch_tensorrt__core__runtime`
+
+
+Classes
+-------
+
+
+- :ref:`exhale_class_classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList`
+
+
+Enums
+-----
+
+
+- :ref:`exhale_enum_runtime_8h_1ac49bd96b997911a31a2d5820ba00d801`
+
+- :ref:`exhale_enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115`
+
+
+Functions
+---------
+
+
+- :ref:`exhale_function_runtime_8h_1a5256b54efb87fcfed49e0610e8e89e6e`
+
+- :ref:`exhale_function_runtime_8h_1a2ae4191c9b1a9b0d46de3c25554f82c3`
+
+- :ref:`exhale_function_runtime_8h_1ac7368439320b9cf5931c9772055960bd`
+
+- :ref:`exhale_function_runtime_8h_1a09109991bda0c69d69a52031f3bde76d`
+
+- :ref:`exhale_function_runtime_8h_1aec77b832e84d2e08f8dfb5cac205139d`
+
+- :ref:`exhale_function_runtime_8h_1a00d956755e490c96ae12d03b3dd53b62`
+
+- :ref:`exhale_function_runtime_8h_1a9cd5ed085f1bbdf23de39065f56cf830`
+
+- :ref:`exhale_function_runtime_8h_1a69ff48e1e54cb1ef162c7aa6d1e56614`
+
+- :ref:`exhale_function_runtime_8h_1a2f122f23ebdd225bde4cae48bdbb26eb`
+
+- :ref:`exhale_function_runtime_8h_1afb26cc2194cd50214ec643dd6077833c`
+
+- :ref:`exhale_function_runtime_8h_1aeec9e3dd08308e463e922968fe48891d`
+
+- :ref:`exhale_function_runtime_8h_1a57b4510edfc0b879626f9b93ec5cdde7`
+
+- :ref:`exhale_function_runtime_8h_1abe41b0bfd59cbbc6d1bd85f2254f2417`
+
+- :ref:`exhale_function_runtime_8h_1ada1a55de2e74677bfa0d2e94665b02d5`
+
+- :ref:`exhale_function_runtime_8h_1a6f073a4225696273c0ed6470dbecb770`
+
+- :ref:`exhale_function_runtime_8h_1a116a33d44e8e09622ac318a46ce66901`
+
+- :ref:`exhale_function_runtime_8h_1ae2d3db97374f9d79cc1f6dd627dcd1cc`
+
+
+Typedefs
+--------
+
+
+- :ref:`exhale_typedef_runtime_8h_1aa04e53ccffbdbc7f8b43452abbe93a65`
+
+
+Variables
+---------
+
+
+- :ref:`exhale_variable_runtime_8h_1a5b061c0da687a4f674d128d5be41be29`
+
+- :ref:`exhale_variable_runtime_8h_1aac34e9336606ec11570fa7c636b9025a`
+
+- :ref:`exhale_variable_runtime_8h_1a4ac284d95c0ad5edaf812acf613a5fdf`
+
+- :ref:`exhale_variable_runtime_8h_1af9215f1209fd0f10c9bb837d2cb47536`
+

@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=e6dfebbe"></script>
+    <script src="../../_static/documentation_options.js?v=283f7d79"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -233,13 +233,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -378,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -564,12 +550,11 @@ use the AOT path: <code class="docutils literal notranslate"><span class="pre">t
 <section id="dynamo-ir">
 <h2>Dynamo IR<a class="headerlink" href="#dynamo-ir" title="Link to this heading">#</a></h2>
 <p>The output type of <cite>ir=dynamo</cite> compilation of Torch-TensorRT is <cite>torch.fx.GraphModule</cite> object by default.
-We can save this object in either <cite>TorchScript</cite> (<cite>torch.jit.ScriptModule</cite>), <cite>ExportedProgram</cite> (<cite>torch.export.ExportedProgram</cite>), <cite>PT2</cite> or ExecuTorch formats by
+We can save this object in <cite>ExportedProgram</cite> (<cite>torch.export.ExportedProgram</cite>), AOTInductor or ExecuTorch formats by
 specifying the <cite>output_format</cite> flag. Here are the options <cite>output_format</cite> will accept</p>
 <ul class="simple">
 <li><p><cite>exported_program</cite> : This is the default. We perform transformations on the graphmodule first and use <cite>torch.export.save</cite> to save the module.</p></li>
-<li><p><cite>torchscript</cite> : We trace the graphmodule via <cite>torch.jit.trace</cite> and save it via <cite>torch.jit.save</cite>.</p></li>
-<li><p><cite>PT2 Format</cite> : This is a next generation runtime for PyTorch models, allowing them to run in Python and in C++</p></li>
+<li><p><cite>aot_inductor</cite> : This is a next generation runtime for PyTorch models, allowing them to run in Python and in C++</p></li>
 <li><p><cite>executorch</cite> : We lower the graphmodule to an ExecuTorch <code class="docutils literal notranslate"><span class="pre">.pte</span></code> program, with the TensorRT engines stored inside it. Requires the <code class="docutils literal notranslate"><span class="pre">executorch</span></code> extra; see <a class="reference internal" href="executorch.html#executorch-deployment"><span class="std std-ref">ExecuTorch Deployment</span></a>.</p></li>
 </ul>
 <section id="a-exportedprogram">
@@ -673,51 +658,17 @@ dynamic shapes will be inferred automatically:</p>
 </div>
 </section>
 </section>
-<section id="b-torchscript">
-<h3>b) Torchscript<a class="headerlink" href="#b-torchscript" title="Link to this heading">#</a></h3>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">torch_tensorrt</span>
-
-<span class="n">model</span> <span class="o">=</span> <span class="n">MyModel</span><span class="p">()</span><span class="o">.</span><span class="n">eval</span><span class="p">()</span><span class="o">.</span><span class="n">cuda</span><span class="p">()</span>
-<span class="n">inputs</span> <span class="o">=</span> <span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">randn</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">224</span><span class="p">,</span> <span class="mi">224</span><span class="p">))</span><span class="o">.</span><span class="n">cuda</span><span class="p">()]</span>
-<span class="c1"># trt_gm is a torch.fx.GraphModule object</span>
-<span class="n">trt_gm</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">ir</span><span class="o">=</span><span class="s2">"dynamo"</span><span class="p">,</span> <span class="n">arg_inputs</span><span class="o">=</span><span class="n">inputs</span><span class="p">)</span>
-<span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="n">trt_gm</span><span class="p">,</span> <span class="s2">"trt.ts"</span><span class="p">,</span> <span class="n">output_format</span><span class="o">=</span><span class="s2">"torchscript"</span><span class="p">,</span> <span class="n">arg_inputs</span><span class="o">=</span><span class="n">inputs</span><span class="p">)</span>
-
-<span class="c1"># Later, you can load it and run inference</span>
-<span class="n">model</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">"trt.ts"</span><span class="p">)</span><span class="o">.</span><span class="n">cuda</span><span class="p">()</span>
-<span class="n">model</span><span class="p">(</span><span class="o">*</span><span class="n">inputs</span><span class="p">)</span>
-</pre></div>
-</div>
-</section>
-</section>
-<section id="torchscript-ir">
-<h2>Torchscript IR<a class="headerlink" href="#torchscript-ir" title="Link to this heading">#</a></h2>
-<p>In Torch-TensorRT 1.X versions, the primary way to compile and run inference with Torch-TensorRT is using Torchscript IR.
-For <cite>ir=ts</cite>, this behavior stays the same in 2.X versions as well.</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">torch_tensorrt</span>
-
-<span class="n">model</span> <span class="o">=</span> <span class="n">MyModel</span><span class="p">()</span><span class="o">.</span><span class="n">eval</span><span class="p">()</span><span class="o">.</span><span class="n">cuda</span><span class="p">()</span>
-<span class="n">inputs</span> <span class="o">=</span> <span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">randn</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">224</span><span class="p">,</span> <span class="mi">224</span><span class="p">))</span><span class="o">.</span><span class="n">cuda</span><span class="p">()]</span>
-<span class="n">trt_ts</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">ir</span><span class="o">=</span><span class="s2">"ts"</span><span class="p">,</span> <span class="n">arg_inputs</span><span class="o">=</span><span class="n">inputs</span><span class="p">)</span> <span class="c1"># Output is a ScriptModule object</span>
-<span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="n">trt_ts</span><span class="p">,</span> <span class="s2">"trt_model.ts"</span><span class="p">)</span>
-
-<span class="c1"># Later, you can load it and run inference</span>
-<span class="n">model</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">"trt_model.ts"</span><span class="p">)</span><span class="o">.</span><span class="n">cuda</span><span class="p">()</span>
-<span class="n">model</span><span class="p">(</span><span class="o">*</span><span class="n">inputs</span><span class="p">)</span>
-</pre></div>
-</div>
 </section>
 <section id="loading-the-models">
 <h2>Loading the models<a class="headerlink" href="#loading-the-models" title="Link to this heading">#</a></h2>
-<p>We can load torchscript or exported_program models using <cite>torch.jit.load</cite> and <cite>torch.export.load</cite> APIs from PyTorch directly.
-Alternatively, we provide a light wrapper <cite>torch_tensorrt.load(file_path)</cite> which can load either of the above model types.</p>
+<p>Load ExportedProgram models with <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.load(file_path)</span></code> or <code class="docutils literal notranslate"><span class="pre">torch.export.load(file_path)</span></code>.
+TorchScript compilation and serialization have been removed. Recompile the original PyTorch model
+with <code class="docutils literal notranslate"><span class="pre">ir=&quot;dynamo&quot;</span></code> and save an ExportedProgram, AOTInductor package, or ExecuTorch program.</p>
 <p>Here’s an example usage</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch_tensorrt</span>
 
-<span class="c1"># file_path can be trt.ep or trt.ts file obtained via saving the model (refer to the above section)</span>
+<span class="c1"># file_path is the ExportedProgram file saved above</span>
 <span class="n">inputs</span> <span class="o">=</span> <span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">randn</span><span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">224</span><span class="p">,</span> <span class="mi">224</span><span class="p">))</span><span class="o">.</span><span class="n">cuda</span><span class="p">()]</span>
 <span class="n">model</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="o">&lt;</span><span class="n">file_path</span><span class="o">&gt;</span><span class="p">)</span><span class="o">.</span><span class="n">module</span><span class="p">()</span>
 <span class="n">model</span><span class="p">(</span><span class="o">*</span><span class="n">inputs</span><span class="p">)</span>
@@ -1043,10 +994,8 @@ serializable <code class="docutils literal notranslate"><span class="pre">torch.
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#saving-models-with-dynamic-shapes">Saving Models with Dynamic Shapes</a></li>
 </ul>
 </li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#b-torchscript">b) Torchscript</a></li>
 </ul>
 </li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#torchscript-ir">Torchscript IR</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#loading-the-models">Loading the models</a><ul class="visible nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#b-pt2-format-aotinductor">b) PT2 Format (AOTInductor)</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#c-executorch-pte">c) ExecuTorch (.pte)</a><ul class="nav section-nav flex-column">

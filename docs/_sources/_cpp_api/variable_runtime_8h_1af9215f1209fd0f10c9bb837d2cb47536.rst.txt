@@ -1,0 +1,14 @@
+.. _exhale_variable_runtime_8h_1af9215f1209fd0f10c9bb837d2cb47536:
+
+Variable torch_tensorrt::core::runtime::MULTI_DEVICE_SAFE_MODE
+==============================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Variable Documentation
+----------------------
+
+
+.. doxygenvariable:: torch_tensorrt::core::runtime::MULTI_DEVICE_SAFE_MODE
+   :project: Torch-TensorRT

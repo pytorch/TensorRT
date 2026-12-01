@@ -1,0 +1,17 @@
+.. _exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1Platform:
+
+Struct Platform
+===============
+
+- Defined in :ref:`file_core_runtime_Platform.h`
+
+
+Struct Documentation
+--------------------
+
+
+.. doxygenstruct:: torch_tensorrt::core::runtime::Platform
+   :project: Torch-TensorRT
+   :members:
+   :protected-members:
+   :undoc-members:

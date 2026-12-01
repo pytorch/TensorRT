@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1ada1a55de2e74677bfa0d2e94665b02d5:
+
+Function torch_tensorrt::core::runtime::serialize_bindings
+==========================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::serialize_bindings(const std::vector<std::string>&)
+   :project: Torch-TensorRT

@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1aec77b832e84d2e08f8dfb5cac205139d:
+
+Function torch_tensorrt::core::runtime::find_compatible_devices
+===============================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::find_compatible_devices(const RTDevice&, bool)
+   :project: Torch-TensorRT

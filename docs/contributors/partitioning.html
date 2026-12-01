@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=e6dfebbe"></script>
+    <script src="../_static/documentation_options.js?v=283f7d79"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -233,13 +233,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -381,13 +374,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
   </ul>
 </nav></div>
           
@@ -457,7 +443,6 @@ document.write(`
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="lowering_passes.html">Built-in Dynamo Lowering Passes</a></li>
 <li class="toctree-l1"><a class="reference internal" href="observer.html">Observer / Callback System</a></li>
-<li class="toctree-l1"><a class="reference internal" href="ts_converters.html">Writing TorchScript Converters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="useful_links.html">Useful Links for Torch-TensorRT Development</a></li>
 </ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Feature Design</span></p>
@@ -908,50 +893,8 @@ when set. The split then depends only on the model and this size.</p></td>
 </tbody>
 </table>
 </div>
-</section>
-</section>
 <hr class="docutils" />
-<section id="torchscript-partitioning-legacy-ts-path">
-<h2>TorchScript Partitioning (Legacy <code class="docutils literal notranslate"><span class="pre">ts</span></code> Path)<a class="headerlink" href="#torchscript-partitioning-legacy-ts-path" title="Link to this heading">#</a></h2>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>The following describes the legacy TorchScript partitioning path. For new
-development use the Dynamo path above.</p>
-</div>
-<p>The TorchScript partitioner instructs the compiler to separate JIT graph nodes into
-those that should run in PyTorch and those that should run in TensorRT. Criteria for
-PyTorch fallback include: no converter registered, operator explicitly set via
-<code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code>, or the node is flagged by a module fallback lowering pass.</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">torch_tensorrt</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">torchtrt</span>
-
-<span class="n">model</span> <span class="o">=</span> <span class="n">MyModel</span><span class="p">()</span>
-<span class="n">ts_model</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">script</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
-<span class="n">trt_model</span> <span class="o">=</span> <span class="n">torchtrt</span><span class="o">.</span><span class="n">ts</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">ts_model</span><span class="p">,</span> <span class="o">**</span><span class="p">{</span>
-    <span class="s2">"min_block_size"</span><span class="p">:</span> <span class="mi">3</span><span class="p">,</span>
-    <span class="s2">"torch_executed_ops"</span><span class="p">:</span> <span class="p">[</span><span class="s2">"aten::add"</span><span class="p">],</span>
-    <span class="s2">"torch_executed_modules"</span><span class="p">:</span> <span class="p">[],</span>
-<span class="p">})</span>
-</pre></div>
-</div>
-<ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">min_block_size</span></code>: Minimum consecutive supported ops to form a TRT block.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code>: Op names to force into PyTorch.</p></li>
-</ul>
-<p>The TorchScript partitioner is aware of data dependencies between nodes. Rather than
-greedily splitting on the first target change it maintains both a TensorRT and a
-PyTorch segment simultaneously, only finalising a segment when a dependency boundary
-is hit. This produces significantly fewer segments than a naive linear traversal.</p>
-<p>Consider a graph containing <code class="docutils literal notranslate"><span class="pre">aten::lgamma</span></code> (not TRT-supported) interleaved with
-arithmetic ops (TRT-supported). A naive traversal produces 7 segments; the
-dependency-aware partitioner produces 3:</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Segment 0 (TRT):   add, mul, div          ← all depend only on inputs
-Segment 1 (Torch): lgamma(x), lgamma(y), lgamma(div)
-Segment 2 (TRT):   cat(...)
-</pre></div>
-</div>
-<p>Adjacent same-target segments created by this process are merged as a clean-up step.
-Segments marked <code class="docutils literal notranslate"><span class="pre">do_not_merge</span></code> (conditional nodes, loops) are never merged.</p>
+</section>
 </section>
 </section>
 
@@ -1013,7 +956,6 @@ Segments marked <code class="docutils literal notranslate"><span class="pre">do_
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#user-facing-controls">User-Facing Controls</a></li>
 </ul>
 </li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#torchscript-partitioning-legacy-ts-path">TorchScript Partitioning (Legacy <code class="docutils literal notranslate"><span class="pre">ts</span></code> Path)</a></li>
 </ul>
   </nav></div>
 

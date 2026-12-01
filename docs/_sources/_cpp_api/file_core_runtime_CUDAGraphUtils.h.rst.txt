@@ -1,0 +1,58 @@
+
+.. _file_core_runtime_CUDAGraphUtils.h:
+
+File CUDAGraphUtils.h
+=====================
+
+|exhale_lsh| :ref:`Parent directory <dir_core_runtime>` (``core/runtime``)
+
+.. |exhale_lsh| unicode:: U+021B0 .. UPWARDS ARROW WITH TIP LEFTWARDS
+
+
+.. contents:: Contents
+   :local:
+   :backlinks: none
+
+Definition (``core/runtime/CUDAGraphUtils.h``)
+----------------------------------------------
+
+
+.. toctree::
+   :maxdepth: 1
+
+   program_listing_file_core_runtime_CUDAGraphUtils.h.rst
+
+
+
+
+
+Includes
+--------
+
+
+- ``ATen/cuda/CUDAGraph.h``
+
+- ``utility``
+
+
+
+
+
+
+Namespaces
+----------
+
+
+- :ref:`namespace_torch_tensorrt`
+
+- :ref:`namespace_torch_tensorrt__core`
+
+- :ref:`namespace_torch_tensorrt__core__runtime`
+
+
+Functions
+---------
+
+
+- :ref:`exhale_function_CUDAGraphUtils_8h_1a9050047326e5a94f790057c399ab4491`
+

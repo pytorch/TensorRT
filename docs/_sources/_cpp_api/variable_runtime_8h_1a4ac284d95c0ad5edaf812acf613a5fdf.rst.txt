@@ -1,0 +1,14 @@
+.. _exhale_variable_runtime_8h_1a4ac284d95c0ad5edaf812acf613a5fdf:
+
+Variable torch_tensorrt::core::runtime::kSerializedInfoIndexNames
+=================================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Variable Documentation
+----------------------
+
+
+.. doxygenvariable:: torch_tensorrt::core::runtime::kSerializedInfoIndexNames
+   :project: Torch-TensorRT

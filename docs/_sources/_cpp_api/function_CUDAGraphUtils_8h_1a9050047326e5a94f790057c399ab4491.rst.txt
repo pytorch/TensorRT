@@ -1,0 +1,14 @@
+.. _exhale_function_CUDAGraphUtils_8h_1a9050047326e5a94f790057c399ab4491:
+
+Template Function torch_tensorrt::core::runtime::capture_cudagraph_safely
+=========================================================================
+
+- Defined in :ref:`file_core_runtime_CUDAGraphUtils.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::capture_cudagraph_safely(at::cuda::CUDAGraph&, CaptureFn&&)
+   :project: Torch-TensorRT
