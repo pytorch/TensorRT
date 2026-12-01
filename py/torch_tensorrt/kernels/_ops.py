@@ -76,6 +76,13 @@ def cuda_kernel_op(
 
     The kernel must follow the calling convention
     ``(input_ptrs..., scalar_inputs..., extras..., output_ptrs...)``.
+
+    TensorRT launches plugin kernels without CUDA's opt-in for large shared
+    memory (pytorch/TensorRT#5010), so the CUDA driver limits the dynamic
+    ``shared_mem`` of a launch, usually to 48 KiB minus the kernel's static shared
+    memory. A constant ``shared_mem`` from ``aot_fn`` over that limit fails the
+    engine build for the default tactic and logs a warning for a custom tactic
+    (see :ref:`kernels_shared_memory_limit`).
     """
     _require_qdp_plugin()
 
@@ -164,6 +171,13 @@ def ptx_op(
 
     Use this when the PTX comes from an external compiler (Triton, a cached
     NVRTC output, etc.) and NVRTC compilation should be skipped.
+
+    TensorRT launches plugin kernels without CUDA's opt-in for large shared
+    memory (pytorch/TensorRT#5010), so the CUDA driver limits the dynamic
+    ``shared_mem`` of a launch, usually to 48 KiB minus the kernel's static shared
+    memory. A constant ``shared_mem`` from ``aot_fn`` over that limit fails the
+    engine build for the default tactic and logs a warning for a custom tactic
+    (see :ref:`kernels_shared_memory_limit`).
     """
     _require_qdp_plugin()
 
@@ -244,7 +258,10 @@ def triton_op(
             signature entry must be ``i32``. Omit if the kernel has no scalar
             args.
         eager_fn: optional CUDA eager implementation registered on the torch
-            op. Omit if the op is only used through ``torch_tensorrt.compile``.
+            op. Omit if the op is only used through ``torch_tensorrt.compile``
+            and its kernel fits in the shared memory TensorRT allows it, usually
+            48 KiB. A kernel that needs more is never lowered to TensorRT, so it
+            requires one.
         num_warps: warps per block for the compiled kernel, and hence the
             launch's threads-per-block. Defaults to Triton's own choice.
         num_stages: software pipelining depth. Defaults to Triton's own choice.
@@ -260,7 +277,9 @@ def triton_op(
             unsupported type, disagrees with ``meta_fn``'s tensor arity, or has
             no source for its scalar arguments.
         RuntimeError: if Triton's compiled launch metadata is incomplete or
-            requires a feature the TensorRT AOT path cannot reproduce.
+            requires a feature the TensorRT AOT path cannot reproduce, or if
+            the kernel needs more than 48 KiB of shared memory and there is
+            no ``eager_fn``.
 
     .. note::
         Compilation targets the current CUDA device. Register inside
@@ -274,7 +293,12 @@ def triton_op(
         conversion time, as are ``hardware_compatible=True`` engines, which
         could run on architectures the PTX does not target. Such inputs can
         fall back to PyTorch only when the surrounding partition and
-        ``eager_fn`` permit it. Multi-config
+        ``eager_fn`` permit it. A kernel that needs more shared memory than
+        TensorRT allows plugin kernels, usually 48 KiB, is declined too, and
+        without an ``eager_fn`` it fails registration instead when it needs
+        more than 48 KiB. Static shared arrays from inline assembly change the
+        limit, which registration does not see, so give such a kernel an
+        ``eager_fn`` (see :ref:`kernels_shared_memory_limit`). Multi-config
         autotuning and dtype specialization are follow-up work.
     """
     _require_qdp_plugin()
@@ -316,6 +340,12 @@ def triton_op(
 
     artifact = _triton.compile_triton_to_ptx(
         kernel, signature, constexprs, num_warps=num_warps, num_stages=num_stages
+    )
+    # Triton keeps shared memory in one dynamic buffer, so the limit is 48 KiB
+    # unless inline assembly adds static arrays. Conversion reads the exact limit,
+    # because reading it here would create a CUDA context at registration.
+    _common.require_eager_fn_above_shared_mem_limit(
+        op_name, "triton_op", artifact.shared_mem, eager_fn
     )
 
     final_validator = _triton.make_dtype_capability_validator(
@@ -576,8 +606,12 @@ def cutedsl_op(
     ``extra_args_fn(inputs, outputs)`` returns one int or ``trtp.SymInt32`` per
     scalar parameter. Use symbolic shapes in both callbacks for dynamic inputs.
     ``block_size`` is a static CUDA thread count or tuple. ``shared_mem`` is the
-    required dynamic shared-memory size in bytes. ``eager_fn`` optionally defines
-    the op's CUDA implementation outside TensorRT.
+    required dynamic shared-memory size in bytes. The CUDA driver limits it,
+    usually to 48 KiB minus the kernel's static ``.shared`` arrays, because
+    TensorRT launches plugin kernels without CUDA's opt-in (pytorch/TensorRT#5010).
+    A larger op is not lowered, and without an ``eager_fn`` registration raises
+    ``RuntimeError`` (see :ref:`kernels_shared_memory_limit`). ``eager_fn``
+    optionally defines the op's CUDA implementation outside TensorRT.
 
     ``pointer_alignment`` is the byte alignment CuTe may assume for every tensor
     pointer, or a mapping from pointer names to alignments (unlisted pointers
@@ -636,6 +670,13 @@ def cutedsl_op(
     )
     artifact = _cutedsl.compile_to_ptx(
         kernel, constants, layout, block, shared_mem, alignments
+    )
+    _common.require_eager_fn_above_shared_mem_limit(
+        op_name,
+        "cutedsl_op",
+        artifact.shared_mem,
+        eager_fn,
+        artifact.max_shared_mem,
     )
 
     ptx_op(
