@@ -279,6 +279,36 @@ numerically sensitive. Enable it with ``enable_autocast=True``.
        and under ``"reclassify"``, regions with ``enabled=False`` and those nested in
        them, where one in another dtype logs as a warning. ``"reclassify_all"`` logs
        nothing. Regions inside a ``torch.no_grad()`` block do not count.
+   * - ``autocast_model_casts``
+     - ``"keep"``
+     - What autocast does with the casts to FP32 that the model itself writes with a dtype,
+       such as ``x.float()`` or ``x.to(torch.float32)``. ``"keep"`` keeps them. An op that
+       autocast runs in the low precision type still casts its inputs to that type, so such
+       a cast between two of those ops becomes a round trip, for example float16 to FP32 and
+       back. ``"reclassify"`` removes these round trips from the graph: a cast that autocast
+       runs in the low precision type, and whose users all cast their input to that type
+       too, keeps the dtype of its input. This makes the graph and the TensorRT network
+       smaller, but it is not expected to make the engine faster, since TensorRT already
+       removes most of these round trips. With ``autocast_model_regions="reclassify"``
+       or ``"reclassify_all"`` this also covers the casts that inlining adds at the boundary
+       of a region. A reclassified ``to()`` cast that changed the dtype when traced keeps
+       ``copy=True``, so it still makes the copy it made then. Other casts still cast to
+       FP32: an excluded cast, one with a user in FP32, one with a user given a dtype such
+       as ``sum(dtype=torch.float32)`` or that makes only integer or complex values such as
+       ``argmax``, and one that makes an output of the model. A cast from float16 or
+       bfloat16 to FP32 is exact, so the values match ``"keep"``, except where an op writes
+       in place. In an FP32 model, ``x.float()`` returns ``x`` itself, so a write into it
+       also changes ``x``. ``"keep"`` gets that wrong once autocast gives ``x`` the low
+       precision type, since the cast then copies, and ``"reclassify"`` gets it right when
+       it removes the cast. When it leaves such a cast and an op writes in place into ``x``
+       or a view of it after the cast, ``x``, its views and its in-place ops stay in FP32,
+       so the op that makes ``x`` runs in FP32. This does not cover a cast of a piece of
+       ``split``, ``chunk`` or ``unbind``, or of the result of an op such as dropout in eval
+       mode or ``atleast_1d``. A write into a cast that copied, read through a view of the
+       cast, can also give other values than ``"keep"``, where ``"reclassify"`` matches
+       PyTorch. To keep an op in FP32, exclude the op, not the cast. ``x.to(y)`` is such
+       a cast too, since export gives it the dtype of ``y``. A ``type_as`` is not: autocast
+       chooses its precision as for other ops.
 
 ----
 
@@ -583,6 +613,7 @@ rebuilt from scratch:
 ``autocast_excluded_nodes``, ``autocast_excluded_node_names``,
 ``autocast_excluded_ops``, ``autocast_max_output_threshold``,
 ``autocast_max_depth_of_reduction``, ``autocast_model_regions``,
+``autocast_model_casts``,
 ``decompose_attention``,
 ``disabled_constant_fold_exclusions``, ``attn_bias_is_causal``,
 ``fold_shared_kv_attention``, ``deduplicate_weights``, ``build_route``,

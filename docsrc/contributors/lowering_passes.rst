@@ -198,6 +198,10 @@ TensorRT engine of its own between two such segments. A ``to()`` cast in a
 ``torch.no_grad`` block still fails when autocast gives its input another dtype, since
 export checks that dtype.
 
+With ``autocast_model_casts="reclassify"``, a cast to FP32 that runs in the low
+precision type, between ops that run in it, keeps the ``dtype`` of its input. A ``to()``
+cast that changed the dtype when traced still has ``copy=True``.
+
 remove_sym_nodes
 ^^^^^^^^^^^^^^^^^
 
