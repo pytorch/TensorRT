@@ -18,6 +18,7 @@ from torch_tensorrt.dynamo.conversion.converter_utils import (
     cast_trt_tensor,
     get_trt_tensor,
     prepend_ones,
+    set_layer_name,
 )
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
@@ -594,3 +595,63 @@ def scaled_dot_product_cudnn_attention(
         scale,
     )
     return output, None, None, None, 0.0, 0.0, None, None, None
+
+
+def decode_attention_kernel(
+    ctx: ConversionContext,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    query: TRTTensor,
+    key: TRTTensor,
+    value: TRTTensor,
+    attn_mask: Optional[Union[TRTTensor, torch.Tensor]],
+    scale: Optional[float],
+) -> TRTTensor:
+    """Attention of a single query row with the decode attention kernel's plugins."""
+    # Imported here because it needs Triton.
+    from torch_tensorrt.dynamo.conversion.impl import _decode_attention_kernel
+
+    # The sizes come from the FX node, as in the validator, because TensorRT can
+    # report a reshaped query's head count as -1 under a dynamic batch.
+    node = ctx.current_node
+    assert node is not None
+    mask_arg = node.args[3] if len(node.args) > 3 else None
+    config = _decode_attention_kernel.kernel_config(
+        node.args[0].meta["val"],
+        node.args[1].meta["val"],
+        mask_arg.meta["val"] if isinstance(mask_arg, torch.fx.Node) else mask_arg,
+        scale,
+    )
+    split, masked_split, combine = _decode_attention_kernel.plugins()
+    sizes = {
+        "scale": config.scale,
+        "splits": config.splits,
+        "heads": config.heads,
+        "kv_heads": config.kv_heads,
+        "head_dim": config.head_dim,
+    }
+    if attn_mask is None:
+        partials = split(query, key, value, **sizes)
+    else:
+        mask = get_trt_tensor(ctx, attn_mask, f"{name}_mask")
+        mask = _normalize_attention_mask_rank(ctx, mask, query, name)
+        # The plugin takes its attributes in the order it declares them.
+        partials = masked_split(
+            query,
+            key,
+            value,
+            mask,
+            **sizes,
+            mask_batch=config.mask_batch,
+            mask_heads=config.mask_heads,
+        )
+    split_layer = ctx.net.add_plugin(partials, aot=True)
+    set_layer_name(split_layer, target, f"{name}_split", source_ir)
+    dtype = "bf16" if query.dtype == trt.bfloat16 else "fp16"
+    combine_layer = ctx.net.add_plugin(
+        combine(split_layer.get_output(0), split_layer.get_output(1), dtype=dtype),
+        aot=True,
+    )
+    set_layer_name(combine_layer, target, f"{name}_combine", source_ir)
+    return combine_layer.get_output(0)

@@ -6386,6 +6386,159 @@ def scaled_dot_product_attention_validator(
     return True
 
 
+def decode_attention_kernel_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    if (
+        settings is None
+        or not settings.decode_attention_kernel
+        or not _decode_attention_kernel_takes(node)
+    ):
+        return False
+    reason = (
+        _grouped_mm_kernel_blocked(settings)
+        or _grouped_mm_kernel_unavailable()
+        or _decode_attention_kernel_build_failure(node, settings)
+    )
+    if reason is None:
+        return True
+    _warn_decode_attention_kernel_unused(settings, reason)
+    return False
+
+
+def _decode_attention_kernel_build_failure(
+    node: Node, settings: CompilationSettings
+) -> Optional[str]:
+    """Why the kernels do not build for this op, or None.
+
+    Compiles them now, while the op can still fall back, rather than during the build.
+    """
+    from torch_tensorrt.dynamo.conversion.impl import _decode_attention_kernel
+
+    attn_mask = args_bounds_check(node.args, 3, None)
+    config = _decode_attention_kernel.kernel_config(
+        node.args[0].meta["val"],
+        node.args[1].meta["val"],
+        attn_mask.meta["val"] if isinstance(attn_mask, Node) else attn_mask,
+        node.kwargs.get("scale"),
+    )
+    failed: Dict[Any, str] = _per_compile(
+        _decode_attention_kernel_failed, settings, dict
+    )
+    if config not in failed:
+        try:
+            _decode_attention_kernel.compile_kernels(config)
+        except Exception as exc:
+            failed[config] = f"the kernel does not build for this GPU and shape ({exc})"
+    return failed.get(config)
+
+
+def _decode_attention_kernel_takes(node: Node) -> bool:
+    """A single query row in bfloat16 or float16, with an optional float additive mask.
+
+    The head counts and head size are compiled into the kernel; the batch and the
+    cache length may be dynamic. The mask may broadcast over the batch and the
+    query heads only.
+    """
+    query, key, value = (
+        arg.meta.get("val") if isinstance(arg, Node) else None for arg in node.args[:3]
+    )
+    if not (
+        isinstance(query, torch.Tensor)
+        and isinstance(key, torch.Tensor)
+        and isinstance(value, torch.Tensor)
+    ):
+        return False
+    if args_bounds_check(node.args, 4, 0.0) != 0.0 or args_bounds_check(
+        node.args, 5, False
+    ):
+        return False
+    if query.dtype not in (torch.bfloat16, torch.float16) or any(
+        val.dtype != query.dtype for val in (key, value)
+    ):
+        return False
+    if any(val.dim() != 4 for val in (query, key, value)) or key.shape != value.shape:
+        return False
+    batch, heads, query_len, head_dim = query.shape
+    kv_batch, kv_heads, seq_len, kv_head_dim = key.shape
+    if not all(isinstance(dim, int) for dim in (heads, query_len, head_dim, kv_heads)):
+        return False
+    if (
+        query_len != 1
+        or kv_head_dim != head_dim
+        or not statically_known_true(kv_batch == batch)
+        or heads % kv_heads != 0
+        or (heads != kv_heads and not node.kwargs.get("enable_gqa", False))
+    ):
+        return False
+    attn_mask = args_bounds_check(node.args, 3, None)
+    if attn_mask is None:
+        return True
+    mask = attn_mask.meta.get("val") if isinstance(attn_mask, Node) else attn_mask
+    if (
+        not isinstance(mask, torch.Tensor)
+        or mask.dtype not in (torch.float32, torch.bfloat16, torch.float16)
+        or mask.dim() > 4
+    ):
+        return False
+    mask_batch, mask_heads, mask_rows, mask_len = (1,) * (4 - mask.dim()) + tuple(
+        mask.shape
+    )
+    return (
+        (mask_batch == 1 or statically_known_true(mask_batch == batch))
+        and mask_heads in (1, heads)
+        and mask_rows == 1
+        and statically_known_true(mask_len == seq_len)
+    )
+
+
+# As for the grouped GEMM kernel, each compile tries a configuration that does not
+# build once and warns once per reason.
+_decode_attention_kernel_failed: Dict[int, Dict[Any, str]] = {}
+_decode_attention_kernel_warned: Dict[int, Set[str]] = {}
+
+
+def _warn_decode_attention_kernel_unused(
+    settings: CompilationSettings, reason: str
+) -> None:
+    warned = _per_compile(_decode_attention_kernel_warned, settings, set)
+    if reason in warned:
+        return
+    warned.add(reason)
+    _LOGGER.warning(
+        "decode_attention_kernel is set, but the decode attention kernel is not used "
+        "because %s. aten.scaled_dot_product_attention is converted as before.",
+        reason,
+    )
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten.scaled_dot_product_attention.default,
+    capability_validator=decode_attention_kernel_validator,
+    priority=ConverterPriority.HIGH,
+    supports_dynamic_shapes=True,
+)
+@enforce_tensor_types({0: (TRTTensor,), 1: (TRTTensor,), 2: (TRTTensor,)})
+def aten_ops_decode_attention_kernel(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    return impl.attention.decode_attention_kernel(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        name,
+        args[0],
+        args[1],
+        args[2],
+        args_bounds_check(args, 3, None),
+        kwargs.get("scale", None),
+    )
+
+
 @dynamo_tensorrt_converter(
     torch.ops.aten.scaled_dot_product_attention.default,
     supports_dynamic_shapes=True,

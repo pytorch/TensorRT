@@ -10,6 +10,7 @@ from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
     _PASS_THROUGH_OPS,
     _inputs_quantized_to_fp8,
     attention_capability_validator,
+    decode_attention_kernel_validator,
     scaled_dot_product_attention_validator,
     scaled_dot_product_efficient_attention_validator,
 )
@@ -269,7 +270,9 @@ def decompose_unsupported_attention(
         if node.target in _ATTENTION_FALLBACKS:
             validator, decomp = _ATTENTION_FALLBACKS[node.target]
             if not validator(node, settings):
-                declined.append((node, decomp))
+                # The decode attention kernel's converter can take what IAttention declines.
+                if not decode_attention_kernel_validator(node, settings):
+                    declined.append((node, decomp))
                 continue
         # The converter leaves the efficient attention it declines to PyTorch.
         elif not scaled_dot_product_efficient_attention_validator(node, settings):
