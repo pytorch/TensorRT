@@ -277,6 +277,79 @@ def test_batch_norm_refit_one_engine_without_weightmap():
     "Refit feature is not supported in Python 3.13 or higher",
 )
 @pytest.mark.unit
+@pytest.mark.parametrize("saved", [False, True])
+def test_refit_full_compilation_below_min_block_size(saved, tmpdir):
+    # require_full_compilation builds this one-op graph into an engine although
+    # min_block_size is larger, so refit has to update that engine, in place or in
+    # a saved program. Resource partitioning keeps the engine in a submodule, which
+    # refit and save need.
+    model = nn.Linear(8, 8).eval().to("cuda")
+    model2 = nn.Linear(8, 8).eval().to("cuda")
+    inputs = [torch.randn((2, 8)).to("cuda")]
+    trt_gm = torchtrt.dynamo.compile(
+        torch.export.export(model, tuple(inputs)),
+        tuple(inputs),
+        require_full_compilation=True,
+        enable_resource_partitioning=True,
+        immutable_weights=False,
+    )
+    if saved:
+        path = os.path.join(tmpdir, "compiled.ep")
+        torchtrt.save(trt_gm, path, arg_inputs=inputs)
+        trt_gm = torch.export.load(path)
+    exp_program2 = torch.export.export(model2, tuple(inputs))
+    refitted = refit_module_weights(trt_gm, exp_program2, in_place=not saved)
+    # A skipped refit returns the new graph, which runs the matmul in PyTorch.
+    assert not any(
+        node.target in (torch.ops.aten.linear.default, torch.ops.aten.addmm.default)
+        for node in refitted.graph.nodes
+    )
+    torch.testing.assert_close(refitted(*inputs), model2(*inputs), rtol=1e-2, atol=1e-2)
+    torch._dynamo.reset()
+
+
+@unittest.skipIf(
+    not torch_trt.ENABLED_FEATURES.refit,
+    "Refit feature is not supported in Python 3.13 or higher",
+)
+@pytest.mark.unit
+def test_refit_with_too_few_ops_in_tensorrt():
+    # The new graph has fewer TensorRT operations than min_block_size, so it has no
+    # engine to take its weights. An in-place refit would keep the old ones, so it
+    # fails; any other refit returns the new graph, which runs in PyTorch.
+    class MatMul(nn.Module):
+        def __init__(self, relus):
+            super().__init__()
+            self.w = nn.Parameter(torch.randn(8, 8))
+            self.relus = relus
+
+        def forward(self, x):
+            x = x @ self.w
+            for _ in range(self.relus):
+                x = torch.relu(x)
+            return x
+
+    inputs = [torch.randn((2, 8)).to("cuda")]
+    trt_gm = torchtrt.dynamo.compile(
+        torch.export.export(MatMul(2).eval().to("cuda"), tuple(inputs)),
+        tuple(inputs),
+        min_block_size=3,
+        immutable_weights=False,
+    )
+    new_model = MatMul(0).eval().to("cuda")
+    new_weights = torch.export.export(new_model, tuple(inputs))
+    with pytest.raises(AssertionError, match=r"fewer than min_block_size \(3\)"):
+        refit_module_weights(trt_gm, new_weights, in_place=True)
+    refitted = refit_module_weights(trt_gm, new_weights, in_place=False)
+    torch.testing.assert_close(refitted(*inputs), new_model(*inputs))
+    torch._dynamo.reset()
+
+
+@unittest.skipIf(
+    not torch_trt.ENABLED_FEATURES.refit,
+    "Refit feature is not supported in Python 3.13 or higher",
+)
+@pytest.mark.unit
 def test_batch_norm_refit_fp16_input_fp32_weights():
     # The new weights fold to a scale above the float16 range, unlike the weights
     # the engine was built with.
