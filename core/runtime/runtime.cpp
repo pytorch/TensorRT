@@ -8,6 +8,7 @@
 #include <atomic>
 #include <filesystem>
 #include <mutex>
+#include <system_error>
 
 #include "core/runtime/runtime.h"
 #include "core/util/prelude.h"
@@ -21,7 +22,11 @@ CudaGraphsMode CUDAGRAPHS_MODE = STANDARD;
 
 namespace {
 std::mutex global_profiling_mutex;
-GlobalProfilingConfig global_profiling_config{false, "perfetto", std::filesystem::temp_directory_path().string(), 0};
+GlobalProfilingConfig global_profiling_config = [] {
+  std::error_code ec;
+  const auto temp_dir = std::filesystem::temp_directory_path(ec);
+  return GlobalProfilingConfig{false, "perfetto", ec ? "." : temp_dir.string(), 0};
+}();
 std::atomic<uint64_t> global_profiling_generation{0};
 
 void publish_global_profiling_update() {
