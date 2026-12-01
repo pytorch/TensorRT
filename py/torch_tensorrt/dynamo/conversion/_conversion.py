@@ -13,6 +13,9 @@ from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt._Input import Input
 from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings, settings_are_compatible
+from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+    with_new_validator_state,
+)
 from torch_tensorrt.dynamo.conversion._symbolic_shape_capture import (
     extract_symbolic_shape_expressions,
 )
@@ -235,6 +238,8 @@ def pull_cached_engine(
     return None
 
 
+# convert_module and the engine cache key run their validators through here.
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def interpret_module_to_result(
     module: torch.fx.GraphModule,
     inputs: Sequence[Input],

@@ -113,6 +113,19 @@ class BaseEngineCache(ABC):
                         (node.args, node.kwargs), lambda n: f"%{positions[n]}"
                     )
                     canonical = f"{node.op}_{node.target}{arguments}{dtype}"
+                    # Whether the grouped GEMM kernel takes the op depends on the
+                    # machine, such as cuda-python being installed, and a cached
+                    # engine refits only with the converter that built it.
+                    if (
+                        settings.grouped_mm_kernel
+                        and node.target == torch.ops.aten._grouped_mm.default
+                    ):
+                        from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
+                            grouped_mm_kernel_decline,
+                        )
+
+                        kernel = grouped_mm_kernel_decline(node, settings) is None
+                        canonical += f"[kernel={kernel}]"
                     if node.op == "get_attr":
                         attr = functools.reduce(
                             lambda obj, name: getattr(obj, name, None),

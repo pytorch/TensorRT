@@ -18,6 +18,7 @@ from torch._functorch.aot_autograd import aot_export_joint_simple
 from torch_tensorrt._utils import is_tegra_platform
 from torch_tensorrt.dynamo import CompilationSettings
 from torch_tensorrt.dynamo._compiler import compile_module
+from torch_tensorrt.dynamo.conversion._ConverterRegistry import with_new_validator_state
 from torch_tensorrt.dynamo.lowering import (
     get_decompositions,
     post_lowering,
@@ -327,6 +328,7 @@ def _graph_has_higher_order_ops(gm: torch.fx.GraphModule) -> bool:
     return False
 
 
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def _pretraced_backend(
     gm: torch.fx.GraphModule,
     sample_inputs: Sequence[Any],
