@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 import keyword
 import logging
@@ -25,6 +26,7 @@ import torch
 
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import ConverterPriority
 from torch_tensorrt.dynamo.conversion.plugins import custom_op
+from torch_tensorrt.kernels import _common
 from torch_tensorrt.kernels._qdp import (
     _patch_trt_shape_expr_reflected_ops,
     _QDPRegistrationState,
@@ -49,6 +51,8 @@ _GENERATED_PARAMETER_NAMES = frozenset(
         "_generic_plugin_desc",
         "_generic_plugin_impl",
         "_user_aot_fn",
+        "_check_shared_mem",
+        "_known_static_shared_mem",
         "_kernel_name",
         "_ptx_str",
         "_trtp",
@@ -386,11 +390,70 @@ def _register_pytorch_op(
     return lib
 
 
+# lru_cache does not keep a raised exception, so a failed read is tried again.
+@functools.lru_cache(maxsize=32)
+def _static_shared_mem(ptx: str, kernel_name: str) -> int:
+    """The entry's static shared memory. Raises when the driver cannot report it."""
+    error, static_shared_mem = _common.load_ptx(ptx, kernel_name)
+    if int(error) != 0:
+        raise RuntimeError(f"the CUDA driver could not load the PTX: {error}")
+    return int(static_shared_mem)
+
+
+def _check_aot_shared_mem(
+    kernel_name: str,
+    ptx: str,
+    launch_params: Any,
+    tactic: int,
+    static_shared_mem: Optional[int] = None,
+) -> None:
+    """Fail the engine build for a launch that would fail on every run.
+
+    A static_shared_mem of None is read from the CUDA driver.
+    For a custom tactic it only warns, because TensorRT can build with another
+    tactic. An op whose only custom tactic is over the limit then fails at run time.
+    """
+    shared_mem = _common.constant_int(getattr(launch_params, "shared_mem", None))
+    if not shared_mem:
+        return
+    if static_shared_mem is None:
+        try:
+            static_shared_mem = _static_shared_mem(ptx, kernel_name)
+        except Exception as exc:
+            _LOGGER.warning(
+                "Could not read the static shared memory of kernel '%s' (%s), so only "
+                "its %d bytes of dynamic shared memory are checked against TensorRT's "
+                "%d byte limit, and the engine can fail when it runs.",
+                kernel_name,
+                exc,
+                shared_mem,
+                _common.AOT_MAX_SHARED_MEM,
+            )
+            static_shared_mem = 0
+    if shared_mem + static_shared_mem <= _common.AOT_MAX_SHARED_MEM:
+        return
+    message = (
+        f"kernel '{kernel_name}' asks for {shared_mem} bytes of dynamic shared "
+        f"memory on top of {static_shared_mem} bytes of static shared memory, but "
+        "TensorRT launches plugin kernels with at most "
+        f"{_common.AOT_MAX_SHARED_MEM} bytes in total "
+        f"({_common.AOT_SHARED_MEM_ISSUE})."
+    )
+    if tactic:
+        # TensorRT can drop a custom tactic whose launch fails and build with another.
+        _LOGGER.warning("%s TensorRT cannot use tactic %d.", message, tactic)
+        return
+    # TensorRT does not pass this exception on, it only fails the build, so the log carries the reason.
+    _LOGGER.error(message)
+    raise ValueError(message)
+
+
 def _make_aot_impl(
     schema_info: OpSchemaInfo,
     ptx: str,
     kernel_name: str,
     user_aot_fn: Callable[..., Any],
+    static_shared_mem: Optional[int] = None,
 ) -> Callable[..., Any]:
     """Build the exact-signature QDP AOT callback without mutating registries."""
     import tensorrt.plugin as trtp
@@ -407,6 +470,7 @@ def _aot_impl({sig}):
         launch_params, extra_args = result
     else:
         launch_params, extra_args = result, None
+    _check_shared_mem(_kernel_name, _ptx_str, launch_params, tactic, _known_static_shared_mem)
     if extra_args is None:
         extra_args = _trtp.SymIntExprs(0)
     return (_kernel_name, _ptx_str, launch_params, extra_args)
@@ -414,6 +478,8 @@ def _aot_impl({sig}):
 
     fn_globals = {
         "_user_aot_fn": user_aot_fn,
+        "_check_shared_mem": _check_aot_shared_mem,
+        "_known_static_shared_mem": static_shared_mem,
         "_kernel_name": kernel_name,
         "_ptx_str": ptx,
         "_trtp": trtp,
@@ -515,6 +581,7 @@ def register_precompiled_qdp_plugin(
     capability_validator: Optional[Callable[..., Any]] = None,
     schema: Optional[str] = None,
     use_aot_if_available: bool = True,
+    static_shared_mem: Optional[int] = None,
 ) -> None:
     """Register an already-compiled PTX kernel as a TensorRT AOT QDP plugin.
 
@@ -522,6 +589,8 @@ def register_precompiled_qdp_plugin(
     ``ptx_op``, and ``triton_op`` after their respective compilation steps.
     It owns PyTorch custom-op, QDP AOT, and converter registration; it does not
     retain compiler-specific source, signatures, or constexpr metadata.
+    A frontend that knows the kernel's static shared memory passes it as
+    ``static_shared_mem``; otherwise the engine build reads it from the CUDA driver.
     """
     validate_registration(
         op_name, eager_fn=eager_fn, capability_validator=capability_validator
@@ -541,7 +610,7 @@ def register_precompiled_qdp_plugin(
     _patch_trt_shape_expr_reflected_ops()
     ptx_text = _decode_and_validate_ptx(op_name, ptx, kernel_name)
     prepared_aot = (
-        _make_aot_impl(schema_info, ptx_text, kernel_name, aot_fn)
+        _make_aot_impl(schema_info, ptx_text, kernel_name, aot_fn, static_shared_mem)
         if use_aot_if_available
         else None
     )
