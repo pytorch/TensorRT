@@ -26,6 +26,7 @@ from torch_tensorrt.dynamo.lowering.passes.pass_utils import (
 from torch_tensorrt.dynamo.tools.weight_mapping import raise_if_mapped_files_changed
 
 from .annotate_fp8_sdpa import annotate_fp8_sdpa
+from .annotate_sort_num_keys import annotate_sort_num_keys
 from .batch_cheap_fx_cleanups import batch_cheap_fx_cleanups
 from .collapse_high_rank_permutes import collapse_high_rank_permutes
 from .complex_decomposition_adapter import (
@@ -195,6 +196,17 @@ def post_lowering(
     gm: torch.fx.GraphModule, settings: CompilationSettings = CompilationSettings()
 ) -> torch.fx.GraphModule:
     """Applies the lowering passes to a graph module after torch.export/torch.compile and their decompositions, returns the modified GraphModule"""
+    gm = _lower(gm, settings)
+    # After every pass, including registered ones, and on the module the last one returned.
+    # Not in the torch.cond branches: the refresh after the passes does not carry the shapes of
+    # the cond operands into a branch, so a range found there could be out of date.
+    annotate_sort_num_keys(gm, settings)
+    return gm
+
+
+def _lower(
+    gm: torch.fx.GraphModule, settings: CompilationSettings
+) -> torch.fx.GraphModule:
     logging.debug(
         f"Invoking DynamoPassManager and applying lowering passes: {ATEN_POST_LOWERING_PASSES}"
     )
@@ -213,7 +225,7 @@ def post_lowering(
 
     # A branch shared by several cond nodes is lowered once.
     for branch in dict.fromkeys(iter_cond_subgraphs(gm)):
-        lowered = post_lowering(branch, settings)
+        lowered = _lower(branch, settings)
         # A pass can return a new module instead of editing the branch in place.
         # The cond node was traced against the old one, so take the new module only
         # if its inputs and outputs keep their dtypes and memory layout.
