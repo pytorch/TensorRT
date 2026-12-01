@@ -1,4 +1,4 @@
-from typing import Optional, Union
+from typing import FrozenSet, Optional, Union
 
 import numpy as np
 import tensorrt as trt
@@ -11,6 +11,7 @@ from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContex
 from torch_tensorrt.dynamo.conversion.converter_utils import (
     cast_trt_tensor,
     get_trt_tensor,
+    set_layer_name,
 )
 
 
@@ -155,3 +156,96 @@ def grouped_mm(
             ctx, out, out_dtype, f"{name}_out_dtype", target, source_ir
         )
     return out
+
+
+def grouped_mm_kernel(
+    ctx: ConversionContext,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    mat1: trt.ITensor,
+    mat2: trt.ITensor,
+    offs: Union[trt.ITensor, torch.Tensor],
+) -> trt.ITensor:
+    # Imported here because it needs Triton.
+    from torch_tensorrt.dynamo.conversion.impl import _grouped_mm_kernel
+
+    plugin = _grouped_mm_kernel.plugin()
+    offs = get_trt_tensor(ctx, offs, f"{name}_offs")
+    # An engine input can start off a 16-byte boundary, as a view can, and so can a
+    # reshape, slice or copy of one. TensorRT allocates the other tensors inside the
+    # engine aligned, and the kernel keeps vector loads for those. An engine output
+    # must be aligned, as the docs say.
+    layer = ctx.net.add_plugin(
+        plugin(
+            mat1,
+            mat2,
+            offs,
+            mat1_aligned=not _shares_engine_input(ctx, mat1),
+            mat2_aligned=not _shares_engine_input(ctx, mat2),
+        ),
+        aot=True,
+    )
+    set_layer_name(layer, target, name, source_ir)
+    return layer.get_output(0)
+
+
+def _layer_types(*names: str) -> FrozenSet[trt.LayerType]:
+    # Older TensorRT releases lack some of these layers.
+    return frozenset(
+        getattr(trt.LayerType, name) for name in names if hasattr(trt.LayerType, name)
+    )
+
+
+# TensorRT may run these without moving the data.
+_VIEW_LAYERS = _layer_types("SHUFFLE", "SLICE", "SQUEEZE", "UNSQUEEZE", "IDENTITY")
+# These compute their output into a new tensor, which TensorRT allocates aligned.
+_COMPUTE_LAYERS = _layer_types(
+    "ACTIVATION",
+    "CONSTANT",
+    "CONVOLUTION",
+    "CUMULATIVE",
+    "DECONVOLUTION",
+    "DEQUANTIZE",
+    "EINSUM",
+    "ELEMENTWISE",
+    "FILL",
+    "GATHER",
+    "MATRIX_MULTIPLY",
+    "NORMALIZATION",
+    "PLUGIN_V2",
+    "PLUGIN_V3",
+    "POOLING",
+    "REDUCE",
+    "SCATTER",
+    "SELECT",
+    "SOFTMAX",
+    "UNARY",
+)
+
+
+def _shares_engine_input(ctx: ConversionContext, tensor: trt.ITensor) -> bool:
+    # A tensor counts as sharing an engine input's memory unless a layer known to
+    # compute a new tensor made it, so a layer missing from both lists costs the
+    # slower kernel, never a fault.
+    index = ctx.net.num_layers
+    while not tensor.is_network_input:
+        producer = None
+        while producer is None and index > 0:
+            index -= 1
+            layer = ctx.net.get_layer(index)
+            outputs = (layer.get_output(i).name for i in range(layer.num_outputs))
+            if tensor.name in outputs:
+                producer = layer
+        if producer is None:
+            return True
+        source = producer.get_input(0)
+        if producer.type == trt.LayerType.CAST:
+            if source.dtype != tensor.dtype:
+                return False
+        elif producer.type in _COMPUTE_LAYERS:
+            return False
+        elif producer.type not in _VIEW_LAYERS:
+            return True
+        tensor = source
+    return True

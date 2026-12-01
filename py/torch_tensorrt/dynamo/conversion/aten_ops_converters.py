@@ -4,10 +4,10 @@
 # mypy: disallow-untyped-decorators=False
 
 import functools
+import importlib.util
 import logging
 import math
 import operator
-import weakref
 from typing import (
     Any,
     Callable,
@@ -16,6 +16,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    Set,
     Tuple,
     Union,
     cast,
@@ -23,6 +24,7 @@ from typing import (
 
 import numpy as np
 import torch
+from packaging.version import Version
 from tensorrt import ITensor as TRTTensor
 from torch._subclasses.fake_tensor import FakeTensor
 from torch.fx.experimental.symbolic_shapes import statically_known_true
@@ -45,6 +47,7 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     dynamo_tensorrt_converter,
     has_static_shapes_in_args,
     node_has_dynamic_shapes,
+    validator_state,
 )
 from torch_tensorrt.dynamo.conversion.converter_utils import (
     args_bounds_check,
@@ -5496,6 +5499,221 @@ def aten_ops_histc(
     )
 
 
+def grouped_mm_kernel_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    reason = grouped_mm_kernel_decline(node, settings)
+    if reason:
+        _warn_grouped_mm_kernel_unused(node, reason)
+    return reason is None
+
+
+def grouped_mm_kernel_decline(
+    node: Node, settings: Optional[CompilationSettings]
+) -> Optional[str]:
+    """Why the grouped GEMM kernel does not take the op, or None if it does.
+
+    An empty reason means it declines without a warning. Logs nothing, so the engine
+    cache key can use it.
+    """
+    if settings is None or not settings.grouped_mm_kernel:
+        return ""
+    rejected = _grouped_mm_kernel_rejects(node)
+    if rejected is not None:
+        return f"it does not take an op where {rejected}"
+    mat1, mat2 = (arg.meta["val"] for arg in node.args[:2])
+    # With one group the dense lowering does no extra work, so leave the op to it,
+    # unless the row count is dynamic, which the dense lowering does not handle.
+    if mat2.shape[0] == 1 and isinstance(mat1.shape[0], int):
+        return ""
+    return (
+        _grouped_mm_kernel_blocked(settings)
+        or _grouped_mm_kernel_unavailable()
+        or _grouped_mm_kernel_build_failure(node)
+    )
+
+
+def _grouped_mm_kernel_rejects(node: Node) -> Optional[str]:
+    """Which condition of the kernel the op fails, or None.
+
+    The kernel takes the (rows, K) x (groups, K, N) form in bfloat16 or float16 with
+    int32 offsets. Only the number of rows may be dynamic: K, N and the number of
+    groups are compiled into the kernel.
+    """
+    if _arg_or_kwarg(node.args, node.kwargs, 3, "bias") is not None:
+        return "a bias is passed"
+    offs = _arg_or_kwarg(node.args, node.kwargs, 2, "offs")
+    if not isinstance(offs, Node):
+        return "offs is not a tensor"
+    mat1, mat2, offs = (arg.meta.get("val") for arg in (*node.args[:2], offs))
+    if not all(isinstance(val, torch.Tensor) for val in (mat1, mat2, offs)):
+        return "the shapes are unknown"
+    if mat1.dtype not in (torch.bfloat16, torch.float16):
+        return f"the matrices are {mat1.dtype}, not bfloat16 or float16"
+    if mat2.dtype != mat1.dtype:
+        return "the 2 matrices have different dtypes"
+    if offs.dtype != torch.int32:
+        return f"offs is {offs.dtype}, not int32"
+    out_dtype = _arg_or_kwarg(node.args, node.kwargs, 4, "out_dtype")
+    if out_dtype not in (None, mat1.dtype):
+        return "out_dtype differs from the matrices' dtype"
+    if mat1.dim() != 2 or mat2.dim() != 3:
+        return "the matrices are not 2D and 3D"
+    if not all(isinstance(dim, int) for dim in (mat1.shape[1], *mat2.shape)):
+        return "a dimension other than the row count is dynamic"
+    # K and N multiples of 8 keep every row 16-byte aligned, as PyTorch's
+    # aten._grouped_mm requires of its matrices' strides.
+    if mat2.shape[1] % 8 or mat2.shape[2] % 8:
+        return "K or N is not a multiple of 8"
+    # The launch grid would be empty.
+    if mat2.shape[2] == 0:
+        return "N is 0"
+    return None
+
+
+def _grouped_mm_kernel_blocked(
+    settings: Optional[CompilationSettings],
+) -> Optional[str]:
+    """Why these settings rule the kernel out, or None.
+
+    Its PTX targets the GPU and the CUDA driver of the machine that builds the engine.
+    """
+    if settings is None:
+        return None
+    if settings.hardware_compatible:
+        return "hardware_compatible is set, and the kernel runs only on the GPU it is built for"
+    if settings.enable_cross_compile_for_windows:
+        return "the engine is cross-compiled for Windows"
+    return None
+
+
+def _grouped_mm_kernel_unsupported() -> Optional[str]:
+    """Why this machine rules the kernel out, or None.
+
+    Starts neither Triton's driver nor a kernel compile, so the dense converter's
+    warning can use it too.
+    """
+    if not ENABLED_FEATURES.qdp_plugin:
+        return "TensorRT plugins (tensorrt.plugin) are not available"
+    if not torch.cuda.is_available():
+        return "it needs a CUDA GPU"
+    # Triton compiles for the current GPU, which is also the one TensorRT builds on.
+    capability = torch.cuda.get_device_capability()
+    if capability < (8, 0):
+        return "it needs a GPU with compute capability 8.0 or newer"
+    from torch_tensorrt.kernels import _triton
+
+    try:
+        triton = _triton._triton_import()
+    except ImportError as exc:
+        return f"Triton cannot build it ({exc})"
+    # The ptxas that Triton 3.5 and 3.6 ship cannot build code for sm_110.
+    if capability == (11, 0) and Version(triton.__version__) < Version("3.7"):
+        return f"on sm_110 it needs Triton 3.7 or newer; found {triton.__version__}"
+    if not _has_cuda_python():
+        return "it needs cuda-python, to read the highest PTX version the CUDA driver loads"
+    return None
+
+
+def _has_cuda_python() -> bool:
+    # Other packages, such as cuda-tile and cuda-core, also install the cuda namespace.
+    for module in ("cuda.bindings", "cuda.cuda"):
+        try:
+            if importlib.util.find_spec(module) is not None:
+                return True
+        except (ImportError, ValueError):
+            continue
+    return False
+
+
+def _grouped_mm_kernel_unavailable() -> Optional[str]:
+    """Why the kernel cannot be built here, or None."""
+    reason = _grouped_mm_kernel_unsupported()
+    if reason is not None:
+        return reason
+    from torch_tensorrt.kernels import _triton
+
+    try:
+        _triton._triton_import().runtime.driver.active.get_current_target()
+    except Exception as exc:
+        return f"Triton cannot build it ({exc})"
+    if _triton._driver_max_ptx_version() is None:
+        return (
+            "the CUDA driver did not report the highest PTX version it loads, so "
+            "the engine might not load; the debug log has the error"
+        )
+    return None
+
+
+def _grouped_mm_kernel_build_failure(node: Node) -> Optional[str]:
+    """Why the kernel does not build for this op, or None.
+
+    Compiles every variant the build can use now, while the op can still fall back,
+    rather than during the build.
+    """
+    from torch_tensorrt.dynamo.conversion.impl import _grouped_mm_kernel
+
+    mat1, mat2 = (arg.meta["val"] for arg in node.args[:2])
+    pointer = "*bf16" if mat1.dtype == torch.bfloat16 else "*fp16"
+    failed: Dict[Tuple[Any, ...], str] = validator_state(
+        node, "grouped_mm_kernel_failed", dict
+    )
+    # The build compiles a matrix that is an engine input as unaligned. mat1 can be
+    # one at any engine boundary, a weight that is a constant cannot.
+    mat2_options = (True,) if node.args[1].op == "get_attr" else (True, False)
+    for mat1_aligned in (True, False):
+        for mat2_aligned in mat2_options:
+            aligned = _grouped_mm_kernel.aligned_pointers(mat1_aligned, mat2_aligned)
+            kernel = (pointer, *mat2.shape, aligned)
+            if kernel not in failed:
+                try:
+                    _grouped_mm_kernel._compile(*kernel)
+                except Exception as exc:
+                    failed[kernel] = str(exc)
+            if kernel in failed:
+                return failed[kernel]
+    return None
+
+
+# Each compile tries a kernel that does not build once and warns once per reason. The
+# next compile tries again, in case the failure was temporary, such as a full disk.
+def _warn_grouped_mm_kernel_unused(node: Node, reason: str) -> None:
+    warned: Set[str] = validator_state(node, "grouped_mm_kernel_warned", set)
+    if reason in warned:
+        return
+    warned.add(reason)
+    _LOGGER.warning(
+        "grouped_mm_kernel is set, but the grouped GEMM kernel is not used because %s. "
+        "aten._grouped_mm follows the dense lowering's rules instead.",
+        reason,
+    )
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten._grouped_mm.default,
+    capability_validator=grouped_mm_kernel_validator,
+    priority=ConverterPriority.HIGH,
+    supports_dynamic_shapes=True,
+)
+@enforce_tensor_types({0: (TRTTensor,), 1: (TRTTensor,)})
+def aten_ops_grouped_mm_kernel(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    return impl.moe.grouped_mm_kernel(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        name,
+        args[0],
+        args[1],
+        _arg_or_kwarg(args, kwargs, 2, "offs"),
+    )
+
+
 def grouped_mm_validator(
     node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:
@@ -5513,7 +5731,10 @@ def grouped_mm_validator(
         # int() of a SymInt would pin it to the example size for the whole graph.
         if any(isinstance(d, torch.SymInt) for d in val.shape):
             _warn_grouped_mm_left_to_pytorch(
-                node, "the dense lowering needs static shapes", ""
+                node,
+                "the dense lowering needs static shapes",
+                "",
+                settings,
             )
             return False
         shapes.append(tuple(int(d) for d in val.shape))
@@ -5539,22 +5760,49 @@ def grouped_mm_validator(
             f"{experts} groups, {experts * rows * k * n} multiply-adds, above "
             f"grouped_mm_dense_max_macs={max_macs}",
             " Set grouped_mm_dense_max_macs=None to keep it in TensorRT.",
+            settings,
         )
         return False
     return True
 
 
-# The registry runs a validator more than once per node, so warn once per node. Each
-# compile has its own graph, so each compile warns again.
-_grouped_mm_left_to_pytorch_warned: "weakref.WeakSet[Node]" = weakref.WeakSet()
+def _grouped_mm_kernel_hint(
+    node: Node, settings: Optional[CompilationSettings]
+) -> bool:
+    """Whether grouped_mm_kernel is unset and would likely take this op.
+
+    Skips the checks that start Triton's driver or compile the kernel, so a compile
+    without the kernel never pays for them.
+    """
+    return (
+        (settings is None or not settings.grouped_mm_kernel)
+        and _grouped_mm_kernel_rejects(node) is None
+        and _grouped_mm_kernel_blocked(settings) is None
+        and _grouped_mm_kernel_unsupported() is None
+    )
 
 
-def _warn_grouped_mm_left_to_pytorch(node: Node, reason: str, advice: str) -> None:
-    if node in _grouped_mm_left_to_pytorch_warned:
+# The registry runs a validator more than once per node, so warn once per node in a
+# compile.
+def _warn_grouped_mm_left_to_pytorch(
+    node: Node, reason: str, advice: str, settings: Optional[CompilationSettings]
+) -> None:
+    warned: Set[str] = validator_state(node, "grouped_mm_left_to_pytorch_warned", set)
+    if node.name in warned:
         return
-    _grouped_mm_left_to_pytorch_warned.add(node)
+    warned.add(node.name)
     _LOGGER.warning(
-        "%s: not converting aten._grouped_mm: %s.%s", node.name, reason, advice
+        "%s: not converting aten._grouped_mm: %s.%s%s",
+        node.name,
+        reason,
+        advice,
+        (
+            " grouped_mm_kernel=True would likely run it in TensorRT with the grouped "
+            "GEMM kernel, which computes only each row's own group and takes a dynamic "
+            "row count."
+            if _grouped_mm_kernel_hint(node, settings)
+            else ""
+        ),
     )
 
 

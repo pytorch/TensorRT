@@ -924,6 +924,71 @@ class TestTritonOpIntegration:
         assert "late-registration-ok" in result.stdout
         assert "Cannot find plugin" not in result.stdout + result.stderr
 
+    def test_input_off_a_16_byte_boundary_runs(self, tmp_path):
+        """A triton_op kernel assumes no pointer alignment, so an offset view runs.
+
+        A vectorized load of it would fault and leave the CUDA context unusable, so
+        the run is in a fresh process.
+        """
+        child = tmp_path / "offset_input.py"
+        child.write_text(textwrap.dedent("""
+            import tensorrt.plugin as trtp
+            import torch
+            import triton
+            import triton.language as tl
+
+            import torch_tensorrt
+            import torch_tensorrt.kernels as ttk
+
+
+            # No mask, so the loads could be vectorized if x were assumed aligned.
+            @triton.jit
+            def add_one_kernel(x_ptr, y_ptr, BLOCK: tl.constexpr):
+                off = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
+                tl.store(y_ptr + off, tl.load(x_ptr + off) + 1)
+
+
+            def meta(x: torch.Tensor) -> torch.Tensor:
+                return torch.empty_like(x)
+
+
+            ttk.triton_op(
+                "ttk_test::add_one_offset",
+                kernel=add_one_kernel,
+                signature={"x_ptr": "*fp16", "y_ptr": "*fp16"},
+                constexprs={"BLOCK": 1024},
+                grid=lambda i, o: (trtp.cdiv(i[0].shape_expr.numel(), 1024),),
+                meta_fn=meta,
+            )
+
+
+            class M(torch.nn.Module):
+                def forward(self, x):
+                    return torch.ops.ttk_test.add_one_offset(x)
+
+
+            x = torch.randn(4097, device="cuda", dtype=torch.float16)[1:]
+            assert x.data_ptr() % 16 == 2
+            compiled = torch_tensorrt.compile(M().cuda().eval(), inputs=[x], min_block_size=1)
+            assert not any(
+                "add_one_offset" in str(node.target) for node in compiled.graph.nodes
+            ), "the op must run in TensorRT"
+            torch.testing.assert_close(compiled(x), x + 1)
+            print("offset-input-ok")
+            """))
+        result = subprocess.run(
+            [sys.executable, str(child)],
+            text=True,
+            capture_output=True,
+            timeout=300,
+            check=False,
+        )
+        assert result.returncode == 0, (
+            f"fresh-process stdout:\n{result.stdout}\n"
+            f"fresh-process stderr:\n{result.stderr}"
+        )
+        assert "offset-input-ok" in result.stdout
+
     def test_native_creator_finds_only_registered_plugins(self):
         from torch_tensorrt.kernels._qdp import _native_creator
 

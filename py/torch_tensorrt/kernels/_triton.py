@@ -9,7 +9,7 @@ import logging
 import operator
 import re
 from collections.abc import Mapping
-from typing import Any, Callable, Dict, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Collection, Dict, List, NamedTuple, Optional, Tuple
 
 import torch
 
@@ -386,6 +386,22 @@ def _triton_import() -> Any:
     return triton
 
 
+def _pointer_alignment_attrs(
+    kernel: Any, aligned: Collection[str]
+) -> Dict[Tuple[int, ...], List[List[Any]]]:
+    """Specialize the pointer parameters in ``aligned`` as 16-byte aligned.
+
+    Triton's JIT applies this specialization (``tt.divisibility=16``) to any
+    tensor whose ``data_ptr()`` is 16-byte aligned, and it is what lets the
+    compiler emit vectorized global loads and stores. An AOT compile has no
+    tensors to inspect, so only a caller that knows its pointers are aligned can
+    ask for it.
+    """
+    return {
+        (kernel.arg_names.index(name),): [["tt.divisibility", 16]] for name in aligned
+    }
+
+
 def _compile_within_driver_isa(
     triton: Any,
     kernel: Any,
@@ -393,6 +409,7 @@ def _compile_within_driver_isa(
     constexprs: Dict[str, Any],
     options: Dict[str, Any],
     target: Any,
+    aligned: Collection[str] = (),
 ) -> Any:
     """Compile ``kernel``, holding the PTX ISA to what the driver can load.
 
@@ -411,6 +428,7 @@ def _compile_within_driver_isa(
             fn=kernel,
             signature=dict(signature),
             constexprs=dict(constexprs),
+            attrs=_pointer_alignment_attrs(kernel, aligned),
         )
         opts = dict(options)
         if ptx_version is not None:
@@ -617,6 +635,8 @@ def compile_triton_to_ptx(
     constexprs: Dict[str, Any],
     num_warps: Optional[int] = None,
     num_stages: Optional[int] = None,
+    arch: Optional[int] = None,
+    aligned: Collection[str] = (),
 ) -> CompiledTritonArtifact:
     """Compile a ``@triton.jit`` kernel to PTX ahead of time.
 
@@ -635,6 +655,12 @@ def compile_triton_to_ptx(
             Triton's own choice. Also sets the launch's threads-per-block.
         num_stages: software pipelining depth, forwarded to ``triton.compile``.
             Defaults to Triton's own choice.
+        arch: the compute capability whose instructions Triton uses, for
+            example 80 for ``mma.sync``. Defaults to the device's. The PTX still
+            targets the device.
+        aligned: pointer parameters compiled as 16-byte aligned, so their loads
+            and stores can be vectorized. A tensor passed to one of them must
+            start on a 16-byte boundary. Defaults to none.
 
     Returns:
         An immutable artifact containing unmodified PTX, the entry symbol,
@@ -648,16 +674,16 @@ def compile_triton_to_ptx(
             "triton_op requires an NVIDIA CUDA target with 32-thread warps."
         )
 
-    # Bind compilation to the recorded device, including when an environment
-    # override would otherwise select a different architecture.
-    options: Dict[str, Any] = {"arch": f"sm{target.arch}"}
+    # arch picks the instructions; without it compilation is bound to the recorded
+    # device, including when an environment override would select another one.
+    options: Dict[str, Any] = {"arch": f"sm{arch or target.arch}"}
     if num_warps is not None:
         options["num_warps"] = num_warps
     if num_stages is not None:
         options["num_stages"] = num_stages
 
     compiled = _compile_within_driver_isa(
-        triton, kernel, signature, constexprs, options, target
+        triton, kernel, signature, constexprs, options, target, aligned
     )
     # Read back from metadata rather than trusting the request: Triton clamps
     # num_warps to what the kernel can actually use.
