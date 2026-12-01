@@ -46,6 +46,9 @@ def _grouped_mm_in_pytorch(compiled):
 
 
 class TestGroupedMMLeftToPyTorch(TestCase):
+    # 8 * 256 * 64 * 64 multiply-adds, above this limit.
+    small_limit = 2**20
+
     def setUp(self):
         # Decided at run time, not at collection, as tests/py/dynamo/executorch/test_export.py
         # explains: remote GPU runners can collect off the GPU host.
@@ -89,6 +92,33 @@ class TestGroupedMMLeftToPyTorch(TestCase):
                 assume_dynamic_shape_support=True,
                 require_full_compilation=True,
             )
+
+    def test_grouped_mm_over_limit_runs_in_pytorch(self):
+        # Each compile warns once per node: the registry runs the validator more than
+        # once per node, and a second compile in the same process leaves the op to
+        # PyTorch again.
+        for _ in range(2):
+            with self.assertLogs("torch_tensorrt", level="WARNING") as logs:
+                compiled = torch_tensorrt.compile(
+                    self.model,
+                    ir="dynamo",
+                    inputs=[self.x, self.offs],
+                    min_block_size=1,
+                    grouped_mm_dense_max_macs=self.small_limit,
+                )
+            warnings = [
+                record
+                for record in logs.records
+                if "grouped_mm_dense_max_macs" in record.getMessage()
+            ]
+            self.assertEqual(len(warnings), 1)
+            self.assertEqual(len(_grouped_mm_in_pytorch(compiled)), 1)
+        torch.testing.assert_close(
+            compiled(self.x, self.offs),
+            self.model(self.x, self.offs),
+            rtol=1e-2,
+            atol=1e-2,
+        )
 
     @unittest.skipIf(
         not torch_tensorrt.ENABLED_FEATURES.refit,
