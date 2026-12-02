@@ -16,7 +16,6 @@ in Python. No exported models, weights, images or benchmark results are shipped.
 native_validation/
 ├── CMakeLists.txt                # Builds validate_pte
 ├── main.cpp                      # Output checks and BEV state feedback
-├── run_cases_host.sh             # Runs native correctness checks
 └── optimizations/
     ├── caller_owned_io.py        # Export with caller-owned CPU buffers
     └── registered_host_memory.h  # Register reusable CPU buffers with CUDA
