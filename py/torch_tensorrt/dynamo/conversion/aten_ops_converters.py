@@ -2970,6 +2970,7 @@ def aten_ops_amax(
         args[0],
         args_bounds_check(args, 1, replacement=[]),
         args_bounds_check(args, 2, replacement=False),
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -2994,6 +2995,7 @@ def aten_ops_amin(
         args[0],
         args_bounds_check(args, 1, replacement=[]),
         args_bounds_check(args, 2, replacement=False),
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -3182,6 +3184,7 @@ def aten_ops_max(
         dim=args_bounds_check(args, 1, replacement=None),
         keepdim=args_bounds_check(args, 2, replacement=False),
         return_indices=(target == torch.ops.aten.max.dim),
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -3210,6 +3213,7 @@ def aten_ops_min(
         dim=args_bounds_check(args, 1, replacement=None),
         keepdim=args_bounds_check(args, 2, replacement=False),
         return_indices=(target == torch.ops.aten.min.dim),
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 

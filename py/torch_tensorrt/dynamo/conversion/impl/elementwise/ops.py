@@ -229,7 +229,7 @@ def rsqrt(
     input: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input, TRTTensor)) and (
-        input.dtype in (trt.int8, trt.int32, trt.int64)
+        input.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input = cast_trt_tensor(ctx, input, trt.float32, f"{name}_cast")
     sqrt_trt_output = convert_unary(

@@ -49,6 +49,7 @@ def sigmoid(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if isinstance(input_val, TRTTensor) and input_val.dtype in (
+        trt.bool,
         trt.int8,
         trt.int32,
         trt.int64,
@@ -81,6 +82,7 @@ def tanh(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if isinstance(input_val, TRTTensor) and input_val.dtype in (
+        trt.bool,
         trt.int8,
         trt.int32,
         trt.int64,
