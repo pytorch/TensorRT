@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Opt-in CPU IO planning for the fixed-shape native benchmark."""
+"""Opt-in CPU IO planning for the fixed-shape native runner."""
 
 import torch
 from torch.utils._pytree import tree_map

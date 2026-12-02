@@ -58,7 +58,7 @@ def main():
     parser.add_argument(
         "--caller-owned-io",
         action="store_true",
-        help="Export caller-owned CPU input/output buffers for benchmark_pte",
+        help="Export caller-owned CPU input/output buffers for validate_pte",
     )
     args = parser.parse_args()
     save_options = {}

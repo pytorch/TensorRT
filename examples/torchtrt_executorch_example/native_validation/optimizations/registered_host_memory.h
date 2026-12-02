@@ -12,7 +12,7 @@
 #include <vector>
 
 // Buffers must outlive this object and must not resize while registered.
-// Register once outside timing, then reuse the same CPU storage across calls.
+// Register once before inference, then reuse the same CPU storage across calls.
 class RegisteredHostMemory {
  public:
   using Buffer = std::pair<void*, size_t>;
