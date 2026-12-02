@@ -3,20 +3,18 @@ Manual all_to_all Expert-Parallel MoE wrapper (export-friendly).
 
 WHY THIS EXISTS
 ---------------
-HF's OOTB ``DistributedConfig(enable_expert_parallel=True)`` lowers to
-``all_reduce`` (dense expert sharding), NEVER ``all_to_all`` -- verified on the
-Qwen3-30B graph (528 all_reduce, 0 all_to_all, with and without tp_plan). To get
-true token-routing EP (the scalable multi-node form) we must insert all_to_all
-ourselves. DTensor EP is also compile-only; the proven all_to_all mechanism
-(Ulysses CP) is on the EXPORT path. So this wrapper does manual expert sharding
-+ md.all_to_all so the block is torch.export-traceable and emits real all_to_all
-nodes that #4321's converter lowers to a native TRT DistCollective.
+The original HF experiment emitted only all_reduce. Current Transformers 5.23
+also has a public all_to_all EP path, which passed the two-GPU eager probe in
+validation/moe-workflow/hf_api_probe.py. Direct torch.export of that distributed
+block failed on DTensorSpec metadata. This manual wrapper retains a separately
+validated export path: explicit functional all_to_all nodes lower to native TRT
+DistCollective layers. The current HF API should not be described as lacking
+all_to_all support.
 
 DESIGN (GShard-style capacity dispatch)
 ---------------------------------------
-Tokens must be SHARDED across ranks for all_to_all to mean anything (replicated
-tokens => all_reduce is natural, which is what OOTB already does). So inside the
-block:
+This wrapper assigns each token one owner before dispatching it to experts,
+avoiding duplicate expert computation. Inside the block:
 
     [B,S,H] (replicated)
       -> flatten [T,H]; slice this rank's T/N tokens        (shard; input replicated => free)
@@ -31,20 +29,28 @@ block:
 Fixed ``cap`` makes every all_to_all chunk equal-sized, so md.all_to_all
 (equal-chunk) works unchanged.
 
-STATUS: v1, UNVALIDATED. Validate in this order:
+This is one possible communication pattern. The experimental replicated-input
+paths in moe_kernel_lab can use full inputs directly and communicate only
+expert results, either with all-reduce or return-only all-to-all plus gather.
+
+Default capacity is dropless (one slot per local token per expert). Explicit
+capacity_factor values retain the original fixed-capacity experiment and may
+drop assignments. Packed local compute is optional; collectives are unchanged.
+
+GPU validation order:
   1. eager self-test: wrapper output vs original block (run_self_test below), N=1 then N=2
   2. torch.export the wrapped model
   3. torch_tensorrt.dynamo.compile + numerics vs eager
 
 ASSUMPTIONS to confirm on a box with transformers:
-  - Qwen3MoeSparseMoeBlock has: .gate (Linear H->E), .experts (ModuleList[E]),
-    .top_k, .num_experts, .norm_topk_prob
+  - Both ModuleList experts and fused Qwen3MoeExperts tensors are supported.
   - Each expert is Qwen3MoeMLP(x) -> [*, H]; block.forward returns
     (hidden_states, router_logits). We return the same tuple.
   - E % world_size == 0 and T % world_size == 0.
 """
 
-from typing import List
+import math
+from typing import List, Optional
 
 import torch
 import torch.nn as nn
@@ -100,10 +106,16 @@ class ExpertParallelMoE(nn.Module):
         world_size: int,
         rank: int,
         norm_topk_prob: bool = True,
-        capacity_factor: float = 1.25,
+        capacity_factor: Optional[float] = None,
     ):
         super().__init__()
         assert num_experts % world_size == 0, "E must be divisible by world_size"
+        if not 0 <= rank < world_size or not 1 <= top_k <= num_experts:
+            raise ValueError("invalid rank or top_k")
+        if capacity_factor is not None and (
+            not math.isfinite(capacity_factor) or capacity_factor <= 0
+        ):
+            raise ValueError("capacity_factor must be finite and positive")
         self.gate = gate
         self.local_experts = local_experts  # E/N experts owned by this rank
         self.num_experts = num_experts  # E (global)
@@ -113,12 +125,19 @@ class ExpertParallelMoE(nn.Module):
         self.rank = rank
         self.norm_topk_prob = norm_topk_prob
         self.capacity_factor = capacity_factor
+        self.packed_experts = None
+        self.routing_backend = "dense"
+        self.routing_index_op = None
 
     # -- capacity is fixed at trace time so shapes stay static for export --
     def _capacity(self, tokens_per_rank: int) -> int:
+        # Each token selects an expert at most once. This bound is dropless
+        # even when every token selects the same expert (router skew).
+        if self.capacity_factor is None:
+            return max(tokens_per_rank, 1)
         # expected tokens per expert = Tl * k / E ; scale by factor, round up.
         exp = (tokens_per_rank * self.top_k) / self.num_experts
-        cap = int(self.capacity_factor * exp + 0.999)
+        cap = math.ceil(self.capacity_factor * exp)
         return max(cap, 1)
 
     def forward(self, hidden_states: torch.Tensor):
@@ -134,37 +153,48 @@ class ExpertParallelMoE(nn.Module):
         x_local = x[self.rank * Tl : (self.rank + 1) * Tl]  # [Tl, H]
 
         # 2. route (float32 softmax like the HF block)
-        # Qwen3MoeTopKRouter returns (logits, scores, indices); plain Linear returns logits.
+        # Newer routers return (router_values, scores, indices). The first
+        # value may already be probabilities; never apply softmax twice.
         gate_out = self.gate(x_local)
-        logits = gate_out[0] if isinstance(gate_out, tuple) else gate_out  # [Tl, E]
-        weights = F.softmax(logits, dim=-1, dtype=torch.float)
-        topw, topi = torch.topk(weights, self.top_k, dim=-1)  # [Tl, k]
-        if self.norm_topk_prob:
-            topw = topw / topw.sum(dim=-1, keepdim=True)
-        topw = topw.to(x.dtype)
+        if isinstance(gate_out, tuple):
+            logits, topw, topi = gate_out
+        else:
+            logits = gate_out
+            weights = F.softmax(logits, dim=-1, dtype=torch.float)
+            topw, topi = torch.topk(weights, self.top_k, dim=-1)  # [Tl, k]
+            if self.norm_topk_prob:
+                topw = topw / topw.sum(dim=-1, keepdim=True)
+            topw = topw.to(x.dtype)
 
-        # 3. capacity dispatch (GShard): position of each (token, slot) within
-        #    its expert's buffer via cumsum of the one-hot over the token axis.
-        onehot = F.one_hot(topi, self.num_experts).to(torch.int32)  # [Tl, k, E]
-        # flatten (token,slot) -> a stable order for cumulative counting
-        flat = onehot.reshape(Tl * self.top_k, self.num_experts)  # [Tl*k, E]
-        pos = torch.cumsum(flat, dim=0) - 1  # slot index per expert
-        pos = pos.reshape(Tl, self.top_k, self.num_experts)
-        keep = (pos < cap) & (onehot > 0)  # [Tl,k,E] bool
-        # Clamp BOTH ends: where an expert has no assignment yet, pos = -1 (cumsum
-        # of an all-zero prefix minus 1) and F.one_hot rejects negatives. `keep`
-        # already zeroes those entries, so clamping them to 0 is safe.
-        pos = pos.clamp(min=0, max=cap - 1)
+        if self.routing_backend == "indexed":
+            from moe_kernel_lab.routing import dispatch_tokens
 
-        # dispatch_mask[t, e, c] = 1 if token t (any slot) maps to (expert e, cap-slot c)
-        pos_oh = F.one_hot(pos, cap).to(x.dtype)  # [Tl,k,E,cap]
-        keepf = keep.unsqueeze(-1).to(x.dtype)  # [Tl,k,E,1]
-        dispatch = (pos_oh * keepf).sum(dim=1)  # [Tl,E,cap]
-        # combine_weights carries the routing weight at each kept slot
-        combine = (pos_oh * keepf * topw[..., None, None]).sum(dim=1)  # [Tl,E,cap]
+            dispatched, token_indices = dispatch_tokens(
+                x_local, topi, self.num_experts, cap, self.routing_index_op
+            )
+        else:
+            # 3. capacity dispatch (GShard): position of each (token, slot) within
+            #    its expert's buffer via cumsum of the one-hot over the token axis.
+            onehot = F.one_hot(topi, self.num_experts).to(torch.int32)  # [Tl, k, E]
+            # flatten (token,slot) -> a stable order for cumulative counting
+            flat = onehot.reshape(Tl * self.top_k, self.num_experts)  # [Tl*k, E]
+            pos = torch.cumsum(flat, dim=0) - 1  # slot index per expert
+            pos = pos.reshape(Tl, self.top_k, self.num_experts)
+            keep = (pos < cap) & (onehot > 0)  # [Tl,k,E] bool
+            # Clamp BOTH ends: where an expert has no assignment yet, pos = -1 (cumsum
+            # of an all-zero prefix minus 1) and F.one_hot rejects negatives. `keep`
+            # already zeroes those entries, so clamping them to 0 is safe.
+            pos = pos.clamp(min=0, max=cap - 1)
 
-        # scatter tokens into the [E, cap, H] buffer
-        dispatched = torch.einsum("tec,th->ech", dispatch, x_local)  # [E, cap, H]
+            # dispatch_mask[t, e, c] = 1 if token t (any slot) maps to (expert e, cap-slot c)
+            pos_oh = F.one_hot(pos, cap).to(x.dtype)  # [Tl,k,E,cap]
+            keepf = keep.unsqueeze(-1).to(x.dtype)  # [Tl,k,E,1]
+            dispatch = (pos_oh * keepf).sum(dim=1)  # [Tl,E,cap]
+            # combine_weights carries the routing weight at each kept slot
+            combine = (pos_oh * keepf * topw[..., None, None]).sum(dim=1)  # [Tl,E,cap]
+
+            # scatter tokens into the [E, cap, H] buffer
+            dispatched = torch.einsum("tec,th->ech", dispatch, x_local)  # [E, cap, H]
 
         # 4. all_to_all dispatch: group experts by owner rank, exchange
         d = dispatched.reshape(N, El * cap, H)  # dim0 = owner rank
@@ -172,10 +202,13 @@ class ExpertParallelMoE(nn.Module):
         d = d.reshape(N, El, cap, H).permute(1, 0, 2, 3).reshape(El, N * cap, H)
 
         # 5. local experts on [N*cap, H]
-        outs: List[torch.Tensor] = []
-        for i in range(El):
-            outs.append(self.local_experts[i](d[i]))  # [N*cap, H]
-        e_out = torch.stack(outs, dim=0)  # [El, N*cap, H]
+        if self.packed_experts is not None:
+            e_out = self.packed_experts(d)
+        else:
+            outs: List[torch.Tensor] = []
+            for i in range(El):
+                outs.append(self.local_experts[i](d[i]))  # [N*cap, H]
+            e_out = torch.stack(outs, dim=0)  # [El, N*cap, H]
 
         # 6. all_to_all combine: send results back to token owners
         e_out = e_out.reshape(El, N, cap, H).permute(1, 0, 2, 3).reshape(N, El * cap, H)
@@ -183,7 +216,14 @@ class ExpertParallelMoE(nn.Module):
         e_out = e_out.reshape(self.num_experts, cap, H)  # [E, cap, H]
 
         # 7. weighted combine -> [Tl, H]
-        out_local = torch.einsum("tec,ech->th", combine, e_out)  # [Tl, H]
+        if self.routing_backend == "indexed":
+            from moe_kernel_lab.routing import combine_tokens
+
+            out_local = combine_tokens(e_out, token_indices, topw)
+        else:
+            out_local = torch.einsum(
+                "tec,ech->th", combine, e_out.to(combine.dtype)
+            ).to(x.dtype)  # [Tl, H]
 
         # 8. re-gather full token set for the replicated next layer
         out_full = md.all_gather(out_local.unsqueeze(0), N, dim=1)  # [1, T, H]
@@ -215,28 +255,51 @@ class _Qwen3ExpertSlice(nn.Module):
 
 
 def shard_moe_block(
-    block: nn.Module, world_size: int, rank: int, capacity_factor: float = 1.25
+    block: nn.Module,
+    world_size: int,
+    rank: int,
+    capacity_factor: Optional[float] = None,
 ) -> ExpertParallelMoE:
     """Replace a Qwen3MoeSparseMoeBlock with an ExpertParallelMoE that keeps only
     this rank's slice of experts (the rest are dropped -> the memory win).
 
-    Handles Qwen3MoeExperts (fused 3-D weight tensors) by slicing per-expert
-    weights into individual _Qwen3ExpertSlice modules.
+    Supports ModuleList experts and Qwen3MoeExperts (fused 3-D weights).
+    The latter is sliced into individual _Qwen3ExpertSlice modules.
     """
-    num_experts = block.experts.num_experts
-    top_k = block.experts.config.num_experts_per_tok
-    norm_topk_prob = getattr(block.experts.config, "norm_topk_prob", True)
+    if isinstance(block.experts, nn.ModuleList):
+        num_experts = len(block.experts)
+    else:
+        num_experts = block.experts.num_experts
+    config = getattr(block.experts, "config", None)
+    top_k = getattr(
+        block.gate,
+        "top_k",
+        getattr(block, "top_k", getattr(config, "num_experts_per_tok", None)),
+    )
+    if top_k is None:
+        raise ValueError("cannot determine Qwen router top_k")
+    norm_topk_prob = getattr(
+        block.gate,
+        "norm_topk_prob",
+        getattr(block, "norm_topk_prob", getattr(config, "norm_topk_prob", True)),
+    )
+    if world_size < 1 or num_experts % world_size or not 0 <= rank < world_size:
+        raise ValueError("experts must divide evenly across valid ranks")
     El = num_experts // world_size
     lo = rank * El
-    local = nn.ModuleList(
-        [
-            _Qwen3ExpertSlice(
-                block.experts.gate_up_proj[lo + i].detach(),
-                block.experts.down_proj[lo + i].detach(),
-                block.experts.act_fn,
-            )
-            for i in range(El)
-        ]
+    local = (
+        nn.ModuleList(block.experts[lo : lo + El])
+        if isinstance(block.experts, nn.ModuleList)
+        else nn.ModuleList(
+            [
+                _Qwen3ExpertSlice(
+                    block.experts.gate_up_proj[lo + i].detach(),
+                    block.experts.down_proj[lo + i].detach(),
+                    block.experts.act_fn,
+                )
+                for i in range(El)
+            ]
+        )
     )
     return ExpertParallelMoE(
         gate=block.gate,
@@ -321,7 +384,7 @@ def run_self_test():
     # CAP_FACTOR=4.0 -> cap = Tl (worst case: every token on one expert) -> drops
     # impossible. Discriminator: if the ws=2 error collapses to ~1e-7 at 4.0, the
     # residual error at 1.25 was capacity drops, not an exchange-layout bug.
-    cap_factor = float(os.environ.get("CAP_FACTOR", "1.25"))
+    cap_factor = float(os.environ["CAP_FACTOR"]) if "CAP_FACTOR" in os.environ else None
     ref = RefMoE(H, INTER, E, K).eval()
     with torch.no_grad():
         wrapped = shard_moe_block(ref, ws, rank, capacity_factor=cap_factor).eval()
@@ -333,8 +396,7 @@ def run_self_test():
         f"[rank {rank}] cap_factor={cap_factor} max_abs_err = {max_err:.3e}  "
         f"(capacity may drop tokens; expect ~0 when cap >= actual load)"
     )
-    if ws > 1:
-        dist.destroy_process_group()
+    dist.destroy_process_group()
 
 
 if __name__ == "__main__":
