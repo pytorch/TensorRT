@@ -172,7 +172,7 @@ trt_tier_l2_plugin() {
         # of the old cuda-python umbrella into the cuda-core distribution for
         # CUDA 13+, so installing cuda-python alone is no longer enough.
         ( _trt_py -m pip install cuda-python cuda-core 'cuda-tile>=1.3.0,<2'
-          cd "${TRT_REPO_ROOT}/tests/py/kernels"
+          cd "${TRT_REPO_ROOT}/tests/py/custom_kernels"
           _trt_py -m pytest -ra $(_trt_nproc auto) --junitxml="$(_trt_xml dynamo_kernels_test_results)" . "$@" )
     fi
 }
