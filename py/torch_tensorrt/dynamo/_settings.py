@@ -64,6 +64,7 @@ from torch_tensorrt.dynamo._defaults import (
     REPLACE_INTERLEAVE_STACK_WITH_CAT,
     REQUIRE_FULL_COMPILATION,
     REUSE_CACHED_ENGINES,
+    STORE_REPEATED_CONSTANTS_ONCE,
     SPARSE_WEIGHTS,
     STRIP_ENGINE_WEIGHTS,
     TARGET_COMPUTE_CAPABILITIES,
@@ -207,6 +208,7 @@ class CompilationSettings:
             Default is empty.
         attn_bias_is_causal (Union[bool, str]): Which attn_bias of efficient SDPA to replace with TensorRT's built-in causal mask, which is faster and more accurate. True: a bias proven causal, one that depends on no graph input and holds 0 on and below the diagonal and -inf (or the dtype's lowest value) above, and also a bias that cannot be proven, such as one built from an input, with a dynamic sequence length, or from a module buffer under torch.compile; you assert that it is causal. "proven": only a bias proven causal, for models whose input-built masks may not be causal, such as masks with padding. A bias that is computed and found not causal is always kept. A mask longer than 4096, or one whose check fails, is not proven: True replaces it and "proven" keeps it. False: never replace. A replaced bias is not read again, so refitting the weights it came from does not change the engine. Default is True.
         fold_shared_kv_attention (bool): For attention where all query heads share one key/value head (multi-query attention), compute it against that one head instead of the copies that Hugging Face models make for each query head. TensorRT then runs two plain matrix products instead of its fused attention kernel, which can be faster or slower depending on the GPU, so measure it. In float16 the result can round differently; use_fp32_acc=True reduces that. Only static shapes are rewritten, and scaled_dot_product_attention also needs decompose_attention=True. Both preserved matmuls and the reshape/bmm form produced by AOT tracing under torch.compile are supported for repeat_kv style graphs. In the bmm form, broadcasting a single KV head with enable_gqa=True is not folded. Default is False.
+        store_repeated_constants_once (bool): Store repeated constant data once, not once per copy. To do this, keep an expand or repeat of a constant out of constant folding when folding it would store over 1 MiB more. The engine then stores the small input once, and TensorRT makes the copies at run time. This shrinks engines that broadcast a constant over the batch, such as an attention mask or bias built from small tables. The size includes the clones, permutes, unsqueezes, expands, repeats and slices after the broadcast, since they only hand it on. Some broadcasts still fold. One that a matmul or a convolution reads folds, and so does the query, key or value of attention, because they run slower on a broadcast. One that a quantization op reads folds, because a kept int8 broadcast reaches it as int32, which TensorRT does not dequantize. So does one that a PT2E quantize or dequantize reads as its scale or zero point, which TensorRT needs as constants. One also folds when its reader has no other input that stays in the graph after folding (a graph input, for example), as with a cast, a reshape or a multiply by a number, because that reader would then run on every copy. With decompose_attention=True the attention mask usually folds for that reason, since the decomposition often inverts it or adds zeros to it first. A complex broadcast also folds when use_complex_decomposition is on, which is its default with PyTorch 2.14 or newer. Under torch.compile, weights and buffers are engine inputs, not constants, so this setting does not change their broadcasts. It can change speed either way, so measure it. Default is False.
         deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Under torch.compile the weights are engine inputs, not constants, so they are not shared. Default is False.
         fallback_data_dependent_ops (bool): If True, operators whose converters require a TensorRT output allocator (i.e. data-dependent output shapes, such as nonzero) are added to torch_executed_ops and run in PyTorch instead of being lowered into a TensorRT engine. This is useful when targeting runtimes that cannot consume a TensorRT output allocator. Default is False.
         fallback_pytorch_plugin_ops (bool): If True, operators whose converters insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel) run in PyTorch instead of being lowered into a TensorRT engine. An accumulating aten.index_put with one 1-D index then stays in TensorRT through TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Otherwise the operator runs in PyTorch. Use it for runtimes without PyTorch, such as the ExecuTorch TensorRT runtime. Default is False.
@@ -311,6 +313,7 @@ class CompilationSettings:
     )
     attn_bias_is_causal: Union[bool, str] = ATTN_BIAS_IS_CAUSAL
     fold_shared_kv_attention: bool = FOLD_SHARED_KV_ATTENTION
+    store_repeated_constants_once: bool = STORE_REPEATED_CONSTANTS_ONCE
     deduplicate_weights: bool = DEDUPLICATE_WEIGHTS
     fallback_data_dependent_ops: bool = FALLBACK_DATA_DEPENDENT_OPS
     fallback_pytorch_plugin_ops: bool = FALLBACK_PYTORCH_PLUGIN_OPS
@@ -417,6 +420,7 @@ class CompilationSettings:
             "replace_interleave_stack_with_cat", REPLACE_INTERLEAVE_STACK_WITH_CAT
         )
         state.setdefault("fold_shared_kv_attention", FOLD_SHARED_KV_ATTENTION)
+        state.setdefault("store_repeated_constants_once", STORE_REPEATED_CONSTANTS_ONCE)
         state.setdefault("release_weights_after_build", RELEASE_WEIGHTS_AFTER_BUILD)
         state.setdefault("deduplicate_weights", DEDUPLICATE_WEIGHTS)
         state.setdefault("build_route", BUILD_ROUTE)
@@ -468,6 +472,7 @@ _SETTINGS_TO_BE_ENGINE_INVARIANT = {
     "disabled_constant_fold_exclusions",
     "attn_bias_is_causal",
     "fold_shared_kv_attention",
+    "store_repeated_constants_once",
     "deduplicate_weights",
     "build_route",
     "fallback_pytorch_plugin_ops",
