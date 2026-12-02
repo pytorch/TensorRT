@@ -14,6 +14,7 @@ from torch._dynamo.source import LocalSource
 from torch._subclasses.fake_tensor import FakeTensorMode
 from torch.fx.experimental.symbolic_shapes import DimDynamic, ShapeEnv
 
+from torch_tensorrt._enums import dtype
 from torch_tensorrt._features import needs_qdp_plugin
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
@@ -62,6 +63,36 @@ _TORCH_SCHEMA_TYPE_TO_PLUGIN_ATTR_TYPE = {
 }
 
 
+def _plugin_tensor_to_torch(tensor, stream: int) -> torch.Tensor:
+    """Zero-copy QDP conversion, including BF16's unsupported array-interface dtype."""
+    import tensorrt as trt
+
+    if tensor.dtype != trt.bfloat16:
+        return torch.as_tensor(tensor, device="cuda")
+
+    if tensor.format != trt.TensorFormat.LINEAR:
+        raise ValueError("BF16 plugin conversion requires LINEAR format")
+
+    class BFloat16Storage:
+        # Expose the same 16-bit storage, then reinterpret (never cast) to BF16.
+        # Keep the descriptor alive for the lifetime of this temporary view.
+        def __init__(self, owner):
+            self.owner = owner
+
+        @property
+        def __cuda_array_interface__(self):
+            return {
+                "shape": tuple(self.owner.shape),
+                "typestr": "<u2",
+                "data": (self.owner.data_ptr, False),
+                "strides": tuple(s * 2 for s in self.owner.strides),
+                "stream": stream or 1,
+                "version": 3,
+            }
+
+    return torch.as_tensor(BFloat16Storage(tensor), device="cuda").view(torch.bfloat16)
+
+
 def _identifier_from_plugin_name(plugin_name: str) -> str:
     """Return a valid Python identifier fragment for generated plugin functions."""
     return re.sub(r"\W|^(?=\d)", "_", plugin_name)
@@ -96,6 +127,8 @@ def mksym(
 
 
 def _generate_plugin(plugin_name: str) -> None:
+    import tensorrt as trt
+
     try:
         import tensorrt.plugin as trtp
     except ImportError as e:
@@ -214,8 +247,16 @@ def _generate_plugin(plugin_name: str) -> None:
 
         with FakeTensorMode(shape_env=shape_env) as fake_mode:
             fake_args = []
-            for syms_arg in syms_args:
-                fake_arg = torch.randn(syms_arg)
+            for syms_arg, tensor_arg in zip(syms_args, tensor_args):
+                # Meta functions may preserve a particular input's dtype or
+                # intentionally return another dtype (e.g. FP32 accumulation
+                # from BF16 inputs). Floating-point dummy inputs lose that
+                # information for integer, boolean, and mixed-precision ops.
+                fake_arg = torch.empty(
+                    syms_arg,
+                    dtype=dtype._from(tensor_arg.dtype).to(torch.dtype),
+                    device="cuda",
+                )
                 fake_args.append(fake_arg)
 
             output = torch_op(*fake_args, *non_tensor_args, **torch_kwargs)
@@ -256,11 +297,26 @@ def _generate_plugin(plugin_name: str) -> None:
                     out_expr = out_dim.node.expr.subs(subs_map)
                 else:
                     out_expr = sympy.Integer(int(out_dim))
-                shape_calc_fns[i] = lambdify(tuple(clean_args), out_expr, "math")
+                # PyTorch keeps integer shape division as its symbolic FloorDiv,
+                # which is not defined by Python's math module. Preserve integer
+                # division on TensorRT shape expressions (e.g. ceil(N / tile)).
+                shape_calc_fns[i] = lambdify(
+                    tuple(clean_args),
+                    out_expr,
+                    [
+                        {
+                            "FloorDiv": lambda numerator, denominator: (
+                                numerator // denominator
+                            )
+                        },
+                        "math",
+                    ],
+                )
 
             # ``TensorDesc.like()`` keeps the input rank, which is wrong for
             # shape-changing ops such as reductions. Use the meta output rank.
             out_desc = tensor_args[0].like()
+            out_desc.dtype = dtype._from(fake_out.dtype).to(trt.DataType)
             new_shape_expr = trtp.ShapeExprs(fake_out.ndim)
             for i in range(fake_out.ndim):
                 new_shape_expr[i] = shape_calc_fns[i](*input_shape_expr)
@@ -307,9 +363,9 @@ def _generate_plugin(plugin_name: str) -> None:
         non_tensor_args = [elem for elem in args if not isinstance(elem, trtp.Tensor)]
         non_tensor_args = [_scalar_attr_to_python(v) for v in non_tensor_args]
         torch_kwargs = {k: _scalar_attr_to_python(v) for k, v in kwargs.items()}
-        in_tensors = [torch.as_tensor(i, device="cuda") for i in tensor_args]
+        in_tensors = [_plugin_tensor_to_torch(i, stream) for i in tensor_args]
 
-        dest_tensors = [torch.as_tensor(o, device="cuda") for o in outputs]
+        dest_tensors = [_plugin_tensor_to_torch(o, stream) for o in outputs]
 
         stream = torch.cuda.ExternalStream(stream)
         with torch.cuda.stream(stream):

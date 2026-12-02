@@ -196,6 +196,136 @@ def test_register_pytorch_op_partial_failure_is_atomic(monkeypatch):
 
 @skip_no_cuda
 @skip_no_qdp
+def test_jit_plugin_preserves_input_and_output_dtypes():
+    """Meta inference must see real input dtypes and preserve each output dtype."""
+    from typing import List, Tuple
+
+    import tensorrt.plugin as trtp
+    from torch_tensorrt.dynamo.conversion.plugins import custom_op
+
+    @torch.library.custom_op(
+        "ttk_test::mixed_dtype_outputs", mutates_args=(), device_types="cuda"
+    )
+    def operation(
+        x: torch.Tensor, indices: torch.Tensor
+    ) -> Tuple[torch.Tensor, torch.Tensor]:
+        return x.float() + indices.float(), indices + 1
+
+    @operation.register_fake
+    def fake(x, indices):
+        return torch.empty_like(x, dtype=torch.float32), torch.empty_like(indices)
+
+    custom_op(
+        "ttk_test::mixed_dtype_outputs",
+        supports_dynamic_shapes=False,
+        use_aot_if_available=False,
+    )
+
+    @trtp.autotune("ttk_test::mixed_dtype_outputs")
+    def supported_types(
+        x: trtp.TensorDesc,
+        indices: trtp.TensorDesc,
+        outputs: Tuple[trtp.TensorDesc, trtp.TensorDesc],
+    ) -> List[trtp.AutoTuneCombination]:
+        combination = trtp.AutoTuneCombination()
+        combination.pos([0], "BF16", "LINEAR")
+        combination.pos([1, 3], "INT32", "LINEAR")
+        combination.pos([2], "FP32", "LINEAR")
+        return [combination]
+
+    class Model(torch.nn.Module):
+        def forward(self, x, indices):
+            return operation(x, indices)
+
+    inputs = (
+        torch.randn(17, device="cuda", dtype=torch.bfloat16),
+        torch.arange(17, device="cuda", dtype=torch.int32),
+    )
+    exported = torch.export.export(Model(), inputs)
+    compiled = torch_tensorrt.dynamo.compile(
+        exported, inputs=list(inputs), require_full_compilation=True, min_block_size=1
+    )
+    actual = compiled(*inputs)
+    assert actual[0].dtype == torch.float32
+    assert actual[1].dtype == torch.int32
+    torch.testing.assert_close(actual, operation(*inputs), atol=0, rtol=0)
+
+
+@skip_no_cuda
+@skip_no_qdp
+def test_shape_changing_plugin_with_ceiling_division():
+    """Workspace shapes such as ceil(N / tile) must retain integer division."""
+    import tensorrt.plugin as trtp
+
+    source = r"""
+    extern "C" __global__ void ttk_tile_sum(const float* x, int n, float* y) {
+        int begin = blockIdx.x * 8;
+        float sum = 0.0f;
+        for (int i = begin; i < begin + 8 && i < n; ++i) sum += x[i];
+        y[blockIdx.x] = sum;
+    }
+    """
+
+    def meta(x: torch.Tensor) -> torch.Tensor:
+        return x.new_empty(((x.numel() + 7) // 8,))
+
+    def eager(x):
+        return torch.nn.functional.pad(x, (0, (-x.numel()) % 8)).reshape(-1, 8).sum(1)
+
+    def launch(inputs, outputs, tactic):
+        params = trtp.KernelLaunchParams()
+        params.grid_x = (inputs[0].shape_expr.numel() + 7) // 8
+        params.block_x = 1
+        extras = trtp.SymIntExprs(1)
+        extras[0] = trtp.SymInt32(inputs[0].shape_expr.numel())
+        return params, extras
+
+    ttk.cuda_kernel_op(
+        "ttk_test::ceil_tile_sum",
+        ttk.KernelSpec(
+            kernel_source=source,
+            kernel_name="ttk_tile_sum",
+            inputs=[ttk.InputDecl("x", dtype=torch.float32)],
+            extras=[ttk.Numel("x")],
+            geometry=ttk.Custom(launch),
+        ),
+        meta_fn=meta,
+        eager_fn=eager,
+        schema="(Tensor x) -> Tensor",
+        supports_dynamic_shapes=True,
+    )
+
+    class Model(torch.nn.Module):
+        def forward(self, x):
+            return torch.ops.ttk_test.ceil_tile_sum(x)
+
+    sample = torch.randn(17, device="cuda")
+    exported = torch.export.export(
+        Model(),
+        (sample,),
+        # Keep the output extent above one: export specializes dimensions of
+        # size one, independently of the plugin's ceiling-division handling.
+        dynamic_shapes={"x": {0: torch.export.Dim("tokens", min=9, max=257)}},
+    )
+    compiled = torch_tensorrt.dynamo.compile(
+        exported,
+        inputs=[
+            torch_tensorrt.Input(
+                min_shape=(9,), opt_shape=(17,), max_shape=(257,), dtype=torch.float32
+            )
+        ],
+        require_full_compilation=True,
+        min_block_size=1,
+    )
+    for length in (9, 15, 16, 17, 257):
+        value = torch.randn(length, device="cuda")
+        actual = compiled(value)
+        assert actual.shape == ((length + 7) // 8,)
+        torch.testing.assert_close(actual, eager(value))
+
+
+@skip_no_cuda
+@skip_no_qdp
 class TestNVRTC:
     def test_compiles_to_ptx(self):
         from torch_tensorrt.kernels._nvrtc import compile_to_ptx

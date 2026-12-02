@@ -469,14 +469,17 @@ std::vector<at::Tensor> execute_engine(std::vector<at::Tensor> inputs, c10::intr
         // Direct execution uses the caller buffers directly. On TRT-RTX with a
         // cuda_graph_strategy set, the engine captures/replays internally during
         // this enqueueV3 call.
-        ctx->enqueueV3(compiled_engine->engine_stream);
+        TORCHTRT_CHECK(
+            ctx->enqueueV3(compiled_engine->engine_stream),
+            "TensorRT enqueueV3 failed; see the TensorRT log for the underlying error");
       } else {
         if (need_cudagraphs_record) {
           // If cudagraphs needs to record a graph, capture the enqueueV3 call in a graph
           c10::cuda::CUDAStream recording_stream = compiled_engine->engine_stream;
           compiled_engine->cudagraph.capture_begin();
-          ctx->enqueueV3(recording_stream);
+          bool enqueue_success = ctx->enqueueV3(recording_stream);
           compiled_engine->cudagraph.capture_end();
+          TORCHTRT_CHECK(enqueue_success, "TensorRT enqueueV3 failed during CUDA graph capture");
           compiled_engine->cudagraph.instantiate();
           if (compiled_engine->profile_execution) {
             cudaError_t debug_dump_err = cudaGraphDebugDotPrint(
@@ -619,7 +622,9 @@ std::vector<at::Tensor> execute_engine(std::vector<at::Tensor> inputs, c10::intr
       }
 
       // Direct execution uses the caller buffers directly
-      ctx->enqueueV3(compiled_engine->engine_stream);
+      TORCHTRT_CHECK(
+          ctx->enqueueV3(compiled_engine->engine_stream),
+          "TensorRT enqueueV3 failed; see the TensorRT log for the underlying error");
 
     } // End engine exeuction (resets to caller stream)
 
