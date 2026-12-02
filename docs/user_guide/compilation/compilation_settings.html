@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=c23e4646"></script>
+    <script src="../../_static/documentation_options.js?v=92f36a88"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -793,7 +793,8 @@ the start of a name, so <code class="docutils literal notranslate"><span class="
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">autocast_excluded_ops</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">set()</span></code></p></td>
 <td><p>Set of <code class="docutils literal notranslate"><span class="pre">torch.ops</span></code> targets always kept in FP32 regardless of other autocast
-decisions. Example: <code class="docutils literal notranslate"><span class="pre">{torch.ops.aten.softmax.int}</span></code>.</p></td>
+decisions. Example: <code class="docutils literal notranslate"><span class="pre">{torch.ops.aten.softmax.int}</span></code>. A <code class="docutils literal notranslate"><span class="pre">type_as</span></code> that changes
+the dtype becomes <code class="docutils literal notranslate"><span class="pre">aten.to.other</span></code>, and either target matches it.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">autocast_max_output_threshold</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">512.0</span></code></p></td>
@@ -858,6 +859,37 @@ with <code class="docutils literal notranslate"><span class="pre">enabled=False<
 and under <code class="docutils literal notranslate"><span class="pre">&quot;reclassify&quot;</span></code>, regions with <code class="docutils literal notranslate"><span class="pre">enabled=False</span></code> and those nested in
 them, where one in another dtype logs as a warning. <code class="docutils literal notranslate"><span class="pre">&quot;reclassify_all&quot;</span></code> logs
 nothing. Regions inside a <code class="docutils literal notranslate"><span class="pre">torch.no_grad()</span></code> block do not count.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">autocast_model_casts</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">&quot;keep&quot;</span></code></p></td>
+<td><p>What autocast does with the casts to FP32 that the model itself writes with a dtype,
+such as <code class="docutils literal notranslate"><span class="pre">x.float()</span></code> or <code class="docutils literal notranslate"><span class="pre">x.to(torch.float32)</span></code>. <code class="docutils literal notranslate"><span class="pre">&quot;keep&quot;</span></code> keeps them. An op that
+autocast runs in the low precision type still casts its inputs to that type, so such
+a cast between two of those ops becomes a round trip, for example float16 to FP32 and
+back. <code class="docutils literal notranslate"><span class="pre">&quot;reclassify&quot;</span></code> removes these round trips from the graph: a cast that autocast
+runs in the low precision type, and whose users all cast their input to that type
+too, keeps the dtype of its input. This makes the graph and the TensorRT network
+smaller, but it is not expected to make the engine faster, since TensorRT already
+removes most of these round trips. With <code class="docutils literal notranslate"><span class="pre">autocast_model_regions=&quot;reclassify&quot;</span></code>
+or <code class="docutils literal notranslate"><span class="pre">&quot;reclassify_all&quot;</span></code> this also covers the casts that inlining adds at the boundary
+of a region. A reclassified <code class="docutils literal notranslate"><span class="pre">to()</span></code> cast that changed the dtype when traced keeps
+<code class="docutils literal notranslate"><span class="pre">copy=True</span></code>, so it still makes the copy it made then. Other casts still cast to
+FP32: an excluded cast, one with a user in FP32, one with a user given a dtype such
+as <code class="docutils literal notranslate"><span class="pre">sum(dtype=torch.float32)</span></code> or that makes only integer or complex values such as
+<code class="docutils literal notranslate"><span class="pre">argmax</span></code>, and one that makes an output of the model. A cast from float16 or
+bfloat16 to FP32 is exact, so the values match <code class="docutils literal notranslate"><span class="pre">&quot;keep&quot;</span></code>, except where an op writes
+in place. In an FP32 model, <code class="docutils literal notranslate"><span class="pre">x.float()</span></code> returns <code class="docutils literal notranslate"><span class="pre">x</span></code> itself, so a write into it
+also changes <code class="docutils literal notranslate"><span class="pre">x</span></code>. <code class="docutils literal notranslate"><span class="pre">&quot;keep&quot;</span></code> gets that wrong once autocast gives <code class="docutils literal notranslate"><span class="pre">x</span></code> the low
+precision type, since the cast then copies, and <code class="docutils literal notranslate"><span class="pre">&quot;reclassify&quot;</span></code> gets it right when
+it removes the cast. When it leaves such a cast and an op writes in place into <code class="docutils literal notranslate"><span class="pre">x</span></code>
+or a view of it after the cast, <code class="docutils literal notranslate"><span class="pre">x</span></code>, its views and its in-place ops stay in FP32,
+so the op that makes <code class="docutils literal notranslate"><span class="pre">x</span></code> runs in FP32. This does not cover a cast of a piece of
+<code class="docutils literal notranslate"><span class="pre">split</span></code>, <code class="docutils literal notranslate"><span class="pre">chunk</span></code> or <code class="docutils literal notranslate"><span class="pre">unbind</span></code>, or of the result of an op such as dropout in eval
+mode or <code class="docutils literal notranslate"><span class="pre">atleast_1d</span></code>. A write into a cast that copied, read through a view of the
+cast, can also give other values than <code class="docutils literal notranslate"><span class="pre">&quot;keep&quot;</span></code>, where <code class="docutils literal notranslate"><span class="pre">&quot;reclassify&quot;</span></code> matches
+PyTorch. To keep an op in FP32, exclude the op, not the cast. <code class="docutils literal notranslate"><span class="pre">x.to(y)</span></code> is such
+a cast too, since export gives it the dtype of <code class="docutils literal notranslate"><span class="pre">y</span></code>. A <code class="docutils literal notranslate"><span class="pre">type_as</span></code> is not: autocast
+chooses its precision as for other ops.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1240,6 +1272,7 @@ rebuilt from scratch:</p>
 <code class="docutils literal notranslate"><span class="pre">autocast_excluded_nodes</span></code>, <code class="docutils literal notranslate"><span class="pre">autocast_excluded_node_names</span></code>,
 <code class="docutils literal notranslate"><span class="pre">autocast_excluded_ops</span></code>, <code class="docutils literal notranslate"><span class="pre">autocast_max_output_threshold</span></code>,
 <code class="docutils literal notranslate"><span class="pre">autocast_max_depth_of_reduction</span></code>, <code class="docutils literal notranslate"><span class="pre">autocast_model_regions</span></code>,
+<code class="docutils literal notranslate"><span class="pre">autocast_model_casts</span></code>,
 <code class="docutils literal notranslate"><span class="pre">decompose_attention</span></code>,
 <code class="docutils literal notranslate"><span class="pre">disabled_constant_fold_exclusions</span></code>, <code class="docutils literal notranslate"><span class="pre">attn_bias_is_causal</span></code>,
 <code class="docutils literal notranslate"><span class="pre">fold_shared_kv_attention</span></code>, <code class="docutils literal notranslate"><span class="pre">deduplicate_weights</span></code>, <code class="docutils literal notranslate"><span class="pre">build_route</span></code>,
