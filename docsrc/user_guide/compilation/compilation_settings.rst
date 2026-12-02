@@ -477,6 +477,26 @@ Graph Partitioning
        form produced by AOT tracing under ``torch.compile`` are supported for
        ``repeat_kv`` style graphs. In the ``bmm`` form, broadcasting a single KV
        head with ``enable_gqa=True`` is not folded.
+   * - ``skip_folding_large_broadcasts``
+     - ``False``
+     - Keep an ``expand`` or ``repeat`` of a constant out of constant folding
+       when folding it would store over 1 MiB more. The engine then stores the
+       small input once, and TensorRT makes the copies at run time. This
+       shrinks engines that broadcast a constant over the batch, such as an
+       attention mask or bias built from small tables. The size includes the
+       clones, permutes, unsqueezes, expands, repeats and slices after the
+       broadcast, since they only hand it on. Some broadcasts still fold. One
+       that a matmul, a convolution or a quantization op reads folds, and so
+       does the query, key or value of attention, because they run slower on a
+       broadcast or need a constant. One whose reader has no other input that
+       changes at run time folds, such as a cast, a reshape or a multiply by a
+       number, because that reader would then run on every copy. With
+       ``decompose_attention=True`` the attention mask folds for that reason,
+       since the decomposition first inverts it or adds zeros to it. A complex
+       broadcast also folds when ``use_complex_decomposition`` is on, which is
+       its default with PyTorch 2.14 or newer. Under ``torch.compile``, weights
+       and buffers are engine inputs, not constants, so this setting does not
+       change their broadcasts. It can change speed either way, so measure it.
    * - ``fallback_pytorch_plugin_ops``
      - ``False``
      - Run operators whose converters insert a TensorRT plugin that runs PyTorch,
@@ -616,7 +636,8 @@ rebuilt from scratch:
 ``autocast_model_casts``,
 ``decompose_attention``,
 ``disabled_constant_fold_exclusions``, ``attn_bias_is_causal``,
-``fold_shared_kv_attention``, ``deduplicate_weights``, ``build_route``,
+``fold_shared_kv_attention``, ``skip_folding_large_broadcasts``,
+``deduplicate_weights``, ``build_route``,
 ``fallback_pytorch_plugin_ops``, ``collapse_high_rank_permutes``,
 ``convert_antialiased_resize``, ``replace_interleave_stack_with_cat``.
 On TensorRT older than 10.14, ``strip_engine_weights`` also invalidates cached engines.

@@ -9,16 +9,13 @@ from typing import Any, Dict, Iterator, Optional, Set, Tuple
 import torch
 from torch_tensorrt._utils import sanitized_torch_version
 from torch_tensorrt.dynamo._settings import CompilationSettings
-from torch_tensorrt.dynamo.lowering.constant_fold_exclusions import (
-    CONSTANT_FOLD_EXCLUSION_META_KEY,
-)
+from torch_tensorrt.dynamo.lowering.constant_fold_exclusions import _core
 from torch_tensorrt.dynamo.lowering.passes.pass_utils import (
     clean_up_graph_after_modifications,
 )
 from torch_tensorrt.dynamo.lowering.passes.reset_folded_constructors import (
     FOLDED_CONSTRUCTOR_META,
     FOLDED_WITHOUT_PARAMETERS_META,
-    _aliases_input,
     _storage_escapes,
 )
 
@@ -309,55 +306,7 @@ class _TorchTensorRTConstantFolder(ConstantFolder):  # type: ignore[misc]
         super().__init__(*args, **kwargs)
         self._first_with_key: Dict[Tuple[Any, ...], torch.fx.Node] = {}
         self._repeat_of: Dict[torch.fx.Node, torch.fx.Node] = {}
-        # Quantization ops excluded from constant folding so TRT sees QDQ
-        # (ModelOpt tensorrt.quantize_op, TorchAO dequantize_affine, TorchAO
-        # NVFP4 dequantize_nvfp4, and TorchAO MXFP4 dequantize_mxfp4 when
-        # those custom ops are registered).
-        self.quantization_ops: Set[torch._ops.OpOverload] = set()
-        # Quantized models register these ops when ModelOpt is imported.
-        for op_name in ("quantize_op", "dynamic_block_quantize_op"):
-            packet = getattr(torch.ops.tensorrt, op_name, None)
-            if packet is not None:
-                self.quantization_ops.add(packet.default)
-
-        try:
-            import torchao  # noqa: F401
-
-            assert torch.ops.torchao.dequantize_affine.default
-            self.quantization_ops.add(torch.ops.torchao.dequantize_affine.default)
-        except Exception:
-            pass
-
-        try:
-            from torchao.quantization.quant_primitives import (  # noqa: F401
-                _dequantize_affine_float8_non_decomposed,
-                _quantize_affine_float8_non_decomposed,
-            )
-
-            self.quantization_ops.add(
-                torch.ops.torchao.quantize_affine_float8_non_decomposed.default
-            )
-            self.quantization_ops.add(
-                torch.ops.torchao.dequantize_affine_float8_non_decomposed.default
-            )
-        except Exception:
-            pass
-
-        try:
-            from torch_tensorrt.dynamo.conversion import nvfp4_custom_op  # noqa: F401
-
-            assert torch.ops.torchao_trt.dequantize_nvfp4.default
-            self.quantization_ops.add(torch.ops.torchao_trt.dequantize_nvfp4.default)
-        except Exception:
-            pass
-
-        try:
-            from torch_tensorrt.dynamo.conversion import mxfp4_custom_op  # noqa: F401
-
-            assert torch.ops.torchao_trt.dequantize_mxfp4.default
-            self.quantization_ops.add(torch.ops.torchao_trt.dequantize_mxfp4.default)
-        except Exception:
-            pass
+        self.quantization_ops = _core._quantization_ops()
 
     def _deduce_value(self, node: torch.fx.Node) -> Any:
         # Readers of a constant often repeat the same op on it, such as one cast per
@@ -388,18 +337,7 @@ class _TorchTensorRTConstantFolder(ConstantFolder):  # type: ignore[misc]
 
     # TODO: Update this function when quantization is added
     def is_impure(self, node: torch.fx.node.Node) -> bool:
-
-        # Folding an observable view loses its relation to the original storage.
-        # Keep the view so the reset pass can clone a fresh allocation once and
-        # rebuild its views, while views of module state keep their aliases.
-        if _aliases_input(node) and _storage_escapes(node):
-            return True
-
-        if node.target in self.quantization_ops:
-            return True
-        # The meta value holds the IDs of the rules that marked this node; it is
-        # empty once every rule that claimed it has been disabled.
-        return bool(node.meta.get(CONSTANT_FOLD_EXCLUSION_META_KEY))
+        return _core._kept_by_folder(node, self.quantization_ops)
 
 
 class _OffloadedConstantFolder(_TorchTensorRTConstantFolder):
