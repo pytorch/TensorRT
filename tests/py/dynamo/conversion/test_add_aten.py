@@ -153,6 +153,22 @@ class TestAddConverter(DispatchTestCase):
         ]
         self.run_test(Read(), inputs)
 
+    @parameterized.expand(
+        [
+            ("add", torch.ops.aten.add.Tensor),
+            ("mul", torch.ops.aten.mul.Tensor),
+            ("floor_divide", torch.ops.aten.floor_divide.default),
+        ]
+    )
+    def test_empty_broadcast(self, _, op):
+        # A size of 0 broadcasts against 1 to 0, as in PyTorch.
+        class Op(nn.Module):
+            def forward(self, x, y):
+                return op(x, y)
+
+        inputs = [torch.ones(2, 0, 3), torch.ones(1, 3)]
+        self.run_test(Op(), inputs)
+
     def test_add_alpha_names_its_layers_apart(self):
         class add(nn.Module):
             def forward(self, lhs_val, rhs_val):

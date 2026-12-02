@@ -480,7 +480,9 @@ def broadcast_to_same_shape(
         expanded_dims = [-1] * len(lhs_val_shape)
 
         for dim in range(rank):
-            expanded_dims[dim] = max(lhs_val_shape[dim], rhs_val_shape[dim])
+            sizes = (lhs_val_shape[dim], rhs_val_shape[dim])
+            # A size of 0 broadcasts against 1 to 0, where max() gives 1.
+            expanded_dims[dim] = 0 if 0 in sizes else max(sizes)
 
         expanded_shape = tuple(expanded_dims)
 
