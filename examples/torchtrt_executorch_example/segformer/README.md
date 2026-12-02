@@ -89,13 +89,19 @@ Build and stage `validate_pte` using
 application uses the ExecuTorch runtime and TensorRT delegate; Python and
 LibTorch are not inference dependencies. On the DRIVE host, provide host paths:
 
+Set `$deployment` to the installed application directory, `$cuda_root` to the
+target CUDA toolkit, `$bundle` to the exported model directory and
+`$native_results` to a new output directory. Validate one saved fixture directly:
+
 ```bash
-bash "$validation/run_cases_host.sh" \
-  "$deployment/bin/validate_pte" "$bundle" "$bundle" \
-  "$native_results" "$deployment/lib" "$cuda_root"
+export LD_LIBRARY_PATH="$deployment/lib:$cuda_root/targets/aarch64-linux/lib:$cuda_root/thor/targets/aarch64-linux/lib"
+"$deployment/bin/validate_pte" \
+  --model="$bundle/model.pte" \
+  --case="$bundle/seed_7" --output="$native_results"
 ```
 
-The same bundle directory holds the `.pte` and its `seed_*` fixtures. The runner
-compares every logit at `atol=rtol=3e-4`, records raw native outputs, and checks
-linked and dynamically loaded libraries. Inspect its final PASS and output
-files before proceeding to a different input.
+Repeat for `seed_19` and `seed_51`, using a distinct output directory each time.
+SegFormer does not need a `--data` argument. The runner compares every logit at
+`atol=rtol=3e-4`, records raw native outputs and saves loaded-library maps.
+Inspect its final PASS and output files. Follow the shared README's manual
+`ldd` and process-map checks to verify runtime dependencies.
