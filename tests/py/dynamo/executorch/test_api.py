@@ -2655,19 +2655,28 @@ def test_driveos_packaging_requires_installed_tensorrt(monkeypatch):
 
 
 @pytest.mark.unit
-def test_runtime_wheel_uses_platform_tensorrt_on_driveos():
+@pytest.mark.parametrize(
+    ("target_platform", "use_rtx", "expected"),
+    [
+        ("driveos", False, "tensorrt"),
+        ("", False, "tensorrt-cu13"),
+        ("", True, "tensorrt-rtx-cu13"),
+    ],
+)
+def test_runtime_wheel_selects_tensorrt_distribution(
+    target_platform, use_rtx, expected
+):
     function = _function_def(_runtime_setup_tree(), "tensorrt_distribution")
     namespace = {
-        "TARGET_PLATFORM": "driveos",
+        "TARGET_PLATFORM": target_platform,
+        "USE_RTX": use_rtx,
     }
     exec(
         compile(ast.Module(body=[function], type_ignores=[]), "<setup.py>", "exec"),
         namespace,
     )
 
-    assert namespace["tensorrt_distribution"]() == "tensorrt"
-    namespace["TARGET_PLATFORM"] = ""
-    assert namespace["tensorrt_distribution"]() == "tensorrt-cu13"
+    assert namespace["tensorrt_distribution"]() == expected
 
 
 @pytest.mark.unit
