@@ -145,4 +145,4 @@ source and `LICENSE`. Check the upstream dataset and checkpoint terms before
 using them beyond this validation example.
 
 For caller-owned CPU input/output buffers and CUDA host registration, see the
-[latency comparison workflow](../native_validation/README.md#reuse-application-buffers-for-inference).
+[native buffer-reuse workflow](../native_validation/README.md#reuse-application-buffers-for-inference).

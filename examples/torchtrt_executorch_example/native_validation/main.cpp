@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -20,6 +21,8 @@
 #include <executorch/extension/module/module.h>
 #include <executorch/extension/tensor/tensor.h>
 #include <executorch/runtime/platform/runtime.h>
+
+#include "optimizations/registered_host_memory.h"
 
 namespace fs = std::filesystem;
 using executorch::extension::Module;
@@ -106,6 +109,7 @@ std::vector<Frame> read_sequence(const fs::path& manifest) {
 int main(int argc, char** argv) {
   try {
     std::string model, data, case_dir, output_dir, feedback, sequence;
+    bool caller_owned = false, register_host = false;
     for (int i = 1; i < argc; ++i) {
       const std::string arg(argv[i]);
       if (arg.rfind("--model=", 0) == 0)
@@ -121,6 +125,10 @@ int main(int argc, char** argv) {
         feedback = arg.substr(15);
       else if (arg.rfind("--bev-sequence=", 0) == 0)
         sequence = arg.substr(15);
+      else if (arg == "--caller-owned-io")
+        caller_owned = true;
+      else if (arg == "--register-host-memory")
+        register_host = true;
       else
         throw std::runtime_error("Unknown argument: " + arg);
     }
@@ -128,7 +136,9 @@ int main(int argc, char** argv) {
         !model.empty() && !output_dir.empty() && (case_dir.empty() != sequence.empty()) &&
             (sequence.empty() || feedback.empty()),
         "Usage: validate_pte --model=file.pte [--data=file.ptd] --output=new-dir "
-        "(--case=dir [--bev-feedback=previous-output_2.bin] | --bev-sequence=manifest.txt)");
+        "(--case=dir [--bev-feedback=previous-output_2.bin] | --bev-sequence=manifest.txt) "
+        "[--caller-owned-io] [--register-host-memory]");
+    require(!register_host || caller_owned, "--register-host-memory requires --caller-owned-io");
     require(!fs::exists(output_dir), "Output directory already exists; use a new directory");
     require(fs::is_regular_file(model), "Model file missing");
     require(data.empty() || fs::is_regular_file(data), "External data file missing");
@@ -136,14 +146,58 @@ int main(int argc, char** argv) {
     executorch::runtime::runtime_init();
     Stream stream;
     executorch::extension::cuda::CallerStreamGuard guard(stream.value);
+    // Storage and registration outlive the module, including exception cleanup.
+    // Never resize these buffers after binding or registering them.
+    std::vector<std::vector<float>> storage, outputs;
+    std::vector<TensorPtr> tensors, output_tensors;
+    std::vector<EValue> values;
+    std::unique_ptr<RegisteredHostMemory> registered;
     Module module(model, data);
     require(module.load() == Error::Ok, "Module.load failed");
+    require(module.load_method("forward") == Error::Ok, "load_method failed");
     const auto meta = module.method_meta("forward");
     require(meta.ok(), "forward metadata missing");
     std::cout << "backends: TensorRT=" << meta->uses_backend("TensorRTBackend")
               << " CUDA=" << meta->uses_backend("CudaBackend") << '\n';
 
     const size_t ninputs = meta->num_inputs();
+    storage.resize(ninputs);
+    for (size_t i = 0; i < ninputs; ++i) {
+      const auto info = meta->input_tensor_meta(i);
+      require(info.ok(), "Non-tensor input unsupported");
+      require(info->scalar_type() == executorch::aten::ScalarType::Float, "Only FP32 inputs supported");
+      require(!caller_owned || !info->is_memory_planned(), "Re-export with --caller-owned-io: planned input");
+      for (size_t d = 0; d < info->dim_order().size(); ++d)
+        require(info->dim_order()[d] == d, "Only contiguous input layout supported");
+      storage[i].resize(info->nbytes() / sizeof(float));
+      std::vector<executorch::aten::SizesType> shape(info->sizes().begin(), info->sizes().end());
+      tensors.push_back(executorch::extension::from_blob(storage[i].data(), shape, info->scalar_type()));
+      values.emplace_back(*tensors.back());
+    }
+    outputs.resize(meta->num_outputs());
+    for (size_t i = 0; i < outputs.size(); ++i) {
+      const auto info = meta->output_tensor_meta(i);
+      require(info.ok(), "Non-tensor output unsupported");
+      require(info->scalar_type() == executorch::aten::ScalarType::Float, "Only FP32 outputs supported");
+      outputs[i].resize(info->nbytes() / sizeof(float));
+      if (caller_owned) {
+        require(!info->is_memory_planned(), "Re-export with --caller-owned-io: planned output");
+        for (size_t d = 0; d < info->dim_order().size(); ++d)
+          require(info->dim_order()[d] == d, "Only contiguous output layout supported");
+        std::vector<executorch::aten::SizesType> shape(info->sizes().begin(), info->sizes().end());
+        output_tensors.push_back(executorch::extension::from_blob(outputs[i].data(), shape, info->scalar_type()));
+        require(module.set_output("forward", EValue(*output_tensors.back()), i) == Error::Ok, "Output binding failed");
+      }
+    }
+    if (register_host) {
+      std::vector<RegisteredHostMemory::Buffer> buffers;
+      for (auto& input : storage)
+        buffers.emplace_back(input.data(), input.size() * sizeof(float));
+      for (auto& output : outputs)
+        buffers.emplace_back(output.data(), output.size() * sizeof(float));
+      registered = std::make_unique<RegisteredHostMemory>(buffers);
+    }
+    std::cout << "caller_owned_io=" << caller_owned << " registered_host_memory=" << register_host << '\n';
     if (!sequence.empty()) {
       require(ninputs == 5 && meta->num_outputs() == 3, "BEV sequence mode requires five inputs and three outputs");
       require(
@@ -157,9 +211,8 @@ int main(int argc, char** argv) {
     bool passed = true;
     size_t total_elements = 0, resets = 0;
     std::vector<float> previous_bev;
-    // Module and caller stream remain alive across all frames. Only the inputs
-    // and returned views are recreated. Keep our own copy of recurrent state:
-    // the next forward may reuse the runtime's output memory.
+    // Reuse input/output storage across frames. Keep a separate copy of BEV
+    // state because the next forward overwrites the output buffer.
     for (size_t frame_index = 0; frame_index < frames.size(); ++frame_index) {
       const auto& frame = frames[frame_index];
       case_dir = frame.directory.string();
@@ -175,37 +228,27 @@ int main(int argc, char** argv) {
         previous_bev.clear();
         ++resets;
       }
-      std::vector<std::vector<float>> storage(ninputs);
-      std::vector<TensorPtr> tensors;
-      std::vector<EValue> values;
       for (size_t i = 0; i < ninputs; ++i) {
-        const auto info = meta->input_tensor_meta(i);
-        require(info.ok(), "Non-tensor input unsupported");
-        require(info->scalar_type() == executorch::aten::ScalarType::Float, "Only FP32 inputs supported");
-        for (size_t d = 0; d < info->dim_order().size(); ++d) {
-          require(info->dim_order()[d] == d, "Only contiguous input layout supported");
-        }
         const fs::path input = (i == 3 && !feedback.empty())
             ? fs::path(feedback)
             : fs::path(case_dir) / ("input_" + std::to_string(i) + ".bin");
-        const size_t count = info->nbytes() / sizeof(float);
+        const size_t count = storage[i].size();
         if (!sequence.empty() && i == 3) {
           if (frame.reset)
-            storage[i].assign(count, 0.0f);
+            std::fill(storage[i].begin(), storage[i].end(), 0.0f);
           else {
             require(previous_bev.size() == count, "Native BEV state missing or wrong size");
-            storage[i] = previous_bev;
+            std::copy(previous_bev.begin(), previous_bev.end(), storage[i].begin());
           }
-        } else
-          storage[i] = read_floats(input, count);
+        } else {
+          const auto loaded = read_floats(input, count);
+          std::copy(loaded.begin(), loaded.end(), storage[i].begin());
+        }
         if (!sequence.empty() && i == 4) {
           require(
               storage[i].size() == 1 && storage[i][0] == (frame.reset ? 0.0f : 1.0f),
               "Fixture has_previous flag disagrees with sequence reset/continue mode");
         }
-        std::vector<executorch::aten::SizesType> shape(info->sizes().begin(), info->sizes().end());
-        tensors.push_back(executorch::extension::from_blob(storage[i].data(), shape, info->scalar_type()));
-        values.emplace_back(*tensors.back());
       }
 
       const auto result = module.forward(values);
@@ -226,17 +269,22 @@ int main(int argc, char** argv) {
           require(tensor.size(d) <= 1 || tensor.strides()[d] == stride, "Output is not contiguous");
           stride *= tensor.size(d);
         }
-        std::vector<float> actual(tensor.numel());
+        auto& actual = outputs[i];
+        require(static_cast<size_t>(tensor.numel()) == actual.size(), "Output size differs from metadata");
         const auto expected = read_floats(fs::path(case_dir) / (stem + ".bin"), actual.size());
         const float* source = tensor.const_data_ptr<float>();
-        cudaPointerAttributes attributes{};
-        const auto queried = cudaPointerGetAttributes(&attributes, source);
-        if (queried == cudaSuccess && attributes.type == cudaMemoryTypeDevice) {
-          check_cuda(cudaMemcpy(actual.data(), source, tensor.nbytes(), cudaMemcpyDeviceToHost), "output download");
+        if (caller_owned) {
+          require(source == actual.data(), "Caller output binding changed");
         } else {
-          require(queried == cudaSuccess || queried == cudaErrorInvalidValue, "Cannot determine output memory type");
-          cudaGetLastError();
-          std::memcpy(actual.data(), source, tensor.nbytes());
+          cudaPointerAttributes attributes{};
+          const auto queried = cudaPointerGetAttributes(&attributes, source);
+          if (queried == cudaSuccess && attributes.type == cudaMemoryTypeDevice) {
+            check_cuda(cudaMemcpy(actual.data(), source, tensor.nbytes(), cudaMemcpyDeviceToHost), "output download");
+          } else {
+            require(queried == cudaSuccess || queried == cudaErrorInvalidValue, "Cannot determine output memory type");
+            cudaGetLastError();
+            std::memcpy(actual.data(), source, tensor.nbytes());
+          }
         }
         size_t mismatches = 0;
         double max_error = 0;

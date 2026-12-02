@@ -10,32 +10,22 @@ runner additionally implements BEVFormer's explicit recurrent-state protocol.
 Image preprocessing, checkpoint loading and reference generation happen offline
 in Python. No exported models, weights, images or benchmark results are shipped.
 
-`benchmark_pte` measures inference latency and process memory for fixed inputs.
-
 ## Source layout
 
 ```text
 native_validation/
-├── CMakeLists.txt                # Builds validate_pte and benchmark_pte
+├── CMakeLists.txt                # Builds validate_pte
 ├── main.cpp                      # Output checks and BEV state feedback
 ├── run_cases_host.sh             # Runs native correctness checks
-├── optimizations/
-│   ├── caller_owned_io.py        # Export with caller-owned CPU buffers
-│   └── registered_host_memory.h  # Register reusable CPU buffers with CUDA
-└── benchmarks/
-    ├── benchmark.cpp             # Native latency and memory measurements
-    ├── benchmark_host.sh         # Launches fresh native processes
-    ├── benchmark_python.py       # PyTorch eager and Python ExecuTorch measurements
-    ├── process_memory.py         # Linux process-memory sampling
-    └── summarize_benchmark.py    # Summarizes measurements
+└── optimizations/
+    ├── caller_owned_io.py        # Export with caller-owned CPU buffers
+    └── registered_host_memory.h  # Register reusable CPU buffers with CUDA
 ```
 
 Regression tests live alongside the existing ExecuTorch tests in
 [`tests/py/dynamo/executorch/`](../../../tests/py/dynamo/executorch).
-
-Both model exporters use the helpers in `optimizations/`. The native benchmark
-includes the registration helper through CMake; the correctness runner remains
-independent of these optional optimizations.
+Both model exporters use the CPU IO planning helper. The native checker accepts
+optional caller-owned buffers and CUDA host registration for either model.
 
 ## Build and stage
 
@@ -54,7 +44,7 @@ cmake -S "$validation" -B "$build" \
   -DCMAKE_CUDA_COMPILER="$CUDA_HOME/bin/nvcc" \
   -DCMAKE_CUDA_ARCHITECTURES=110 \
   -DCMAKE_BUILD_TYPE=Release
-cmake --build "$build" --target validate_pte benchmark_pte -j2
+cmake --build "$build" --target validate_pte -j2
 cmake --install "$build" --prefix "$deployment" --component native_validation
 ```
 
@@ -119,64 +109,19 @@ env -i PATH=/usr/bin:/bin \
   --bev-sequence="$fixtures/sequence.txt" --output="$new_results"
 ```
 
-## Compare execution modes
-
-Use the same checkpoint, inputs, precision and serialized artifact. Do not
-compile during measurement. `benchmarks/benchmark_python.py` accepts `--mode eager` or
-`--mode executorch`, and `--model-family bevformer` or `segformer`. Supply the
-appropriate example directory as `--source-dir` and the checkpoint path.
-BEVFormer's mixed artifact also requires `--data`.
-
-```bash
-python "$validation/benchmarks/benchmark_python.py" \
-  --mode executorch --model-family segformer \
-  --source-dir "$segformer_source" --checkpoint "$checkpoint" \
-  --model "$bundle/model.pte" --case "$one_fixture" \
-  --output "$python_results" --warmup 20 --iterations 100
-
-# Native comparison: run on the host, outside Docker.
-bash "$validation/benchmarks/benchmark_host.sh" \
-  "$deployment/bin/benchmark_pte" "$bundle" "$one_fixture" \
-  "$native_results" "$deployment/lib" "$cuda_root" 20 100 3
-python "$validation/benchmarks/summarize_benchmark.py" "$native_results" \
-  --output "$native_summary"
-```
-
-Repeat Python runs in fresh processes as well; do not compare one Python
-process with several native processes as if those were equivalent samples.
-Each process performs one first call, warmups and measured calls, with full
-output checks before warmup, after warmup and after measurement. Timing starts
-with prepared CPU tensors and ends with completed inference and owned CPU
-outputs. It excludes image decoding, preprocessing and reference comparison.
-
-`benchmarks/process_memory.py` and the native benchmark record Linux RSS, PSS and lifetime
-peak RSS in KiB (1024 bytes); divide by 1024 for MiB. These include runtime
-libraries, fixtures, reference tensors and application buffers. They are not
-total GPU memory and must not be summed with CUDA free-memory snapshots. Peak
-RSS is a historical maximum, not an additional allocation. The Python control
-imports Torch and uses Torch tensors; it does not test a Torch-free Python API.
-
-The October 2026 DRIVE measurements used Python inside the authoring container
-and native C++ on the host. This is a deployment-configuration comparison,
-not an isolated measurement of LibTorch's size. This integration has not yet
-repeated those hardware measurements on the rebased source.
-
 ## Reuse application buffers for inference
 
-The default benchmark materializes outputs into application-owned CPU buffers.
-The optimized path exports public CPU inputs and outputs without arena storage,
-binds reusable output buffers with `Module::set_output`, and optionally registers
-input/output storage with CUDA. Registration happens once before warmup, outside
-the timed calls. The model, precision, GPU computation and correctness tolerance
-are unchanged.
+`validate_pte` reuses CPU input and output storage across frames. By default it
+copies returned outputs into that storage. With `--caller-owned-io`, the model
+is exported without arena allocation for public CPU inputs and outputs, and
+the application binds its output buffers with `Module::set_output`. Returned
+outputs must point to those same buffers, avoiding an extra CPU output copy.
 
-The flags are deliberately separate to compare:
-
-| Configuration | Export | Native benchmark |
-|---|---|---|
-| Original CPU IO | Default | Default |
-| Caller-owned CPU IO | `--caller-owned-io` | `--caller-owned-io` |
-| Registered caller-owned CPU IO | `--caller-owned-io` | `--caller-owned-io --register-host-memory` |
+`--register-host-memory` additionally registers the input and output buffers
+with CUDA once before inference. It requires `--caller-owned-io`. The model,
+precision, GPU computation and output tolerances are unchanged. These options
+also work with `--bev-sequence`; recurrent state still has its own copy so the
+next call cannot overwrite it.
 
 ### Export
 
@@ -201,9 +146,10 @@ checks remain enabled.
 
 ### Build and run
 
-Build `benchmark_pte` using the instructions above. On DRIVE,
-set `RUNNER` to that binary, `BUNDLE` to the freshly exported model directory,
-`FIXTURE` to a saved input/reference directory and `RESULTS` to a new directory.
+Build `validate_pte` using the instructions above. On DRIVE, set `RUNNER` to
+that binary, `BUNDLE` to the freshly exported model directory, `FIXTURE` to a
+saved input/reference directory and `RESULTS` to a new directory. Configure
+`LD_LIBRARY_PATH` for the staged runtime libraries and target CUDA toolkit.
 BEVFormer fixtures are prepared with `prepare_native_cases.py`; SegFormer's
 exporter writes `seed_7`, `seed_19` and `seed_51` fixture directories.
 
@@ -214,42 +160,34 @@ if [[ -f "$BUNDLE/aoti_cuda_blob.ptd" ]]; then
 fi
 "$RUNNER" --model="$BUNDLE/model.pte" "${data[@]}" \
   --case="$FIXTURE" --output="$RESULTS" \
-  --warmup=20 --iterations=100 \
   --caller-owned-io --register-host-memory
 ```
 
-The runner rejects arena-planned public tensors in caller-owned mode and checks
-that each returned output still points to the bound application buffer. It
-checks every value before and after timing. Registered memory is released only
-after GPU work completes and before the buffers are destroyed. Overlapping host
-pages are registered once; partial registration failures release earlier pages.
-Unsupported CUDA host registration is an explicit error, not a silent fallback.
+For BEV sequence validation, replace `--case` with
+`--bev-sequence="$fixtures/sequence.txt"`. The runner keeps the same buffers and
+registrations across the sequence, fills inputs in place, and checks every
+output against the frame's reference. It writes raw outputs, `comparisons.tsv`
+and loaded-library maps, as in the default path; it does not measure latency
+or memory.
 
-Repeat each configuration in fresh processes for the same two input snapshots,
-three launches per snapshot. Use separate result directories and the same
-clocks, precision and input/output boundary. Timings include model execution,
-GPU completion and delivery into CPU result buffers. `metadata.tsv` records the
-chosen options; `latency.tsv`, `memory.tsv` and `comparisons.tsv` retain the
-measurements and correctness checks. Do not combine runs with different options
-into a single mean.
+The runner rejects arena-planned public tensors in caller-owned mode and checks
+that each returned output still points to the bound application buffer.
+Registered memory is released after GPU work completes and before the buffers
+are destroyed. Overlapping host pages are registered once; partial registration
+failures release earlier pages. Unsupported CUDA host registration is an
+explicit error, not a silent fallback.
 
 ### Validation scope
 
-This integrates the caller-owned buffer strategy into the example runner. A
-fresh DRIVE build, export and benchmark is required to measure its effect on
-this branch. The baseline and optimized modes use the same model, precision and
-correctness tolerances; no CUDA Graph or shared-scratch settings are changed.
-
-CPU regression checks:
+A fresh DRIVE build and export are required to validate the complete native
+path on the target. CPU regression checks cover the optimization helpers:
 
 ```bash
 python -m pytest -v \
   tests/py/dynamo/executorch/test_caller_owned_io.py \
-  tests/py/dynamo/executorch/test_registered_host_memory.py \
-  tests/py/dynamo/executorch/test_benchmark_profiles.py \
-  tests/py/dynamo/executorch/test_benchmark_summary.py \
-  tests/py/dynamo/executorch/test_process_memory.py
+  tests/py/dynamo/executorch/test_registered_host_memory.py
 ```
 
-The output-spec tests need PyTorch but no GPU. The host-registration tests compile
-against a fake CUDA API and test page merging and cleanup, not GPU transfer speed.
+The output-spec tests need PyTorch but no GPU. The host-registration test
+compiles against a fake CUDA API and checks page merging and cleanup, not GPU
+transfer speed.

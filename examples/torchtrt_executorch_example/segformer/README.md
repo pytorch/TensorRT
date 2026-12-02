@@ -107,4 +107,4 @@ Inspect its final PASS and output files. Follow the shared README's manual
 `ldd` and process-map checks to verify runtime dependencies.
 
 For caller-owned buffers and CUDA host registration, see the
-[latency comparison workflow](../native_validation/README.md#reuse-application-buffers-for-inference).
+[native buffer-reuse workflow](../native_validation/README.md#reuse-application-buffers-for-inference).
