@@ -10,7 +10,6 @@ import torch
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.lowering.passes.collapse_high_rank_permutes import (
     _chains,
-    _rank,
     _reshaped_clones,
     _set_vals,
     _static_sizes,
@@ -66,10 +65,10 @@ def _rewrite_expand(
     In row-major order the result repeats each block of the dims from d on, so
     reshaping the input to (A, 1, B) and expanding that to (A, k, B) gives the same
     values, where A is the size of the dims before d and B the size of the rest.
-    Each reshape that reads the result must come back to at most 8 dims, and
-    ``torch_executed_modules`` must not keep the expand, a clone or a reshape of the
-    result in PyTorch. Otherwise the graph stays split right there, and the expanded
-    tensor instead of the input would cross an engine boundary.
+    Each op that reads the result must have a static shape of at most 8 dims, and
+    ``torch_executed_modules`` must not keep the expand, a clone or such an op in
+    PyTorch. Otherwise the expanded tensor instead of the input would cross an engine
+    boundary.
     """
     if len(unsqueeze.users) != 1:
         return False
@@ -83,7 +82,10 @@ def _rewrite_expand(
     if shape is None or out is None or 0 in out or clones is None:
         return False
     readers = [u for n in [expand, *clones] for u in n.users if u not in clones]
-    if any(_rank(r) > trt.Dims.MAX_DIMS for r in readers) or any(
+    if any(
+        _static_sizes(r) is None or r.meta["val"].ndim > trt.Dims.MAX_DIMS
+        for r in readers
+    ) or any(
         node_in_torch_executed_module(n, settings.torch_executed_modules)
         for n in [expand, *clones, *readers]
     ):

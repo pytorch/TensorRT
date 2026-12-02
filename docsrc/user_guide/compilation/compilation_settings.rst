@@ -510,13 +510,11 @@ Graph Partitioning
          graph output included;
        * in a permute chain, the reshape before the permute has another reader;
        * in an expand chain, a shape has a size of 0, the unsqueeze has another reader,
-         the expand repeats more than the new dimension, or a reshape that reads it has
-         more than 8 dimensions.
+         the expand repeats more than the new dimension, or a reshape that reads it does
+         not have a static shape or has more than 8 dimensions.
 
-       The expand rewrite helps only when the ops that read the repeated tensor also
-       run in TensorRT. Otherwise the engine hands the larger, repeated tensor to
-       PyTorch. Fewer, larger engines can need much more time and memory to build and
-       to run, so measure it.
+       Fewer, larger engines can need much more time and memory to build and to run,
+       so measure it.
    * - ``convert_antialiased_resize``
      - ``False``
      - Run antialiased bilinear and bicubic resize (``F.interpolate`` with
