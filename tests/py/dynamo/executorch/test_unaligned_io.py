@@ -11,6 +11,7 @@ The delegate copies such a buffer through an aligned one. Buffers ``save()`` pla
 that copy, so their offsets are checked in the saved program.
 """
 
+import importlib
 import importlib.util
 import subprocess
 import sys
@@ -21,6 +22,13 @@ import pytest
 pytest.importorskip("executorch.exir")
 
 import torch  # noqa: E402
+import torch_tensorrt  # noqa: E402
+
+_COMPANION = (
+    "torch_tensorrt_executorch_rtx_runtime"
+    if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx
+    else "torch_tensorrt_executorch_runtime"
+)
 
 _CHILD = textwrap.dedent("""
     import sys
@@ -44,7 +52,7 @@ _CHILD = textwrap.dedent("""
     actual = method.execute(inputs)[0]
     torch.cuda.synchronize()
     assert torch.equal(actual.cpu(), expected), (actual.cpu() - expected).abs().max()
-    """)
+    """).replace("import torch_tensorrt_executorch_runtime", f"import {_COMPANION}")
 
 
 @pytest.fixture(autouse=True)
@@ -62,7 +70,7 @@ class _AddMul(torch.nn.Module):
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float16])
 def test_an_input_off_the_256_byte_boundary_gives_the_right_answer(tmp_path, dtype):
-    if importlib.util.find_spec("torch_tensorrt_executorch_runtime") is None:
+    if importlib.util.find_spec(_COMPANION) is None:
         pytest.skip("needs the torch_tensorrt_executorch_runtime package")
     import torch_tensorrt
     from executorch.exir import ExecutorchBackendConfig

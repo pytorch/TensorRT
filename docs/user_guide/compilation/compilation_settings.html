@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=283f7d79"></script>
+    <script src="../../_static/documentation_options.js?v=c23e4646"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -756,7 +756,17 @@ numerically sensitive. Enable it with <code class="docutils literal notranslate"
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">enable_autocast</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
 <td><p>Enable graph-aware automatic mixed precision. Analyses op outputs and reduction
-depths to assign each node to FP32 or low precision.</p></td>
+depths to assign each node to FP32 or low precision. An op that reads a floating
+point weight or a number that becomes <code class="docutils literal notranslate"><span class="pre">inf</span></code> in the low precision type, such as
+a BatchNorm running variance of <code class="docutils literal notranslate"><span class="pre">1e6</span></code> in <code class="docutils literal notranslate"><span class="pre">torch.float16</span></code>, stays in FP32.
+This needs no calibration data. Numbers inside a <code class="docutils literal notranslate"><span class="pre">torch.no_grad()</span></code> block,
+weights that such a block reads when it writes in place, and the other cases in
+<a class="reference internal" href="../../contributors/autocast.html#autocast-design"><span class="std std-ref">Autocast and Precision Management</span></a> are not covered yet. Refit cannot change these
+precisions, so it raises a <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code> when new weights need more ops in
+FP32, or when an op kept for its constants is gone from the new graph; compile
+the model again then. An engine saved by an earlier version kept no ops in FP32
+for their constants, so it must be compiled again to refit when its new
+weights or the numbers in its graph become <code class="docutils literal notranslate"><span class="pre">inf</span></code> in the low precision type.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">autocast_low_precision_type</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>

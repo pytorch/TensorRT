@@ -6,6 +6,8 @@
 // A tensor whose type differs from its engine binding would be read or written as the binding's type. A float64 model
 // compiled without truncate_double gives such a program: its engine binds float32 while the program keeps float64.
 
+#include "test_engine_family.h"
+
 #include "torch_tensorrt/executorch/EngineHandle.h"
 
 #include <executorch/runtime/core/evalue.h>
@@ -48,7 +50,7 @@ std::vector<uint8_t> wrap_plan(const nvinfer1::IHostMemory& plan, bool alias = f
   std::memcpy(blob.data() + 16, &engine_size, sizeof(engine_size));
   std::memcpy(blob.data() + metadata_offset, metadata.data(), metadata.size());
   std::memcpy(blob.data() + engine_offset, plan.data(), plan.size());
-  return blob;
+  return executorch_test::engine_family_blob(std::move(blob));
 }
 
 // y = 2x + 1 on float32.

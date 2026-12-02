@@ -36,8 +36,10 @@ def _export(
     delegates=None,
     operators=(),
     boundary_devices=(),
+    example=_EXPORT,
+    backend_id="TensorRTBackend",
 ):
-    tree = ast.parse(_EXPORT.read_text())
+    tree = ast.parse(example.read_text())
     main = next(
         node
         for node in tree.body
@@ -47,6 +49,7 @@ def _export(
         shape=(64, 64),
         cuda=lambda: tensor,
         flatten=lambda: [SimpleNamespace(item=lambda: 0.5)],
+        unique=lambda: SimpleNamespace(numel=lambda: 1),
     )
 
     class Model:
@@ -67,6 +70,9 @@ def _export(
 
     namespace = {
         "argparse": argparse,
+        "importlib": SimpleNamespace(import_module=lambda name: None),
+        "os": SimpleNamespace(environ={}),
+        "get_backend_id": lambda: "TensorRTBackend",
         "Path": Path,
         "sys": sys,
         "CoalescedModel": Model,
@@ -78,6 +84,7 @@ def _export(
             no_grad=nullcontext,
             randn=lambda _: tensor,
             ones=lambda _: tensor,
+            isfinite=lambda _: SimpleNamespace(all=lambda: True),
             export=SimpleNamespace(export=lambda *args: None),
         ),
         "torch_tensorrt": SimpleNamespace(
@@ -85,8 +92,10 @@ def _export(
         ),
         "CudaPartitioner": lambda *args: None,
         "CudaBackend": SimpleNamespace(
-            generate_method_name_compile_spec=lambda _: None
+            generate_method_name_compile_spec=lambda _: None,
+            __name__="CudaBackend",
         ),
+        "get_backend_id": lambda: backend_id,
         # The two schema names the device check needs. A real enum, so the example's own
         # DeviceType(device).name works unchanged.
         "Tensor": _Tensor,
@@ -130,10 +139,10 @@ def _export(
             )
         ),
     }
-    monkeypatch.setattr(sys, "argv", [str(_EXPORT), "--model_path", str(path)])
+    monkeypatch.setattr(sys, "argv", [str(example), "--model_path", str(path)])
     # The module's own assignments, then main. Compiling main alone left every module-level constant
     # to be supplied by this test, which is how the boundary names stopped being checked at all.
-    module = ast.parse(_EXPORT.read_text(encoding="utf-8"))
+    module = ast.parse(example.read_text(encoding="utf-8"))
     # The module's plain constant assignments, then main. Anything else at module level needs stubs
     # this test has no reason to grow, and the constants are what was going unread.
     body = [
@@ -145,10 +154,43 @@ def _export(
     ]
     body.append(main)
     exec(
-        compile(ast.Module(body=body, type_ignores=[]), str(_EXPORT), "exec"),
+        compile(ast.Module(body=body, type_ignores=[]), str(example), "exec"),
         namespace,
     )
     namespace["main"]()
+
+
+@pytest.mark.parametrize("script", ["export_coalesced.py", "export_device_resident.py"])
+@pytest.mark.parametrize("backend_id", ["TensorRTBackend", "TensorRTRTXBackend"])
+@pytest.mark.parametrize("contents", ["both", "cuda_only", "trt_only", "wrong_family"])
+def test_examples_require_the_selected_backend_and_cuda(
+    monkeypatch, tmp_path, script, backend_id, contents
+):
+    other_backend = (
+        "TensorRTRTXBackend" if backend_id == "TensorRTBackend" else "TensorRTBackend"
+    )
+    delegates = {
+        "both": (backend_id, "CudaBackend", backend_id),
+        "cuda_only": ("CudaBackend",),
+        "trt_only": (backend_id,),
+        "wrong_family": (other_backend, "CudaBackend"),
+    }[contents]
+    path = tmp_path / "model.pte"
+    context = (
+        nullcontext()
+        if contents == "both"
+        else pytest.raises(SystemExit, match="missing")
+    )
+    with context:
+        _export(
+            monkeypatch,
+            path,
+            example=_EXPORT.with_name(script),
+            backend_id=backend_id,
+            delegates=delegates,
+        )
+    assert path.exists() == (contents == "both")
+    assert not path.with_name(path.name + ".staged").exists()
 
 
 # m.v2 is the case that decides the naming form: with_suffix() would replace .v2 and write
@@ -199,6 +241,9 @@ def test_the_cuda_gate_precedes_the_load(monkeypatch, optimize, is_cuda, remove_
 
     namespace = {
         "argparse": argparse,
+        "importlib": SimpleNamespace(import_module=lambda name: None),
+        "os": SimpleNamespace(environ={}),
+        "get_backend_id": lambda: "TensorRTBackend",
         "Path": Path,
         "torch": SimpleNamespace(
             float32=object(),
@@ -291,6 +336,9 @@ def test_the_runner_rejects_an_output_that_came_back_on_the_host(
     )
     namespace = {
         "argparse": argparse,
+        "importlib": SimpleNamespace(import_module=lambda name: None),
+        "os": SimpleNamespace(environ={}),
+        "get_backend_id": lambda: "TensorRTBackend",
         "Path": Path,
         "torch": SimpleNamespace(
             float32=object(),
@@ -327,6 +375,9 @@ def test_the_runner_refuses_to_start_without_cuda(monkeypatch):
     ]
     namespace = {
         "argparse": argparse,
+        "importlib": SimpleNamespace(import_module=lambda name: None),
+        "os": SimpleNamespace(environ={}),
+        "get_backend_id": lambda: "TensorRTBackend",
         "Path": Path,
         "torch": SimpleNamespace(
             float32=object(),

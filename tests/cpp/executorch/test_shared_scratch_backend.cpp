@@ -58,6 +58,8 @@
 // job is the standard channel having been cancelled, which the same workflow
 // already carries a comment about.
 
+#include "test_engine_family.h"
+
 #include "torch_tensorrt/executorch/EngineHandle.h"
 #include "torch_tensorrt/executorch/PooledScratchInstall.h"
 #include "torch_tensorrt/executorch/SharedScratchPool.h"
@@ -263,7 +265,7 @@ std::vector<std::uint8_t> wrap_engine_plan(const nvinfer1::IHostMemory& plan) {
   write_field(blob, kEngineSizeField, static_cast<std::uint64_t>(plan.size()));
   std::memcpy(blob.data() + metadata_offset, metadata.data(), metadata.size());
   std::memcpy(blob.data() + engine_offset, plan.data(), plan.size());
-  return blob;
+  return executorch_test::engine_family_blob(std::move(blob));
 }
 
 std::vector<std::uint8_t> build_engine_blob(bool needs_scratch, int rows = kRows, int cols = kCols) {
@@ -1999,6 +2001,9 @@ TEST_F(SharedScratchBackendTest, AFailedPooledAllocationLeavesTheDeviceLockFreeA
 // shows. It runs the second profile, whose bound is the smaller, so a bound read
 // from the first profile, or the largest over both, shows too.
 TEST_F(SharedScratchBackendTest, AnEngineWhoseSizeQueryFailsRunsWithThePoolEnabled) {
+#ifdef TRT_MAJOR_RTX
+  GTEST_SKIP() << "TensorRT-RTX 1.7 has no NonZero implementation for this size-query failure fixture";
+#endif
   const std::vector<std::uint8_t> blob = build_data_dependent_size_engine_blob();
   ASSERT_FALSE(blob.empty()) << "TensorRT could not build the data-dependent-size engine";
   const std::int64_t profile_bytes = engine_scratch_requirement(blob);

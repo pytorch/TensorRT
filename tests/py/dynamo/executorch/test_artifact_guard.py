@@ -206,7 +206,8 @@ def test_cuda_path_must_be_an_actual_entry(artifact, suffix):
     assert "RUNPATH carries no nvidia/cu13/lib" in result.stderr
 
 
-def test_an_absolute_runpath_entry_is_rejected(artifact):
+@pytest.mark.parametrize("policy", [None, _X86, "editable"])
+def test_only_editable_builds_allow_absolute_runpath_entries(artifact, policy):
     """A build machine path baked into a published wheel fails on a user's machine and nowhere else,
     so the rule that catches it needs a test of its own. The expected value is passed in so the
     equality rule above is satisfied and this rule is the one being measured.
@@ -214,13 +215,18 @@ def test_an_absolute_runpath_entry_is_rejected(artifact):
     data, invoke, runtime = artifact
     data["needed"].append("libcudart.so.13")
     data["runpath"] = _RUNPATH + ":/opt/buildbot/stage/lib"
-    result = invoke(options=[str(runtime), data["runpath"]])
+    options = [str(runtime), data["runpath"]] + ([policy] if policy else [])
+    result = invoke(options=options)
+    if policy == "editable":
+        _ok(result)
+        return
     assert result.returncode != 0
     assert "not relative to the artifact" in result.stderr
     assert "/opt/buildbot/stage/lib" in result.stderr
 
 
-def test_an_empty_runpath_entry_is_rejected(artifact):
+@pytest.mark.parametrize("policy", [None, _X86, "editable"])
+def test_an_empty_runpath_entry_is_rejected(artifact, policy):
     """An empty field is the working directory to the loader, which is the worst entry to publish and
     the easiest to introduce: a trailing separator is enough. It reads as nothing, so the rule had to
     name it before testing, or the shell strips it and the check passes.
@@ -228,7 +234,8 @@ def test_an_empty_runpath_entry_is_rejected(artifact):
     data, invoke, runtime = artifact
     data["needed"].append("libcudart.so.13")
     data["runpath"] = _RUNPATH + ":"
-    result = invoke(options=[str(runtime), data["runpath"]])
+    options = [str(runtime), data["runpath"]] + ([policy] if policy else [])
+    result = invoke(options=options)
     assert result.returncode != 0
     assert "not relative to the artifact" in result.stderr
     assert "empty" in result.stderr
@@ -520,7 +527,9 @@ def test_the_lane_that_runs_this_file_installs_the_tools_it_needs() -> None:
     )
 
 
-def _native_project(tmp_path, tools, *, mutation=None, static_cuda=False):
+def _native_project(
+    tmp_path, tools, *, mutation=None, static_cuda=False, editable=False
+):
     native = tmp_path / "native"
     shutil.copytree(_NATIVE, native)
     cmake_file = native / "CMakeLists.txt"
@@ -652,13 +661,41 @@ def _native_project(tmp_path, tools, *, mutation=None, static_cuda=False):
             f"-DCMAKE_PREFIX_PATH={prefix}",
             f"-DTORCH_TENSORRT_PATCHELF={tools['patchelf']}",
             f"-DTORCH_TENSORRT_READELF={tools['readelf']}",
+            f"-DTORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD={'ON' if editable else 'OFF'}",
         ]
     )
     return configure, build, runtime_dir
 
 
+@pytest.mark.parametrize("editable", [False, True])
+def test_native_policy_matches_install_mode(tmp_path, native_tools, editable):
+    configure, build, _ = _native_project(tmp_path, native_tools, editable=editable)
+    _ok(configure)
+    guard = tmp_path / "native/check_imports_executorch_runtime.sh"
+    original = tmp_path / "original-guard.sh"
+    shutil.copy2(guard, original)
+    arguments = tmp_path / "guard-arguments.json"
+    guard.write_text(
+        "#!/bin/sh\n"
+        f"{shlex.quote(sys.executable)} -c "
+        + shlex.quote(
+            "import json,sys; from pathlib import Path; "
+            f"Path({str(arguments)!r}).write_text(json.dumps(sys.argv[1:]))"
+        )
+        + ' "$@"\n'
+        + f'exec sh {shlex.quote(str(original))} "$@"\n'
+    )
+    _ok(_run([native_tools["cmake"], "--build", str(build)]))
+    invocation = json.loads(arguments.read_text())
+    assert len(invocation) == 5
+    assert invocation[-1] == ("editable" if editable else _X86)
+
+
 @pytest.mark.parametrize("mutation", [None, "remove", "early_return", "inert"])
-def test_production_post_build_rejects_bad_artifact(tmp_path, native_tools, mutation):
+@pytest.mark.parametrize("editable", [False, True])
+def test_production_post_build_rejects_bad_artifact(
+    tmp_path, native_tools, mutation, editable
+):
     tools = dict(native_tools)
     real_patchelf = tools["patchelf"]
     wrapper = tmp_path / "patchelf-with-bad-needed"
@@ -671,7 +708,9 @@ def test_production_post_build_rejects_bad_artifact(tmp_path, native_tools, muta
     )
     wrapper.chmod(0o755)
     tools["patchelf"] = str(wrapper)
-    configure, build, _ = _native_project(tmp_path, tools, mutation=mutation)
+    configure, build, _ = _native_project(
+        tmp_path, tools, mutation=mutation, editable=editable
+    )
     _ok(configure)
     result = _run(
         [
@@ -824,35 +863,24 @@ def test_guard_removal_controls(artifact, tmp_path, mutation):
 
 @pytest.mark.unit
 def test_every_layer_spells_the_backend_id_the_same_way() -> None:
-    """The exporter derives the id written into a program from the delegate class's name, while the
-    library that answers to it, the runtime package and the examples each spell it out, so a rename
-    would change what new programs ask for and nothing would refuse until load time.
+    """Every native registration must have a matching exporter backend class.
+
+    Check all build variants, including the RTX registration. Example delegate
+    checks are exercised by test_example_boundaries rather than source spelling.
     """
     native = (
         _ROOT / "cpp/src/torch_tensorrt/executorch/TensorRTBackend.cpp"
     ).read_text(encoding="utf-8")
-    registered = re.search(r"Backend kBackendId\{\s*\"([^\"]+)\"", native)
+    registered = set(re.findall(r'Backend kBackendId\{\s*"([^"]+)"', native))
     assert registered, "the native registration does not name a backend"
-    name = registered.group(1)
     exported = ast.parse(
         (_ROOT / "py/torch_tensorrt/executorch/backend.py").read_text(encoding="utf-8")
     )
-    classes = [
-        node.name
-        for node in exported.body
-        if isinstance(node, ast.ClassDef) and node.name == name
-    ]
-    assert classes == [name], (
-        f"the exporter derives the backend id from a class name, and no class is called {name!r}, "
-        "so exported programs would ask for a backend the delegate does not register"
+    classes = {node.name for node in exported.body if isinstance(node, ast.ClassDef)}
+    assert registered <= classes, (
+        "native backend registrations have no matching Python class: "
+        f"{sorted(registered - classes)}"
     )
-    spellings = {
-        "py/torch-tensorrt-executorch-runtime/torch_tensorrt_executorch_runtime/__init__.py": f'BACKEND_NAME = "{name}"',
-        "examples/torchtrt_executorch_example/export_device_resident.py": f'"{name}"',
-        "examples/torchtrt_executorch_example/export_coalesced.py": f'"{name}"',
-    }
-    for path, spelling in spellings.items():
-        assert spelling in (_ROOT / path).read_text(encoding="utf-8"), (path, spelling)
 
 
 @pytest.mark.unit

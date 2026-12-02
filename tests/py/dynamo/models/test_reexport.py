@@ -19,7 +19,7 @@ if importlib.util.find_spec("torchvision"):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_base_full_compile(ir, tmpdir):
+def test_base_full_compile(tmpdir):
     """
     This tests export serde functionality on a base model
     which is fully TRT convertible
@@ -45,7 +45,6 @@ def test_base_full_compile(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -78,7 +77,7 @@ def test_base_full_compile(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_base_full_compile_multiple_outputs(ir, tmpdir):
+def test_base_full_compile_multiple_outputs(tmpdir):
     """
     This tests export serde functionality on a base model
     with multiple outputs which is fully TRT convertible
@@ -107,7 +106,6 @@ def test_base_full_compile_multiple_outputs(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -143,7 +141,7 @@ def test_base_full_compile_multiple_outputs(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_no_compile(ir, tmpdir):
+def test_no_compile(tmpdir):
     """
     This tests export serde functionality on a model
     which won't convert to TRT because of min_block_size=5 constraint
@@ -171,7 +169,6 @@ def test_no_compile(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
     }
@@ -205,7 +202,7 @@ def test_no_compile(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_hybrid_relu_fallback(ir, tmpdir):
+def test_hybrid_relu_fallback(tmpdir):
     """
     This tests export save and load functionality on a hybrid
     model with Pytorch and TRT segments. Relu (unweighted) layer is forced to
@@ -235,7 +232,6 @@ def test_hybrid_relu_fallback(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "torch_executed_ops": {"torch.ops.aten.relu.default"},
         "cache_built_engines": False,
@@ -273,7 +269,7 @@ def test_hybrid_relu_fallback(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18(ir, tmpdir):
+def test_resnet18(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model
     """
@@ -289,7 +285,6 @@ def test_resnet18(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -320,7 +315,7 @@ def test_resnet18(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_hybrid_conv_fallback(ir, tmpdir):
+def test_hybrid_conv_fallback(tmpdir):
     """
     This tests export save and load functionality on a hybrid
     model where a conv (a weighted layer)  has been forced to fallback to Pytorch.
@@ -349,7 +344,6 @@ def test_hybrid_conv_fallback(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "torch_executed_ops": {"torch.ops.aten.convolution.default"},
         "cache_built_engines": False,
@@ -384,7 +378,7 @@ def test_hybrid_conv_fallback(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_arange_export(ir, tmpdir):
+def test_arange_export(tmpdir):
     """
     This tests export save and load functionality on a arange static graph
     Here the arange output is a static constant (which is registered as input to the graph)
@@ -412,7 +406,6 @@ def test_arange_export(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -445,7 +438,7 @@ def test_arange_export(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18_dynamic(ir, tmpdir):
+def test_resnet18_dynamic(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model with dynamic shapes
     """
@@ -464,7 +457,6 @@ def test_resnet18_dynamic(ir, tmpdir):
                 name="x",
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -525,7 +517,7 @@ def test_resnet18_dynamic(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18_dynamic_manual_retrace(ir, tmpdir):
+def test_resnet18_dynamic_manual_retrace(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model with dynamic shapes
     """
@@ -544,7 +536,6 @@ def test_resnet18_dynamic_manual_retrace(ir, tmpdir):
                 name="x",
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -600,7 +591,7 @@ def test_resnet18_dynamic_manual_retrace(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18_dynamic_fallback(ir, tmpdir):
+def test_resnet18_dynamic_fallback(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model with dynamic shapes and fallback
     """
@@ -619,7 +610,6 @@ def test_resnet18_dynamic_fallback(ir, tmpdir):
                 name="x",
             )
         ],
-        "ir": ir,
         "torch_executed_ops": {"torch.ops.aten.convolution.default"},
         "min_block_size": 1,
         "cache_built_engines": False,
@@ -676,7 +666,7 @@ def test_resnet18_dynamic_fallback(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_bitwise_and_dynamic_fallback(ir, tmpdir):
+def test_bitwise_and_dynamic_fallback(tmpdir):
     """
     This tests export save and load functionality on a bitwise_and model with dynamic shapes and fallback
     """
@@ -698,7 +688,6 @@ def test_bitwise_and_dynamic_fallback(ir, tmpdir):
     model = bitwise_and()
     compile_spec = {
         "inputs": torchtrt_inputs,
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -759,7 +748,7 @@ def test_bitwise_and_dynamic_fallback(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_bitwise_and_dynamic_fallback_manual_reexport(ir, tmpdir):
+def test_bitwise_and_dynamic_fallback_manual_reexport(tmpdir):
     """
     This tests export save and load functionality on a bitwise_and model with dynamic shapes and fallback
     """
@@ -781,7 +770,6 @@ def test_bitwise_and_dynamic_fallback_manual_reexport(ir, tmpdir):
     model = bitwise_and()
     compile_spec = {
         "inputs": torchtrt_inputs,
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -840,7 +828,7 @@ def test_bitwise_and_dynamic_fallback_manual_reexport(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_random_dynamic_fallback(ir, tmpdir):
+def test_random_dynamic_fallback(tmpdir):
     """
     This tests export save and load functionality on a random model with dynamic shapes and fallback
     """
@@ -874,7 +862,6 @@ def test_random_dynamic_fallback(ir, tmpdir):
     torch_inputs_bs50 = (torch.randn((50, 784), dtype=torch.float32).cuda(),)
     compile_spec = {
         "inputs": inputs,
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -936,7 +923,7 @@ def test_random_dynamic_fallback(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_save_with_dynamic_shapes_api(ir, tmpdir):
+def test_save_with_dynamic_shapes_api(tmpdir):
     """
     This tests the torch_tensorrt.save() API with dynamic_shapes parameter
     to preserve dynamic shape specifications during serialization
@@ -956,7 +943,6 @@ def test_save_with_dynamic_shapes_api(ir, tmpdir):
                 name="x",
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -1280,7 +1266,7 @@ def test_save_mixed_static_dynamic_inputs(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_save_with_kwarg_inputs_dynamic(ir, tmpdir):
+def test_save_with_kwarg_inputs_dynamic(tmpdir):
     """
     Test saving with dynamic shapes in kwarg_inputs
 
@@ -1347,7 +1333,6 @@ def test_save_with_kwarg_inputs_dynamic(ir, tmpdir):
 
     compile_spec = {
         "inputs": compile_inputs,
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -1384,7 +1369,7 @@ def test_save_with_kwarg_inputs_dynamic(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_explicit_dynamic_shapes_takes_precedence(ir, tmpdir):
+def test_explicit_dynamic_shapes_takes_precedence(tmpdir):
     """
     Test that explicit dynamic_shapes parameter takes precedence over
     inferred dynamic shapes from Input objects
@@ -1424,7 +1409,6 @@ def test_explicit_dynamic_shapes_takes_precedence(ir, tmpdir):
 
     compile_spec = {
         "inputs": compile_inputs,
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,

@@ -184,7 +184,17 @@ numerically sensitive. Enable it with ``enable_autocast=True``.
    * - ``enable_autocast``
      - ``False``
      - Enable graph-aware automatic mixed precision. Analyses op outputs and reduction
-       depths to assign each node to FP32 or low precision.
+       depths to assign each node to FP32 or low precision. An op that reads a floating
+       point weight or a number that becomes ``inf`` in the low precision type, such as
+       a BatchNorm running variance of ``1e6`` in ``torch.float16``, stays in FP32.
+       This needs no calibration data. Numbers inside a ``torch.no_grad()`` block,
+       weights that such a block reads when it writes in place, and the other cases in
+       :ref:`autocast_design` are not covered yet. Refit cannot change these
+       precisions, so it raises a ``RuntimeError`` when new weights need more ops in
+       FP32, or when an op kept for its constants is gone from the new graph; compile
+       the model again then. An engine saved by an earlier version kept no ops in FP32
+       for their constants, so it must be compiled again to refit when its new
+       weights or the numbers in its graph become ``inf`` in the low precision type.
    * - ``autocast_low_precision_type``
      - ``None``
      - The reduced precision to cast down to. Supported: ``torch.float16``,

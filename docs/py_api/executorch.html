@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=283f7d79"></script>
+    <script src="../_static/documentation_options.js?v=c23e4646"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -1041,12 +1041,7 @@ not from this value.</p>
 <dl class="py class">
 <dt class="sig sig-object py" id="torch_tensorrt.executorch.TensorRTBackend">
 <em class="property"><span class="pre">final</span><span class="w"> </span><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">torch_tensorrt.executorch.</span></span><span class="sig-name descname"><span class="pre">TensorRTBackend</span></span><a class="reference internal" href="../_modules/torch_tensorrt/executorch/backend.html#TensorRTBackend"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.executorch.TensorRTBackend" title="Link to this definition">#</a></dt>
-<dd><p>Backend that serializes TensorRT engines for the native ExecuTorch runtime.</p>
-<p>The partition contains a single execute_engine node; we extract the engine
-and metadata, store the engine as named data (in the .pte, or with
-external_engine_data in a .ptd file), and encode its key and the metadata as a
-standalone blob. The C++ runtime
-backend parses that blob directly without the legacy Torch-TensorRT C++ runtime.</p>
+<dd><p>Serialize standard TensorRT engines for the native TensorRT delegate.</p>
 </dd></dl>
 
 </section>

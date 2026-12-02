@@ -12,6 +12,7 @@ import subprocess
 import sys
 import types
 import warnings
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -47,6 +48,175 @@ def _assert_test_wheel_dependency(command):
     assert len(requirements) == 1, "ExecuTorch tests require wheel>=0.40"
     assert "0.40.0" in requirements[0].specifier
     assert "0.37.1" not in requirements[0].specifier
+
+
+def test_junit_collection_skips_are_reportable_without_changing_failures(tmp_path):
+    path = tmp_path / "nested/results.xml"
+    path.parent.mkdir()
+    path.write_text("""<testsuites><testsuite tests="4" failures="1" skipped="3">
+      <testcase name="collection"><skipped message="collection skipped"/></testcase>
+      <testcase name="skip"><skipped type="pytest.skip" message="no GPU"/></testcase>
+      <testcase name="xfail"><skipped type="pytest.xfail" message="known failure"/></testcase>
+      <testcase name="failed"><failure message="real failure">traceback</failure></testcase>
+    </testsuite></testsuites>""")
+    original_failure = ET.tostring(ET.parse(path).find(".//failure"))
+    steps = _workflow("linux-test.yml")["jobs"]["test"]["steps"]
+    normalization = next(
+        i
+        for i, step in enumerate(steps)
+        if step.get("name") == "Normalize JUnit skips for the pytest reporter"
+    )
+    step = steps[normalization]
+    assert step["working-directory"] == "${{ runner.temp }}"
+    assert step["run"].startswith('python -I - "${RUNNER_TEST_RESULTS_DIR}"')
+
+    def normalize():
+        result = _run_normalization(step["run"], tmp_path)
+        assert result.returncode == 0, result.stderr
+        return result.stdout
+
+    assert "Normalized 1 " in normalize()
+    root = ET.parse(path)
+    assert [node.get("type") for node in root.iter("skipped")] == [
+        "pytest.skip",
+        "pytest.skip",
+        "pytest.xfail",
+    ]
+    assert ET.tostring(root.find(".//failure")) == original_failure
+    assert "Normalized 0 " in normalize()
+    reporter = next(
+        i for i, step in enumerate(steps) if step.get("name") == "Surface failing tests"
+    )
+    assert normalization < reporter
+    assert steps[normalization]["if"] == "always()"
+
+
+def _run_normalization(script, results_dir, **env):
+    return subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", script],
+        cwd=results_dir,
+        env={**os.environ, "RUNNER_TEST_RESULTS_DIR": str(results_dir), **env},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_junit_normalization_does_not_import_checkout_code(tmp_path):
+    steps = _workflow("linux-test.yml")["jobs"]["test"]["steps"]
+    step = next(
+        s
+        for s in steps
+        if s.get("name") == "Normalize JUnit skips for the pytest reporter"
+    )
+    # These would run on Python startup or shadow stdlib imports without -I.
+    payload = 'raise RuntimeError("untrusted checkout code executed")\n'
+    for name in ("sitecustomize.py", "pathlib.py", "xml.py"):
+        (tmp_path / name).write_text(payload)
+    (tmp_path / "results.xml").write_text(
+        "<testsuite><testcase><skipped/></testcase></testsuite>"
+    )
+    result = _run_normalization(step["run"], tmp_path, PYTHONPATH=str(tmp_path))
+    assert result.returncode == 0, result.stderr
+    assert "Normalized 1 " in result.stdout
+
+
+@pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
+def test_rtx_release_companion_configuration(arch):
+    job = _workflow(f"release-linux-{arch}_rtx.yml")["jobs"][
+        "release-rtx-wheel-artifacts"
+    ]
+    assert job["with"]["use-rtx"] is True
+    assert job["with"]["build-executorch-runtime"] is True
+
+
+@pytest.mark.parametrize("lane", ["fast", "full", "nightly"])
+def test_rtx_runtime_is_scheduled_in_pr_and_nightly_ci(monkeypatch, lane):
+    monkeypatch.syspath_prepend(str(ROOT))
+    from tests.ci import runner
+
+    jobs = runner.select(lane=lane, variant="rtx", platform="linux-x86_64")
+    suite, variant = next((s, v) for s, v in jobs if s.name == "executorch-rtx")
+    args = runner.build_pytest_args(suite, variant)
+    assert "executorch/test_rtx_runtime.py" in args
+    assert suite.variants == ("rtx",)
+    build = _workflow("_test-linux.yml")["jobs"]["build"]["with"]
+    assert build["use-rtx"] == "${{ inputs.use-rtx }}"
+    assert build["build-executorch-runtime"] == "${{ !inputs.python-only }}"
+
+
+@pytest.mark.parametrize(
+    "wheel_count,preflight_fails", [(0, False), (1, False), (2, False), (1, True)]
+)
+def test_rtx_ci_installs_companion_and_requires_preflight(
+    tmp_path, wheel_count, preflight_fails
+):
+    script = _workflow("_test-linux.yml")["jobs"]["test"]["with"]["script"]
+    script = script.replace("${{ matrix.suite }}", "executorch-rtx").replace(
+        "${{ matrix.variant }}", "rtx"
+    )
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    for index in range(wheel_count):
+        (artifacts / f"torch_tensorrt_executorch_rtx_runtime-{index}.whl").touch()
+    script = script.replace("/opt/torch-tensorrt-builds", str(artifacts))
+    # Execute the workflow's shell, recording its Python invocations at the process boundary.
+    calls = tmp_path / "calls.jsonl"
+    executable = tmp_path / "python"
+    executable.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        f"with open({str(calls)!r}, 'a') as log:\n"
+        "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        "if sys.argv[1:] == ['-']:\n"
+        "    source = sys.stdin.read()\n"
+        "    assert 'torch.cuda.is_available()' in source\n"
+        "    assert 'TensorRTRTXBackend' in source\n"
+        "    assert 'import executorch.exir' in source\n"
+        "    assert 'import torch_tensorrt_executorch_rtx_runtime' in source\n"
+        "    sys.exit(int(os.environ['PREFLIGHT_FAILS']))\n"
+    )
+    executable.chmod(0o755)
+    result = _run(
+        script,
+        tmp_path,
+        {
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "CU_VERSION": "cu134",
+            "PREFLIGHT_FAILS": str(int(preflight_fails)),
+        },
+    )
+    commands = (
+        [json.loads(line) for line in calls.read_text().splitlines()]
+        if calls.exists()
+        else []
+    )
+    if wheel_count != 1:
+        assert result.returncode != 0
+        assert not commands
+        return
+    assert commands[0][-2:] == ["-r", "packaging/executorch_pin.txt"]
+    assert commands[1] == [
+        "-m",
+        "pip",
+        "install",
+        "--no-deps",
+        str(artifacts / "torch_tensorrt_executorch_rtx_runtime-0.whl"),
+    ]
+    assert commands[2] == ["-"]
+    if preflight_fails:
+        assert result.returncode != 0
+        assert len(commands) == 3
+    else:
+        assert result.returncode == 0, result.stderr
+        assert commands[3] == [
+            "-m",
+            "tests.ci",
+            "run",
+            "executorch-rtx",
+            "--variant",
+            "rtx",
+        ]
 
 
 @pytest.mark.parametrize("cuda", ["cu130", "cu132"])
@@ -376,6 +546,7 @@ def _device_extra_check() -> str:
     return script[start : script.index("\nPY\n", start)]
 
 
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
 @pytest.mark.parametrize(
     "channel, executorch, pin, passes",
     [
@@ -394,26 +565,33 @@ def _device_extra_check() -> str:
     ],
 )
 def test_the_device_job_checks_the_published_extra(
-    tmp_path, channel, executorch, pin, passes
+    tmp_path, channel, executorch, pin, passes, use_rtx
 ):
     """Run the device job's metadata check against installed wheels with known extras.
 
     A wheel must require exactly the companion built beside it when its own index also carries
     the ExecuTorch build that companion pins. Anywhere else pip could not meet that requirement,
-    and would quietly pick another wheel, so the wheel must not name it.
+    and would quietly pick another wheel, so the wheel must not name it. RTX extras remain
+    unpinned until the first trusted companion is published.
     """
+    compiler_project = "torch-tensorrt-rtx" if use_rtx else "torch-tensorrt"
+    companion_project = (
+        "torch-tensorrt-executorch-rtx-runtime"
+        if use_rtx
+        else "torch-tensorrt-executorch-runtime"
+    )
+    if use_rtx:
+        passes = pin is None
     suffix = ".dev20261019" if channel == "nightly" else ""
     companion = f"0.3.0{suffix}+cu132"
     pins = {"built": companion, "other": f"0.3.0{suffix}+cu134"}
     requires = [f"executorch>={executorch},<1.7; extra == 'executorch'"]
     if pin:
-        requires.append(
-            f"torch-tensorrt-executorch-runtime=={pins[pin]}; extra == 'executorch'"
-        )
+        requires.append(f"{companion_project}=={pins[pin]}; extra == 'executorch'")
     for name, version, deps in (
-        ("torch_tensorrt", f"2.16.0{suffix}+cu132", requires),
+        (compiler_project.replace("-", "_"), f"2.16.0{suffix}+cu132", requires),
         (
-            "torch_tensorrt_executorch_runtime",
+            companion_project.replace("-", "_"),
             companion,
             ["torch", f"executorch=={executorch}+cu132"],
         ),
@@ -427,7 +605,13 @@ def test_the_device_job_checks_the_published_extra(
     result = subprocess.run(
         [sys.executable, "-"],
         input=_device_extra_check(),
-        env={**os.environ, "PYTHONPATH": str(tmp_path), "CHANNEL": channel},
+        env={
+            **os.environ,
+            "PYTHONPATH": str(tmp_path),
+            "CHANNEL": channel,
+            "EXECUTORCH_COMPILER_PROJECT": compiler_project,
+            "EXECUTORCH_COMPANION_PROJECT": companion_project,
+        },
         # "python -" puts the working directory first on sys.path, where a built checkout's own
         # egg-info would shadow the fake metadata.
         cwd=tmp_path,
@@ -442,21 +626,29 @@ _DEVICE_EXPORT = 'python examples/torchtrt_executorch_example/export_device_resi
 _DEVICE_RUN = 'python examples/executorch_reference_runner/load_model_device_resident.py \\\n  --model_path="${RUNNER_TEMP}/torchtrt-device-resident.pte" --num_runs=2\n'
 
 
-def _assert_device_commands(tmp_path, workflow, failure=""):
+def _assert_device_commands(tmp_path, workflow, failure="", use_rtx=False):
     job = workflow["jobs"]["test"]
     assert job.get("if", "success()") in (
         "success()",
         "${{ success() }}",
     ), "the device job must not be conditional"
     assert job["uses"] == "./.github/workflows/linux-test.yml"
-    script = job["with"]["script"]
+    script = job["with"]["script"].replace(
+        "${{ inputs.use-rtx && '1' || '0' }}", "1" if use_rtx else "0"
+    )
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(parents=True)
     runner = tmp_path / "runner"
     (runner / "bin").mkdir(parents=True)
     artifacts = tmp_path / "artifacts"
     artifacts.mkdir()
-    (artifacts / "torch_tensorrt_executorch_runtime-fixture.whl").touch()
+    companion = (
+        "torch_tensorrt_executorch_rtx_runtime"
+        if use_rtx
+        else "torch_tensorrt_executorch_runtime"
+    )
+    compiler = "torch-tensorrt-rtx" if use_rtx else "torch-tensorrt"
+    (artifacts / f"{companion}-fixture.whl").touch()
     helpers = tmp_path / "tests/py/utils/ci_helpers.sh"
     helpers.parent.mkdir(parents=True)
     helpers.write_text("trt_tier_executorch() { :; }\n")
@@ -547,7 +739,23 @@ def _assert_device_commands(tmp_path, workflow, failure=""):
     assert ["python", "-"] in events
     resolve = [e for e in events if "--dry-run" in e]
     assert len(resolve) == 1, resolve
-    assert resolve[0][-1] == f"torch-tensorrt[executorch]=={runner}", resolve
+    assert resolve[0][-1] == f"{compiler}[executorch]=={runner}", resolve
+    wheel_installs = [
+        e for e in events if e[:5] == ["python", "-m", "pip", "install", "--no-deps"]
+    ]
+    assert any(
+        e[-1] == str(artifacts / f"{companion}-fixture.whl") for e in wheel_installs
+    )
+    native = [e for e in events if e[:2] in (["bazel", "build"], ["bazel", "test"])]
+    assert len(native) == (1 if failure else 2)
+    assert all(("--config=rtx" in e) == use_rtx for e in native)
+    configures = [e for e in events if e[:2] == ["cmake", "-S"]]
+    if not failure:
+        assert len(configures) == 1
+        assert (
+            f"-DTORCH_TENSORRT_EXECUTORCH_USE_RTX={'ON' if use_rtx else 'OFF'}"
+            in configures[0]
+        )
     # The companion pins a development ExecuTorch from the nightly index or a release from the
     # test one, so the resolve needs both to meet the extra on either kind of branch.
     for channel in ("nightly", "test"):
@@ -616,8 +824,11 @@ def _assert_device_commands(tmp_path, workflow, failure=""):
 @pytest.mark.parametrize(
     "failure", ["", "export_device_resident.py", "load_model_device_resident.py"]
 )
-def test_device_commands_execute_and_propagate_failure(tmp_path, failure):
-    _assert_device_commands(tmp_path, _workflow("executorch-test-linux.yml"), failure)
+@pytest.mark.parametrize("use_rtx", [False, True])
+def test_device_commands_execute_and_propagate_failure(tmp_path, failure, use_rtx):
+    _assert_device_commands(
+        tmp_path, _workflow("executorch-test-linux.yml"), failure, use_rtx
+    )
 
 
 @pytest.mark.parametrize(
@@ -950,3 +1161,22 @@ def test_the_coalesced_program_is_run_on_a_caller_stream(
         assert result.returncode != 0, result.stdout + result.stderr
     else:
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_both_runtime_jobs_are_required_and_select_matching_artifacts():
+    jobs = _workflow("ci-linux-x86_64.yml")["jobs"]
+    for name, channel in (
+        ("executorch-runtime-test", "standard"),
+        ("executorch-rtx-runtime-test", "rtx"),
+    ):
+        job = jobs[name]
+        assert channel in job["needs"]
+        assert f"needs.{channel}.result != 'cancelled'" in job["if"]
+        assert job["uses"] == "./.github/workflows/executorch-test-linux.yml"
+        assert job["with"].get("use-rtx", False) == (channel == "rtx")
+        assert name in jobs["gate"]["needs"]
+        assert name in jobs["report"]["needs"]
+    assert (
+        _workflow("executorch-test-linux.yml")["jobs"]["test"]["with"]["use-rtx"]
+        == "${{ inputs.use-rtx }}"
+    )

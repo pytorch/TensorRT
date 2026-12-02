@@ -93,6 +93,21 @@ def _executorch_index_options(cuda: str) -> str:
     )
 
 
+def _executorch_uses_rtx() -> bool:
+    features = getattr(
+        sys.modules.get("torch_tensorrt._features"), "ENABLED_FEATURES", None
+    )
+    return bool(getattr(features, "tensorrt_rtx", False))
+
+
+def _executorch_companion_distribution() -> str:
+    return (
+        "torch-tensorrt-executorch-rtx-runtime"
+        if _executorch_uses_rtx()
+        else "torch-tensorrt-executorch-runtime"
+    )
+
+
 def executorch_install_command() -> str:
     """Return an install command, or guidance for an unsupported CUDA build.
 
@@ -101,6 +116,8 @@ def executorch_install_command() -> str:
     Naming the recorded delegate keeps the ExecuTorch build it pins where the extra leaves the
     delegate out. --pre permits prerelease candidates.
     """
+    if _executorch_uses_rtx():
+        return executorch_runtime_install_command()
     channel = executorch_install_channel()
     if channel is None or not is_platform_supported_for_executorch():
         return (
@@ -111,9 +128,10 @@ def executorch_install_command() -> str:
     delegate = _build_record("__executorch_runtime_version__")
     # The extra may require the delegate built for this wheel's CUDA channel, not torch's.
     cuda = delegate.partition("+")[2] or channel
-    requirements = f'"torch_tensorrt[executorch]=={_build_record("__version__")}" '
+    project = "torch_tensorrt_rtx" if _executorch_uses_rtx() else "torch_tensorrt"
+    requirements = f'"{project}[executorch]=={_build_record("__version__")}" '
     if delegate:
-        requirements += f'"torch-tensorrt-executorch-runtime=={delegate}" '
+        requirements += f'"{_executorch_companion_distribution()}=={delegate}" '
     return f"pip install --pre {requirements}" + _executorch_index_options(cuda)
 
 
@@ -123,12 +141,23 @@ def executorch_runtime_install_command() -> str:
     The build records the companion built beside this wheel. Where the executorch extra can find
     it, the extra requires exactly that version; otherwise a hand install has to name it.
     """
+    if _executorch_uses_rtx():
+        # The RTX project name is not reserved on PyPI yet. A recorded build version
+        # does not make that name a trusted install source, including for release wheels.
+        # TODO: Once torch-tensorrt-executorch-rtx-runtime is reserved and published on
+        # PyPI, remove this fallback so the install command below names that distribution.
+        return (
+            "torch-tensorrt-executorch-rtx-runtime is not published for installation. "
+            "Build it from source with TORCH_TENSORRT_EXECUTORCH_USE_RTX=1; see "
+            "py/torch-tensorrt-executorch-runtime/README.md in the Torch-TensorRT repository."
+        )
     version = _build_record("__executorch_runtime_version__")
     if not version:
         return (
             "This Torch-TensorRT build has no matching delegate. The standard CUDA "
             f"{EXECUTORCH_CUDA_MAJOR} wheels for Linux (x86-64 and aarch64) and Windows x86-64 "
-            "have one; TensorRT-RTX, Python-only and JetPack builds do not. To build it from "
+            "have one; other builds require a source-built delegate. For TensorRT-RTX, set "
+            "TORCH_TENSORRT_EXECUTORCH_USE_RTX=1 when building the companion. To build it from "
             "source, see py/torch-tensorrt-executorch-runtime/README.md in the Torch-TensorRT "
             "repository."
         )
@@ -136,7 +165,7 @@ def executorch_runtime_install_command() -> str:
     if cuda is None:
         return executorch_install_command()
     return (
-        f'pip install "torch-tensorrt-executorch-runtime=={version}" '
+        f'pip install "{_executorch_companion_distribution()}=={version}" '
         + _executorch_index_options(cuda)
     )
 
@@ -288,7 +317,12 @@ def is_platform_supported_for_trtllm() -> bool:
 
 
 def _cache_root() -> Path:
-    username = getpass.getuser()
+    try:
+        username = getpass.getuser()
+    except (KeyError, OSError):
+        # A container can run under a uid that has no passwd entry. Python
+        # 3.13 and newer raise OSError here instead of KeyError.
+        username = str(os.getuid())
     return Path(tempfile.gettempdir()) / f"torch_tensorrt_{username}"
 
 

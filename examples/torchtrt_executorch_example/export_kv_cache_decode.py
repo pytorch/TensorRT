@@ -161,7 +161,6 @@ def main() -> None:
             exported_program,
             arg_inputs=(tokens, input_pos),
             min_block_size=1,
-            truncate_double=True,
         )
         if args.zero_copy:
             _save_zero_copy(trt_gm, (tokens, input_pos), args.model_path)

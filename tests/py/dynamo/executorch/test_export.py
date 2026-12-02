@@ -936,9 +936,15 @@ def test_engine_with_data_dependent_shape_only_inside_exports_a_pte(tmp_path):
         return output
 
     assert save(MaskedSum()).stat().st_size > 0
-    # An output shape that depends on the data still needs an output allocator.
-    with pytest.raises(RuntimeError, match="output allocator"):
-        save(MaskedRows())
+    if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx:
+        # RTX partitions indexing outside the engine. The engine receives the
+        # indices as an input, so its output shape is ordinary input-dependent.
+        assert save(MaskedRows()).stat().st_size > 0
+    else:
+        # Standard TensorRT keeps indexing inside the engine, whose output
+        # shape depends on data and therefore requires an output allocator.
+        with pytest.raises(RuntimeError, match="output allocator"):
+            save(MaskedRows())
 
 
 @pytest.mark.unit
@@ -1120,7 +1126,10 @@ def test_a_hand_wrapped_engine_needs_its_plugin_list(tmp_path):
         arg_inputs=example,
         retrace=False,
     )
-    assert b"TensorRTBackend" in (tmp_path / "plugin_free.pte").read_bytes()
+    assert (
+        torch_tensorrt.executorch.backend.get_backend_id().encode()
+        in (tmp_path / "plugin_free.pte").read_bytes()
+    )
 
 
 @pytest.mark.unit
@@ -1142,7 +1151,10 @@ def test_program_without_inputs_exports_a_pte(tmp_path):
         compiled, str(output), output_format="executorch", retrace=False
     )
 
-    assert b"TensorRTBackend" in output.read_bytes()
+    assert (
+        torch_tensorrt.executorch.backend.get_backend_id().encode()
+        in output.read_bytes()
+    )
 
 
 @pytest.mark.unit
@@ -1179,7 +1191,10 @@ def test_save_refuses_a_float64_engine_compiled_without_truncate_double(tmp_path
         arg_inputs=example,
         retrace=False,
     )
-    assert b"TensorRTBackend" in output.read_bytes()
+    assert (
+        torch_tensorrt.executorch.backend.get_backend_id().encode()
+        in output.read_bytes()
+    )
 
 
 @pytest.mark.unit

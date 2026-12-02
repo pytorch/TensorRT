@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=283f7d79"></script>
+    <script src="../_static/documentation_options.js?v=c23e4646"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -575,6 +575,12 @@ python -m pip install C:\path\to\the\generated-win_arm64.whl
 python -c <span class="s2">"import torch_tensorrt; print(torch_tensorrt.__version__)"</span>
 </pre></div>
 </div>
+<p>For FP16 Flux and SDXL examples, see the repository’s
+<a class="reference external" href="https://github.com/pytorch/TensorRT/tree/main/examples/apps">application examples</a>.
+Install their pipeline dependencies in this native ARM64 environment without
+the optional <code class="docutils literal notranslate"><span class="pre">modelopt</span></code> extra. The reduced
+<a class="reference external" href="https://github.com/pytorch/TensorRT/tree/main/tools/perf/Flux">Flux smoke test</a>
+checks transformer compilation without downloading pretrained weights.</p>
 </li>
 </ol>
 </section>

@@ -58,7 +58,8 @@ class TRTLogger : public nvinfer1::ILogger {
  * with a shared per-device pool instead of giving every context its own.
  *
  * Boolean, default false. Read by TensorRTBackend::set_option, and delivered as
- * `executorch::runtime::set_option("TensorRTBackend", options.view())`. A
+ * `executorch::runtime::set_option("TensorRTBackend", options.view())` (use
+ * `"TensorRTRTXBackend"` for an RTX build). A
  * context's allocation strategy is fixed when the context is created, so a
  * later call governs only the methods loaded after it, and a pooled context and
  * a private-scratch one coexist in one process.
@@ -141,8 +142,8 @@ inline constexpr char kCudaGraphsKey[] = "use_cuda_graphs";
 /**
  * @brief The delegate ExecuTorch calls to run a TensorRT engine.
  *
- * Registered under the backend id `TensorRTBackend`, the name the partitioner
- * writes into the `.pte`; a `.pte` produced by
+ * Registered under the backend id `TensorRTBackend` (`TensorRTRTXBackend` for an
+ * RTX build), the name the partitioner writes into the `.pte`; a `.pte` produced by
  * torch_tensorrt.save(output_format="executorch") dispatches to it.
  */
 class TensorRTBackend final : public ::executorch::runtime::BackendInterface {
@@ -209,7 +210,8 @@ class TensorRTBackend final : public ::executorch::runtime::BackendInterface {
 
   /**
    * @brief Applies the runtime backend options a caller passes to
-   * `executorch::runtime::set_option("TensorRTBackend", ...)`.
+   * `executorch::runtime::set_option("TensorRTBackend", ...)` (use
+   * `"TensorRTRTXBackend"` for an RTX build).
    *
    * The keys read are kSharedActivationScratchKey and kCudaGraphsKey, both
    * booleans. A kCudaGraphsKey load option wins over this one, and an explicit

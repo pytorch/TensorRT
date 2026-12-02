@@ -3,6 +3,7 @@
 
 """Load real TensorRT programs in ways that have to fail, and check each fails with a clear error."""
 
+import importlib
 import importlib.util
 import json
 import os
@@ -14,6 +15,13 @@ import pytest
 pytest.importorskip("executorch.exir")
 
 import torch  # noqa: E402
+import torch_tensorrt  # noqa: E402
+
+_COMPANION = (
+    "torch_tensorrt_executorch_rtx_runtime"
+    if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx
+    else "torch_tensorrt_executorch_runtime"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -22,7 +30,7 @@ def requires_runtime():
     # gives: remote GPU runners collect off the GPU host.
     if not torch.cuda.is_available():
         pytest.skip("needs a CUDA device to build a TensorRT engine")
-    if importlib.util.find_spec("torch_tensorrt_executorch_runtime") is None:
+    if importlib.util.find_spec(_COMPANION) is None:
         pytest.skip(
             "needs the torch-tensorrt-executorch-runtime package to load the program"
         )
@@ -60,7 +68,7 @@ def test_loading_with_no_visible_gpu_fails_with_a_clear_error(tmp_path):
     script = (
         "import sys\n"
         "from pathlib import Path\n"
-        "import torch_tensorrt_executorch_runtime\n"
+        f"import {_COMPANION}\n"
         "from executorch.runtime import Runtime\n"
         "program = Runtime.get().load_program(Path(sys.argv[1]))\n"
         "try:\n"
@@ -90,7 +98,8 @@ def test_an_engine_tensorrt_cannot_read_names_both_tensorrt_versions(tmp_path, c
     is the path that has to name both versions.
     """
     import tensorrt
-    import torch_tensorrt_executorch_runtime  # noqa: F401
+
+    importlib.import_module(_COMPANION)
     from executorch.exir._serialize._program import deserialize_pte_binary
     from executorch.runtime import Runtime
 
@@ -192,7 +201,7 @@ def test_an_engine_with_a_pytorch_plugin_is_refused_at_save_and_the_advice_loads
         "import json\n"
         "import sys\n"
         "import numpy as np\n"
-        "import torch_tensorrt_executorch_runtime\n"
+        f"import {_COMPANION}\n"
         "from executorch.runtime import Runtime\n"
         "method = Runtime.get().load_program(sys.argv[1]).load_method('forward')\n"
         "inputs = [np.zeros((16, 8), np.float32), np.array([1, 3, 3, 7]),"

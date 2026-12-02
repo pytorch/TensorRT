@@ -803,20 +803,23 @@ class MutableTorchTensorRTModule(object):
         module.pytorch_model = None
         module.exp_program = None
         module.serialize_dynamic_shapes()
-        torch.save(module, path, pickle_protocol=4)
-        # Restore deleted attributes
-        module.exp_program = exp_program
-        module.pytorch_model = _make_refit_change_trigger(
-            module.original_model, module.refit_state
-        )
-        cls = module.__class__
-        module.__class__ = type(
-            module.original_model.__class__.__name__,
-            (cls, module.original_model.__class__),
-            {},
-        )
+        try:
+            torch.save(module, path, pickle_protocol=4)
+        finally:
+            # Restore deleted attributes
+            module.deserialize_dynamic_shapes()
+            module.exp_program = exp_program
+            module.pytorch_model = _make_refit_change_trigger(
+                module.original_model, module.refit_state
+            )
+            cls = module.__class__
+            module.__class__ = type(
+                module.original_model.__class__.__name__,
+                (cls, module.original_model.__class__),
+                {},
+            )
 
-        module.init_finished = True
+            module.init_finished = True
 
     @staticmethod
     def load(path: str) -> Any:

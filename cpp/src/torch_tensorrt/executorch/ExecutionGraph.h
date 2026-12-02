@@ -154,6 +154,9 @@ class ExecutionGraph {
   std::vector<bool> staged_;
   bool warmed_up_ = false;
   bool capture_failed_ = false;
+  // RTX refused recording for these shapes/profile. Keep any cached graph available for replay,
+  // but do not retry recording until shape_epoch changes (including across scratch growth).
+  bool capture_refused_ = false;
   // Buffers of this graph could not be allocated for these shapes. So while no graph is recorded, a call that moves
   // any binding read in place runs plainly instead of staging it, until a call repeats them all.
   bool own_buffers_failed_ = false;

@@ -99,6 +99,14 @@ def _runs_again(op: torch.fx.Node) -> bool:
     return ran[1] is not None
 
 
+def clear_ran_again(gm: torch.fx.GraphModule) -> None:
+    """Remove the results of _runs_again, which belong to one run of a pass."""
+    for module in gm.modules():
+        if isinstance(module, torch.fx.GraphModule):
+            for node in module.graph.nodes:
+                node.meta.pop(_RAN_AGAIN, None)
+
+
 def _inputs_sharing_memory(
     op: torch.fx.Node, value: torch.fx.Node
 ) -> List[torch.fx.Node]:
@@ -709,11 +717,7 @@ def inline_autocast_regions(
             _inline_region(gm, region, inlining, copied)
         count += len(regions)
         inlined.clear()
-    # The results of the ops that ran again belong to this run, see _runs_again.
-    for module in gm.modules():
-        if isinstance(module, torch.fx.GraphModule):
-            for node in module.graph.nodes:
-                node.meta.pop(_RAN_AGAIN, None)
+    clear_ran_again(gm)
     if low_precision_type is not None and not include_disabled:
         # On the graph the loop above decided on. With include_disabled, no region
         # left would be inlined.
