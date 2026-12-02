@@ -449,6 +449,40 @@ TEST_F(UnalignedIoTest, AnUnalignedAliasedInputReceivesTheUpdateWhenItsOutputIsE
   expect_applied(buffer, 2);
 }
 
+// A GPU that cannot read pageable host memory cannot record a copy to it either, so a capturing call whose aliased
+// output is threaded into a slot in pageable host memory is refused before it records anything.
+TEST_F(UnalignedIoTest, ACapturingCallWithAPageableAliasedOutputIsRefused) {
+  load(alias_blob_);
+  if (handle_->pageable_host_access) {
+    GTEST_SKIP() << "this GPU reads pageable host memory directly";
+  }
+  float* buffer = input_at(0);
+  std::vector<float> slot(numel());
+  // Outside a capture first, so the shapes have run: only the refusal is left.
+  ASSERT_EQ(execute_aliased(buffer, slot.data()), Error::Ok);
+  void* captured_target = nullptr;
+  ASSERT_EQ(cudaMalloc(&captured_target, 16), cudaSuccess);
+
+  // With no CallerStreamGuard, execute() runs on the per-thread stream, which this capture records.
+  ASSERT_EQ(cudaStreamBeginCapture(cudaStreamPerThread, cudaStreamCaptureModeThreadLocal), cudaSuccess);
+  const cudaError_t memset_err = cudaMemsetAsync(captured_target, 0, 16, cudaStreamPerThread);
+  const Error refused = execute_aliased(buffer, slot.data());
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(cudaStreamPerThread, &graph);
+  size_t nodes = 0;
+  if (graph != nullptr) {
+    cudaGraphGetNodes(graph, nullptr, &nodes);
+    cudaGraphDestroy(graph);
+  }
+  cudaGetLastError();
+
+  EXPECT_EQ(memset_err, cudaSuccess);
+  EXPECT_EQ(refused, Error::NotSupported) << "execute() did not refuse a pageable aliased output while capturing";
+  EXPECT_EQ(end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(end_err);
+  EXPECT_EQ(nodes, 1u) << "the refused run recorded work into the caller's graph";
+  EXPECT_EQ(cudaFree(captured_target), cudaSuccess);
+}
+
 } // namespace
 } // namespace executorch_backend
 } // namespace torch_tensorrt

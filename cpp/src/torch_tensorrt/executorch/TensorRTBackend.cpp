@@ -223,9 +223,14 @@ void EngineHandle::forget_bound_addresses() {
   std::fill(bound_addresses.begin(), bound_addresses.end(), nullptr);
 }
 
+bool EngineHandle::holds_input_shape(size_t index, const nvinfer1::Dims& dims) const {
+  const nvinfer1::Dims& bound = bound_input_dims[index];
+  return bound.nbDims == dims.nbDims && std::equal(bound.d, bound.d + std::max(bound.nbDims, 0), dims.d);
+}
+
 bool EngineHandle::bind_input_shape(size_t index, const nvinfer1::Dims& dims, bool again) {
   nvinfer1::Dims& bound = bound_input_dims[index];
-  const bool same = bound.nbDims == dims.nbDims && std::equal(bound.d, bound.d + std::max(bound.nbDims, 0), dims.d);
+  const bool same = holds_input_shape(index, dims);
   if (same && !again) {
     return true;
   }
@@ -262,7 +267,11 @@ EngineHandle::~EngineHandle() {
   const auto guard = ::executorch::extension::cuda::CUDAGuard::create(device_id);
   (void)guard;
   execution_graph.reset();
-  // No wait here: execute already waited, and a device-wide one blocks unrelated work.
+  // No wait here, as a device-wide one blocks unrelated work. execute() waited for every call it did not record,
+  // and a graph that recorded one must be out of use before the handle is destroyed.
+  for (void* p : kept_for_graphs) {
+    cudaFree(p);
+  }
   for (void* p : cached_input_ptrs) {
     if (p != nullptr) {
       cudaFree(p);
@@ -378,7 +387,7 @@ class StreamDrainOnEarlyReturn {
   StreamDrainOnEarlyReturn(const StreamDrainOnEarlyReturn&) = delete;
   StreamDrainOnEarlyReturn& operator=(const StreamDrainOnEarlyReturn&) = delete;
   ~StreamDrainOnEarlyReturn() {
-    if (armed_) {
+    if (armed_ && !capturing_) {
       // Relaxed, so a global capture on another thread cannot refuse this wait and leave the call's work running. On
       // the legacy default stream the capture refuses it in every mode.
       cudaStreamCaptureMode mode = cudaStreamCaptureModeRelaxed;
@@ -396,10 +405,16 @@ class StreamDrainOnEarlyReturn {
   void disarm() {
     armed_ = false;
   }
+  // A capturing stream records the call's work instead of running it, so there is nothing to wait for, and the
+  // wait would invalidate the capture.
+  void skip_while_capturing() {
+    capturing_ = true;
+  }
 
  private:
   cudaStream_t stream_;
   bool armed_ = false;
+  bool capturing_ = false;
 };
 
 struct EngineHandleDeleter {
@@ -897,25 +912,47 @@ bool is_tensor_address_aligned(const void* ptr) {
   return reinterpret_cast<uintptr_t>(ptr) % kTensorAddressAlignment == 0;
 }
 
-// Grows one of the buffers execute() keeps across calls to at least `bytes`. It is allocated in the
-// engine's context: one allocated while a call from another regular context had that context current
-// would go away with that context and leave the engine's later calls copying into freed memory.
-cudaError_t grow_kept_buffer(const EngineHandle& engine, void*& buffer, size_t& capacity, size_t bytes) {
+// Grows one of the buffers execute() keeps across calls, the one for binding `name`, to at least `bytes`. It
+// is allocated in the engine's context: one allocated while a call from another regular context had that
+// context current would go away with that context and leave the engine's later calls copying into freed memory.
+Error grow_kept_buffer(
+    EngineHandle& engine,
+    bool capturing,
+    const std::string& name,
+    void*& buffer,
+    size_t& capacity,
+    size_t bytes) {
+  // A Global or ThreadLocal capture refuses the cudaMalloc and the cudaFree of a growth and is invalidated, and a
+  // Relaxed one runs them uncaptured.
+  if (capturing) {
+    // Two lines, because ExecuTorch cuts a log line at 255 characters.
+    ET_LOG(
+        Error,
+        "TensorRTBackend::execute: '%s' needs a larger buffer of the delegate while the stream is capturing a CUDA graph.",
+        name.c_str());
+    ET_LOG(
+        Error,
+        "TensorRTBackend::execute: a capture cannot allocate one. Run the method once with the same buffers and shapes before the capture.");
+    return Error::NotSupported;
+  }
   ContextScope scope(engine.context, engine.context != nullptr);
   if (!scope.ok()) {
-    return cudaErrorDeviceUninitialized;
+    return Error::MemoryAllocationFailed;
   }
-  if (buffer != nullptr) {
+  const auto recorded = std::find(engine.recorded_buffers.begin(), engine.recorded_buffers.end(), buffer);
+  if (recorded != engine.recorded_buffers.end()) {
+    engine.recorded_buffers.erase(recorded);
+    engine.kept_for_graphs.push_back(buffer);
+  } else if (buffer != nullptr) {
     cudaFree(buffer);
   }
-  const cudaError_t error = cudaMalloc(&buffer, bytes);
-  if (error != cudaSuccess) {
+  if (cudaMalloc(&buffer, bytes) != cudaSuccess) {
     buffer = nullptr;
     capacity = 0;
-    return error;
+    return Error::MemoryAllocationFailed;
   }
   capacity = bytes;
-  return cudaSuccess;
+  return Error::Ok;
 }
 
 // Size-1 dims are skipped, since they move no element. ExecuTorch requires strides, but the version pinned here
@@ -985,6 +1022,8 @@ cudaError_t copy_to_row_major(void* dst, const exec_aten::Tensor& src, cudaStrea
 struct BufferPlacement {
   // Device or managed memory.
   bool cuda_accessible = false;
+  // Host memory that CUDA has not pinned or registered.
+  bool pageable_host = false;
   // The device of a buffer on another GPU that this engine cannot address, or -1.
   int foreign_device = -1;
 };
@@ -1015,6 +1054,7 @@ BufferPlacement placement_of(const void* ptr, int engine_device, CUcontext engin
   }
   // Managed memory reads as device memory on most GPUs, and as host memory on a Jetson Orin.
   placement.cuda_accessible = type == CU_MEMORYTYPE_DEVICE || managed != 0;
+  placement.pageable_host = type == 0 && managed == 0;
   // A non-null device pointer is an address usable from here, which is the question. Asking instead
   // whether the two cards CAN reach each other answered yes on every pair measured and still faulted,
   // because a mapping has to be enabled per pair; refusing outright then rejected buffers that work
@@ -1374,8 +1414,8 @@ constexpr size_t kMinPooledScratchBytes = 1;
 // execute() calls this ahead of every CUDA call it makes that a capture cannot
 // take, not just the pool's own: the cudaFree(nullptr) that makes a context
 // current for a default stream, the cudaEventSynchronize on a previous enqueue,
-// the cudaMalloc that grows an input staging buffer, and the
-// cudaStreamSynchronize that ends a call this backend does not let return early.
+// the cudaMalloc that grows an input staging buffer, and, for a call that
+// queued work before failing, the cudaStreamSynchronize of its early return.
 // Any of them leaves a refusal made after it nothing to save. Only the device
 // query and the device switch run earlier, and a capture takes both.
 //
@@ -1410,12 +1450,17 @@ Error refuse_pooled_call_on_a_capturing_stream(cudaStream_t stream, int device_i
   if (capture_err == cudaSuccess && capture == cudaStreamCaptureStatusNone) {
     return Error::Ok;
   }
+  // Two lines, because ExecuTorch cuts a log line at 255 characters.
   ET_LOG(
       Error,
-      "TensorRTBackend::execute: the selected stream is capturing a CUDA graph (%s), which the shared activation scratch pool on device %d does not support. Loading the engine with '%s' off removes this refusal, but this delegate does not support capture that way either. The capture section of the backend README has the detail.",
+      "TensorRTBackend::execute: the selected stream is capturing a CUDA graph (%s), which the shared activation scratch pool on device %d does not support.",
       capture_err == cudaSuccess ? "capture in progress" : cudaGetErrorString(capture_err),
-      device_id,
-      kSharedActivationScratchKey);
+      device_id);
+  ET_LOG(
+      Error,
+      "TensorRTBackend::execute: load the engine with '%s' and '%s' off to capture its calls. The capture section of the backend README has the detail.",
+      kSharedActivationScratchKey,
+      kCudaGraphsKey);
   if (capture_err != cudaSuccess) {
     // cudaErrorStreamCaptureImplicit, the one failure that still reports a
     // capture. Its error is the query's own, so it is cleared here rather than
@@ -1425,6 +1470,61 @@ Error refuse_pooled_call_on_a_capturing_stream(cudaStream_t stream, int device_i
     cudaGetLastError();
   }
   return Error::NotSupported;
+}
+
+// Settles, once for an unpooled call and before it queues anything, whether `stream` is capturing a CUDA graph.
+// Any status but None counts, an Invalidated capture too, since it still refuses what an active one refuses.
+// The driver is asked first because, unlike the runtime, it does not make a context current on a thread that has
+// none, so a later cudaFree(nullptr) still runs, and fails under another thread's global capture before anything
+// is queued. Only a default stream needs a current context to answer. With none, this thread has not used CUDA, so
+// its per-thread stream is not capturing. The legacy stream can still be reached by another thread's capture, so
+// it is asked through the runtime. cudaErrorStreamCaptureImplicit is the legacy stream while another blocking
+// stream captures: that stream records nothing, and work on it would invalidate the other capture, so the call is
+// refused. A capture on a non-blocking stream does not involve the legacy stream, and is not reported. Any other
+// failure is reported as itself, with the pooled check's code.
+Error unpooled_capture_state(cudaStream_t stream, int device_id, bool& capturing) {
+  static const auto is_capturing = driver_entry_point<PFN_cuStreamIsCapturing_v10000>("cuStreamIsCapturing", 10000);
+  static const auto get_current = driver_entry_point<PFN_cuCtxGetCurrent_v4000>("cuCtxGetCurrent", 4000);
+  CUstreamCaptureStatus driver_capture = CU_STREAM_CAPTURE_STATUS_NONE;
+  const CUresult driver_err = is_capturing != nullptr
+      ? is_capturing(reinterpret_cast<CUstream>(stream), &driver_capture)
+      : CUDA_ERROR_NOT_FOUND;
+  if (driver_err == CUDA_SUCCESS) {
+    capturing = driver_capture != CU_STREAM_CAPTURE_STATUS_NONE;
+    return Error::Ok;
+  }
+  cudaError_t capture_err = cudaErrorStreamCaptureImplicit;
+  if (driver_err != CUDA_ERROR_STREAM_CAPTURE_IMPLICIT) {
+    CUcontext current = nullptr;
+    if (stream == cudaStreamPerThread && get_current != nullptr && get_current(&current) == CUDA_SUCCESS &&
+        current == nullptr) {
+      capturing = false;
+      return Error::Ok;
+    }
+    cudaStreamCaptureStatus capture = cudaStreamCaptureStatusNone;
+    capture_err = cudaStreamIsCapturing(stream, &capture);
+    if (capture_err == cudaSuccess) {
+      capturing = capture != cudaStreamCaptureStatusNone;
+      return Error::Ok;
+    }
+    // The query's own error is this call's, not the next one's. A sticky fault survives the clear.
+    cudaGetLastError();
+  }
+  if (capture_err == cudaErrorStreamCaptureImplicit) {
+    // Two lines, because ExecuTorch cuts a log line at 255 characters.
+    ET_LOG(
+        Error,
+        "TensorRTBackend::execute: the selected stream is the legacy default stream of device %d, and another stream is capturing a CUDA graph, which work on it would invalidate.",
+        device_id);
+    ET_LOG(Error, "TensorRTBackend::execute: select the capturing stream with CallerStreamGuard to record the call.");
+    return Error::NotSupported;
+  }
+  ET_LOG(
+      Error,
+      "TensorRTBackend::execute: could not tell whether the selected stream is capturing a CUDA graph: cudaStreamIsCapturing on device %d reported %s.",
+      device_id,
+      cudaGetErrorString(capture_err));
+  return Error::InvalidProgram;
 }
 
 // Refuses a pooled call on a stream of another device or of another regular CUDA context than the
@@ -2245,6 +2345,28 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
       return context_err;
     }
   }
+  // Every refusal of a capturing call has to come before the call queues anything: a recorded copy or profile
+  // switch stays in the caller's graph, and the early return cannot wait for it. A pooled call that gets here is
+  // not capturing, since its own check refused that.
+  bool capturing = false;
+  if (!pooled_scratch) {
+    const Error capture_err = unpooled_capture_state(stream, engine->device_id, capturing);
+    if (capture_err != Error::Ok) {
+      return capture_err;
+    }
+  }
+  if (capturing) {
+    // The engine's own CUDA graphs keep buffers and recordings that later calls replace, and a caller's graph
+    // would go on using them.
+    if (engine->execution_graph) {
+      ET_LOG(
+          Error,
+          "TensorRTBackend::execute: the selected stream is capturing a CUDA graph, and this engine replays CUDA graphs of its own. Load it with '%s' off to capture its calls.",
+          kCudaGraphsKey);
+      return Error::NotSupported;
+    }
+    drain_on_early_return.skip_while_capturing();
+  }
 
   bool input_staged_from_host = false;
 
@@ -2384,6 +2506,15 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
   };
 
   if (profile != engine->profiles.active) {
+    // The switch changes the context for every later call, and a recorded one would leave profiles.active
+    // describing a switch that only the caller's graph holds.
+    if (capturing) {
+      ET_LOG(
+          Error,
+          "TensorRTBackend::execute: these input shapes need optimization profile %d, and a switch to it is not recorded into a CUDA graph. Run the method once with these shapes before the capture.",
+          profile);
+      return Error::NotSupported;
+    }
     // On every stream, TensorRT fails the switch with no current context.
     const Error context_err = make_context_current();
     if (context_err != Error::Ok) {
@@ -2406,6 +2537,23 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
   // ------------------------------------------------------------------
   // 2. Bind input shapes and addresses
   // ------------------------------------------------------------------
+  // TensorRT's first enqueue after a shape change does setup work that a capture must not record, so these shapes
+  // must have been enqueued, uncaptured, since they were last changed. Checked before anything is bound, so a
+  // refused call leaves the bound shapes and the output sizes as the last uncaptured call left them.
+  if (capturing) {
+    bool shapes_ran = engine->uncaptured_enqueue_epoch == engine->shape_epoch;
+    for (size_t i = 0; shapes_ran && i < num_inputs; ++i) {
+      shapes_ran = engine->holds_input_shape(i, input_dims[i]);
+    }
+    if (!shapes_ran) {
+      // Two lines, because ExecuTorch cuts a log line at 255 characters.
+      ET_LOG(
+          Error,
+          "TensorRTBackend::execute: the input shapes changed since the last call that was not captured, and TensorRT must run new shapes once before a CUDA graph records them.");
+      ET_LOG(Error, "TensorRTBackend::execute: run the method with these shapes right before the capture.");
+      return Error::NotSupported;
+    }
+  }
   const auto report_unaligned = [&engine](const std::string& name, const void* ptr) {
     if (engine->unaligned_io_reported) {
       return;
@@ -2423,6 +2571,9 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
   // in-place update into the delegate output EValue, so ExecuTorch's write-back copy_ sees the updated
   // cache. The other carries that update from an aligned staging buffer back to the caller's input.
   std::vector<std::tuple<void*, void*, size_t>> aliased_reflects;
+  // Inputs copied into their staging buffers. The copies are queued once every binding is settled, so a call
+  // refused on the way, a capturing one among them, has queued nothing.
+  std::vector<size_t> staged_inputs;
   for (size_t i = 0; i < num_inputs; ++i) {
     exec_aten::Tensor et_in = args[i]->toTensor();
     const std::string& name = engine->input_binding_names[i];
@@ -2447,6 +2598,13 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
           name.c_str());
       return Error::InvalidArgument;
     }
+    if (capturing && et_in.nbytes() > 0 && !device_reachable && input_placements[i].pageable_host) {
+      ET_LOG(
+          Error,
+          "TensorRTBackend::execute: input '%s' is in pageable host memory, and a copy from it cannot be recorded into a CUDA graph. Pass device or pinned host memory.",
+          name.c_str());
+      return Error::NotSupported;
+    }
     // TensorRT reads row-major, and ExecuTorch can plan another dim order, such as efficient attention's output.
     const bool row_major = innermost_non_row_major_dim(et_in) < 0;
     if (engine->input_is_alias_target[i] && !row_major) {
@@ -2459,9 +2617,12 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
 
     void* bind_ptr = nullptr;
     if (et_in.nbytes() == 0) {
-      if (engine->cached_input_sizes[i] == 0 &&
-          grow_kept_buffer(*engine, engine->cached_input_ptrs[i], engine->cached_input_sizes[i], 1) != cudaSuccess) {
-        return Error::MemoryAllocationFailed;
+      if (engine->cached_input_sizes[i] == 0) {
+        const Error grow_err =
+            grow_kept_buffer(*engine, capturing, name, engine->cached_input_ptrs[i], engine->cached_input_sizes[i], 1);
+        if (grow_err != Error::Ok) {
+          return grow_err;
+        }
       }
       bind_ptr = engine->cached_input_ptrs[i];
     } else if (device_reachable && row_major && is_tensor_address_aligned(et_in.const_data_ptr())) {
@@ -2478,23 +2639,15 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
             name.c_str());
       }
       const size_t needed = et_in.nbytes();
-      if (needed > engine->cached_input_sizes[i] &&
-          grow_kept_buffer(*engine, engine->cached_input_ptrs[i], engine->cached_input_sizes[i], needed) !=
-              cudaSuccess) {
-        return Error::MemoryAllocationFailed;
+      if (needed > engine->cached_input_sizes[i]) {
+        const Error grow_err = grow_kept_buffer(
+            *engine, capturing, name, engine->cached_input_ptrs[i], engine->cached_input_sizes[i], needed);
+        if (grow_err != Error::Ok) {
+          return grow_err;
+        }
       }
       bind_ptr = engine->cached_input_ptrs[i];
-      cuda_err = row_major ? cudaMemcpyAsync(bind_ptr, et_in.const_data_ptr(), needed, cudaMemcpyDefault, stream)
-                           : copy_to_row_major(bind_ptr, et_in, stream);
-      drain_on_early_return.arm();
-      if (cuda_err != cudaSuccess) {
-        ET_LOG(
-            Error,
-            "TensorRTBackend::execute: staging copy failed for input '%s': %s",
-            name.c_str(),
-            cudaGetErrorString(cuda_err));
-        return Error::InvalidProgram;
-      }
+      staged_inputs.push_back(i);
       if (engine->input_is_alias_target[i]) {
         aliased_reflects.emplace_back(et_in.mutable_data_ptr(), bind_ptr, needed);
       }
@@ -2630,7 +2783,8 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
       }
       // The ordinary output path asks this and the aliased one did not, so a buffer on a card
       // this engine cannot reach was copied into rather than refused.
-      const int foreign_alias_device = placement_of(dst, engine->device_id, engine->context).foreign_device;
+      const BufferPlacement alias_placement = placement_of(dst, engine->device_id, engine->context);
+      const int foreign_alias_device = alias_placement.foreign_device;
       if (foreign_alias_device >= 0) {
         ET_LOG(
             Error,
@@ -2645,6 +2799,13 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
       // not currently place the delegate's output slot on the aliased input -- the
       // two are live at the same time -- so this holds for every aliased output.
       if (dst != bind_ptr) {
+        if (capturing && !engine->pageable_host_access && alias_placement.pageable_host) {
+          ET_LOG(
+              Error,
+              "TensorRTBackend::execute: aliased output '%s' is in pageable host memory, and a copy to it cannot be recorded into a CUDA graph. Pass device or pinned host memory.",
+              name.c_str());
+          return Error::NotSupported;
+        }
         aliased_reflects.emplace_back(dst, bind_ptr, et_alias_out.nbytes());
       }
       continue;
@@ -2704,10 +2865,20 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
     void* bind_ptr = nullptr;
     const bool device_reachable =
         et_out.nbytes() > 0 && (engine->pageable_host_access || output_placement.cuda_accessible);
+    if (capturing && et_out.nbytes() > 0 && !device_reachable && output_placement.pageable_host) {
+      ET_LOG(
+          Error,
+          "TensorRTBackend::execute: output '%s' is in pageable host memory, and a copy to it cannot be recorded into a CUDA graph. Pass device or pinned host memory.",
+          name.c_str());
+      return Error::NotSupported;
+    }
     if (et_out.nbytes() == 0) {
-      if (engine->cached_output_sizes[o] == 0 &&
-          grow_kept_buffer(*engine, engine->cached_output_ptrs[o], engine->cached_output_sizes[o], 1) != cudaSuccess) {
-        return Error::MemoryAllocationFailed;
+      if (engine->cached_output_sizes[o] == 0) {
+        const Error grow_err = grow_kept_buffer(
+            *engine, capturing, name, engine->cached_output_ptrs[o], engine->cached_output_sizes[o], 1);
+        if (grow_err != Error::Ok) {
+          return grow_err;
+        }
       }
       bind_ptr = engine->cached_output_ptrs[o];
     } else if (
@@ -2719,10 +2890,12 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
         report_unaligned(name, et_out.const_data_ptr());
       }
       const size_t needed = et_out.nbytes();
-      if (needed > engine->cached_output_sizes[o] &&
-          grow_kept_buffer(*engine, engine->cached_output_ptrs[o], engine->cached_output_sizes[o], needed) !=
-              cudaSuccess) {
-        return Error::MemoryAllocationFailed;
+      if (needed > engine->cached_output_sizes[o]) {
+        const Error grow_err = grow_kept_buffer(
+            *engine, capturing, name, engine->cached_output_ptrs[o], engine->cached_output_sizes[o], needed);
+        if (grow_err != Error::Ok) {
+          return grow_err;
+        }
       }
       bind_ptr = engine->cached_output_ptrs[o];
       outputs_needing_copy.push_back({arg_i, bind_ptr});
@@ -2735,6 +2908,23 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
     }
   }
 
+#ifdef TRT_MAJOR_RTX
+  if (capturing && engine->engine->getWeightStreamingBudgetV2() < engine->engine->getStreamableWeightsSize()) {
+    ET_LOG(
+        Error,
+        "TensorRTBackend::execute: this engine streams weights, which TensorRT-RTX cannot record into a CUDA graph. Load it with all weights resident to capture its calls.");
+    return Error::NotSupported;
+  }
+  // RTX specialization can change kernels after a warm-up, so the next enqueue may not be capturable. The caller
+  // began the capture already, so this asks on a capturing stream, where ExecutionGraph asks before it begins its own.
+  if (capturing && !ctx->isStreamCapturable(stream)) {
+    ET_LOG(
+        Error,
+        "TensorRTBackend::execute: TensorRT-RTX reports that this call cannot be recorded into the CUDA graph the selected stream is capturing. Run the method again with these shapes before the capture.");
+    return Error::NotSupported;
+  }
+#endif
+
   // TensorRT's enqueue can look up a default stream's context through the driver, and graph replay compares the
   // stream's context with the current one, and both fail while no context is current. Outside
   // cudaStreamCaptureModeRelaxed a capture cannot take the cudaFree(nullptr) that make_context_current makes on a
@@ -2744,6 +2934,36 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
     const Error context_err = make_context_current();
     if (context_err != Error::Ok) {
       return context_err;
+    }
+  }
+
+  if (capturing) {
+    // Marked before the call queues anything, so a call that fails after that still keeps what the caller's graph
+    // may hold. Only the staging buffers this call bound: the graph reads and writes those, and no other.
+    for (size_t b = 0; b < bind_ptrs.size(); ++b) {
+      void* const p = bind_ptrs[b];
+      const bool staged =
+          b < num_inputs ? p == engine->cached_input_ptrs[b] : p == engine->cached_output_ptrs[b - num_inputs];
+      if (staged && p != nullptr &&
+          std::find(engine->recorded_buffers.begin(), engine->recorded_buffers.end(), p) ==
+              engine->recorded_buffers.end()) {
+        engine->recorded_buffers.push_back(p);
+      }
+    }
+  }
+  for (const size_t i : staged_inputs) {
+    exec_aten::Tensor et_in = args[i]->toTensor();
+    cuda_err = innermost_non_row_major_dim(et_in) < 0
+        ? cudaMemcpyAsync(bind_ptrs[i], et_in.const_data_ptr(), et_in.nbytes(), cudaMemcpyDefault, stream)
+        : copy_to_row_major(bind_ptrs[i], et_in, stream);
+    drain_on_early_return.arm();
+    if (cuda_err != cudaSuccess) {
+      ET_LOG(
+          Error,
+          "TensorRTBackend::execute: staging copy failed for input '%s': %s",
+          engine->input_binding_names[i].c_str(),
+          cudaGetErrorString(cuda_err));
+      return Error::InvalidProgram;
     }
   }
 
@@ -2811,6 +3031,9 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
   if (enqueue_err != Error::Ok) {
     return enqueue_err;
   }
+  if (!capturing) {
+    engine->uncaptured_enqueue_epoch = engine->shape_epoch;
+  }
 
   // Pairs with claim_shared_scratch: the next claimant waits for this enqueue on the pool's event and flag.
   if (pooled_scratch) {
@@ -2847,15 +3070,19 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
     if (cuda_err != cudaSuccess) {
       ET_LOG(Error, "TensorRTBackend::execute: aliased-output reflect copy failed: %s", cudaGetErrorString(cuda_err));
       // Drain first: the engine work is on this stream and the buffers outlive the call.
-      (void)cudaStreamSynchronize(stream);
+      if (!capturing) {
+        (void)cudaStreamSynchronize(stream);
+      }
       return Error::InvalidProgram;
     }
   }
 
-  // The engine work is in flight on `stream`, and we always wait for it. ExecuTorch's runtime
+  // The engine work is in flight on `stream`, and we wait for it. ExecuTorch's runtime
   // has no asynchronous execute: its execute() returns Error::Ok to mean the work is finished,
   // every caller reads the outputs straight after it returns, and the API hands back no event or
-  // future to wait on. So there is nobody an early return could be honest with.
+  // future to wait on. So there is nobody an early return could be honest with. The exception is
+  // a caller's stream that is capturing a CUDA graph: the capture records the work instead of
+  // running it, a wait would end the capture, and the work runs in order when the graph launches.
   Error copy_err = Error::Ok;
   for (auto& output : outputs_needing_copy) {
     exec_aten::Tensor et_out = args[output.first]->toTensor();
@@ -2881,7 +3108,7 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
       break;
     }
   }
-  cuda_err = cudaStreamSynchronize(stream);
+  cuda_err = capturing ? cudaSuccess : cudaStreamSynchronize(stream);
   if (cuda_err != cudaSuccess) {
     // Returning with the guard still armed, so its destructor waits: a failed drain says nothing
     // about whether the work finished, and the staging buffers it may still be writing outlive

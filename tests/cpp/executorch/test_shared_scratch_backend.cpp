@@ -490,6 +490,26 @@ std::int64_t engine_scratch_requirement(const std::vector<std::uint8_t>& blob) {
   return engine->getDeviceMemorySizeV2();
 }
 
+// The driver calls are looked up through the runtime, so this target links no driver library.
+template <typename Fn>
+bool find_driver_function(const char* symbol, unsigned int version, Fn& fn) {
+  cudaDriverEntryPointQueryResult query_result = cudaDriverEntryPointSymbolNotFound;
+  const cudaError_t err = cudaGetDriverEntryPointByVersion(
+      symbol, reinterpret_cast<void**>(&fn), version, cudaEnableDefault, &query_result);
+  return err == cudaSuccess && query_result == cudaDriverEntryPointSuccess;
+}
+
+// Whether `p` is still the start of a live allocation. A freed buffer whose address a later allocation reused
+// passes too, so a caller checking a free also compares against the buffer that replaced it.
+bool starts_an_allocation(void* p) {
+  PFN_cuMemGetAddressRange_v3020 get_range = nullptr;
+  CUdeviceptr base = 0;
+  std::size_t size = 0;
+  return find_driver_function("cuMemGetAddressRange", 3020, get_range) &&
+      get_range(&base, &size, reinterpret_cast<CUdeviceptr>(p)) == CUDA_SUCCESS &&
+      base == reinterpret_cast<CUdeviceptr>(p);
+}
+
 // ---------------------------------------------------------------------------
 // One loaded delegate handle plus the device-resident I/O its execute() needs
 // ---------------------------------------------------------------------------
@@ -585,8 +605,9 @@ class LoadedEngine {
 
   // The same run with the input bound to caller-owned host memory, which
   // execute() stages through a device buffer of its own instead of binding
-  // directly. The output stays device-resident, so the only staging is the
-  // input's. `host_in` must hold bytes() bytes.
+  // directly, as it does a device buffer off the 256-byte boundary. The output
+  // stays device-resident, so the only staging is the input's. `host_in` must
+  // hold bytes() bytes.
   Error run_from_host_input(cudaStream_t stream, void* host_in) {
     return run_with_input(stream, host_in);
   }
@@ -598,6 +619,11 @@ class LoadedEngine {
   // pointers must hold bytes() bytes.
   Error run_from_host_input_to_host_output(cudaStream_t stream, void* host_in, void* host_out) {
     return run_with_input(stream, host_in, /*scope_a_caller_stream=*/true, host_out);
+  }
+
+  // Runs later calls at `batch`, which must not exceed the batch loaded, so this handle's own buffers hold it.
+  void use_batch(int batch) {
+    batch_ = static_cast<SizesType>(batch);
   }
 
   // Where execute() staged this handle's input, or null if it never had to.
@@ -2263,6 +2289,585 @@ TEST_F(SharedScratchBackendTest, AnUnpooledEngineRefusesABadInputBeforeAnythingC
   ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
 }
 
+// An unpooled run on a caller stream that is capturing a CUDA graph is recorded
+// rather than run, and returns without the final wait, which a capture cannot
+// take. Replaying the graph then produces what the run outside the capture did.
+TEST_F(SharedScratchBackendTest, AnUnpooledRunOnACapturingCallerStreamIsRecordedIntoTheGraph) {
+  LoadedEngine engine;
+  ASSERT_EQ(engine.load(blob(), 51), Error::Ok);
+  ASSERT_FALSE(engine.handle()->shared_scratch);
+
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  ASSERT_EQ(engine.run(stream), Error::Ok);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  const std::vector<float> expected = engine.read_output();
+  ASSERT_EQ(expected.size(), engine.elems());
+  ASSERT_TRUE(engine.fill_output(0.0f));
+
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const Error recorded = engine.run(stream);
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+  EXPECT_EQ(recorded, Error::Ok) << "execute() did not record the run into the capture";
+  ASSERT_EQ(end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(end_err);
+  ASSERT_NE(graph, nullptr);
+  EXPECT_EQ(engine.read_output(), std::vector<float>(engine.elems(), 0.0f))
+      << "the run wrote its output during the capture instead of recording it";
+
+  cudaGraphExec_t exec = nullptr;
+  ASSERT_EQ(cudaGraphInstantiate(&exec, graph, 0), cudaSuccess);
+  ASSERT_EQ(cudaGraphLaunch(exec, stream), cudaSuccess);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  EXPECT_EQ(engine.read_output(), expected);
+
+  EXPECT_EQ(cudaGraphExecDestroy(exec), cudaSuccess);
+  EXPECT_EQ(cudaGraphDestroy(graph), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// A call that needs a larger staging buffer during a capture is refused before
+// it allocates, which the capture could not take, and the engine still runs once
+// the capture ends.
+TEST_F(SharedScratchBackendTest, AStagingGrowthOnACapturingCallerStreamIsRefused) {
+  LoadedEngine engine;
+  ASSERT_EQ(engine.load(dynamic_blob(), 53, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+  ASSERT_FALSE(engine.handle()->shared_scratch);
+  // Off the 256-byte boundary, so every call copies it into a staging buffer.
+  char* unaligned = nullptr;
+  ASSERT_EQ(cudaMalloc(&unaligned, engine.bytes() + sizeof(float)), cudaSuccess);
+  ASSERT_EQ(cudaMemset(unaligned, 0, engine.bytes() + sizeof(float)), cudaSuccess);
+  void* const in_ptr = unaligned + sizeof(float);
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  // The same shapes as the capture, with the input bound directly, so the capture's only change is the staging.
+  engine.use_batch(kDynBatch);
+  ASSERT_EQ(engine.run(stream), Error::Ok);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  ASSERT_EQ(engine.staging_buffer_for_input_0(), nullptr) << "a run with an aligned device input staged it";
+  void* captured_target = nullptr;
+  ASSERT_EQ(cudaMalloc(&captured_target, 16), cudaSuccess);
+
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const cudaError_t memset_err = cudaMemsetAsync(captured_target, 0, 16, stream);
+  const Error refused = engine.run_from_host_input(stream, in_ptr);
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+  size_t nodes = 0;
+  if (graph != nullptr) {
+    cudaGraphGetNodes(graph, nullptr, &nodes);
+    cudaGraphDestroy(graph);
+  }
+
+  EXPECT_EQ(memset_err, cudaSuccess);
+  EXPECT_EQ(refused, Error::NotSupported) << "execute() did not refuse a staging growth on a capturing stream";
+  EXPECT_EQ(end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(end_err);
+  EXPECT_EQ(nodes, 1u) << "the refused run recorded work into the caller's graph";
+
+  // A capture already invalidated still refuses the cudaMalloc, so the growth is refused there too. Nothing is
+  // asserted until the capture ends, so a failure cannot leave it open for the tests after this one.
+  void* const staging = engine.staging_buffer_for_input_0();
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const cudaError_t sync_err = cudaStreamSynchronize(stream);
+  cudaGetLastError();
+  cudaStreamCaptureStatus status = cudaStreamCaptureStatusNone;
+  const cudaError_t status_err = cudaStreamIsCapturing(stream, &status);
+  const Error refused_invalidated = engine.run_from_host_input(stream, in_ptr);
+  graph = nullptr;
+  const cudaError_t invalidated_end_err = cudaStreamEndCapture(stream, &graph);
+  cudaGetLastError();
+  EXPECT_NE(sync_err, cudaSuccess);
+  ASSERT_EQ(status_err, cudaSuccess);
+  ASSERT_EQ(status, cudaStreamCaptureStatusInvalidated);
+  EXPECT_EQ(refused_invalidated, Error::NotSupported)
+      << "execute() did not refuse a staging growth on an invalidated capture";
+  EXPECT_NE(invalidated_end_err, cudaSuccess);
+  EXPECT_EQ(engine.staging_buffer_for_input_0(), staging) << "the refused run changed its staging buffer";
+
+  EXPECT_EQ(engine.run_from_host_input(stream, in_ptr), Error::Ok) << "the engine does not run after the refusal";
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+
+  EXPECT_EQ(cudaFree(captured_target), cudaSuccess);
+  EXPECT_EQ(cudaFree(unaligned), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// A growth refused for a later binding comes before the call queues anything, the copy of an input staged
+// earlier in the same call included: a recorded copy would stay in the caller's graph, and the early return
+// cannot wait for it on a capturing stream.
+TEST_F(SharedScratchBackendTest, AGrowthOfALaterBindingOnACapturingCallerStreamQueuesNothing) {
+  LoadedEngine engine;
+  ASSERT_EQ(engine.load(dynamic_blob(), 56, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+  ASSERT_FALSE(engine.handle()->shared_scratch);
+  // Off the 256-byte boundary, so both are copied through staging buffers.
+  char* unaligned_in = nullptr;
+  char* unaligned_out = nullptr;
+  ASSERT_EQ(cudaMalloc(&unaligned_in, engine.bytes() + sizeof(float)), cudaSuccess);
+  ASSERT_EQ(cudaMalloc(&unaligned_out, engine.bytes() + sizeof(float)), cudaSuccess);
+  ASSERT_EQ(cudaMemset(unaligned_in, 0, engine.bytes() + sizeof(float)), cudaSuccess);
+  void* const in_ptr = unaligned_in + sizeof(float);
+  void* const out_ptr = unaligned_out + sizeof(float);
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  // The same shapes as the capture, with the input staged and the output bound directly, so the capture's only
+  // growth is the output's, after the input is staged.
+  engine.use_batch(kDynBatch);
+  ASSERT_EQ(engine.run_from_host_input(stream, in_ptr), Error::Ok);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  ASSERT_NE(engine.staging_buffer_for_input_0(), nullptr) << "the input was bound directly, so nothing was staged";
+  ASSERT_EQ(engine.handle()->cached_output_ptrs[0], nullptr) << "a run with an aligned device output staged it";
+  void* captured_target = nullptr;
+  ASSERT_EQ(cudaMalloc(&captured_target, 16), cudaSuccess);
+
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const cudaError_t memset_err = cudaMemsetAsync(captured_target, 0, 16, stream);
+  const Error refused = engine.run_from_host_input_to_host_output(stream, in_ptr, out_ptr);
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+  size_t nodes = 0;
+  if (graph != nullptr) {
+    cudaGraphGetNodes(graph, nullptr, &nodes);
+    cudaGraphDestroy(graph);
+  }
+
+  EXPECT_EQ(memset_err, cudaSuccess);
+  EXPECT_EQ(refused, Error::NotSupported) << "execute() did not refuse the output's staging growth";
+  EXPECT_EQ(end_err, cudaSuccess) << "the refused run invalidated the capture: " << cudaGetErrorString(end_err);
+  EXPECT_EQ(nodes, 1u) << "the refused run recorded work into the caller's graph";
+  EXPECT_EQ(engine.run_from_host_input_to_host_output(stream, in_ptr, out_ptr), Error::Ok)
+      << "the engine does not run after the refusal";
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+
+  EXPECT_EQ(cudaFree(captured_target), cudaSuccess);
+  EXPECT_EQ(cudaFree(unaligned_out), cudaSuccess);
+  EXPECT_EQ(cudaFree(unaligned_in), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// A replay copies the caller's input into the staging buffer and the output back out again, so it computes
+// from the input as it is at the launch, not as it was during the capture.
+TEST_F(SharedScratchBackendTest, AReplayOfARecordedCallCopiesThroughItsStagingBuffers) {
+  LoadedEngine engine;
+  ASSERT_EQ(engine.load(blob(), 57), Error::Ok);
+  ASSERT_FALSE(engine.handle()->shared_scratch);
+  char* unaligned = nullptr;
+  ASSERT_EQ(cudaMalloc(&unaligned, engine.bytes() + sizeof(float)), cudaSuccess);
+  void* const in_ptr = unaligned + sizeof(float);
+  float* host_out = nullptr;
+  ASSERT_EQ(cudaHostAlloc(reinterpret_cast<void**>(&host_out), engine.bytes(), cudaHostAllocDefault), cudaSuccess);
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  // On the replay stream: a cudaMemcpy from pageable memory can return before its copy lands, and the
+  // non-blocking stream would not wait for it.
+  const auto fill_input = [&](std::uint32_t seed) {
+    std::vector<float> values(engine.elems());
+    for (std::size_t i = 0; i < values.size(); ++i) {
+      values[i] = pattern(i, seed);
+    }
+    const cudaError_t err = cudaMemcpyAsync(in_ptr, values.data(), engine.bytes(), cudaMemcpyHostToDevice, stream);
+    return err == cudaSuccess ? cudaStreamSynchronize(stream) : err;
+  };
+  ASSERT_EQ(fill_input(57), cudaSuccess);
+  ASSERT_EQ(engine.run_from_host_input_to_host_output(stream, in_ptr, host_out), Error::Ok);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), cudaSuccess);
+  const Error recorded = engine.run_from_host_input_to_host_output(stream, in_ptr, host_out);
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+  ASSERT_EQ(recorded, Error::Ok) << "execute() did not record the run into the capture";
+  ASSERT_EQ(end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(end_err);
+  cudaGraphExec_t exec = nullptr;
+  ASSERT_EQ(cudaGraphInstantiate(&exec, graph, 0), cudaSuccess);
+
+  const auto replay = [&](std::uint32_t seed) {
+    std::vector<float> out;
+    std::memset(host_out, 0, engine.bytes());
+    if (fill_input(seed) == cudaSuccess && cudaGraphLaunch(exec, stream) == cudaSuccess &&
+        cudaStreamSynchronize(stream) == cudaSuccess) {
+      out.assign(host_out, host_out + engine.elems());
+    }
+    return out;
+  };
+  const std::vector<float> first = replay(58);
+  const std::vector<float> other = replay(57);
+  const std::vector<float> again = replay(58);
+  ASSERT_EQ(first.size(), engine.elems()) << "a replay failed";
+  ASSERT_EQ(other.size(), engine.elems()) << "a replay failed";
+  EXPECT_NE(other, first) << "the replay did not compute from the input as it was at the launch";
+  EXPECT_EQ(again, first) << "the same input replayed to another output";
+
+  EXPECT_EQ(cudaGraphExecDestroy(exec), cudaSuccess);
+  EXPECT_EQ(cudaGraphDestroy(graph), cudaSuccess);
+  EXPECT_EQ(cudaFreeHost(host_out), cudaSuccess);
+  EXPECT_EQ(cudaFree(unaligned), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// A caller's graph copies through the staging buffers it was recorded with, so a later call that outgrows one
+// must not free it, and the handle frees it only when it is destroyed. A buffer no recorded call used is still
+// freed when outgrown.
+TEST_F(SharedScratchBackendTest, AStagingBufferARecordedCallUsesOutlivesALargerCall) {
+  char* unaligned_in = nullptr;
+  char* unaligned_out = nullptr;
+  void* recorded_in = nullptr;
+  void* recorded_out = nullptr;
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  {
+    LoadedEngine engine;
+    ASSERT_EQ(engine.load(dynamic_blob(), 54, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+    ASSERT_FALSE(engine.handle()->shared_scratch);
+    ASSERT_EQ(cudaMalloc(&unaligned_in, engine.bytes() + sizeof(float)), cudaSuccess);
+    ASSERT_EQ(cudaMemset(unaligned_in, 0, engine.bytes() + sizeof(float)), cudaSuccess);
+    ASSERT_EQ(cudaMalloc(&unaligned_out, engine.bytes() + sizeof(float)), cudaSuccess);
+    void* const in_ptr = unaligned_in + sizeof(float);
+    void* const out_ptr = unaligned_out + sizeof(float);
+    engine.use_batch(kDynBatch);
+    ASSERT_EQ(engine.run_from_host_input_to_host_output(stream, in_ptr, out_ptr), Error::Ok);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+
+    ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), cudaSuccess);
+    const Error recorded = engine.run_from_host_input_to_host_output(stream, in_ptr, out_ptr);
+    cudaGraph_t graph = nullptr;
+    const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+    ASSERT_EQ(recorded, Error::Ok) << "execute() did not record the run into the capture";
+    ASSERT_EQ(end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(end_err);
+    recorded_in = engine.staging_buffer_for_input_0();
+    recorded_out = engine.handle()->cached_output_ptrs[0];
+    ASSERT_NE(recorded_in, nullptr) << "the input was bound directly, so nothing was staged";
+    ASSERT_NE(recorded_out, nullptr) << "the output was bound directly, so nothing was staged";
+
+    void* unrecorded_in = nullptr;
+    for (const int batch : {kDynMaxBatch / 2, kDynMaxBatch}) {
+      const std::size_t before = engine.handle()->cached_input_sizes[0];
+      engine.use_batch(batch);
+      ASSERT_EQ(engine.run_from_host_input_to_host_output(stream, in_ptr, out_ptr), Error::Ok);
+      ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+      ASSERT_GT(engine.handle()->cached_input_sizes[0], before) << "the larger run did not grow the buffer";
+      if (unrecorded_in == nullptr) {
+        unrecorded_in = engine.staging_buffer_for_input_0();
+      }
+    }
+    EXPECT_TRUE(starts_an_allocation(recorded_in)) << "the larger run freed the input buffer the recorded graph uses";
+    EXPECT_EQ(engine.handle()->kept_for_graphs, (std::vector<void*>{recorded_in, recorded_out}))
+        << "the larger run did not keep exactly the buffers the recorded graph uses";
+    // The driver may hand the freed address to one of the buffers that replaced it.
+    EXPECT_TRUE(
+        unrecorded_in == engine.staging_buffer_for_input_0() ||
+        unrecorded_in == engine.handle()->cached_output_ptrs[0] || !starts_an_allocation(unrecorded_in))
+        << "a buffer no recorded call used was not freed when outgrown";
+    EXPECT_EQ(cudaGraphDestroy(graph), cudaSuccess);
+  }
+  EXPECT_FALSE(starts_an_allocation(recorded_in)) << "destroying the handle did not free a kept buffer";
+
+  EXPECT_EQ(cudaFree(unaligned_out), cudaSuccess);
+  EXPECT_EQ(cudaFree(unaligned_in), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// A staging buffer the recorded call did not bind, here because the capture bound an aligned input directly, is
+// not in the caller's graph, so a later call that outgrows it frees it.
+TEST_F(SharedScratchBackendTest, AStagingBufferARecordedCallDidNotBindIsFreedWhenOutgrown) {
+  LoadedEngine engine;
+  ASSERT_EQ(engine.load(dynamic_blob(), 58, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+  ASSERT_FALSE(engine.handle()->shared_scratch);
+  char* unaligned = nullptr;
+  ASSERT_EQ(cudaMalloc(&unaligned, engine.bytes() + sizeof(float)), cudaSuccess);
+  ASSERT_EQ(cudaMemset(unaligned, 0, engine.bytes() + sizeof(float)), cudaSuccess);
+  void* const in_ptr = unaligned + sizeof(float);
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  engine.use_batch(kDynBatch);
+  ASSERT_EQ(engine.run_from_host_input(stream, in_ptr), Error::Ok);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  ASSERT_NE(engine.staging_buffer_for_input_0(), nullptr) << "the input was bound directly, so nothing was staged";
+
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), cudaSuccess);
+  const Error recorded = engine.run(stream);
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+  ASSERT_EQ(recorded, Error::Ok) << "execute() did not record the run into the capture";
+  ASSERT_EQ(end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(end_err);
+
+  engine.use_batch(kDynMaxBatch);
+  ASSERT_EQ(engine.run_from_host_input(stream, in_ptr), Error::Ok);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  EXPECT_TRUE(engine.handle()->kept_for_graphs.empty())
+      << "a staging buffer the recorded call did not bind was kept instead of freed";
+
+  EXPECT_EQ(cudaGraphDestroy(graph), cudaSuccess);
+  EXPECT_EQ(cudaFree(unaligned), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// TensorRT's first enqueue after a shape change does setup work that a capture must not record. So a capture whose
+// shapes differ from those of the last uncaptured call is refused before it records anything, even when it needs
+// no larger buffer and no switch of optimization profile. The refusal changes nothing, so a call with the shapes of
+// the last uncaptured call is still recorded in the same capture. A call with the same shapes right before the
+// capture lets the new shapes record.
+TEST_F(SharedScratchBackendTest, ACaptureAfterAShapeChangeInTheSameProfileIsRefused) {
+  constexpr int kBatch = 8;
+  LoadedEngine engine;
+  ASSERT_EQ(engine.load(dynamic_blob(), 59, kDynRows, kDynCols, kBatch), Error::Ok);
+  ASSERT_FALSE(engine.handle()->shared_scratch);
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  ASSERT_EQ(engine.run(stream), Error::Ok);
+  engine.use_batch(kBatch / 2);
+  ASSERT_EQ(engine.run(stream), Error::Ok);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  const std::vector<float> expected = engine.read_output();
+  ASSERT_EQ(expected.size(), engine.elems());
+  void* captured_target = nullptr;
+  ASSERT_EQ(cudaMalloc(&captured_target, 16), cudaSuccess);
+
+  engine.use_batch(kBatch);
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const cudaError_t memset_err = cudaMemsetAsync(captured_target, 0, 16, stream);
+  const Error refused = engine.run(stream);
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+  size_t nodes = 0;
+  if (graph != nullptr) {
+    cudaGraphGetNodes(graph, nullptr, &nodes);
+    cudaGraphDestroy(graph);
+  }
+
+  EXPECT_EQ(memset_err, cudaSuccess);
+  EXPECT_EQ(refused, Error::NotSupported)
+      << "execute() recorded a call whose shapes changed since the last uncaptured one";
+  EXPECT_EQ(end_err, cudaSuccess) << "the refused run invalidated the capture: " << cudaGetErrorString(end_err);
+  EXPECT_EQ(nodes, 1u) << "the refused run recorded work into the caller's graph";
+
+  // Nothing is asserted until the capture ends, so a failure cannot leave it open for the tests after this one.
+  ASSERT_TRUE(engine.fill_output(0.0f));
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const Error refused_again = engine.run(stream);
+  engine.use_batch(kBatch / 2);
+  const Error retried = engine.run(stream);
+  graph = nullptr;
+  const cudaError_t retry_end_err = cudaStreamEndCapture(stream, &graph);
+  EXPECT_EQ(refused_again, Error::NotSupported);
+  EXPECT_EQ(retried, Error::Ok) << "a refused call changed the handle, so a call with the shapes of the last "
+                                << "uncaptured call was refused in the same capture";
+  ASSERT_EQ(retry_end_err, cudaSuccess) << "the runs invalidated the capture: " << cudaGetErrorString(retry_end_err);
+  ASSERT_NE(graph, nullptr);
+  cudaGraphExec_t exec = nullptr;
+  ASSERT_EQ(cudaGraphInstantiate(&exec, graph, 0), cudaSuccess);
+  ASSERT_EQ(cudaGraphLaunch(exec, stream), cudaSuccess);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  EXPECT_EQ(engine.read_output(), expected);
+  EXPECT_EQ(cudaGraphExecDestroy(exec), cudaSuccess);
+  EXPECT_EQ(cudaGraphDestroy(graph), cudaSuccess);
+
+  engine.use_batch(kBatch);
+  ASSERT_EQ(engine.run(stream), Error::Ok);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal), cudaSuccess);
+  const Error recorded = engine.run(stream);
+  graph = nullptr;
+  const cudaError_t warmed_end_err = cudaStreamEndCapture(stream, &graph);
+  if (graph != nullptr) {
+    cudaGraphDestroy(graph);
+  }
+  EXPECT_EQ(recorded, Error::Ok) << "a call with the shapes of the call right before the capture was not recorded";
+  EXPECT_EQ(warmed_end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(warmed_end_err);
+
+  EXPECT_EQ(cudaFree(captured_target), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// A GPU that cannot read pageable host memory directly cannot record a copy from or to it either, so a capturing
+// call with such an input or output is refused before it records anything.
+TEST_F(SharedScratchBackendTest, ACapturingCallWithPageableHostMemoryIsRefused) {
+  LoadedEngine engine;
+  ASSERT_EQ(engine.load(blob(), 60), Error::Ok);
+  ASSERT_FALSE(engine.handle()->shared_scratch);
+  if (engine.handle()->pageable_host_access) {
+    GTEST_SKIP() << "device " << engine.handle()->device_id << " reads pageable host memory directly, so execute() "
+                 << "copies nothing from it";
+  }
+  std::vector<float> pageable(engine.elems(), 0.5f);
+  void* device = nullptr;
+  ASSERT_EQ(cudaMalloc(&device, engine.bytes()), cudaSuccess);
+  ASSERT_EQ(cudaMemset(device, 0, engine.bytes()), cudaSuccess);
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  void* captured_target = nullptr;
+  ASSERT_EQ(cudaMalloc(&captured_target, 16), cudaSuccess);
+
+  for (const bool pageable_input : {true, false}) {
+    SCOPED_TRACE(pageable_input ? "pageable input" : "pageable output");
+    void* const in = pageable_input ? pageable.data() : device;
+    void* const out = pageable_input ? device : pageable.data();
+    // Outside a capture first, so the staging buffer exists and the shapes have run: only the refusal is left.
+    ASSERT_EQ(engine.run_from_host_input_to_host_output(stream, in, out), Error::Ok);
+    ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+
+    ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+    const cudaError_t memset_err = cudaMemsetAsync(captured_target, 0, 16, stream);
+    const Error refused = engine.run_from_host_input_to_host_output(stream, in, out);
+    cudaGraph_t graph = nullptr;
+    const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+    size_t nodes = 0;
+    if (graph != nullptr) {
+      cudaGraphGetNodes(graph, nullptr, &nodes);
+      cudaGraphDestroy(graph);
+    }
+    cudaGetLastError();
+
+    EXPECT_EQ(memset_err, cudaSuccess);
+    EXPECT_EQ(refused, Error::NotSupported) << "execute() did not refuse pageable host memory on a capturing stream";
+    EXPECT_EQ(end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(end_err);
+    EXPECT_EQ(nodes, 1u) << "the refused run recorded work into the caller's graph";
+  }
+
+  EXPECT_EQ(cudaFree(captured_target), cudaSuccess);
+  EXPECT_EQ(cudaFree(device), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// A capturing call marks the staging buffers it bound before it queues anything, so they are kept whatever fails
+// after that. Here the copy into the staging buffer fails because the capture is already invalidated, which is the
+// one failure after that point this suite can force on a capturing stream.
+TEST_F(SharedScratchBackendTest, ACapturingCallThatFailsAfterItsChecksKeepsItsStagingBuffers) {
+  LoadedEngine engine;
+  ASSERT_EQ(engine.load(blob(), 61), Error::Ok);
+  ASSERT_FALSE(engine.handle()->shared_scratch);
+  // Off the 256-byte boundary, so every call copies it into a staging buffer.
+  char* unaligned = nullptr;
+  ASSERT_EQ(cudaMalloc(&unaligned, engine.bytes() + sizeof(float)), cudaSuccess);
+  ASSERT_EQ(cudaMemset(unaligned, 0, engine.bytes() + sizeof(float)), cudaSuccess);
+  void* const in_ptr = unaligned + sizeof(float);
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  ASSERT_EQ(engine.run_from_host_input(stream, in_ptr), Error::Ok);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  void* const staging = engine.staging_buffer_for_input_0();
+  ASSERT_NE(staging, nullptr) << "the input was bound directly, so nothing was staged";
+
+  // Nothing is asserted until the capture ends, so a failure cannot leave it open for the tests after this one.
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const cudaError_t sync_err = cudaStreamSynchronize(stream);
+  cudaGetLastError();
+  const Error failed = engine.run_from_host_input(stream, in_ptr);
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+  cudaGetLastError();
+  EXPECT_NE(sync_err, cudaSuccess);
+  EXPECT_NE(end_err, cudaSuccess);
+  EXPECT_EQ(failed, Error::InvalidProgram) << "the copy into the staging buffer did not fail";
+  EXPECT_EQ(engine.handle()->recorded_buffers, std::vector<void*>{staging})
+      << "the failed call did not keep the staging buffer it had bound";
+
+  EXPECT_EQ(engine.run_from_host_input(stream, in_ptr), Error::Ok) << "the engine does not run after the failure";
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  EXPECT_EQ(cudaFree(unaligned), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// An engine that replays CUDA graphs of its own keeps buffers that later calls replace, so a caller's capture
+// would go on using them. Its run is refused before it records anything.
+TEST_F(SharedScratchBackendTest, AnUnpooledGraphEngineRefusesACapturingCallerStream) {
+  int memory_pools = 0;
+  ASSERT_EQ(cudaDeviceGetAttribute(&memory_pools, cudaDevAttrMemoryPoolsSupported, 0), cudaSuccess);
+  if (memory_pools == 0) {
+    GTEST_SKIP() << "device 0 reports no stream-ordered allocator (cudaDevAttrMemoryPoolsSupported = 0), so an "
+                    "engine there runs without CUDA graphs";
+  }
+  BackendOption graphs;
+  std::strncpy(graphs.key, "use_cuda_graphs", sizeof(graphs.key) - 1);
+  graphs.value = true;
+  BackendOptionContext context;
+  ASSERT_EQ(backend_.set_option(context, Span<BackendOption>(&graphs, 1)), Error::Ok);
+  LoadedEngine engine;
+  const Error loaded = engine.load(blob(), 52);
+  graphs.value = false;
+  ASSERT_EQ(backend_.set_option(context, Span<BackendOption>(&graphs, 1)), Error::Ok);
+  ASSERT_EQ(loaded, Error::Ok);
+  ASSERT_FALSE(engine.handle()->shared_scratch);
+  ASSERT_NE(engine.handle()->execution_graph, nullptr);
+
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  void* captured_target = nullptr;
+  ASSERT_EQ(cudaMalloc(&captured_target, 16), cudaSuccess);
+
+  // A run with the same shapes first, so the shapes are not what the call under the capture is refused for. That
+  // call comes from a new thread, where it makes a context current with a cudaFree(nullptr) that the capture cannot
+  // take, so the refusal has to come before it.
+  ASSERT_EQ(engine.run(stream), Error::Ok);
+  ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const cudaError_t memset_err = cudaMemsetAsync(captured_target, 0, 16, stream);
+  Error refused = Error::Ok;
+  std::thread([&] { refused = engine.run(stream); }).join();
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+  size_t nodes = 0;
+  if (graph != nullptr) {
+    cudaGraphGetNodes(graph, nullptr, &nodes);
+    cudaGraphDestroy(graph);
+  }
+
+  EXPECT_EQ(memset_err, cudaSuccess);
+  EXPECT_EQ(refused, Error::NotSupported) << "execute() did not refuse a graph engine on a capturing stream";
+  EXPECT_EQ(end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(end_err);
+  EXPECT_EQ(nodes, 1u) << "the refused run recorded work into the caller's graph";
+
+  EXPECT_EQ(cudaFree(captured_target), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
+// On the legacy stream, while another blocking stream captures, the capture query fails with an error that
+// means a capture, and the engine's first launch there would invalidate that capture. So it is refused too.
+// The call comes from a thread that has not used CUDA yet, so the query must also answer with no current context.
+TEST_F(SharedScratchBackendTest, AGraphEngineRefusesTheLegacyStreamWhileABlockingStreamCaptures) {
+  int memory_pools = 0;
+  ASSERT_EQ(cudaDeviceGetAttribute(&memory_pools, cudaDevAttrMemoryPoolsSupported, 0), cudaSuccess);
+  if (memory_pools == 0) {
+    GTEST_SKIP() << "device 0 reports no stream-ordered allocator (cudaDevAttrMemoryPoolsSupported = 0), so an "
+                    "engine there runs without CUDA graphs";
+  }
+  BackendOption graphs;
+  std::strncpy(graphs.key, "use_cuda_graphs", sizeof(graphs.key) - 1);
+  graphs.value = true;
+  BackendOptionContext context;
+  ASSERT_EQ(backend_.set_option(context, Span<BackendOption>(&graphs, 1)), Error::Ok);
+  LoadedEngine engine;
+  const Error loaded = engine.load(blob(), 55);
+  graphs.value = false;
+  ASSERT_EQ(backend_.set_option(context, Span<BackendOption>(&graphs, 1)), Error::Ok);
+  ASSERT_EQ(loaded, Error::Ok);
+  ASSERT_NE(engine.handle()->execution_graph, nullptr);
+
+  cudaStream_t blocking = nullptr;
+  ASSERT_EQ(cudaStreamCreate(&blocking), cudaSuccess);
+  void* captured_target = nullptr;
+  ASSERT_EQ(cudaMalloc(&captured_target, 16), cudaSuccess);
+
+  ASSERT_EQ(cudaStreamBeginCapture(blocking, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const cudaError_t memset_err = cudaMemsetAsync(captured_target, 0, 16, blocking);
+  Error refused = Error::Ok;
+  std::thread([&] { refused = engine.run(nullptr); }).join();
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(blocking, &graph);
+  size_t nodes = 0;
+  if (graph != nullptr) {
+    cudaGraphGetNodes(graph, nullptr, &nodes);
+    cudaGraphDestroy(graph);
+  }
+
+  EXPECT_EQ(memset_err, cudaSuccess);
+  EXPECT_EQ(refused, Error::NotSupported) << "execute() did not refuse the legacy stream during another capture";
+  EXPECT_EQ(end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(end_err);
+  EXPECT_EQ(nodes, 1u) << "the refused run recorded work into the caller's graph";
+
+  EXPECT_EQ(cudaFree(captured_target), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(blocking), cudaSuccess);
+}
+
 // ---------------------------------------------------------------------------
 // The enqueue handoff, single-threaded, two caller streams
 // ---------------------------------------------------------------------------
@@ -2367,15 +2972,6 @@ class JoinAtScopeExit {
  private:
   std::thread t_;
 };
-
-// The driver calls are looked up through the runtime, so this target links no driver library.
-template <typename Fn>
-bool find_driver_function(const char* symbol, unsigned int version, Fn& fn) {
-  cudaDriverEntryPointQueryResult query_result = cudaDriverEntryPointSymbolNotFound;
-  const cudaError_t err = cudaGetDriverEntryPointByVersion(
-      symbol, reinterpret_cast<void**>(&fn), version, cudaEnableDefault, &query_result);
-  return err == cudaSuccess && query_result == cudaDriverEntryPointSuccess;
-}
 
 // Whether the pool hands its scratch from one pooled call to the next through its flag in GPU memory. On a
 // GPU without 64-bit stream memory operations there is no flag, and a pooled call keeps the device's pool
@@ -3011,23 +3607,15 @@ TEST_F(SharedScratchBackendTest, AFailedPooledCallDrainsTheHostInputCopyItQueued
       << " is the previous call's input and means the copy never ran, and " << pattern(0, 42) << " is a pass";
 }
 
-// The drain above belongs to the pooled path. This case is its opposite number on
-// the unpooled one, and both now hold: the runtime drains a staged input's copy on
-// any error return past it, whether or not the engine draws on the pool. That is
-// not what this delegate did when the pool was written, when the wait was scoped
-// to pooled calls on the grounds that closing it for everyone would change what a
-// default-off call does. It has since been closed for everyone, which is the
-// better answer: the copy reads the caller's own memory, and the caller owns that
-// memory again the moment execute() returns, so leaving it running was a hazard on
-// either path.
-//
-// The failure driven here is the allocation of the device buffer an output that
-// is not device-resident is staged through. It is made after the input's copy has
-// been queued, and it is the only failure past that point this suite can force on
-// an unpooled call. The stream is parked ahead of the copy, so a call that drains
-// cannot return until this case opens the gate, and one that does not returns
-// straight away.
-TEST_F(SharedScratchBackendTest, AFailedUnpooledCallDrainsTheHostInputCopyItQueued) {
+// The drain above belongs to the pooled path. On the unpooled one a staged input's
+// copy is queued only once every binding is settled, so a call that fails to
+// allocate the device buffer an output that is not device-resident is staged
+// through has queued no copy at all: the copy reads the caller's own memory, and
+// the caller owns that memory again the moment execute() returns. The stream is
+// parked, so a call that queued the copy and drains it cannot return until this
+// case opens the gate. The input changes before the failing call, so a copy queued
+// behind the gate would land in the staging buffer once it opens.
+TEST_F(SharedScratchBackendTest, AnUnpooledCallThatFailsToStageAnOutputQueuesNoInputCopy) {
   cudaStream_t stream = nullptr;
   ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
 
@@ -3061,6 +3649,9 @@ TEST_F(SharedScratchBackendTest, AFailedUnpooledCallDrainsTheHostInputCopyItQueu
   ASSERT_NE(unpooled.staging_buffer_for_input_0(), nullptr)
       << "the run bound the caller's host memory directly, so nothing was staged and there is no asynchronous copy to "
          "leave running";
+  for (std::size_t i = 0; i < unpooled.elems(); ++i) {
+    host_in[i] = pattern(i, 44);
+  }
 
   FailedDeviceAllocations no_room_for_the_output_staging(unpooled.bytes());
 
@@ -3088,6 +3679,10 @@ TEST_F(SharedScratchBackendTest, AFailedUnpooledCallDrainsTheHostInputCopyItQueu
   caller.join();
   no_room_for_the_output_staging.release();
   ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+  std::vector<float> staged(unpooled.elems());
+  ASSERT_EQ(
+      cudaMemcpy(staged.data(), unpooled.staging_buffer_for_input_0(), unpooled.bytes(), cudaMemcpyDeviceToHost),
+      cudaSuccess);
   ASSERT_EQ(cudaFreeHost(host_in), cudaSuccess);
   ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
 
@@ -3095,13 +3690,10 @@ TEST_F(SharedScratchBackendTest, AFailedUnpooledCallDrainsTheHostInputCopyItQueu
       << "the watchdog had to open the gate rather than this case, so what is asserted below was not observed under "
          "the conditions it describes";
   ASSERT_EQ(failed_run, Error::MemoryAllocationFailed)
-      << "the run did not fail at the output staging allocation, so it says nothing about the error returns between "
-         "a staged input's copy and the synchronize on the success path";
+      << "the run did not fail at the output staging allocation, so it says nothing about what it queued before that";
 
-  EXPECT_FALSE(returned_while_the_stream_was_parked)
-      << "a failing call left the host input copy it queued still running: that copy reads the caller's own memory, "
-         "and the caller owns that memory again the moment execute() returns, so an error return between the copy and "
-         "the synchronize on the success path has to drain it";
+  EXPECT_TRUE(returned_while_the_stream_was_parked) << "the failing call waited for work it had no reason to queue";
+  EXPECT_EQ(staged[0], pattern(0, 43)) << "the failing call queued the input's copy before it failed";
 }
 
 // ---------------------------------------------------------------------------
