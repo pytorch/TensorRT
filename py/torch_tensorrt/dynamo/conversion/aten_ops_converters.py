@@ -4560,17 +4560,52 @@ def aten_ops_adaptive_avg_pool1d(
     )
 
 
+def adaptive_avg_pool_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # A symbolic trace can keep the output size as a graph value. The pooling bins are
+    # computed from the sizes when the engine is built, and an empty output has none.
+    output_size = node.args[1]
+    if not isinstance(output_size, (list, tuple)) or not all(
+        isinstance(size, int) and size > 0 for size in output_size
+    ):
+        return False
+    meta = node.args[0].meta
+    input_val = meta.get("val", meta.get("tensor_meta"))
+    # The converter reads the sizes from the TensorRT tensor, so it needs no metadata.
+    if input_val is None:
+        return True
+    # Without truncate_double, a float64 engine input does not match the graph.
+    if input_val.dtype == torch.float64 and not (settings and settings.truncate_double):
+        return False
+    # TensorRT cannot build a pooling of an empty channel, and an empty or dynamic pooled
+    # axis has no bins to compute.
+    channels = input_val.shape[-len(output_size) - 1]
+    spatial_size = input_val.shape[-len(output_size) :]
+    return not (isinstance(channels, int) and channels == 0) and all(
+        isinstance(size, int) and size > 0 for size in spatial_size
+    )
+
+
 @dynamo_tensorrt_converter(
-    torch.ops.aten.adaptive_avg_pool2d.default, supports_dynamic_shapes=True
+    torch.ops.aten.adaptive_avg_pool2d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @dynamo_tensorrt_converter(
-    torch.ops.aten._adaptive_avg_pool2d.default, supports_dynamic_shapes=True
+    torch.ops.aten._adaptive_avg_pool2d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @dynamo_tensorrt_converter(
-    torch.ops.aten.adaptive_avg_pool3d.default, supports_dynamic_shapes=True
+    torch.ops.aten.adaptive_avg_pool3d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @dynamo_tensorrt_converter(
-    torch.ops.aten._adaptive_avg_pool3d.default, supports_dynamic_shapes=True
+    torch.ops.aten._adaptive_avg_pool3d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @enforce_tensor_types(
     {

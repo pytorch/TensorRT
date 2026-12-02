@@ -12,12 +12,15 @@ from torch.fx.node import Target
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion.converter_utils import (
+    cast_trt_tensor,
     extend_attr_to_tuple,
-    get_positive_dim,
     get_trt_tensor,
     has_dynamic_shape,
     set_layer_name,
 )
+
+# TensorRT does not build a pooling window of this many elements or more.
+MAX_POOLING_WINDOW = {2: 100000, 3: 31622776}
 
 
 def avg_poolNd(
@@ -179,6 +182,62 @@ def adaptive_avg_pool1d(
     return output
 
 
+def _average_bins(
+    ctx: ConversionContext,
+    target: Union[Target, str],
+    source_ir: Optional[SourceIR],
+    name: str,
+    input: TRTTensor,
+    dim: int,
+    out_size: int,
+) -> TRTTensor:
+    """Average PyTorch's adaptive pooling bins along dim. The members of each bin are
+    gathered, padded with the bin's last member to the longest bin, summed without the
+    padding, and divided by the bin length."""
+    in_size = input.shape[dim]
+    j = np.arange(out_size, dtype=np.int64)
+    starts = j * in_size // out_size
+    ends = ((j + 1) * in_size + out_size - 1) // out_size
+    positions = starts[:, None] + np.arange(int((ends - starts).max()))
+    members = np.minimum(positions, ends[:, None] - 1).astype(np.int32)
+    in_bin = positions < ends[:, None]
+    shape = (1,) * dim + in_bin.shape + (1,) * (len(input.shape) - dim - 1)
+    windows = impl.select.index_select(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_windows",
+        input,
+        dim,
+        get_trt_tensor(ctx, members, f"{name}_members"),
+    )
+    # A padding slot repeats a real member and must add nothing, even an infinite one.
+    if not in_bin.all():
+        windows = impl.condition.where(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_in_bin",
+            windows,
+            np.zeros((1,) * len(shape), dtype=np.float32),
+            in_bin.reshape(shape),
+        )
+    total = impl.reduce.sum(
+        ctx, target, source_ir, f"{name}_sum", windows, dim + 1, keepdim=False
+    )
+    # Summing before dividing keeps the precision of members that cancel.
+    return impl.elementwise.div(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_mean",
+        total,
+        (ends - starts)
+        .reshape((1,) * dim + (out_size,) + (1,) * (len(input.shape) - dim - 1))
+        .astype(np.float32),
+    )
+
+
 def adaptive_avg_poolNd(
     ctx: ConversionContext,
     target: Union[Target, str],
@@ -212,201 +271,66 @@ def adaptive_avg_poolNd(
         input_shape = input.shape
         input_rank = len(input_shape)
 
-    extend_len = len(output_size)
-    output_size = list(output_size)
-    original_input = input
-
-    # repeat_interleave the input if the dim of output is larger than input
-    insert_axises = []
-    for axis in range(1, extend_len + 1):
-        axis = -axis
-        positive_axis = get_positive_dim(
-            axis, input_rank
-        )  # convert to positive axis, which is for calculating new shapes below
-        input_dim = input_shape[axis]
-        output_dim = output_size[axis]
-        diff = output_dim - input_dim
-        if diff > 0:  # the dim of output is larger than input
-            times = output_dim // input_dim
-            remainder = output_dim % input_dim
-            if (
-                diff == 2 and remainder == 2
-            ):  # case 1: output_dim - input_dim == 2 and is not an integral multiple
-                insert_axises.append(axis)
-                remainder -= 1
-                output_size[axis] -= 1
-
-            if (
-                remainder + 1 == input_dim
-            ):  # case 2: remainder + 1 == input_dim, we will repeat_interleave the whole input
-                remainder = 0
-                times += 1
-
-            flags = []  # record the axis that needs to be repeated
-            concat_list = []
-            for j in range(
-                input_dim
-            ):  # iterate the input dim to see which dim needs to be repeated or not
-                single_elem = impl.select.select(
-                    ctx, target, source_ir, f"{name}_select_{axis}_{j}", input, axis, j
-                )
-                new_shape = list(single_elem.shape)
-                new_shape.insert(positive_axis, 1)
-                single_elem = impl.shuffle.reshape(
-                    ctx,
-                    target,
-                    source_ir,
-                    f"{name}_reshape_{axis}_{j}",
-                    single_elem,
-                    new_shape,
-                )
-                if remainder > 0 or j in flags:
-                    concat_list.extend([single_elem] * (times + 1))
-                    remainder -= 2
-                    flags.append(input_dim - j - 1)
-                else:
-                    concat_list.extend([single_elem] * times)
-                out = impl.cat.cat(
-                    ctx, target, source_ir, f"{name}_cat_{axis}_{j}", concat_list, axis
-                )
-            input = out
-
+    # A strided pooling gives PyTorch's bins [floor(j * in / out), ceil((j + 1) * in / out))
+    # only if in is a multiple of out, or one more. Other axes average the members of each
+    # bin directly. An average over a box is the average over each of its axes in turn, so
+    # the pooling leaves those axes as they are, and runs first to shrink the others.
+    first_spatial = input_rank - output_rank
+    uneven = [
+        in_size < out_size or in_size % out_size > 1
+        for in_size, out_size in zip(input_shape[first_spatial:], output_size)
+    ]
     stride = tuple(
-        input.shape[-extend_len + i] // output_size[i] for i in range(extend_len)
+        1 if skip else in_size // out_size
+        for in_size, out_size, skip in zip(
+            input_shape[first_spatial:], output_size, uneven
+        )
     )
     kernel_size = tuple(
-        input.shape[-extend_len + i] - (output_size[i] - 1) * stride[i]
-        for i in range(extend_len)
+        1 if skip else in_size - (out_size - 1) * s
+        for in_size, out_size, s, skip in zip(
+            input_shape[first_spatial:], output_size, stride, uneven
+        )
     )
+    # TensorRT does not build a pooling window this large, so those axes average their
+    # bins directly too.
+    if math.prod(kernel_size) >= MAX_POOLING_WINDOW[output_rank]:
+        uneven = [skip or k > 1 for skip, k in zip(uneven, kernel_size)]
+        stride = kernel_size = (1,) * output_rank
 
-    # Don't have to pool, directly return
-    if all(s == 1 for s in stride) and all(k == 1 for k in kernel_size):
-        if need_reshape_back:  # reshape back
-            input = impl.shuffle.reshape(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_reshape_back",
-                input,
-                (*input.shape[1:],),
-            )
-        return input
+    # With bins, the whole average runs in float32 and is cast back once, so float16
+    # rounds once, as in PyTorch.
+    output = input
+    if any(uneven):
+        output = cast_trt_tensor(
+            ctx, input, trt.float32, f"{name}_float32", target, source_ir
+        )
+    if any(s != 1 for s in stride) or any(k != 1 for k in kernel_size):
+        layer = ctx.net.add_pooling_nd(
+            input=output, type=trt.PoolingType.AVERAGE, window_size=kernel_size
+        )
+        layer.stride_nd = stride
+        set_layer_name(layer, target, f"{name}_pooling_{output_rank}d", source_ir)
+        output = layer.get_output(0)
 
-    layer = ctx.net.add_pooling_nd(
-        input=input, type=trt.PoolingType.AVERAGE, window_size=kernel_size
-    )
-    layer.stride_nd = stride
-    set_layer_name(layer, target, f"{name}_pooling_{extend_len}d", source_ir)
-
-    output = layer.get_output(0)
-
-    # For case 1, we need to split the output and insert the mid of input
-    for axis in insert_axises:
-        positive_axis = get_positive_dim(axis, input_rank)
-        input_dim = input_shape[axis]
-        output_dim = output_size[axis]
-        if input_dim % 2 == 1:
-            prev_one = impl.select.select(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_select_prev_one_{axis}",
-                output,
-                axis,
-                output_dim // 2 - 1,
-            )
-            extend_shape = list(prev_one.shape)
-            extend_shape.insert(positive_axis, 1)
-            prev_one = impl.shuffle.reshape(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_reshape_extend_shape_{axis}",
-                prev_one,
-                extend_shape,
-            )
-            prev_two = impl.select.select(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_select_prev_two_{axis}",
-                output,
-                axis,
-                output_dim // 2 - 2,
-            )
-            prev_two = impl.shuffle.reshape(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_two_shape_reshape_{axis}",
-                prev_two,
-                extend_shape,
-            )
-            prev_one_two_diff = impl.elementwise.sub(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_prev_one_two_diff_{axis}",
-                prev_one,
-                prev_two,
-            )
-
-            mid = impl.elementwise.add(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_mid_{axis}",
-                prev_one,
-                prev_one_two_diff,
-            )
-            split_output = impl.split.split(
-                ctx, target, source_ir, f"{name}_split_{axis}", output, 2, axis
-            )
-            split_output.insert(1, mid)
-            output = impl.cat.cat(
-                ctx, target, source_ir, f"{name}_cat_{axis}", split_output, axis
-            )
-        else:
-            mid1 = impl.select.select(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_select_{axis}",
-                original_input,
-                axis,
-                input_dim // 2 - 1,
-            )
-            new_shape = list(mid1.shape)
-            new_shape.insert(positive_axis, 1)
-            mid1 = impl.shuffle.reshape(
-                ctx, target, source_ir, f"{name}_reshape_{axis}", mid1, new_shape
-            )
-            mid2 = impl.select.select(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_select_{axis}",
-                original_input,
-                axis,
-                input_dim // 2,
-            )
-            mid2 = impl.shuffle.reshape(
-                ctx, target, source_ir, f"{name}_reshape_{axis}", mid2, new_shape
-            )
-            split_output = impl.split.split(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_split_{axis}",
-                output,
-                [output_dim // 2, 1, output_dim // 2],
-                axis,
-            )
-            split_output[1] = mid1
-            split_output.insert(2, mid2)
-            output = impl.cat.cat(
-                ctx, target, source_ir, f"{name}_cat_{axis}", split_output, axis
-            )
+    # Axes that shrink go first, so an axis that grows does not enlarge the tensor that
+    # another axis then reduces. Axes that grow go from the innermost one outwards,
+    # which measures faster.
+    grows = [
+        output_size[i] > input_shape[first_spatial + i] for i in range(output_rank)
+    ]
+    order = [i for i in range(output_rank) if uneven[i] and not grows[i]] + [
+        i for i in reversed(range(output_rank)) if uneven[i] and grows[i]
+    ]
+    for i in order:
+        dim = first_spatial + i
+        output = _average_bins(
+            ctx, target, source_ir, f"{name}_bins_{dim}", output, dim, output_size[i]
+        )
+    if any(uneven):
+        output = cast_trt_tensor(
+            ctx, output, input.dtype, f"{name}_cast", target, source_ir
+        )
 
     if need_reshape_back:  # reshape back
         output = impl.shuffle.reshape(
@@ -454,7 +378,11 @@ def adaptive_max_poolNd(
         # gather path below.
         stride = in_size // out_size
         window = in_size - (out_size - 1) * stride
-        if in_size > out_size and in_size % out_size <= 1 and window < 100000:
+        if (
+            in_size > out_size
+            and in_size % out_size <= 1
+            and window < MAX_POOLING_WINDOW[2]
+        ):
             layer = ctx.net.add_pooling_nd(
                 input=input,
                 type=trt.PoolingType.MAX,
