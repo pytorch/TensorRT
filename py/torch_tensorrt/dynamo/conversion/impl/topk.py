@@ -206,6 +206,12 @@ def topk(
     # is one element, and its results are 0-d again.
     output_shape = (-1,) if len(input.shape) == 1 else ()
     low_rank = len(input.shape) <= 1
+    is_bool = input.dtype == trt.bool
+    if is_bool:
+        # TensorRT's TopK rejects bool. The sorted values stay bool, as in PyTorch.
+        input = cast_trt_tensor(
+            ctx, input, trt.int32, f"{name}_int32", target, source_ir
+        )
     if low_rank:
         input = impl.shuffle.reshape(
             ctx, target, source_ir, f"{name}_broadcast", input, (-1, 1)
@@ -225,6 +231,10 @@ def topk(
 
     values = topk_layer.get_output(0)
     indices = topk_layer.get_output(1)
+    if is_bool:
+        values = cast_trt_tensor(
+            ctx, values, trt.bool, f"{name}_bool", target, source_ir
+        )
 
     if low_rank:
         values = impl.shuffle.reshape(
