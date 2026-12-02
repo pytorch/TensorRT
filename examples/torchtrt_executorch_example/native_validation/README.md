@@ -45,19 +45,28 @@ outputs are numbered from zero. The native checker uses program metadata for
 input sizes and the reference shape files for outputs. Missing or invalid
 data, nonfinite values or numerical mismatches cause a nonzero exit status.
 
-On the DRIVE host, use host paths for every argument:
+On the DRIVE host, set `$deployment` to the installed application directory,
+`$cuda_root` to the target CUDA toolkit, `$bundle` to the exported model directory,
+`$case_dir` to one input/reference fixture directory and `$new_results` to a new
+output directory. Use absolute host paths, not container-only paths.
 
 ```bash
-bash "$validation/run_cases_host.sh" \
-  "$deployment/bin/validate_pte" "$bundle" "$fixtures" \
-  "$new_results" "$deployment/lib" "$cuda_root"
+export LD_LIBRARY_PATH="$deployment/lib:$cuda_root/targets/aarch64-linux/lib:$cuda_root/thor/targets/aarch64-linux/lib"
+"$deployment/bin/validate_pte" \
+  --model="$bundle/model.pte" \
+  --case="$case_dir" --output="$new_results"
 ```
 
-The wrapper supplies a clean loader environment, checks linked and live loaded
-libraries for Python/LibTorch, preserves raw outputs and hashes, and refuses to
-overwrite results. It includes `aoti_cuda_blob.ptd` automatically when present.
-Keep the `.pte` and matching `.ptd` together. Artifact compatibility depends on
-the exporter/runtime revisions and target SDK, not merely the filename.
+For BEVFormer, also pass `--data="$bundle/aoti_cuda_blob.ptd"`. Keep the `.pte`
+and matching `.ptd` together. Repeat with each independent fixture and a distinct
+output directory. The runner checks all outputs, writes `comparisons.tsv`, raw
+output tensors and `loaded-maps.txt`, and refuses to overwrite an existing result.
+
+To inspect native dependencies, run `ldd "$deployment/bin/validate_pte"` and
+inspect `$new_results/loaded-maps.txt` after inference. Check for missing libraries
+and unexpected Python, LibTorch or libc10 dependencies; these checks are manual.
+Artifact compatibility depends on the exporter/runtime revisions and target SDK,
+not merely the filename.
 
 ## BEVFormer recurrence
 
