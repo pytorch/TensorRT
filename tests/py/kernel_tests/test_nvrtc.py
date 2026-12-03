@@ -6,7 +6,6 @@
 from types import SimpleNamespace
 
 import pytest
-
 from torch_tensorrt.kernels import KernelSpec, _derive, _nvrtc
 
 

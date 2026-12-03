@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 import tensorrt as trt
 import torch
-
 import torch_tensorrt
 import torch_tensorrt.kernels as ttk
 
@@ -320,7 +319,6 @@ def test_cutile_selected_compiler_version(monkeypatch):
 
 def test_driver_verification_fails_closed(monkeypatch):
     from cuda.bindings import driver as cuda
-
     from torch_tensorrt.kernels import _common, _cutile
 
     monkeypatch.setattr(

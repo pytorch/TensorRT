@@ -123,7 +123,7 @@ TIER_MAP = {
         paths=[
             "tests/py/dynamo/conversion/",
             "tests/py/dynamo/automatic_plugin/",
-            "tests/py/kernels/",
+            "tests/py/kernel_tests/",
         ],
     ),
     "l2 torch script tests": dict(fn="retired TorchScript suite", paths=[]),

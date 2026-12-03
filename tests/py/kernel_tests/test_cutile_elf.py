@@ -7,7 +7,6 @@ import struct
 
 import pytest
 import torch
-
 import torch_tensorrt.kernels as ttk
 from torch_tensorrt.kernels._cutile import extract_ptx_from_cubin
 
