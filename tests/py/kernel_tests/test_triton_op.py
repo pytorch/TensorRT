@@ -8,7 +8,6 @@ import types
 import pytest
 import tensorrt as trt
 import torch
-
 import torch_tensorrt
 import torch_tensorrt.kernels as ttk
 
@@ -600,7 +599,6 @@ def test_constant_grid_bounds(launch_int, values):
 @pytest.mark.parametrize("wrapper, fake", [("SymInt32", False), ("ShapeExpr", True)])
 def test_dynamic_launch_expressions_are_preserved(wrapper, fake):
     import tensorrt.plugin as trtp
-
     from torch_tensorrt.kernels._common import SignatureParam
     from torch_tensorrt.kernels._triton import (
         make_symint32_args,
@@ -893,7 +891,6 @@ if triton is not None:
 def test_multi_input_output_reduction_dynamic():
     dtype, spelling = torch.bfloat16, "bf16"
     import tensorrt.plugin as trtp
-
     from torch_tensorrt.kernels import _triton
 
     def meta(x: torch.Tensor, y: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:

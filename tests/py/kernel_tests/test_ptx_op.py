@@ -4,7 +4,6 @@
 """Tests for ptx_op (pre-compiled PTX registration path)."""
 
 import torch
-
 import torch_tensorrt
 import torch_tensorrt.kernels as ttk
 
