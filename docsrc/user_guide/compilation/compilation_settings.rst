@@ -533,16 +533,16 @@ Graph Partitioning
 
        A chain stays in PyTorch when:
 
-       * a shape in it is not static;
+       * a shape in it is not static, or has a size of 0;
        * ``torch_executed_ops`` lists one of its ops, a clone or a reshape, or
          ``torch_executed_modules`` keeps the permute, or an op of an expand chain, in
          PyTorch;
        * anything but a reshape or a clone reads the permuted or repeated tensor, a
          graph output included;
        * in a permute chain, the reshape before the permute has another reader;
-       * in an expand chain, a shape has a size of 0, the unsqueeze has another reader,
-         the expand repeats more than the new dimension, or a reshape that reads it does
-         not have a static shape or has more than 8 dimensions.
+       * in an expand chain, the unsqueeze has another reader, the expand repeats more
+         than the new dimension, or a reshape that reads it does not have a static
+         shape or has more than 8 dimensions.
 
        Fewer, larger engines can need much more time and memory to build and to run,
        so measure it.

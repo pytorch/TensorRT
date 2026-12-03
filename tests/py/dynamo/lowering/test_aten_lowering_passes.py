@@ -1138,8 +1138,19 @@ class TestCollapseHighRankPermutes(TestCase):
                 y = (x + 1).view(2, 2, 3, 3, 3, 2, 2, 2, 8) * 3
                 return y.permute(0, 1, 3, 5, 7, 2, 4, 6, 8).flatten(5, 7) * 2
 
+        class Empty(torch.nn.Module):
+            def forward(self, x):
+                y = x.view(2, 0, 3, 2, 2, 2, 2, 2, 2)
+                return y.permute(0, 1, 4, 7, 5, 8, 3, 2, 6).reshape(2, 0, 192)
+
         x = torch.randn(2, 2, 3, 3, 3, 4, 2, 8, device="cuda")
-        for mod in (ReadsReshape(), ReadsPermute(), ReadsClone(), PermutesProduct()):
+        for mod, x in (
+            (ReadsReshape(), x),
+            (ReadsPermute(), x),
+            (ReadsClone(), x),
+            (PermutesProduct(), x),
+            (Empty(), torch.randn(2, 0, 192, device="cuda")),
+        ):
             with self.subTest(mod=type(mod).__name__):
                 self._compile(mod, (x,), collapse_high_rank_permutes=True)
 

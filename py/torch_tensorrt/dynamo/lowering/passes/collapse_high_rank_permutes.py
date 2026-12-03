@@ -117,7 +117,8 @@ def _rewrite(gm: torch.fx.GraphModule, permute: torch.fx.Node) -> bool:
     if head.target not in _RESHAPES or len(head.users) != 1:
         return False
     sizes, clones = _static_sizes(head), _reshaped_clones(permute)
-    if sizes is None or clones is None:
+    # TensorRT reads a 0 in a reshape shape as "keep this input dim".
+    if sizes is None or 0 in sizes or clones is None:
         return False
     dims = [d % len(sizes) for d in cast(List[int], permute.args[1])]
     (shape, dims), *rest = _steps(sizes, dims)
