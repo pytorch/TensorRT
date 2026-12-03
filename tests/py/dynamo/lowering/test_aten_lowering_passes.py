@@ -1143,12 +1143,18 @@ class TestCollapseHighRankPermutes(TestCase):
                 y = x.view(2, 0, 3, 2, 2, 2, 2, 2, 2)
                 return y.permute(0, 1, 4, 7, 5, 8, 3, 2, 6).reshape(2, 0, 192)
 
+        class ReturnsPermute(torch.nn.Module):
+            def forward(self, x):
+                y = (x + 1).view(2, 2, 3, 3, 3, 2, 2, 2, 8)
+                return y.permute(0, 1, 3, 5, 7, 2, 4, 6, 8)
+
         x = torch.randn(2, 2, 3, 3, 3, 4, 2, 8, device="cuda")
         for mod, x in (
             (ReadsReshape(), x),
             (ReadsPermute(), x),
             (ReadsClone(), x),
             (PermutesProduct(), x),
+            (ReturnsPermute(), x),
             (Empty(), torch.randn(2, 0, 192, device="cuda")),
         ):
             with self.subTest(mod=type(mod).__name__):
@@ -1275,12 +1281,14 @@ class TestCollapseHighRankExpands(TestCase):
             collapse_high_rank_permutes,
         )
 
-        class Small(torch.nn.Module):
+        class AtTheLimit(torch.nn.Module):
             def forward(self, x):
-                y = x.reshape(2, 3, 4, 2).permute(0, 1, 3, 2).reshape(2, 24)
-                return y, x.unsqueeze(1).expand(-1, 2, -1, -1).reshape(2, 48)
+                y = x.reshape(2, 3, 2, 2, 2, 2, 2, 2).permute(0, 1, 3, 2, 4, 5, 6, 7)
+                z = x.view(2, 3, 2, 2, 2, 2, 4).unsqueeze(1)
+                z = z.expand(-1, 2, -1, -1, -1, -1, -1, -1)
+                return y.reshape(2, 192), z.reshape(2, 384)
 
-        gm = torch.export.export(Small(), (torch.randn(2, 3, 8),)).graph_module
+        gm = torch.export.export(AtTheLimit(), (torch.randn(2, 3, 64),)).graph_module
         before = [(n.target, n.args) for n in gm.graph.nodes]
         settings = CompilationSettings(collapse_high_rank_permutes=True)
         gm = collapse_high_rank_permutes(
@@ -1334,7 +1342,7 @@ class TestCollapseHighRankExpands(TestCase):
             {"torch_executed_modules": {patches}},
             *(
                 {"torch_executed_ops": {f"torch.ops.aten.{op}.default"}}
-                for op in ("unsqueeze", "expand", "_reshape_copy", "clone")
+                for op in ("unsqueeze", "expand", "_reshape_copy", "reshape", "clone")
             ),
             {"torch_executed_ops": {torch.ops.aten.unsqueeze.default}},
         ):
@@ -1423,8 +1431,16 @@ class TestCollapseHighRankExpands(TestCase):
                 )
 
     def test_torch_compile_and_serialized_engine(self):
+        from torch_tensorrt.dynamo.backend import backends
+
         logger = "torch_tensorrt.dynamo.lowering.passes.collapse_high_rank_expands"
         mod, x = self.ExpandedPatches(), torch.randn(2, 3, 8, 8, device="cuda")
+        built, build = [], backends.compile_module
+
+        def compile_module(*args, **kwargs):
+            built.append(build(*args, **kwargs))
+            return built[-1]
+
         torch._dynamo.reset()
         compiled = torch.compile(
             mod,
@@ -1435,10 +1451,18 @@ class TestCollapseHighRankExpands(TestCase):
                 "pass_through_build_failures": True,
             },
         )
-        with self.assertLogs(logger, level="DEBUG") as logs, torch.no_grad():
+        with (
+            mock.patch.object(backends, "compile_module", compile_module),
+            self.assertLogs(logger, level="DEBUG") as logs,
+            torch.no_grad(),
+        ):
             torch.testing.assert_close(compiled(x), mod(x))
         torch._dynamo.reset()
         self.assertIn("Rewrote 1 expand(s)", "\n".join(logs.output))
+        self.assertEqual(
+            [[name for name, _ in m.named_children()] for m in built],
+            [["_run_on_acc_0"]],
+        )
         # Without the rewrite this path fails to build the engine.
         with self.assertLogs(logger, level="DEBUG") as logs:
             torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine(
@@ -1484,6 +1508,11 @@ class TestCollapseHighRankExpands(TestCase):
                 y = x.unsqueeze(6).expand(-1, -1, -1, -1, -1, -1, 2, -1, -1)
                 return y.reshape(2, 0, 8)
 
+        class ReturnsExpand(torch.nn.Module):
+            def forward(self, x):
+                y = (x + 1).view(2, 3, 2, 2, 2, 2, 2, 2).unsqueeze(6)
+                return y.expand(-1, -1, -1, -1, -1, -1, 2, -1, -1)
+
         class Int8(torch.nn.Module):
             """TensorRT cannot build an int8 expand."""
 
@@ -1499,6 +1528,7 @@ class TestCollapseHighRankExpands(TestCase):
             (ExpandsTwoDims(), torch.randn(1, 3, 8, 8, device="cuda")),
             (NotExpanded(), torch.randn(2, 3, 8, 8, device="cuda")),
             (Empty(), torch.randn(2, 0, 3, 1, 2, 1, 1, 4, device="cuda")),
+            (ReturnsExpand(), torch.randn(2, 3, 8, 8, device="cuda")),
             (Int8(), torch.randint(-8, 8, (2, 384), dtype=torch.int8, device="cuda")),
         ):
             with self.subTest(mod=type(mod).__name__):
@@ -1506,6 +1536,12 @@ class TestCollapseHighRankExpands(TestCase):
                     self._compile(mod, (x,), collapse_high_rank_permutes=True)
 
     def test_expanded_dynamic_shape(self):
+        class DynamicCount(torch.nn.Module):
+            def forward(self, x, z):
+                y = x.view(2, 3, 2, 2, 2, 2, 2, 4).unsqueeze(6)
+                y = y.expand(-1, -1, -1, -1, -1, -1, z.shape[0], -1, -1)
+                return y.reshape(2, -1) * 2
+
         x = torch.randn(2, 3, 8, 8, device="cuda")
         batch = torch.export.Dim("batch", min=2, max=8)
         self.assertEqual(
@@ -1519,6 +1555,20 @@ class TestCollapseHighRankExpands(TestCase):
             ),
             ["_run_on_acc_0", "_run_on_gpu_1", "_run_on_acc_2"],
         )
+        # A static repeat whose count is dynamic.
+        parts = self._compile(
+            DynamicCount(),
+            (torch.randn(2, 3, 8, 16, device="cuda"), torch.randn(3, device="cuda")),
+            dynamic_shapes=({}, {0: torch.export.Dim("count", min=2, max=4)}),
+            collapse_high_rank_permutes=True,
+        )
+        in_pytorch = [
+            n.target
+            for name, part in parts.items()
+            if "_run_on_gpu" in name
+            for n in part.graph.nodes
+        ]
+        self.assertIn(torch.ops.aten.unsqueeze.default, in_pytorch)
 
     def test_expanded_data_dependent_reader(self):
         """A reader shaped by a value read from the data stays in PyTorch, since the
@@ -1561,6 +1611,23 @@ class TestCollapseHighRankExpands(TestCase):
             ),
             ["_run_on_acc_0"],
         )
+        # With the permute kept in PyTorch, only the expand is rewritten and runs in
+        # TensorRT. The reshape it adds reads the permute over 8 dims, so it stays in
+        # PyTorch too.
+        parts = self._compile(
+            PatchesRepeated(),
+            (x,),
+            torch_executed_ops={"torch.ops.aten.permute.default"},
+            collapse_high_rank_permutes=True,
+        )
+        in_pytorch = [
+            n.target
+            for name, part in parts.items()
+            if "_run_on_gpu" in name
+            for n in part.graph.nodes
+        ]
+        self.assertIn(torch.ops.aten.permute.default, in_pytorch)
+        self.assertNotIn(torch.ops.aten.expand.default, in_pytorch)
 
     def test_stacked_expanded(self):
         class TwoRepeats(torch.nn.Module):
@@ -1585,18 +1652,18 @@ class TestCollapseHighRankExpands(TestCase):
         )
 
         class TwoReaders(torch.nn.Module):
-            def __init__(self, wide_first=False, clone=False):
+            def __init__(self, wide_first=False, clone=False, shape=None):
                 super().__init__()
                 self.wide_first, self.clone = wide_first, clone
+                self.shape = shape or (3, 2, 2, 2, 2, 2, 2, 2, 4)
 
             def forward(self, x):
                 y = x.view(2, 3, 2, 2, 2, 2, 2, 4).unsqueeze(6)
                 y = y.expand(-1, -1, -1, -1, -1, -1, 2, -1, -1)
                 src = y.clone() if self.clone else y
-                shape = (3, 2, 2, 2, 2, 2, 2, 2, 4)
                 if self.wide_first:
-                    return src.reshape(shape).sum(-1), y.reshape(2, 768)
-                return y.reshape(2, 768), src.reshape(shape).sum(-1)
+                    return src.reshape(self.shape).sum(-1), y.reshape(2, 768)
+                return y.reshape(2, 768), src.reshape(self.shape).sum(-1)
 
         for mod, unknown in (
             (TwoReaders(), False),
@@ -1635,6 +1702,7 @@ class TestCollapseHighRankExpands(TestCase):
                 return y.reshape(2, 768), (x + 1).view(2, 3, 2, 2, 2, 2, 2, 2, 2)
 
         for mod in (
+            TwoReaders(shape=(3, 2, 2, 2, 2, 2, 2, 8)),
             WideUser(),
             WideOutput(),
         ):
@@ -1646,6 +1714,37 @@ class TestCollapseHighRankExpands(TestCase):
                 self.assertNotIn(
                     torch.ops.aten.unsqueeze.default, [n.target for n in gm.graph.nodes]
                 )
+
+    def test_wide_reader_into_permute(self):
+        """A reader over 8 dims keeps the repeat even when the permute that reads it
+        is rewritten, since the expand rewrite runs once, before the permute one."""
+        from torch_tensorrt.dynamo.lowering.passes.collapse_high_rank_expands import (
+            collapse_high_rank_expands,
+        )
+        from torch_tensorrt.dynamo.lowering.passes.collapse_high_rank_permutes import (
+            collapse_high_rank_permutes,
+        )
+
+        class RepeatThenPermute(torch.nn.Module):
+            def forward(self, x):
+                y = x.view(2, 3, 2, 2, 2, 2, 2, 4).unsqueeze(6)
+                y = y.expand(-1, -1, -1, -1, -1, -1, 2, -1, -1)
+                z = y.reshape(4, 3, 2, 2, 2, 2, 2, 2, 2)
+                return z.permute(8, 7, 6, 5, 4, 3, 2, 1, 0).reshape(2, 768)
+
+        gm = torch.export.export(
+            RepeatThenPermute(), (torch.randn(2, 3, 8, 16),)
+        ).graph_module
+        settings = CompilationSettings(collapse_high_rank_permutes=True)
+        logger = "torch_tensorrt.dynamo.lowering.passes.collapse_high_rank_permutes"
+        with self.assertLogs(logger, level="DEBUG") as logs:
+            gm = collapse_high_rank_permutes(
+                collapse_high_rank_expands(gm, settings), settings
+            )
+        self.assertIn("Rewrote 1 permute(s)", "\n".join(logs.output))
+        self.assertIn(
+            torch.ops.aten.unsqueeze.default, [n.target for n in gm.graph.nodes]
+        )
 
     def test_other_rewrite_ops_excluded(self):
         class Repeat(torch.nn.Module):
