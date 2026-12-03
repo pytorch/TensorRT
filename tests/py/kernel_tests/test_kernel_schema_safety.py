@@ -5,7 +5,6 @@
 
 import pytest
 import torch
-
 import torch_tensorrt.kernels as ttk
 from torch_tensorrt.kernels import _cutedsl, _cutile, _register, _triton
 

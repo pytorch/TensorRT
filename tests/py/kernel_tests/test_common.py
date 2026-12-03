@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import pytest
 import torch
-
 from torch_tensorrt.kernels import _common, _cutile, _triton
 
 from .conftest import register_once, skip_no_qdp
@@ -169,7 +168,6 @@ def test_generated_descriptor_preserves_meta_dtype(preserve_input_dtype):
     import tensorrt as trt
     import tensorrt.plugin as trtp
     from tensorrt.plugin._lib import QDP_REGISTRY
-
     from torch_tensorrt.dynamo.conversion.plugins._generate_plugin import (
         _generate_plugin,
     )

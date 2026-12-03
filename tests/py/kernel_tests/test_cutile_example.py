@@ -9,7 +9,6 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import torch
-
 import torch_tensorrt.kernels as ttk
 
 from .conftest import skip_no_cuda, skip_no_cutile

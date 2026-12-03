@@ -9,7 +9,6 @@ import pytest
 import tensorrt as trt
 import tensorrt.plugin as trtp
 import torch
-
 import torch_tensorrt.kernels as ttk
 from torch_tensorrt.kernels import _common, _cutedsl, _cutile, _register, _triton
 
@@ -52,7 +51,6 @@ def test_cutile_rejects_unsupported_pointer_dtype_before_compiling(
 @skip_no_qdp
 def test_truncated_engine_bindings_cannot_pass_an_fp64_metadata_guard():
     from tensorrt.plugin._lib import QDP_REGISTRY
-
     from torch_tensorrt.dynamo.conversion.plugins._generate_plugin import (
         _generate_plugin,
     )
