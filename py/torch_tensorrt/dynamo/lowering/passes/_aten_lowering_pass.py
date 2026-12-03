@@ -27,7 +27,6 @@ from torch_tensorrt.dynamo.tools.weight_mapping import raise_if_mapped_files_cha
 
 from .annotate_fp8_sdpa import annotate_fp8_sdpa
 from .batch_cheap_fx_cleanups import batch_cheap_fx_cleanups
-from .collapse_high_rank_expands import collapse_high_rank_expands
 from .collapse_high_rank_permutes import collapse_high_rank_permutes
 from .complex_decomposition_adapter import (
     complex_decomposition_adapter as _complex_decomposition_adapter_pass,
@@ -105,9 +104,6 @@ post_lowering_pass_list = [
     split_sequence_first_attention_heads,
     annotate_fp8_sdpa,
     decompose_dynamic_slice_scatter,
-    # Before the permutes: it turns an unsqueeze that reads a permute into a reshape,
-    # which the permute rewrite needs.
-    collapse_high_rank_expands,
     collapse_high_rank_permutes,
 ]
 

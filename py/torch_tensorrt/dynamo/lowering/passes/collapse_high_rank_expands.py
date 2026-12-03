@@ -14,9 +14,6 @@ from torch_tensorrt.dynamo.lowering.passes.collapse_high_rank_permutes import (
     _set_vals,
     _static_sizes,
 )
-from torch_tensorrt.dynamo.lowering.passes.pass_utils import (
-    clean_up_graph_after_modifications,
-)
 from torch_tensorrt.dynamo.partitioning.common import node_in_torch_executed_module
 
 logger = logging.getLogger(__name__)
@@ -36,25 +33,17 @@ _EXPANDABLE = {
 }
 
 
-def collapse_high_rank_expands(
-    gm: torch.fx.GraphModule, settings: CompilationSettings
-) -> torch.fx.GraphModule:
+def _rewrite_expands(gm: torch.fx.GraphModule, settings: CompilationSettings) -> int:
     """Run unsqueeze, expand, reshape chains over more than 8 dims on 3.
 
-    Part of ``collapse_high_rank_permutes``: a permute over more than 8 dims can feed
-    such a chain, and both rewrites are needed to run it in TensorRT.
-
-    Newer Qwen2-VL image patches add a dimension to an 8-D tensor and expand only that
-    dimension. TensorRT tensors have at most 8 dimensions, so each such chain ran in
-    PyTorch and split the graph. A chain whose repeated tensor has a static shape and a
-    type TensorRT can expand, and whose unsqueeze only the expand reads, is rewritten on
-    3 dims (see ``_rewrite_expand``). All chains are left as they are when
-    ``torch_executed_ops`` lists the unsqueeze, the expand, a clone or a reshape. So is
-    a chain whose unsqueeze, expand, clone or reader ``torch_executed_modules`` keeps in
-    PyTorch.
+    From transformers 5.8 on, the Qwen2-VL image processor builds such a chain where
+    it built a permute chain before, so ``collapse_high_rank_permutes`` runs this
+    rewrite too and keeps those patches in TensorRT across versions. TensorRT tensors
+    have at most 8 dimensions, so each such chain ran in PyTorch and split the graph.
+    A chain whose unsqueeze only the expand reads can be rewritten on 3 dims (see
+    ``_rewrite_expand``). The user guide lists every case that stays in PyTorch.
+    Returns the number of chains rewritten.
     """
-    if not settings.collapse_high_rank_permutes:
-        return gm
     count = 0
     # The last one first: each rewrite can leave a reshape as the only reader of the
     # expand before it.
@@ -63,9 +52,8 @@ def collapse_high_rank_expands(
     ):
         count += _rewrite_expand(gm, node, settings)
     if count:
-        gm = clean_up_graph_after_modifications(gm)
         logger.debug(f"Rewrote {count} expand(s) of more than 8 dims")
-    return gm
+    return count
 
 
 def _rewrite_expand(
