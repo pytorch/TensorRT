@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=f1b59f28"></script>
+    <script src="../../../_static/documentation_options.js?v=e56ff56a"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -832,6 +832,9 @@ document.write(`
                 <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">attn_bias_is_causal</span><span class="si">!r}</span><span class="s2">"</span>
             <span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">autocast_excluded_ops</span> <span class="o">=</span> <span class="n">_autocast_op_names</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">autocast_excluded_ops</span><span class="p">)</span>
+        <span class="c1"># A dry run builds and runs no engine, so it moves no weights, which may still be on meta.</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">dryrun</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">offload_module_to_cpu</span> <span class="o">=</span> <span class="kc">False</span>
         <span class="c1"># None (mapped weights only) is a third value, so a falsy 0 must not read as "not False".</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">release_weights_after_build</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">release_weights_after_build</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">release_weights_after_build</span><span class="p">)</span>
