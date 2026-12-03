@@ -93,6 +93,10 @@ is needed at inference time:
     output = model(torch.randn(4, 10, device="cuda"))
     output = model(torch.randn(16, 10, device="cuda"))
 
+To profile the TensorRT engines hidden inside the package, see
+:ref:`global_engine_profiling`. These controls require the native runtime and
+apply to all of its engines in the process, including engines outside this package.
+
 ----
 
 C++ Inference

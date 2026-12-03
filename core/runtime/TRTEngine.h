@@ -260,6 +260,11 @@ struct TRTEngine : torch::CustomClassHolder {
   void enable_profiling();
   void set_profile_format(std::string profile_format);
   void disable_profiling();
+  std::string get_profile_path_prefix();
+  void set_profile_path_prefix(const std::string& path);
+  // Apply process-global profiling settings when their generation changes.
+  // Called under ``mu`` before execution or a local profiling change.
+  void sync_global_profiling_state();
   std::string get_engine_layer_info();
   std::string get_serialized_metadata();
 
@@ -437,6 +442,7 @@ struct TRTEngine : torch::CustomClassHolder {
   std::string enqueue_profile_path;
   std::string trt_engine_profile_path;
   std::string cuda_graph_debug_path;
+  uint64_t applied_global_profiling_generation = 0;
   std::mutex mu;
   std::unique_ptr<TRTEngineProfiler> trt_engine_profiler;
   ResourceAllocationStrategy resource_allocation_strategy = kStatic;
@@ -501,6 +507,14 @@ struct TRTEngine : torch::CustomClassHolder {
   }
 
  private:
+  // These apply state without locking or synchronizing. Callers must hold mu,
+  // except during construction or an existing internal context rebuild.
+  void enable_profiling_impl();
+  void disable_profiling_impl();
+  void set_profile_format_impl(TraceFormat format);
+  // Retain the selected format while the profiler is disabled or recreated.
+  TraceFormat profile_format_ = TraceFormat::kPERFETTO;
+
   // Backing storage for the execution context. External code reaches it only
   // through ``exec_ctx()`` / ``invalidate_exec_ctx()`` / ``has_exec_ctx()``.
   std::shared_ptr<nvinfer1::IExecutionContext> exec_ctx_;

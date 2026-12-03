@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=c23e4646"></script>
+    <script src="../_static/documentation_options.js?v=f1b59f28"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -748,6 +748,11 @@ document.write(`
 <span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">enable_profiling</span><span class="p">();</span>
 <span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_profile_format</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">profile_format</span><span class="p">);</span>
 <span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">disable_profiling</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">get_profile_path_prefix</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_profile_path_prefix</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">path</span><span class="p">);</span>
+<span class="w">  </span><span class="c1">// Apply process-global profiling settings when their generation changes.</span>
+<span class="w">  </span><span class="c1">// Called under ``mu`` before execution or a local profiling change.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">sync_global_profiling_state</span><span class="p">();</span>
 <span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">get_engine_layer_info</span><span class="p">();</span>
 <span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">get_serialized_metadata</span><span class="p">();</span>
 
@@ -925,6 +930,7 @@ document.write(`
 <span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">enqueue_profile_path</span><span class="p">;</span>
 <span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">trt_engine_profile_path</span><span class="p">;</span>
 <span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">cuda_graph_debug_path</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint64_t</span><span class="w"> </span><span class="n">applied_global_profiling_generation</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
 <span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">mutex</span><span class="w"> </span><span class="n">mu</span><span class="p">;</span>
 <span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">unique_ptr</span><span class="o">&lt;</span><span class="n">TRTEngineProfiler</span><span class="o">&gt;</span><span class="w"> </span><span class="n">trt_engine_profiler</span><span class="p">;</span>
 <span class="w">  </span><span class="n">ResourceAllocationStrategy</span><span class="w"> </span><span class="n">resource_allocation_strategy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">kStatic</span><span class="p">;</span>
@@ -981,6 +987,14 @@ document.write(`
 <span class="w">  </span><span class="p">}</span>
 
 <span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="c1">// These apply state without locking or synchronizing. Callers must hold mu,</span>
+<span class="w">  </span><span class="c1">// except during construction or an existing internal context rebuild.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">enable_profiling_impl</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">disable_profiling_impl</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_profile_format_impl</span><span class="p">(</span><span class="n">TraceFormat</span><span class="w"> </span><span class="n">format</span><span class="p">);</span>
+<span class="w">  </span><span class="c1">// Retain the selected format while the profiler is disabled or recreated.</span>
+<span class="w">  </span><span class="n">TraceFormat</span><span class="w"> </span><span class="n">profile_format_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">TraceFormat</span><span class="o">::</span><span class="n">kPERFETTO</span><span class="p">;</span>
+
 <span class="w">  </span><span class="c1">// Backing storage for the execution context. External code reaches it only</span>
 <span class="w">  </span><span class="c1">// through ``exec_ctx()`` / ``invalidate_exec_ctx()`` / ``has_exec_ctx()``.</span>
 <span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">shared_ptr</span><span class="o">&lt;</span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">IExecutionContext</span><span class="o">&gt;</span><span class="w"> </span><span class="n">exec_ctx_</span><span class="p">;</span>

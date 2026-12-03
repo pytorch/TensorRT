@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=c23e4646"></script>
+    <script src="../../_static/documentation_options.js?v=f1b59f28"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -620,6 +620,9 @@ is needed at inference time:</p>
 <span class="n">output</span> <span class="o">=</span> <span class="n">model</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">randn</span><span class="p">(</span><span class="mi">16</span><span class="p">,</span> <span class="mi">10</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">))</span>
 </pre></div>
 </div>
+<p>To profile the TensorRT engines hidden inside the package, see
+<a class="reference internal" href="runtime_api.html#global-engine-profiling"><span class="std std-ref">Global C++ Engine Profiling</span></a>. These controls require the native runtime and
+apply to all of its engines in the process, including engines outside this package.</p>
 </section>
 <hr class="docutils" />
 <section id="c-inference">

@@ -184,6 +184,24 @@ cast nodes into the graph based on a set of rules:
 The pass inserts explicit ``aten._to_copy`` cast nodes around qualified operations to
 reduce them to ``autocast_low_precision_type`` (FP16 or BF16).
 
+Before this pass, ``pre_export_lowering`` also edits some casts of the model, which
+later passes and converters see. A ``to()`` cast that changed the dtype when traced
+gets ``copy=True``, and such a ``type_as`` becomes ``aten.to.other`` with
+``copy=True``, which ``autocast_excluded_ops`` matches both as ``type_as`` and as
+``aten.to.other``. After
+autocast its input can already have that dtype, and the cast must still make the copy it
+made when traced. This also covers the casts of a ``torch.autocast`` block and a
+``type_as`` in a ``torch.no_grad`` block. It happens before regions are inlined, since
+inlining traces their ops again in other dtypes. The copy can cost something: in a segment
+that runs in PyTorch it is a real copy, and with a small ``min_block_size`` it can become a
+TensorRT engine of its own between two such segments. A ``to()`` cast in a
+``torch.no_grad`` block still fails when autocast gives its input another dtype, since
+export checks that dtype.
+
+With ``autocast_model_casts="reclassify"``, a cast to FP32 that runs in the low
+precision type, between ops that run in it, keeps the ``dtype`` of its input. A ``to()``
+cast that changed the dtype when traced still has ``copy=True``.
+
 remove_sym_nodes
 ^^^^^^^^^^^^^^^^^
 

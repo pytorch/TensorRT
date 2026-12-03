@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=c23e4646"></script>
+    <script src="../../_static/documentation_options.js?v=f1b59f28"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -544,6 +544,78 @@ controlling TRT engine execution behavior <strong>after</strong> compilation. Th
 opt in to CUDA graph capture, pre-allocated output buffers, and weight streaming
 without recompiling the engine.</p>
 <hr class="docutils" />
+<section id="global-c-engine-profiling">
+<span id="global-engine-profiling"></span><h2>Global C++ Engine Profiling<a class="headerlink" href="#global-c-engine-profiling" title="Link to this heading">#</a></h2>
+<p>The <code class="docutils literal notranslate"><span class="pre">torch.ops.tensorrt</span></code> profiling controls configure engines in the C++ runtime
+without requiring an engine handle. This is useful for TensorRT engines hidden
+inside an AOTInductor package:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">torch_tensorrt</span>  <span class="c1"># Registers the native runtime operators.</span>
+
+<span class="n">runner</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">_inductor</span><span class="o">.</span><span class="n">aoti_load_package</span><span class="p">(</span><span class="s2">"model.pt2"</span><span class="p">)</span>
+<span class="n">profile_dir</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"profiles"</span><span class="p">)</span>
+<span class="n">profile_dir</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+<span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_profile_path_prefix</span><span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">profile_dir</span><span class="p">))</span>
+<span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_profile_format</span><span class="p">(</span><span class="s2">"perfetto"</span><span class="p">)</span>  <span class="c1"># Or "trex".</span>
+<span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_profile_execution</span><span class="p">(</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">try</span><span class="p">:</span>
+    <span class="n">output</span> <span class="o">=</span> <span class="n">runner</span><span class="p">(</span><span class="o">*</span><span class="n">inputs</span><span class="p">)</span>
+<span class="k">finally</span><span class="p">:</span>
+    <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_profile_execution</span><span class="p">(</span><span class="kc">False</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The corresponding getters are <code class="docutils literal notranslate"><span class="pre">get_profile_path_prefix()</span></code>,
+<code class="docutils literal notranslate"><span class="pre">get_profile_format()</span></code>, and <code class="docutils literal notranslate"><span class="pre">get_profile_execution()</span></code>. Profiling is disabled
+by default. These controls require the C++ runtime.</p>
+<section id="global-and-per-engine-precedence">
+<h3>Global and Per-Engine Precedence<a class="headerlink" href="#global-and-per-engine-precedence" title="Link to this heading">#</a></h3>
+<p>These settings are <strong>process-wide</strong>, not specific to a runner or package. They
+also affect engines in ordinary <code class="docutils literal notranslate"><span class="pre">TorchTensorRTModule</span></code> instances in the same
+process.</p>
+<p>Each global setter publishes a new configuration generation. Each engine checks
+that generation before execution and before a local profiling change. If it has
+changed, the engine applies the global configuration: it replaces its output
+path, enables or disables profiling, and selects the global trace format.</p>
+<p>Local setters synchronize <strong>before</strong> applying the requested change. This applies
+to assigning <code class="docutils literal notranslate"><span class="pre">engine.profile_path_prefix</span></code> and calling <code class="docutils literal notranslate"><span class="pre">enable_profiling()</span></code>,
+<code class="docutils literal notranslate"><span class="pre">disable_profiling()</span></code>, or <code class="docutils literal notranslate"><span class="pre">set_profile_format()</span></code> on the engine. You can therefore
+set globals first and then customize an accessible engine, without a warm-up
+execution. A format selected while profiling is disabled is retained for the next
+local enablement.</p>
+<div class="admonition important">
+<p class="admonition-title">Important</p>
+<p>Local settings persist until a <strong>later global update</strong> is applied. Changing
+only the global enabled flag still publishes the entire configuration and
+can overwrite an earlier local path or format. These are ordered settings,
+not persistent per-engine overrides.</p>
+<p>Each engine synchronizes independently; executing or configuring one does
+not synchronize other engines. Calling a global setter again, even with the
+same value, publishes another update.</p>
+</div>
+<p>For an accessible <code class="docutils literal notranslate"><span class="pre">TorchTensorRTModule</span></code> named <code class="docutils literal notranslate"><span class="pre">engine_module</span></code>, the following
+ordering preserves a custom path until the next global update:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">local_dir</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"engine1"</span><span class="p">)</span>
+<span class="n">local_dir</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+
+<span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_profile_execution</span><span class="p">(</span><span class="kc">True</span><span class="p">)</span>
+<span class="c1"># Synchronize this engine first, then apply its local path.</span>
+<span class="n">engine_module</span><span class="o">.</span><span class="n">engine</span><span class="o">.</span><span class="n">profile_path_prefix</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">local_dir</span><span class="p">)</span>
+<span class="n">engine_module</span><span class="p">(</span><span class="o">*</span><span class="n">engine_inputs</span><span class="p">)</span>  <span class="c1"># First execution already uses the local path.</span>
+</pre></div>
+</div>
+<p>The module-level <code class="docutils literal notranslate"><span class="pre">engine_module.enable_profiling(profiling_results_dir=...,</span>
+<span class="pre">profile_format=...)</span></code> method uses these same setters.</p>
+<p>The usual AOTInductor runner interface does not expose these per-engine handles.
+Use the global controls for its hidden engines. Applications temporarily changing
+the process-wide configuration should save and restore all three values; restoring
+them also publishes updates that engines apply on their next execution or local
+profiling change.</p>
+</section>
+</section>
+<hr class="docutils" />
 <section id="enable-cudagraphs">
 <h2><code class="docutils literal notranslate"><span class="pre">enable_cudagraphs</span></code><a class="headerlink" href="#enable-cudagraphs" title="Link to this heading">#</a></h2>
 <p>Wraps a compiled <code class="docutils literal notranslate"><span class="pre">torch.fx.GraphModule</span></code> so that forward calls are captured and
@@ -711,6 +783,10 @@ across multiple devices from the same Python process.</p>
   </div>
   <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="visible nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#global-c-engine-profiling">Global C++ Engine Profiling</a><ul class="visible nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#global-and-per-engine-precedence">Global and Per-Engine Precedence</a></li>
+</ul>
+</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#enable-cudagraphs"><code class="docutils literal notranslate"><span class="pre">enable_cudagraphs</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#enable-pre-allocated-outputs"><code class="docutils literal notranslate"><span class="pre">enable_pre_allocated_outputs</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#enable-output-allocator"><code class="docutils literal notranslate"><span class="pre">enable_output_allocator</span></code></a></li>

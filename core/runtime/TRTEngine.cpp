@@ -11,6 +11,7 @@
 #include <cuda_runtime.h>
 #include "NvInfer.h"
 #include "c10/cuda/CUDACachingAllocator.h"
+#include "c10/cuda/CUDAGuard.h"
 #include "c10/cuda/CUDAStream.h"
 #include "torch/csrc/jit/frontend/function_schema_parser.h"
 #include "torch/cuda.h"
@@ -40,6 +41,16 @@ namespace runtime {
 namespace {
 // TensorRT marks unspecified dimensions in dynamic-shape engines with -1.
 constexpr int32_t kDynamicDim = -1;
+
+TraceFormat parse_profile_format(const std::string& format) {
+  if (format == "trex") {
+    return TraceFormat::kTREX;
+  }
+  if (format == "perfetto") {
+    return TraceFormat::kPERFETTO;
+  }
+  TORCHTRT_THROW_ERROR("Invalid profile format: " + format);
+}
 
 // Returns true iff any of the listed input bindings (including shape tensors) has a
 // dynamic dimension.
@@ -374,7 +385,7 @@ TRTEngine::TRTEngine(
   this->setup_optimization_profiles();
 
 #ifndef NDEBUG
-  this->enable_profiling();
+  this->enable_profiling_impl();
 #endif
   LOG_DEBUG(*this);
 
@@ -406,6 +417,13 @@ TRTEngine::~TRTEngine() {
 }
 
 void TRTEngine::disable_profiling() {
+  std::scoped_lock lock(mu);
+  sync_global_profiling_state();
+  disable_profiling_impl();
+}
+
+void TRTEngine::disable_profiling_impl() {
+  c10::cuda::CUDAGuard device_guard(device_info.id);
   torch::cuda::synchronize(device_info.id);
   profile_execution = false;
   trt_engine_profiler.reset();
@@ -435,9 +453,49 @@ void TRTEngine::dump_engine_layer_info() {
 }
 
 void TRTEngine::enable_profiling() {
+  std::scoped_lock lock(mu);
+  sync_global_profiling_state();
+  enable_profiling_impl();
+}
+
+void TRTEngine::enable_profiling_impl() {
+  c10::cuda::CUDAGuard device_guard(device_info.id);
   profile_execution = true;
   trt_engine_profiler = std::make_unique<TRTEngineProfiler>(name);
+  trt_engine_profiler->set_profile_format(profile_format_);
   exec_ctx()->setProfiler(trt_engine_profiler.get());
+}
+
+std::string TRTEngine::get_profile_path_prefix() {
+  std::scoped_lock lock(mu);
+  return profile_path_prefix;
+}
+
+void TRTEngine::set_profile_path_prefix(const std::string& path) {
+  std::scoped_lock lock(mu);
+  sync_global_profiling_state();
+  profile_path_prefix = path;
+}
+
+void TRTEngine::sync_global_profiling_state() {
+  // The unchanged path is one atomic load. Copy the string-bearing snapshot
+  // under its mutex only after a global setter publishes a new generation.
+  if (get_global_profiling_generation() == applied_global_profiling_generation) {
+    return;
+  }
+  const auto config = get_global_profiling_config();
+
+  profile_path_prefix = config.profile_path_prefix;
+  set_profile_format_impl(parse_profile_format(config.profile_format));
+  if (config.enabled) {
+    if (!profile_execution || trt_engine_profiler == nullptr) {
+      enable_profiling_impl();
+    }
+  } else if (profile_execution) {
+    disable_profiling_impl();
+  }
+
+  applied_global_profiling_generation = config.generation;
 }
 
 void TRTEngine::set_output_tensors_as_unowned(bool enable) {
@@ -449,12 +507,16 @@ bool TRTEngine::are_output_tensors_unowned() {
 }
 
 void TRTEngine::set_profile_format(std::string format) {
-  if (format == "trex") {
-    this->trt_engine_profiler->set_profile_format(TraceFormat::kTREX);
-  } else if (format == "perfetto") {
-    this->trt_engine_profiler->set_profile_format(TraceFormat::kPERFETTO);
-  } else {
-    TORCHTRT_THROW_ERROR("Invalid profile format: " + format);
+  const auto parsed_format = parse_profile_format(format);
+  std::scoped_lock lock(mu);
+  sync_global_profiling_state();
+  set_profile_format_impl(parsed_format);
+}
+
+void TRTEngine::set_profile_format_impl(TraceFormat format) {
+  profile_format_ = format;
+  if (trt_engine_profiler != nullptr) {
+    trt_engine_profiler->set_profile_format(format);
   }
 }
 
@@ -528,7 +590,7 @@ bool TRTEngine::set_device_memory_budget(int64_t budget) {
   // Eagerly rebuild if the user had profiling on (so the profiler is attached
   // before they query it); otherwise leave lazy.
   if (profile_execution) {
-    enable_profiling();
+    enable_profiling_impl();
   }
 #ifdef ENABLE_TRT_NCCL_COLLECTIVES
   // Context was invalidated -- re-bind the NCCL communicator if this is a
@@ -1081,6 +1143,11 @@ void TRTEngine::recreate_execution_context() {
       : nvinfer1::ExecutionContextAllocationStrategy::kSTATIC;
   exec_ctx_ = runtime_cfg.create_execution_context(cuda_engine.get(), allocation_strategy);
   TORCHTRT_CHECK(exec_ctx_.get() != nullptr, "Unable to (re)create TensorRT execution context");
+  // Local configuration can enable profiling before a later context rebuild.
+  // The profiler belongs to the engine and must follow its replacement context.
+  if (profile_execution && trt_engine_profiler != nullptr) {
+    exec_ctx_->setProfiler(trt_engine_profiler.get());
+  }
   ++num_execution_contexts_created_;
 }
 

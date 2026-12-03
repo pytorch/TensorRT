@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=c23e4646"></script>
+    <script src="../_static/documentation_options.js?v=f1b59f28"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -496,9 +496,11 @@ document.write(`
 <span class="cp">#pragma once</span>
 
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;array&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;cstdint&gt;</span>
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;memory&gt;</span>
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;mutex&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string&gt;</span>
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;unordered_map&gt;</span>
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">"ATen/core/function_schema.h"</span>
@@ -526,6 +528,38 @@ document.write(`
 <span class="p">}</span><span class="w"> </span><span class="n">CudaGraphsMode</span><span class="p">;</span>
 
 <span class="k">extern</span><span class="w"> </span><span class="n">CudaGraphsMode</span><span class="w"> </span><span class="n">CUDAGRAPHS_MODE</span><span class="p">;</span>
+
+<span class="c1">// Process-wide profiling configuration. Unlike the per-engine TorchBind methods,</span>
+<span class="c1">// this state is reachable when engines are owned by an opaque AOTInductor package.</span>
+<span class="c1">// Engines compare ``generation`` before execution or a local profiling change</span>
+<span class="c1">// and apply a newer snapshot, so changing the setting works both before and</span>
+<span class="c1">// after package loading without maintaining a global registry of engine pointers.</span>
+<span class="c1">// Every global setter publishes a snapshot for all native-runtime engines, not</span>
+<span class="c1">// just AOTI engines. A pending snapshot overwrites per-engine profiling settings</span>
+<span class="c1">// at the next execution or local setter. Local setters synchronize first, then</span>
+<span class="c1">// apply the requested change, which persists until the next global update.</span>
+<span class="k">struct</span><span class="w"> </span><span class="nc">GlobalProfilingConfig</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">enabled</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">profile_format</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">profile_path_prefix</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint64_t</span><span class="w"> </span><span class="n">generation</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="n">GlobalProfilingConfig</span><span class="w"> </span><span class="nf">get_global_profiling_config</span><span class="p">();</span>
+
+<span class="kt">uint64_t</span><span class="w"> </span><span class="nf">get_global_profiling_generation</span><span class="p">()</span><span class="w"> </span><span class="k">noexcept</span><span class="p">;</span>
+
+<span class="kt">bool</span><span class="w"> </span><span class="nf">get_profile_execution</span><span class="p">();</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">set_profile_execution</span><span class="p">(</span><span class="kt">bool</span><span class="w"> </span><span class="n">enabled</span><span class="p">);</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">get_profile_format</span><span class="p">();</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">set_profile_format</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">profile_format</span><span class="p">);</span>
+
+<span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">get_profile_path_prefix</span><span class="p">();</span>
+
+<span class="kt">void</span><span class="w"> </span><span class="nf">set_profile_path_prefix</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">profile_path_prefix</span><span class="p">);</span>
 
 <span class="k">typedef</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="p">{</span>
 <span class="w">  </span><span class="n">ABI_TARGET_IDX</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>

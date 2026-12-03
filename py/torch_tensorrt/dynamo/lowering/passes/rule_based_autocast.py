@@ -20,6 +20,7 @@ from .pass_utils import (
     _is_given_a_dtype,
     _wait_tensor_op,
     clean_up_graph_after_modifications,
+    set_schema_argument,
     tensors_maybe_written_by,
     tensors_written_by,
     writes_a_list,
@@ -55,12 +56,49 @@ def is_tensor_node(n: torch.fx.Node) -> bool:
     return False
 
 
+def _is_cast_to_float32(n: torch.fx.Node) -> bool:
+    """Whether n is a cast to float32, such as x.float(), of a float16 or bfloat16
+    tensor."""
+    if not (
+        _is_given_a_dtype(n)
+        and n.target.overloadpacket in (torch.ops.aten.to, torch.ops.aten._to_copy)
+        and n.args
+        and isinstance(n.args[0], torch.fx.Node)
+    ):
+        return False
+    src, out = n.args[0].meta.get("val"), n.meta.get("val")
+    return (
+        isinstance(src, torch.Tensor)
+        and isinstance(out, torch.Tensor)
+        and src.dtype in (torch.float16, torch.bfloat16)
+        and out.dtype == torch.float32
+    )
+
+
+def _stays_a_cast_to_float32(n: torch.fx.Node, low_precision_nodes: list[str]) -> bool:
+    """Whether reclassify leaves n, a cast to float32, as it is: n is excluded, or a
+    user of n runs in FP32, makes an output of the model, is given a dtype such as
+    sum(dtype=torch.float32), or makes only integer or complex values. Autocast casts
+    the input of none of these to the low precision type."""
+    return n.name not in low_precision_nodes or any(
+        u.name not in low_precision_nodes
+        or _is_given_a_dtype(u)
+        or _has_only_integer_outputs(u)
+        for u in n.users
+    )
+
+
 def _returns_its_input(n: torch.fx.Node) -> bool:
     """Whether n returns its first input or a view of it, as select, view(dtype) and
     fill_ do."""
     if not isinstance(n.target, torch._ops.OpOverload):
         return False
     schema = n.target._schema
+    if n.target.overloadpacket is torch.ops.aten.to:
+        # Its schema says it may return its input, but with copy=True it never does.
+        i = [a.name for a in schema.arguments].index("copy")
+        if n.args[i] if i < len(n.args) else n.kwargs.get("copy"):
+            return False
     return bool(schema.arguments and schema.returns) and (
         schema.arguments[0].alias_info is not None
         and schema.returns[0].alias_info is not None
@@ -336,11 +374,29 @@ def rule_based_autocast(
     kept: set[torch.fx.Node] = set()
     for n in gm.graph.nodes:
         if n.target == torch.ops.aten.view.dtype:
-            nodes = _sharing_memory(n)
-            if any(
-                m in tensors_maybe_written_by(user) for m in nodes for user in m.users
-            ):
-                kept.update(nodes)
+            after = None
+        elif (
+            # A cast to float32 that returned its input when traced, such as h.float()
+            # of a float32 h, would copy a low precision h when reclassify leaves it a
+            # cast. Then h is made in float32 like the owner of a view(dtype). The copy
+            # already holds a write that comes before the cast.
+            settings.autocast_model_casts == "reclassify"
+            and _is_given_a_dtype(n)
+            and _returns_its_input(n)
+            and n.args[0].name in low_precision_nodes
+            and traced_dtypes.get(n.args[0]) == traced_dtypes.get(n) == torch.float32
+            and _stays_a_cast_to_float32(n, low_precision_nodes)
+        ):
+            after = n
+        else:
+            continue
+        nodes = _sharing_memory(n)
+        if any(
+            m in tensors_maybe_written_by(user) and (after is None or user > after)
+            for m in nodes
+            for user in m.users
+        ):
+            kept.update(nodes)
     owners = {n for n in kept if not _returns_its_input(n) and n in traced_dtypes}
     if refit:
         check = ConstantRangeRule(autocast_low_precision_type)
@@ -413,6 +469,16 @@ def rule_based_autocast(
                 # A factory op such as torch.zeros has no inputs to cast, so its
                 # output keeps the dtype it was created with.
                 continue
+            if (
+                settings.autocast_model_casts == "reclassify"
+                and _is_cast_to_float32(node)
+                # Each user must cast its input to the low precision type anyway.
+                and not _stays_a_cast_to_float32(node, low_precision_nodes)
+                and not any(user in kept for user in node.users)
+            ):
+                input_dtype = node.args[0].meta["val"].dtype
+                set_schema_argument(node, "dtype", input_dtype)
+                node.meta["val"] = node.meta["val"].to(input_dtype)
             if _is_given_a_dtype(node):
                 # An op such as x.float() or cumsum(dtype=torch.float32) makes the
                 # dtype it is given, whatever its inputs are.

@@ -10,6 +10,92 @@ without recompiling the engine.
 
 ----
 
+.. _global_engine_profiling:
+
+Global C++ Engine Profiling
+---------------------------
+
+The ``torch.ops.tensorrt`` profiling controls configure engines in the C++ runtime
+without requiring an engine handle. This is useful for TensorRT engines hidden
+inside an AOTInductor package:
+
+.. code-block:: python
+
+    from pathlib import Path
+
+    import torch
+    import torch_tensorrt  # Registers the native runtime operators.
+
+    runner = torch._inductor.aoti_load_package("model.pt2")
+    profile_dir = Path("profiles")
+    profile_dir.mkdir(parents=True, exist_ok=True)
+
+    torch.ops.tensorrt.set_profile_path_prefix(str(profile_dir))
+    torch.ops.tensorrt.set_profile_format("perfetto")  # Or "trex".
+    torch.ops.tensorrt.set_profile_execution(True)
+    try:
+        output = runner(*inputs)
+    finally:
+        torch.ops.tensorrt.set_profile_execution(False)
+
+The corresponding getters are ``get_profile_path_prefix()``,
+``get_profile_format()``, and ``get_profile_execution()``. Profiling is disabled
+by default. These controls require the C++ runtime.
+
+Global and Per-Engine Precedence
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+These settings are **process-wide**, not specific to a runner or package. They
+also affect engines in ordinary ``TorchTensorRTModule`` instances in the same
+process.
+
+Each global setter publishes a new configuration generation. Each engine checks
+that generation before execution and before a local profiling change. If it has
+changed, the engine applies the global configuration: it replaces its output
+path, enables or disables profiling, and selects the global trace format.
+
+Local setters synchronize **before** applying the requested change. This applies
+to assigning ``engine.profile_path_prefix`` and calling ``enable_profiling()``,
+``disable_profiling()``, or ``set_profile_format()`` on the engine. You can therefore
+set globals first and then customize an accessible engine, without a warm-up
+execution. A format selected while profiling is disabled is retained for the next
+local enablement.
+
+.. important::
+
+    Local settings persist until a **later global update** is applied. Changing
+    only the global enabled flag still publishes the entire configuration and
+    can overwrite an earlier local path or format. These are ordered settings,
+    not persistent per-engine overrides.
+
+    Each engine synchronizes independently; executing or configuring one does
+    not synchronize other engines. Calling a global setter again, even with the
+    same value, publishes another update.
+
+For an accessible ``TorchTensorRTModule`` named ``engine_module``, the following
+ordering preserves a custom path until the next global update:
+
+.. code-block:: python
+
+    local_dir = Path("engine1")
+    local_dir.mkdir(parents=True, exist_ok=True)
+
+    torch.ops.tensorrt.set_profile_execution(True)
+    # Synchronize this engine first, then apply its local path.
+    engine_module.engine.profile_path_prefix = str(local_dir)
+    engine_module(*engine_inputs)  # First execution already uses the local path.
+
+The module-level ``engine_module.enable_profiling(profiling_results_dir=...,
+profile_format=...)`` method uses these same setters.
+
+The usual AOTInductor runner interface does not expose these per-engine handles.
+Use the global controls for its hidden engines. Applications temporarily changing
+the process-wide configuration should save and restore all three values; restoring
+them also publishes updates that engines apply on their next execution or local
+profiling change.
+
+----
+
 ``enable_cudagraphs``
 ---------------------
 

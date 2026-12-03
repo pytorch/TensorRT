@@ -16,16 +16,13 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     ConverterRegistry,
 )
 
-from .inline_autocast_regions import (
-    NAME_IN_REGION,
-    OP_IN_REGION,
-    _copies,
-    _returns_an_input,
-)
+from .inline_autocast_regions import NAME_IN_REGION, _returns_an_input
 from .pass_utils import (
+    TRACED_TARGET,
     _has_no_floating_point_tensors,
     _has_only_integer_outputs,
     _is_given_a_dtype,
+    changes_dtype,
     tensors_maybe_written_by,
     tensors_written_by,
     writes_a_list,
@@ -112,7 +109,7 @@ def _shares_an_input(node: torch.fx.Node) -> bool:
     memory_format = _argument(node, "memory_format")
     return (
         _returns_an_input(node)
-        and not _copies(node)
+        and not changes_dtype(node)
         and not _argument(node, "copy")
         # to() returns its input only when that already has the memory format.
         and not (
@@ -463,7 +460,7 @@ class DisabledOpTypes(NodeRuleBase):
     def _check_inner(self, node):
         return any(
             ConverterRegistry.qualified_name_or_str(op) in self.excluded_ops
-            for op in (node.target, node.meta.get(OP_IN_REGION, node.target))
+            for op in (node.target, node.meta.get(TRACED_TARGET, node.target))
         )
 
 
