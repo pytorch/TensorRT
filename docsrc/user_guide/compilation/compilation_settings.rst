@@ -540,9 +540,10 @@ Graph Partitioning
        * anything but a reshape or a clone reads the permuted or repeated tensor, a
          graph output included;
        * in a permute chain, the reshape before the permute has another reader;
-       * in an expand chain, the unsqueeze has another reader, the expand repeats more
-         than the new dimension, or a reshape that reads it does not have a static
-         shape or has more than 8 dimensions.
+       * in an expand chain, the data is not float32, float16, bfloat16, int32, int64,
+         uint8 or bool, the unsqueeze has another reader, the expand repeats more than
+         the new dimension, or a reshape that reads it does not have a static shape or
+         has more than 8 dimensions.
 
        Fewer, larger engines can need much more time and memory to build and to run,
        so measure it.

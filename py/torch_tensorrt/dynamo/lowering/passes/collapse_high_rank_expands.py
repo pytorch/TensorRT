@@ -23,6 +23,18 @@ logger = logging.getLogger(__name__)
 
 aten = torch.ops.aten
 
+# The types measured to build and match eager after the rewrite. The expand converter
+# accepts more, but TensorRT fails to build an int8 or float8 expand, for example.
+_EXPANDABLE = {
+    torch.bool,
+    torch.uint8,
+    torch.int32,
+    torch.int64,
+    torch.float16,
+    torch.bfloat16,
+    torch.float32,
+}
+
 
 def collapse_high_rank_expands(
     gm: torch.fx.GraphModule, settings: CompilationSettings
@@ -32,13 +44,13 @@ def collapse_high_rank_expands(
     Part of ``collapse_high_rank_permutes``: a permute over more than 8 dims can feed
     such a chain, and both rewrites are needed to run it in TensorRT.
 
-    Newer Qwen2-VL image patches add a dimension to an 8-D tensor and expand only
-    that dimension. TensorRT tensors have at most 8 dimensions, so each such chain ran
-    in PyTorch and split the graph. A chain with static shapes, whose unsqueeze only
-    the expand reads, is rewritten on 3 dims (see ``_rewrite_expand``). All chains
-    are left as they are when ``torch_executed_ops`` lists the unsqueeze, the expand,
-    a clone or a reshape. So is a chain whose unsqueeze, expand, clone or reader
-    ``torch_executed_modules`` keeps in PyTorch.
+    Newer Qwen2-VL image patches add a dimension to an 8-D tensor and expand only that
+    dimension. TensorRT tensors have at most 8 dimensions, so each such chain ran in
+    PyTorch and split the graph. A chain with static shapes of a type TensorRT can
+    expand, and whose unsqueeze only the expand reads, is rewritten on 3 dims (see
+    ``_rewrite_expand``). All chains are left as they are when ``torch_executed_ops``
+    lists the unsqueeze, the expand, a clone or a reshape. So is a chain whose
+    unsqueeze, expand, clone or reader ``torch_executed_modules`` keeps in PyTorch.
     """
     if not settings.collapse_high_rank_permutes:
         return gm
@@ -65,10 +77,10 @@ def _rewrite_expand(
     In row-major order the result repeats each block of the dims from d on, so
     reshaping the input to (A, 1, B) and expanding that to (A, k, B) gives the same
     values, where A is the size of the dims before d and B the size of the rest.
-    Each op that reads the result must have a static shape of at most 8 dims, and
-    ``torch_executed_modules`` must not keep the expand, a clone or such an op in
-    PyTorch. Otherwise the expanded tensor instead of the input would cross an engine
-    boundary.
+    The data must have a type TensorRT can expand. Each op that reads the result must
+    have a static shape of at most 8 dims, and ``torch_executed_modules`` must not
+    keep the expand, a clone or such an op in PyTorch. Otherwise the expanded tensor
+    instead of the input would cross an engine boundary.
     """
     if len(unsqueeze.users) != 1:
         return False
@@ -80,6 +92,8 @@ def _rewrite_expand(
     clones = _reshaped_clones(expand)
     # TensorRT reads a 0 in a reshape shape as "keep this input dim".
     if shape is None or out is None or 0 in out or clones is None:
+        return False
+    if unsqueeze.meta["val"].dtype not in _EXPANDABLE:
         return False
     readers = [u for n in [expand, *clones] for u in n.users if u not in clones]
     if any(

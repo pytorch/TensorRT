@@ -1215,13 +1215,15 @@ class TestCollapseHighRankExpands(TestCase):
 
     def test_expanded_patch_layout(self):
         logger = "torch_tensorrt.dynamo.lowering.passes.collapse_high_rank_expands"
-        x = torch.randn(2, 3, 8, 8, device="cuda")
-        with self.assertLogs(logger, level="DEBUG") as logs:
-            parts = self._compile(
-                self.ExpandedPatches(), (x,), collapse_high_rank_permutes=True
-            )
-        self.assertEqual(list(parts), ["_run_on_acc_0"])
-        self.assertIn("Rewrote 1 expand(s)", "\n".join(logs.output))
+        for dtype in (torch.float32, torch.float16, torch.bfloat16):
+            with self.subTest(dtype=dtype):
+                x = torch.randn(2, 3, 8, 8, dtype=dtype, device="cuda")
+                with self.assertLogs(logger, level="DEBUG") as logs:
+                    parts = self._compile(
+                        self.ExpandedPatches(), (x,), collapse_high_rank_permutes=True
+                    )
+                self.assertEqual(list(parts), ["_run_on_acc_0"])
+                self.assertIn("Rewrote 1 expand(s)", "\n".join(logs.output))
 
     def test_expanded_values_updated(self):
         """Later passes in the same lowering read the values the rewrite leaves."""
@@ -1482,6 +1484,13 @@ class TestCollapseHighRankExpands(TestCase):
                 y = x.unsqueeze(6).expand(-1, -1, -1, -1, -1, -1, 2, -1, -1)
                 return y.reshape(2, 0, 8)
 
+        class Int8(torch.nn.Module):
+            """TensorRT cannot build an int8 expand."""
+
+            def forward(self, x):
+                y = x.view(2, 3, 2, 2, 2, 2, 2, 4).unsqueeze(6)
+                return y.expand(-1, -1, -1, -1, -1, -1, 2, -1, -1).reshape(2, 768)
+
         logger = "torch_tensorrt.dynamo.lowering.passes.collapse_high_rank_expands"
         for mod, x in (
             (ReadsUnsqueeze(), torch.randn(2, 3, 8, 8, device="cuda")),
@@ -1490,6 +1499,7 @@ class TestCollapseHighRankExpands(TestCase):
             (ExpandsTwoDims(), torch.randn(1, 3, 8, 8, device="cuda")),
             (NotExpanded(), torch.randn(2, 3, 8, 8, device="cuda")),
             (Empty(), torch.randn(2, 0, 3, 1, 2, 1, 1, 4, device="cuda")),
+            (Int8(), torch.randint(-8, 8, (2, 384), dtype=torch.int8, device="cuda")),
         ):
             with self.subTest(mod=type(mod).__name__):
                 with self.assertNoLogs(logger, level="DEBUG"):
