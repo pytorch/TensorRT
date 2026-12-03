@@ -33,20 +33,33 @@ def collapse_high_rank_permutes(
     patches, the Qwen2-VL image patches before transformers 5.8) reshape a tensor to
     more than 8 dimensions, permute it, and reshape it back. TensorRT tensors have at
     most 8 dimensions, so each such chain ran in PyTorch and split the graph. A chain
-    whose permuted tensor has a static shape is rewritten as reshapes and permutes of
-    at most 8 dimensions that compute the same values (see ``_steps``). All chains are
-    left as they are when ``torch_executed_ops`` lists the permute, a clone or a
-    reshape. So is a permute that ``torch_executed_modules`` keeps in PyTorch.
+    whose permuted tensor has a static shape can be rewritten as reshapes and permutes
+    of at most 8 dimensions that compute the same values (see ``_steps``). The user
+    guide lists every case that stays in PyTorch.
+
+    Unsqueeze, expand, reshape chains are rewritten too (see ``_rewrite_expands``).
+    Each rewrite can make a chain of the other kind rewritable, so both run until
+    neither changes the graph.
     """
     if not settings.collapse_high_rank_permutes:
         return gm
+    # Imported here since that module imports its chain helpers from this one.
+    from torch_tensorrt.dynamo.lowering.passes.collapse_high_rank_expands import (
+        _rewrite_expands,
+    )
+
+    while _rewrite_expands(gm, settings) + _rewrite_permutes(gm, settings):
+        gm = clean_up_graph_after_modifications(gm)
+    return gm
+
+
+def _rewrite_permutes(gm: torch.fx.GraphModule, settings: CompilationSettings) -> int:
     count = 0
     for node in _chains(gm, settings, aten.permute.default):
         count += _rewrite(gm, node)
     if count:
-        gm = clean_up_graph_after_modifications(gm)
         logger.debug(f"Rewrote {count} permute(s) of more than 8 dims")
-    return gm
+    return count
 
 
 def _chains(

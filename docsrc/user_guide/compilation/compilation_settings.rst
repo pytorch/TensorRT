@@ -545,7 +545,7 @@ Graph Partitioning
        * in an expand chain, the data is not float32, float16, bfloat16, int32, int64,
          uint8 or bool, the unsqueeze has another reader, the expand repeats more than
          the new dimension, or a reshape that reads it does not have a static shape or
-         has more than 8 dimensions.
+         still has more than 8 dimensions after any permute rewrite.
 
        Fewer, larger engines can need much more time and memory to build and to run,
        so measure it.
