@@ -1351,6 +1351,12 @@ def save(
                     **kwargs,
                 )
             elif output_format == "aot_inductor":
+                # AOT Inductor applies a declared buffer mutation, so the package
+                # writes the copy-back buffers as the module does.
+                if _copyback_bufs:
+                    exp_program = _declare_aliased_kv_mutations_on_ep(
+                        exp_program, copyback_buffers=_copyback_bufs
+                    )
                 inductor_configs = {}
                 if "inductor_configs" in kwargs:
                     inductor_configs = kwargs["inductor_configs"]
