@@ -1479,7 +1479,9 @@ def compile_module(
 
     # Every computational op is TRT-legal: skip AccNodesFinder / tag / split and
     # convert the lowered graph as a single engine. Mixed graphs still partition, and so does
-    # compile_and_save, since save() takes the partitioned GraphModule, not a bare engine module.
+    # compile_and_save, for every format, since the compile does not know the format: its
+    # ExecuTorch save lowers the GraphModule as it is, with no example inputs, while save() can
+    # only retrace a bare engine module from inputs.
     # Graphs with non-tensor inputs (Flux `return_dict`) also partition, since those inputs
     # cannot be engine bindings.
     if (
@@ -1547,6 +1549,8 @@ def compile_module(
             release_host_and_device_memory()
         if set_up_deferred_engines:
             trt_module.setup_engine()
+        # save() rebuilds the model's output structure from it, which the engine does not keep.
+        trt_module._out_spec = getattr(gm, "_out_spec", None)
         return trt_module
 
     # Store the original input spec for later use
