@@ -46,11 +46,12 @@ def collapse_high_rank_expands(
 
     Newer Qwen2-VL image patches add a dimension to an 8-D tensor and expand only that
     dimension. TensorRT tensors have at most 8 dimensions, so each such chain ran in
-    PyTorch and split the graph. A chain with static shapes of a type TensorRT can
-    expand, and whose unsqueeze only the expand reads, is rewritten on 3 dims (see
-    ``_rewrite_expand``). All chains are left as they are when ``torch_executed_ops``
-    lists the unsqueeze, the expand, a clone or a reshape. So is a chain whose
-    unsqueeze, expand, clone or reader ``torch_executed_modules`` keeps in PyTorch.
+    PyTorch and split the graph. A chain whose repeated tensor has a static shape and a
+    type TensorRT can expand, and whose unsqueeze only the expand reads, is rewritten on
+    3 dims (see ``_rewrite_expand``). All chains are left as they are when
+    ``torch_executed_ops`` lists the unsqueeze, the expand, a clone or a reshape. So is
+    a chain whose unsqueeze, expand, clone or reader ``torch_executed_modules`` keeps in
+    PyTorch.
     """
     if not settings.collapse_high_rank_permutes:
         return gm

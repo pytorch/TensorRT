@@ -33,10 +33,10 @@ def collapse_high_rank_permutes(
     patches, the Qwen2-VL image patches before transformers 5.8) reshape a tensor to
     more than 8 dimensions, permute it, and reshape it back. TensorRT tensors have at
     most 8 dimensions, so each such chain ran in PyTorch and split the graph. A chain
-    with static shapes is rewritten as reshapes and permutes of at most 8 dimensions
-    that compute the same values (see ``_steps``). All chains are left as they are
-    when ``torch_executed_ops`` lists the permute, a clone or a reshape. So is a
-    permute that ``torch_executed_modules`` keeps in PyTorch.
+    whose permuted tensor has a static shape is rewritten as reshapes and permutes of
+    at most 8 dimensions that compute the same values (see ``_steps``). All chains are
+    left as they are when ``torch_executed_ops`` lists the permute, a clone or a
+    reshape. So is a permute that ``torch_executed_modules`` keeps in PyTorch.
     """
     if not settings.collapse_high_rank_permutes:
         return gm
