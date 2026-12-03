@@ -8,6 +8,7 @@ import contextlib
 import gc
 import importlib
 import inspect
+import keyword
 import logging
 import os
 import platform
@@ -17,6 +18,7 @@ from typing import (
     Any,
     Callable,
     Dict,
+    List,
     Literal,
     Optional,
     Sequence,
@@ -616,6 +618,47 @@ def load(
         ) from e
 
 
+def _engine_module_as_graph_module(
+    module: "TorchTensorRTModule",
+) -> torch.fx.GraphModule:
+    """Wrap one engine module in a GraphModule shaped like the one partitioning returns."""
+    names = list(module.input_binding_names)
+    # FX writes placeholder names into the Python source of forward(), so a binding name such as
+    # "input.1" would not compile, and a crafted one would run as code.
+    if not all(
+        name.isidentifier() and not keyword.iskeyword(name) and name != "self"
+        for name in names
+    ):
+        names = [f"input_{i}" for i in range(len(names))]
+    graph = torch.fx.Graph()
+    engine_inputs = [graph.placeholder(name) for name in names]
+    graph.output(graph.call_module("_run_on_acc_0", tuple(engine_inputs)))
+    return torch.fx.GraphModule({"_run_on_acc_0": module}, graph)
+
+
+def _marks_a_dynamic_dim(dynamic_shapes: Any) -> bool:
+    """Whether a dynamic_shapes spec marks any dimension dynamic. None, an int and
+    Dim.STATIC mark it static; static torch_tensorrt.Input objects give empty dicts."""
+    if isinstance(dynamic_shapes, dict):
+        return any(_marks_a_dynamic_dim(spec) for spec in dynamic_shapes.values())
+    if isinstance(dynamic_shapes, (list, tuple)):
+        return any(_marks_a_dynamic_dim(spec) for spec in dynamic_shapes)
+    return not (
+        dynamic_shapes is None
+        or isinstance(dynamic_shapes, int)
+        or dynamic_shapes is torch.export.Dim.STATIC
+    )
+
+
+def _input_spec(dynamic_shapes: Any, index: int, name: str) -> Any:
+    """The dynamic_shapes entry of one input, keyed by its name or by its position."""
+    if isinstance(dynamic_shapes, dict):
+        return dynamic_shapes.get(name)
+    if isinstance(dynamic_shapes, (list, tuple)) and index < len(dynamic_shapes):
+        return dynamic_shapes[index]
+    return None
+
+
 # The keyword arguments save() consumes only for output_format="executorch",
 # including explicit keyword-only parameters, with their defaults. Keep the
 # unexpected-keyword error's supported set in sync with the accepted options.
@@ -657,7 +700,7 @@ def save(
     Save the model to disk in the specified output format.
 
     Arguments:
-        module (Optional(torch.export.ExportedProgram | torch.fx.GraphModule | CudaGraphsTorchTensorRTModule)): Compiled Torch-TensorRT module
+        module (Optional(torch.export.ExportedProgram | torch.fx.GraphModule | TorchTensorRTModule | CudaGraphsTorchTensorRTModule)): Compiled Torch-TensorRT module
         inputs (Union[torch.Tensor, torch_tensorrt.Input]): Torch input tensors or Input specifications
         arg_inputs (Tuple[Union[torch.Tensor, torch_tensorrt.Input], ...]): Same as inputs. Alias for better understanding with kwarg_inputs.
         kwarg_inputs (dict[str, Union[torch.Tensor, torch_tensorrt.Input]]): Optional, kwarg inputs to the module forward function.
@@ -666,6 +709,9 @@ def save(
 
                 Defaults to True, except for ``output_format="executorch"``, where it defaults to False:
                 the compiled graph is lowered as it is, so no example inputs are needed.
+                A single TensorRT engine module, as ``compile(require_full_compilation=True)``
+                returns for a fully supported graph, is always retraced, so it needs example inputs.
+                Give ``torch_tensorrt.Input`` ranges or ``dynamic_shapes`` to keep its shape range.
 
                 For TRT-compiled modules with dynamic shapes, both retrace=True and retrace=False are supported:
 
@@ -817,6 +863,31 @@ def save(
     """
     if isinstance(module, CudaGraphsTorchTensorRTModule):
         module = module.compiled_module
+    engine_dynamic_inputs: List[int] = []
+    if isinstance(module, TorchTensorRTModule):
+        # compile(require_full_compilation=True) returns a fully supported graph as one
+        # engine module. It keeps no graph to save as it is, so it is retraced.
+        if retrace is False:
+            raise ValueError(
+                "This module is a single TensorRT engine, as compile(require_full_compilation=True) "
+                "returns. It has no graph to save without retracing, so leave retrace unset or "
+                "pass retrace=True, and give arg_inputs."
+            )
+        if inputs is None and not arg_inputs and not kwarg_inputs:
+            raise ValueError(
+                "This module is a single TensorRT engine, as compile(require_full_compilation=True) "
+                "returns. save() retraces it, so it needs example inputs: pass arg_inputs as "
+                "torch.Tensor or torch_tensorrt.Input objects."
+            )
+        engine_dynamic_inputs = [
+            index
+            for index, info in enumerate(
+                (module.symbolic_shape_expressions or {}).get("inputs", [])
+            )
+            if any(not isinstance(dim, int) for dim in info.get("shape_exprs", []))
+        ]
+        module = _engine_module_as_graph_module(module)
+        retrace = True
     if retrace is None:
         # Match torch_tensorrt.executorch.export, which lowers a compiled GraphModule as it
         # is, so writing a .pte needs no example inputs.
@@ -1016,6 +1087,25 @@ def save(
         arg_tensors = _extract_tensor(arg_inputs) if arg_inputs is not None else ()
         kwarg_tensors = (
             _extract_tensor(kwarg_inputs) if kwarg_inputs is not None else {}
+        )
+
+    fixed_inputs: List[str] = []
+    if engine_dynamic_inputs:
+        names = [node.target for node in module.graph.nodes if node.op == "placeholder"]
+        fixed_inputs = [
+            repr(names[index])
+            for index in engine_dynamic_inputs
+            if not _marks_a_dynamic_dim(
+                _input_spec(dynamic_shapes, index, names[index])
+            )
+        ]
+    if fixed_inputs:
+        logger.warning(
+            "This TensorRT engine was built for a range of input shapes, but neither "
+            "torch_tensorrt.Input ranges nor dynamic_shapes mark a dimension of "
+            f"{', '.join(fixed_inputs)} dynamic, so the saved program takes only the example "
+            "shapes there. Pass the inputs as torch_tensorrt.Input(min_shape=..., "
+            "opt_shape=..., max_shape=...), or pass dynamic_shapes, to keep the range."
         )
 
     # Extract tensors from Input objects for actual execution

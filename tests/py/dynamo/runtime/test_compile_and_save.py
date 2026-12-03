@@ -155,9 +155,18 @@ def test_arguments_are_packed_for_compile_and_save(monkeypatch):
 
 
 def test_a_fully_supported_graph_with_require_full_compilation(tmp_path, monkeypatch):
-    """require_full_compilation's single-engine path returns a bare engine module, which save() doesn't take,
-    so compile_and_save partitions instead."""
+    """require_full_compilation's single-engine path returns a bare engine module, which save() can
+    only retrace from example inputs. compile_and_save's ExecuTorch save has none, so compile_and_save
+    partitions for every format."""
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    saved = []
+    real_save = _compile.save
+
+    def recording_save(module, *args, **kwargs):
+        saved.append(module)
+        return real_save(module, *args, **kwargs)
+
+    monkeypatch.setattr(_compile, "save", recording_save)
     model = torch.nn.Sequential(torch.nn.Linear(64, 64), torch.nn.ReLU()).eval().cuda()
     x = torch.randn(4, 64, device="cuda")
     path = tmp_path / "model.ep"
@@ -170,6 +179,8 @@ def test_a_fully_supported_graph_with_require_full_compilation(tmp_path, monkeyp
     )
     assert path.stat().st_size > 0
     assert not _engine_files(tmp_path)
+    (module,) = saved
+    assert isinstance(module, torch.fx.GraphModule)
 
 
 def test_engine_files_are_deleted_when_compilation_fails(tmp_path, monkeypatch):

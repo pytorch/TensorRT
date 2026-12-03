@@ -1524,6 +1524,7 @@ def test_import_errors_preserve_context_and_install_guidance(
         "importlib": importlib,
         "executorch_install_command": command,
         "CudaGraphsTorchTensorRTModule": type("CudaGraphsStub", (), {}),
+        "TorchTensorRTModule": type("TorchTensorRTModuleStub", (), {}),
         "_parse_module_type": lambda value: None,
         "ENABLED_FEATURES": types.SimpleNamespace(torch_tensorrt_runtime=True),
         # save() reads this table at module scope, and only the functions are compiled
