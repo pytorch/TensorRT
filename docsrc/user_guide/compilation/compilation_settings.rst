@@ -422,10 +422,19 @@ Memory and Resource Management
        per layer, and give the linear layers that share a weight one transposed copy
        of it. This cuts engine-build host memory for models that reuse weights, such
        as a denoising loop unrolled into one graph, most of all in FP32 builds with
-       ``disable_tf32=True`` and in refittable engines. TRT may pick other kernels, so
-       results can round differently, and some models need more memory instead, so
-       measure it. Under ``torch.compile`` the weights are engine inputs, not
-       constants, so they are not shared.
+       ``disable_tf32=True`` and in refittable engines. In an engine that is not
+       refittable, or built with ``refit_identical_engine_weights=True``, each of
+       those linear layers reshapes the copy for itself. That keeps TRT from merging
+       identical attention on one input, which can crash the TRT 10.15 to 11.4
+       builder when two attention layers then read one BF16 query. A linear layer
+       used several times on one input then gets its own weight copy in the built
+       engine, so that engine is as large as with the setting off. Other refittable
+       engines, ``MutableTorchTensorRTModule`` included, keep one copy for each input
+       rank of those layers, which did not crash in testing. If a build still
+       crashes, turn the setting off.
+       TRT may pick other kernels, so results can round differently, and some models
+       need more memory instead, so measure it. Under ``torch.compile`` the weights
+       are engine inputs, not constants, so they are not shared.
 
 ----
 

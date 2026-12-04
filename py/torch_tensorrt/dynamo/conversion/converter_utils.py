@@ -727,25 +727,30 @@ def get_transposed_trt_tensor(
 ) -> TRTTensor:
     """
     Convert a matrix, such as the weight of a linear layer, to a TensorRT ITensor
-    holding its transpose, with leading dimensions of size 1 up to ``rank`` so a
-    batched matrix multiply can read it as it is. With the deduplicate_weights
-    setting, the result is added to the network once and shared, like the constant
-    itself (see ``get_trt_tensor``): TensorRT can keep a host copy of a constant for
-    every layer that transposes it, and in a refittable engine for every layer that
-    reshapes it. A 1-D value is returned as it is.
+    holding its transpose, with leading dimensions of size 1 up to ``rank``. With the
+    deduplicate_weights setting, the result is added to the network once and shared,
+    like the constant itself (see ``get_trt_tensor``), because TensorRT can keep a
+    host copy of a constant for every layer that transposes it. In an engine that is
+    not refittable, or built with refit_identical_engine_weights, keep the default
+    rank and reshape the result separately for each matrix multiply that reads it.
+    That keeps TensorRT from merging identical attention on one input, which can
+    crash the TensorRT 10.15 to 11.4 builder when two attention layers then read one
+    bfloat16 query (https://github.com/NVIDIA/TensorRT/issues/4963). Other
+    refittable builds were not seen to crash, and TensorRT can keep a host copy for
+    every reshape there, so they ask for the rank of the matrix multiply and read
+    the result as it is, one shared copy per rank.
     Args:
         ctx (ConversionContext): A TensorRT ConversionContext
-        value (Union[torch.Tensor, np.ndarray]): A 1-D or 2-D tensor or array
+        value (Union[torch.Tensor, np.ndarray]): A 2-D tensor or array
         name (str): The name of the constant layer, if one is added
-        rank (int): The rank of the matrix multiply that reads the result
+        rank (int): The rank of the result, reached with leading dimensions of size 1
     Returns:
         A TensorRT ITensor holding the transpose of ``value``.
     """
     constant = get_trt_tensor(ctx, value, name)
-    if len(constant.shape) < 2:
-        return constant
     if (constant, rank) not in ctx.transposed_constants:
         layer = ctx.net.add_shuffle(constant)
+        layer.zero_is_placeholder = False
         layer.first_transpose = (1, 0)
         layer.reshape_dims = (1,) * (rank - 2) + tuple(constant.shape)[::-1]
         layer.name = f"{name}_transpose"
@@ -1321,6 +1326,8 @@ def prepend_ones(
         more 1s prepended to the beginning of `tensor` shape.
     """
     layer = ctx.net.add_shuffle(tensor)
+    # The new shape is the old one shifted right, so a 0 is a size, not a copy.
+    layer.zero_is_placeholder = False
 
     # If there're dynamic dim in tensor's shape, we need to use shape layer to
     # compute the final shape.
