@@ -35,6 +35,7 @@ from .complex_graph_rewrite import complex_graph_detection
 from .constant_folding import constant_fold
 from .decompose_dynamic_slice_scatter import decompose_dynamic_slice_scatter
 from .decompose_unsupported_attention import decompose_unsupported_attention
+from .decompose_varlen_attention import decompose_varlen_attention
 from .eliminate_sym_min_int64_max import eliminate_sym_min_int64_max  # noqa: F401
 from .fold_shared_kv_attention import fold_shared_kv_attention
 from .fold_slice_into_constant_pad import fold_slice_into_constant_pad
@@ -100,6 +101,7 @@ post_lowering_pass_list = [
     complex_lowering_pass,
     fold_shared_kv_attention,
     force_causal_efficient_attention,
+    decompose_varlen_attention,
     decompose_unsupported_attention,
     split_sequence_first_attention_heads,
     annotate_fp8_sdpa,
