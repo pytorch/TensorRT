@@ -283,6 +283,9 @@ class TestFusedRMSNormLoweringPass(DispatchTestCase):
 
     @parameterized.expand([("float16", torch.float16), ("bfloat16", torch.bfloat16)])
     def test_rms_norm_half_precision_matches_pytorch(self, _, dtype):
+        if dtype == torch.bfloat16 and torch.cuda.get_device_capability() < (8, 0):
+            self.skipTest("bfloat16 needs SM 8.0")
+
         class RMSNorm(torch.nn.Module):
             def forward(self, x, weight):
                 return torch.ops.aten._fused_rms_norm.default(x, [3072], weight, 1e-6)
