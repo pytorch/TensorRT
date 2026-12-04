@@ -31,6 +31,9 @@ class TestMaskedSelectConverter(DispatchTestCase):
             ("both_broadcast", torch.randn(4, 1), torch.rand(1, 5) > 0.5),
             ("row_mask", torch.randn(6, 8), torch.rand(6, 1) > 0.5),
             ("3d", torch.randn(2, 3, 4), torch.rand(2, 3, 4) > 0.5),
+            # One side has a single element, but the selection does not.
+            ("scalar_mask", torch.randn(2, 3), torch.tensor(True)),
+            ("scalar_input", torch.tensor(1.5), torch.rand(2, 3) > 0.5),
             (
                 "int32_input",
                 torch.randint(-10, 10, (3, 4), dtype=torch.int32),
@@ -116,6 +119,24 @@ class TestMaskedSelectEndToEnd(TestCase):
             torch.testing.assert_close(
                 compiled(xb, xb > 0), torch.masked_select(xb, xb > 0)
             )
+
+    @parameterized.expand(
+        [
+            ("0d_true", torch.tensor(1.5), torch.tensor(True)),
+            ("0d_false", torch.tensor(1.5), torch.tensor(False)),
+            ("1", torch.tensor([1.5]), torch.tensor([True])),
+            ("1x1", torch.tensor([[1.5]]), torch.tensor([[True]])),
+            ("1x1_input_0d_mask", torch.tensor([[1.5]]), torch.tensor(True)),
+        ]
+    )
+    def test_single_element(self, _, x, mask):
+        # With one element in total, masked_select is not decomposed and runs in
+        # PyTorch. Decomposing it failed in shape rebinding during lowering.
+        x, mask = x.cuda(), mask.cuda()
+        compiled = self._compile([x, mask])
+
+        for m in (mask, ~mask):
+            torch.testing.assert_close(compiled(x, m), torch.masked_select(x, m))
 
 
 if __name__ == "__main__":

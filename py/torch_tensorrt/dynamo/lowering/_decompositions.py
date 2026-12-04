@@ -13,6 +13,7 @@ from torch._export.utils import (
     _get_decomp_for_cia,
 )
 from torch._ops import OpOverload
+from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch_tensorrt.dynamo._defaults import default_device
 from torch_tensorrt.dynamo.conversion.converter_utils import get_positive_dim
 from torch_tensorrt.dynamo.utils import to_torch_device
@@ -715,6 +716,16 @@ def masked_select_decomposition(
       1) Broadcast `input` and `mask` to a common shape.
       2) Flatten both, so that a single 1-D boolean index selects in row-major order.
     """
+    # If input and mask have one element each, keep masked_select, so it runs in
+    # PyTorch as it did before. Decomposing it fails when the graph is re-traced:
+    # nonzero on one element bounds its output size to [0, 1], masked_select leaves
+    # its own unbounded, and a size-like unbacked SymInt cannot be narrowed below 2
+    # ("tgt_bound=VR[0, 2] not a subset of src_bound=VR[0, 1]"). pytorch/pytorch#205790
+    # removes that limit, so this check can go once the torch pin includes it.
+    if statically_known_true(input.numel() == 1) and statically_known_true(
+        mask.numel() == 1
+    ):
+        return NotImplemented
     input_b, mask_b = aten.broadcast_tensors([input, mask])
     return aten.index.Tensor(input_b.flatten(), [mask_b.flatten()])
 
