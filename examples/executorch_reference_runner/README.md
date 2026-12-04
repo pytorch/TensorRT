@@ -64,7 +64,7 @@ You need:
 
 ```bash
 # The ExecuTorch commit pinned in MODULE.bazel.
-EXECUTORCH_REF="${EXECUTORCH_REF:-1daaf36236b3223111d3ae3cd832931ea7de3c62}"
+EXECUTORCH_REF="${EXECUTORCH_REF:-0c1d31a9c598f08d380bae2d8b1de81927af3958}"
 git clone --filter=blob:none --no-checkout https://github.com/pytorch/executorch.git executorch
 pushd executorch
 git fetch --depth 1 origin "${EXECUTORCH_REF}"
@@ -160,6 +160,17 @@ those constraints.
 ```bash
 python examples/executorch_reference_runner/load_model.py --model_path=model.pte --num_runs=1
 ```
+
+The loader automatically imports the standard or RTX companion when exactly one is installed.
+It does not import the Torch-TensorRT compiler. If both companions are installed, select the
+family used to export the program explicitly:
+
+```bash
+python examples/executorch_reference_runner/load_model.py --model_path=model_rtx.pte --backend=rtx
+```
+
+Use `--backend=tensorrt` for a standard TensorRT program. Import or ABI errors from the selected
+companion are reported directly; the loader does not retry with a different engine family.
 
 For a program exported to keep its inputs and outputs on the GPU, `load_model_device_resident.py`
 passes a CUDA input and checks that a CUDA output comes back with the right values:

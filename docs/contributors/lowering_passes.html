@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=af9abc9e"></script>
+    <script src="../_static/documentation_options.js?v=47320e87"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -233,13 +233,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -381,13 +374,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
   </ul>
 </nav></div>
           
@@ -457,7 +443,6 @@ document.write(`
 </details></li>
 <li class="toctree-l1 current active"><a class="current reference internal" href="#">Built-in Dynamo Lowering Passes</a></li>
 <li class="toctree-l1"><a class="reference internal" href="observer.html">Observer / Callback System</a></li>
-<li class="toctree-l1"><a class="reference internal" href="ts_converters.html">Writing TorchScript Converters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="useful_links.html">Useful Links for Torch-TensorRT Development</a></li>
 </ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Feature Design</span></p>
@@ -659,14 +644,18 @@ simplification enables the direct <code class="docutils literal notranslate"><sp
 cast nodes into the graph based on a set of rules:</p>
 <ol class="arabic simple">
 <li><p><strong>Output range check</strong> — nodes whose outputs exceed <code class="docutils literal notranslate"><span class="pre">autocast_max_output_threshold</span></code>
-are kept in FP32 (guarded against overflow). Needs calibration data (step 5).</p></li>
+are kept in FP32 (guarded against overflow). Needs calibration data (step 6).</p></li>
 <li><p><strong>Reduction depth check</strong> — nodes with reduction depth exceeding
 <code class="docutils literal notranslate"><span class="pre">autocast_max_depth_of_reduction</span></code> are kept in FP32 (guarded against accumulated
-error). Needs calibration data (step 5).</p></li>
+error). Needs calibration data (step 6).</p></li>
 <li><p><strong>Name exclusions</strong> — nodes whose module path matches a pattern in
 <code class="docutils literal notranslate"><span class="pre">autocast_excluded_nodes</span></code>, or whose name matches a pattern in
 <code class="docutils literal notranslate"><span class="pre">autocast_excluded_node_names</span></code>, are kept in FP32.</p></li>
 <li><p><strong>Op exclusions</strong> — nodes with targets in <code class="docutils literal notranslate"><span class="pre">autocast_excluded_ops</span></code> are kept in FP32.</p></li>
+<li><p><strong>Constant range</strong>: nodes that read a floating point weight or a number, whose
+finite value becomes <code class="docutils literal notranslate"><span class="pre">inf</span></code> in the low precision type are kept in FP32. Refit reuses
+the nodes this kept at compile time, and raises when new weights need more or one
+of those nodes is gone.</p></li>
 <li><p><strong>Calibration</strong> — if <code class="docutils literal notranslate"><span class="pre">autocast_calibration_dataloader</span></code> is provided, actual output
 ranges are measured by running the model on calibration data before applying the
 threshold check. Without a dataloader, the range and depth checks are skipped and
@@ -675,6 +664,22 @@ at compile time, and raises an error if one of those nodes is gone.</p></li>
 </ol>
 <p>The pass inserts explicit <code class="docutils literal notranslate"><span class="pre">aten._to_copy</span></code> cast nodes around qualified operations to
 reduce them to <code class="docutils literal notranslate"><span class="pre">autocast_low_precision_type</span></code> (FP16 or BF16).</p>
+<p>Before this pass, <code class="docutils literal notranslate"><span class="pre">pre_export_lowering</span></code> also edits some casts of the model, which
+later passes and converters see. A <code class="docutils literal notranslate"><span class="pre">to()</span></code> cast that changed the dtype when traced
+gets <code class="docutils literal notranslate"><span class="pre">copy=True</span></code>, and such a <code class="docutils literal notranslate"><span class="pre">type_as</span></code> becomes <code class="docutils literal notranslate"><span class="pre">aten.to.other</span></code> with
+<code class="docutils literal notranslate"><span class="pre">copy=True</span></code>, which <code class="docutils literal notranslate"><span class="pre">autocast_excluded_ops</span></code> matches both as <code class="docutils literal notranslate"><span class="pre">type_as</span></code> and as
+<code class="docutils literal notranslate"><span class="pre">aten.to.other</span></code>. After
+autocast its input can already have that dtype, and the cast must still make the copy it
+made when traced. This also covers the casts of a <code class="docutils literal notranslate"><span class="pre">torch.autocast</span></code> block and a
+<code class="docutils literal notranslate"><span class="pre">type_as</span></code> in a <code class="docutils literal notranslate"><span class="pre">torch.no_grad</span></code> block. It happens before regions are inlined, since
+inlining traces their ops again in other dtypes. The copy can cost something: in a segment
+that runs in PyTorch it is a real copy, and with a small <code class="docutils literal notranslate"><span class="pre">min_block_size</span></code> it can become a
+TensorRT engine of its own between two such segments. A <code class="docutils literal notranslate"><span class="pre">to()</span></code> cast in a
+<code class="docutils literal notranslate"><span class="pre">torch.no_grad</span></code> block still fails when autocast gives its input another dtype, since
+export checks that dtype.</p>
+<p>With <code class="docutils literal notranslate"><span class="pre">autocast_model_casts=&quot;reclassify&quot;</span></code>, a cast to FP32 that runs in the low
+precision type, between ops that run in it, keeps the <code class="docutils literal notranslate"><span class="pre">dtype</span></code> of its input. A <code class="docutils literal notranslate"><span class="pre">to()</span></code>
+cast that changed the dtype when traced still has <code class="docutils literal notranslate"><span class="pre">copy=True</span></code>.</p>
 </section>
 <section id="remove-sym-nodes">
 <h3>remove_sym_nodes<a class="headerlink" href="#remove-sym-nodes" title="Link to this heading">#</a></h3>

@@ -1,0 +1,14 @@
+.. _exhale_function_logging_8h_1a8d1bf4b1bca2a745764ad3991b5e9719:
+
+Function torch_tensorrt::logging::get_reportable_log_level
+==========================================================
+
+- Defined in :ref:`file_cpp_include_torch_tensorrt_logging.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::logging::get_reportable_log_level()
+   :project: Torch-TensorRT

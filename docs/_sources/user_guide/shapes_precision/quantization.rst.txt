@@ -3,14 +3,15 @@
 Quantization (INT8 / FP8 / FP4)
 =================================
 
-Torch-TensorRT supports post-training quantization (PTQ) with **INT8**, **FP8**, and
-**FP4** precisions via NVIDIA's
+Torch-TensorRT supports post-training quantization (PTQ) with **INT8**, **FP8**,
+**FP4**, and **INT4 weight-only** precisions via NVIDIA's
 `ModelOpt <https://github.com/NVIDIA/TensorRT-Model-Optimizer>`_ library, and
 **FP8 weight-only**, **static FP8**, **INT4 weight-only**, **NVFP4
 weight-only**, and **MXFP4** (``MXDynamicActivationMXWeightConfig``) via
 `TorchAO <https://github.com/pytorch/ao>`_. Quantizers insert
 quantize/dequantize (QDQ) nodes into the model graph; Torch-TensorRT then
 converts those nodes into TRT quantization layers and sets the appropriate builder flags.
+PyTorch PT2E graphs work differently, see :ref:`PT2E graphs <pt2e_qdq>`.
 
 ----
 
@@ -136,7 +137,8 @@ When using the ``torch.export`` → ``dynamo.compile`` path, wrap the export ste
 
 ``MutableTorchTensorRTModule`` handles the ``export_torch_mode`` context automatically
 when quantization precisions are detected — no manual wrapping required. See
-:ref:`mutable_module`.
+:ref:`mutable_module`. Its engines are always refittable, so it dequantizes INT4
+weight-only weights in FP32, which TensorRT does not fuse into the matmul and is slower.
 
 ----
 
@@ -156,6 +158,9 @@ Quantization also works with ``torch.compile``:
     )
 
     output = trt_model(*inputs)
+
+With ``torch.compile`` the weights are run-time inputs, not constants, so a ModelOpt
+INT4 weight-only quantize runs in PyTorch and the weights are not stored in 4 bits.
 
 ----
 
@@ -209,17 +214,22 @@ Tensor Core MMA.
 TensorRT's ``IDequantizeLayer`` rejects nonzero zero-points, so examples use
 TorchAO's **symmetric** ``Int4Tensor.from_hp`` path (the float8-activation
 branch, then restore BF16 as the activation dtype). Default
-``Int4WeightOnlyConfig`` is asymmetric and will fail conversion.
+``Int4WeightOnlyConfig`` is asymmetric, so do not use it with this path.
 
 Parent ``Int4Tensor`` Linear dispatches to fused mslk kernels and never calls
 ``dequantize()``. Promote weights to ``Int4TensorNonDecomposed`` so export emits
 ``torch.ops.torchao.dequantize_affine``. The converter re-packs the unpacked
-int8 qdata into ``trt.DataType.INT4``. Blocked INT4 DQ currently uses an FP32
-DQ output, then a cast back to BF16.
+int8 qdata into ``trt.DataType.INT4``. With BF16 scales, as in the example,
+the weights are dequantized straight to BF16, so TensorRT can fuse the
+dequantize into the matmul. With TensorRT 11.4, some deeper networks with INT4
+weights fail with an illegal memory access when the engine runs in the process
+that built it. The same engine runs correctly in a new process, and
+``optimization_level=1`` avoids it.
 
-Compile with ``immutable_weights=True``. The converter packs INT4 at build
-time; engine refit would push the graph's int8 qdata at an INT4 prototype
-(``refit weights data type Int8 must equal to weights prototype Int4``).
+Compile with ``immutable_weights=True``. A refittable engine can be refit, but
+it dequantizes INT4 weights in FP32, and TensorRT does not fuse that into the
+matmul. So INT4 engines that refit or use the engine cache, which needs refittable
+engines, are slower: 2 to 3 times in a measured BF16 MLP.
 
 .. code-block:: python
 
@@ -364,7 +374,9 @@ When Torch-TensorRT encounters ``torch.ops.tensorrt.quantize_op.default`` nodes 
 graph (inserted by ModelOpt), the
 ``aten_ops_quantize_op`` converter maps them to TRT ``IQuantizeLayer`` /
 ``IDequantizeLayer`` pairs. The TRT builder then fuses these with adjacent compute layers
-(e.g. Conv, Linear) to produce INT8 or FP8 kernel variants.
+(e.g. Conv, Linear) to produce INT8 or FP8 kernel variants. An INT4 ``quantize_op`` on a
+constant matmul weight (ModelOpt INT4 weight-only) is quantized at build time instead, and
+becomes an INT4 constant with only an ``IDequantizeLayer``.
 
 For TorchAO weight-only graphs, ``torch.ops.torchao.dequantize_affine.default`` is
 mapped to ``IDequantizeLayer`` (weight constant stays FP8 or INT4, activations stay
@@ -388,8 +400,23 @@ For ModelOpt FP4, ``torch.ops.tensorrt.dynamic_block_quantize_op.default`` nodes
 are converted via the dynamic block quantize converter, which uses TRT's
 ``add_dynamic_quantize`` API (TRT ≥ 10.8).
 
-The ``constant_folding`` lowering pass explicitly marks quantization ops as *impure* to
-prevent their scales from being folded away before the TRT conversion step.
+The ``constant_folding`` lowering pass explicitly marks the ModelOpt and TorchAO
+quantization ops as *impure* to prevent their scales from being folded away before the
+TRT conversion step.
+
+.. _pt2e_qdq:
+
+For PyTorch PT2E graphs (``convert_pt2e``), the ``quantized_decomposed`` quantize and
+dequantize ops are not mapped to TRT quantization layers, because TRT's quantize layer is
+symmetric and has no uint8 output. Each op is built from elementwise layers in float32,
+where every int8 and uint8 value is exact; only an int8 engine input is read through a
+dequantize layer with a scale of 1. These ops are left out of the impure set on purpose:
+the engine would compute a weight's dequantize in floating point anyway, so constant
+folding turns each int8 weight into a floating-point constant of the dequantize's output
+dtype. So the engine gets no INT8 speed or memory gain. Results match PyTorch, except that
+a value on a halfway point can move by one quantization step.
+Full conversion needs ``torch.export``. Some cases stay in PyTorch, for example run-time
+scales, and on TensorRT-RTX an int8 dequantize whose quantize has other users.
 
 ----
 
@@ -471,10 +498,16 @@ Troubleshooting
     The graph must keep ``dequantize_affine`` (same preprocess / constant-fold
     exclusion as FP8 WOQ). Group-wise INT4 also requires the INT4 pack path in
     the converter; per-channel INT8-style DQ will not emit ``Datatype: Int4``.
-    Use symmetric quantization (zero zero-point) and ``immutable_weights=True``.
+    Use symmetric quantization (zero zero-point). ``immutable_weights=True`` is
+    not needed for INT4 constants, but it lets TensorRT fuse the INT4 dequantize
+    into the matmul.
 
-**"IDequantizeLayer rejects nonzero zero_point" / INT4 compile fails**
-    TorchAO's default INT4 config is asymmetric. Use
+**Asymmetric dequantize runs in PyTorch**
+    TensorRT's INT4 dequantize rejects a nonzero zero-point, and the converter
+    does not apply one for other weights. So a ``dequantize_affine`` with a
+    nonzero zero-point, for example from ``IntxWeightOnlyConfig`` with
+    ``MappingType.ASYMMETRIC``, runs in PyTorch. TorchAO's default INT4 config
+    is asymmetric too. Use
     ``quantize_linear_int4_symmetric`` (or ``convert_hub_int4_to_symmetric_trt``
     for Hub checkpoints) as in :ref:`quantize_linear_int4_woq`.
 

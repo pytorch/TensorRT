@@ -96,7 +96,7 @@ html_css_files = [
 
 # sphinx-gallery configuration
 # Explicitly list which example subdirectories to render so we don't accidentally
-# pick up legacy FX, raw triton client scripts, or training-only utilities.
+# pick up raw triton client scripts or training-only utilities.
 sphinx_gallery_conf = {
     "examples_dirs": [
         "../examples/dynamo",
@@ -126,7 +126,11 @@ exhale_args = {
     # TIP: if using the sphinx-bootstrap-theme, you need
     # "treeViewIsBootstrap": True,
     "exhaleExecutesDoxygen": True,
-    "exhaleDoxygenStdin": "INPUT = ../cpp/include",
+    "exhaleDoxygenStdin": """
+        INPUT = ../cpp/include ../core/runtime
+        FILE_PATTERNS = *.h
+        PREDEFINED += TORCHTRT_API= TORCHTRT_HIDDEN=
+    """,
 }
 
 # Override the default "<page> — <project> <version> documentation" title,

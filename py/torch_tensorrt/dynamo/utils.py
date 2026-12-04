@@ -4,18 +4,19 @@
 from __future__ import annotations
 
 import ctypes
+import difflib
 import functools
 import gc
 import logging
 import os
 import platform
 import sys
-import warnings
 from dataclasses import fields, replace
 from enum import Enum
 from typing import (
     Any,
     Callable,
+    Collection,
     Dict,
     List,
     Optional,
@@ -29,7 +30,6 @@ import psutil
 import sympy
 import tensorrt as trt
 import torch
-from packaging import version
 from torch._subclasses.fake_tensor import FakeScriptObject, FakeTensor
 from torch.fx.experimental.proxy_tensor import unset_fake_temporarily
 from torch.utils._sympy.numbers import int_oo
@@ -43,9 +43,71 @@ from torch_tensorrt.dynamo._defaults import default_device
 from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings
 
+from packaging import version
+
 from .types import TRTDataType
 
 logger = logging.getLogger(__name__)
+
+# When a compiler setting is removed, add a tuple to this dict with the removed option as the key and the reason as the value.
+_REMOVED_COMPILER_KWARGS = {
+    "debug": (
+        "Use `with torch_tensorrt.dynamo.Debugger(...)` to wrap the compilation "
+        "call instead."
+    ),
+    "enable_cross_compile_for_windows": (
+        "Use `torch_tensorrt.dynamo.cross_compile_for_windows()` instead."
+    ),
+    "enabled_precisions": (
+        "Dynamo compilation is strongly typed and uses the precisions in the "
+        "model. Use the autocast options to change model precision."
+    ),
+    "make_refittable": ("Use `immutable_weights=False` to build a refittable engine."),
+    "refit": "Use `immutable_weights=False` to build a refittable engine.",
+    "truncate_long_and_double": (
+        "Use `truncate_double` instead; int64 is now natively supported."
+    ),
+    "use_explicit_typing": (
+        "Dynamo compilation is now always strongly typed, so this option is "
+        "no longer necessary."
+    ),
+    "use_python_runtime": (
+        "The Python and C++ runtimes have been merged; the runtime is selected "
+        "automatically based on whether the C++ Torch-TensorRT runtime is available."
+    ),
+}
+
+
+def validate_compiler_options(
+    kwargs: Dict[str, Any],
+    valid_options: Collection[str],
+    api_name: str,
+) -> None:
+    """Reject removed, misspelled, or unsupported compiler options."""
+    removed_options = _REMOVED_COMPILER_KWARGS.keys() & kwargs.keys()
+    if removed_options:
+        raise TypeError(
+            "The following compiler options have been removed:\n- "
+            + "\n- ".join(
+                f"`{option}` has been removed. {_REMOVED_COMPILER_KWARGS[option]}"
+                for option in sorted(removed_options)
+            )
+        )
+
+    unexpected_options = kwargs.keys() - set(valid_options)
+    if not unexpected_options:
+        return
+
+    option = sorted(unexpected_options)[0]
+    suggestion = difflib.get_close_matches(
+        option, sorted(valid_options), n=1, cutoff=0.6
+    )
+    suggestion_text = f" Did you mean '{suggestion[0]}'?" if suggestion else ""
+    raise TypeError(
+        f"{api_name}() got an unexpected keyword argument "
+        f"'{option}'.{suggestion_text}"
+    )
+
 
 COSINE_THRESHOLD = 0.99
 DYNAMIC_DIM = -1
@@ -774,39 +836,9 @@ def parse_dynamo_kwargs(
         if "options" in kwargs and len(kwargs) == 1:
             kwargs = kwargs["options"]
 
-        if "use_python_runtime" in kwargs:
-            warnings.warn(
-                'torch.compile option "use_python_runtime" was removed; use '
-                "the Python runtime is now selected automatically when the C++ extension is unavailable.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            kwargs = {k: v for k, v in kwargs.items() if k != "use_python_runtime"}
-
-        if "truncate_long_and_double" in kwargs:
-            if (
-                "truncate_double" in kwargs
-                and kwargs["truncate_double"] is not _defaults.TRUNCATE_DOUBLE
-            ):
-                raise ValueError(
-                    'Provided configuration for "truncate_double" and deprecated API "truncate_long_and_double". '
-                    'Please only use "truncate_double".'
-                )
-            else:
-                kwargs["truncate_double"] = kwargs["truncate_long_and_double"]
-                warnings.warn(
-                    'Compiler option "truncate_long_and_double" is deprecated in favor of "truncate_double" as int64 is now natively supported. '
-                    "This option will be removed in the next version.",
-                    DeprecationWarning,
-                    stacklevel=2,
-                )
-                del kwargs[
-                    "truncate_long_and_double"
-                ]  # Remove deprecated key after handling
-
         valid_attrs = {attr.name for attr in fields(settings)}
-        valid_kwargs = {k: v for k, v in kwargs.items() if k in valid_attrs}
-        settings = replace(settings, **valid_kwargs)
+        validate_compiler_options(kwargs, valid_attrs, "torch.compile")
+        settings = replace(settings, **kwargs)
 
     # Ensure device is a torch_tensorrt Device
     settings.device = to_torch_tensorrt_device(settings.device)
@@ -1110,19 +1142,14 @@ def trim_host_heap() -> None:
 
 
 def is_quantized_by_modelopt(model: torch.nn.Module) -> bool:
-    """Recognize ModelOpt quantizers without importing an optional dependency.
-
-    ModelOpt's check is TensorQuantizer membership. Walking the MRO preserves
-    that check for user subclasses too, without initializing ModelOpt merely
-    to export an unrelated model. Actual quantized export still imports its
-    required ModelOpt context, and propagates dependency failures there.
     """
-    namespace = "modelopt.torch.quantization"
-    for module in model.modules():
-        for cls in type(module).__mro__:
-            if cls.__name__ == "TensorQuantizer" and (
-                cls.__module__ == namespace
-                or cls.__module__.startswith(namespace + ".")
-            ):
-                return True
+    Check for ModelOpt quantizers without importing the optional ModelOpt library.
+    """
+    for m in model.modules():
+        if any(
+            cls.__name__ == "TensorQuantizer"
+            and cls.__module__.startswith("modelopt.torch.quantization")
+            for cls in type(m).__mro__
+        ):
+            return True
     return False

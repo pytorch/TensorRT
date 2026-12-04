@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1a9cd5ed085f1bbdf23de39065f56cf830:
+
+Function torch_tensorrt::core::runtime::get_cudagraphs_mode
+===========================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::get_cudagraphs_mode()
+   :project: Torch-TensorRT

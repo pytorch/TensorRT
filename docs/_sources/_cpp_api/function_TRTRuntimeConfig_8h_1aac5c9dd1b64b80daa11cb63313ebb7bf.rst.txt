@@ -1,0 +1,14 @@
+.. _exhale_function_TRTRuntimeConfig_8h_1aac5c9dd1b64b80daa11cb63313ebb7bf:
+
+Function torch_tensorrt::core::runtime::operator<<(std::ostream&, const TRTRuntimeConfig&)
+==========================================================================================
+
+- Defined in :ref:`file_core_runtime_TRTRuntimeConfig.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::operator<<(std::ostream&, const TRTRuntimeConfig&)
+   :project: Torch-TensorRT

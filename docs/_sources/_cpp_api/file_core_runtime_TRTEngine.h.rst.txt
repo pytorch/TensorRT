@@ -1,0 +1,135 @@
+
+.. _file_core_runtime_TRTEngine.h:
+
+File TRTEngine.h
+================
+
+|exhale_lsh| :ref:`Parent directory <dir_core_runtime>` (``core/runtime``)
+
+.. |exhale_lsh| unicode:: U+021B0 .. UPWARDS ARROW WITH TIP LEFTWARDS
+
+
+.. contents:: Contents
+   :local:
+   :backlinks: none
+
+Definition (``core/runtime/TRTEngine.h``)
+-----------------------------------------
+
+
+.. toctree::
+   :maxdepth: 1
+
+   program_listing_file_core_runtime_TRTEngine.h.rst
+
+
+
+
+
+Includes
+--------
+
+
+- ``ATen/core/function_schema.h``
+
+- ``ATen/cuda/CUDAGraph.h``
+
+- ``NvInfer.h``
+
+- ``NvInferVersion.h``
+
+- ``c10/cuda/CUDAStream.h``
+
+- ``core/runtime/RuntimeSettings.h`` (:ref:`file_core_runtime_RuntimeSettings.h`)
+
+- ``core/runtime/TRTEngineProfiler.h`` (:ref:`file_core_runtime_TRTEngineProfiler.h`)
+
+- ``core/runtime/TRTRuntimeConfig.h`` (:ref:`file_core_runtime_TRTRuntimeConfig.h`)
+
+- ``core/runtime/TensorRTBindingNames.h`` (:ref:`file_core_runtime_TensorRTBindingNames.h`)
+
+- ``core/util/prelude.h``
+
+- ``filesystem``
+
+- ``fstream``
+
+- ``list``
+
+- ``map``
+
+- ``memory``
+
+- ``mutex``
+
+- ``string_view``
+
+- ``torch/custom_class.h``
+
+- ``unordered_map``
+
+- ``unordered_set``
+
+- ``utility``
+
+
+
+Included By
+-----------
+
+
+- :ref:`file_core_runtime_runtime.h`
+
+
+
+
+Namespaces
+----------
+
+
+- :ref:`namespace_torch_tensorrt`
+
+- :ref:`namespace_torch_tensorrt__core`
+
+- :ref:`namespace_torch_tensorrt__core__runtime`
+
+
+Classes
+-------
+
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1AliasedIOSpec`
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TorchTRTRuntimeStates`
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine`
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1DynamicProfileDim`
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo`
+
+- :ref:`exhale_class_classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator`
+
+
+Enums
+-----
+
+
+- :ref:`exhale_enum_TRTEngine_8h_1a2c338f8fb4af573ff8161ee9ea027059`
+
+
+Functions
+---------
+
+
+- :ref:`exhale_function_TRTEngine_8h_1a74149dbefaa4824aeddb1116cc68208f`
+
+- :ref:`exhale_function_TRTEngine_8h_1a3367eec1db85e25ba803639214041ef7`
+
+
+Typedefs
+--------
+
+
+- :ref:`exhale_typedef_TRTEngine_8h_1ac56f90618580c498449682b0a02b6ab8`
+

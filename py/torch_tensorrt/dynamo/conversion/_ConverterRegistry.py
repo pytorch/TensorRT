@@ -358,6 +358,9 @@ class ConverterRegistry:
     def set_compilation_settings(
         self, compilation_settings: CompilationSettings
     ) -> None:
+        from .aten_ops_converters import register_modelopt_converters
+
+        register_modelopt_converters()
         self.compilation_settings = compilation_settings
         # set torch executed ops as disallowed targets
         self.set_disallowed_targets(compilation_settings.torch_executed_ops)
@@ -667,9 +670,7 @@ class ConverterRegistry:
         return available_converters
 
 
-# Initialize dynamo converter registry with Dynamo aten converters only
-# FX converters are not loaded here - they are legacy and should only be used
-# in the FX frontend, not as fallbacks in the dynamo frontend
+# Initialize the Dynamo converter registry with Dynamo ATen converters.
 registries: List[
     Dict[Target, Union[Callable[..., Any], Sequence[ConverterSupport]]]
 ] = [

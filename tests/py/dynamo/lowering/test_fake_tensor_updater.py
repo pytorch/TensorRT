@@ -1,82 +1,66 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""CPU regressions for metadata refresh, independent of native TRT extensions."""
-
-import importlib.util
-from pathlib import Path
-
 import pytest
 import torch
-
-pytestmark = pytest.mark.unit
-ROOT = Path(__file__).resolve().parents[4]
-
-
-@pytest.fixture
-def updater_module():
-    path = ROOT / "py/torch_tensorrt/dynamo/lowering/passes/_FakeTensorUpdater.py"
-    spec = importlib.util.spec_from_file_location("trt_fake_tensor_updater_test", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from torch._subclasses.fake_tensor import FakeTensor, FakeTensorMode
+from torch.fx.passes.fake_tensor_prop import FakeTensorProp
+from torch.utils._ordered_set import OrderedSet
+from torch_tensorrt.dynamo.lowering.passes._FakeTensorUpdater import (
+    FakeTensorUpdater,
+    _torch_FakeTensorUpdater,
+)
 
 
-def exported_graph():
-    class Model(torch.nn.Module):
-        def forward(self, x):
-            return (x + 1).relu()
-
-    return torch.export.export(Model(), (torch.randn(2, 3),)).module()
-
-
-def test_missing_fake_metadata_is_recomputed(updater_module):
-    graph = exported_graph()
-    node = next(n for n in graph.graph.nodes if n.op == "call_function")
-    expected = node.meta.pop("val")
-    updater = updater_module.FakeTensorUpdater(graph)
-    updater.incremental_update(expected.fake_mode)
-    actual = node.meta["val"]
-    assert isinstance(actual, type(expected))
-    assert actual.shape == expected.shape
-    assert actual.dtype == expected.dtype
-    assert actual.device == expected.device
-    assert actual.fake_mode is expected.fake_mode
+def _graph():
+    graph = torch.fx.Graph()
+    x = graph.placeholder("x")
+    neg = graph.call_function(torch.ops.aten.neg.default, (x,))
+    relu = graph.call_function(torch.ops.aten.relu.default, (neg,))
+    graph.output(relu)
+    return torch.fx.GraphModule({}, graph), neg, relu
 
 
-def test_known_metadata_remains_cached(updater_module):
-    graph = exported_graph()
-    known = {n: n.meta["val"] for n in graph.graph.nodes if "val" in n.meta}
-    updater = updater_module.FakeTensorUpdater(graph)
-    fake_mode = next(v.fake_mode for v in known.values() if isinstance(v, torch.Tensor))
-    updater.incremental_update(fake_mode)
-    for node, expected in known.items():
-        assert node.meta["val"] is expected
+@pytest.mark.parametrize("storage_type", [dict, OrderedSet])
+def test_only_nodes_missing_values_are_invalidated(monkeypatch, storage_type):
+    gm, missing, populated = _graph()
+    populated.meta["val"] = torch.ones(2, 3)
+    original_init = _torch_FakeTensorUpdater.__init__
 
+    def init_with_storage(self, gm):
+        original_init(self, gm)
+        # Exercise both upstream representations regardless of installed torch.
+        hashes = {node: self.hash_node(node) for node in gm.graph.nodes}
+        self.processed_hashes = (
+            hashes if storage_type is dict else OrderedSet(hashes.values())
+        )
 
-@pytest.mark.parametrize("precache_missing", [False, True])
-def test_node_keyed_cache_invalidates_only_missing_metadata(
-    updater_module, monkeypatch, precache_missing
-):
-    graph = exported_graph()
-    missing = next(n for n in graph.graph.nodes if n.op == "call_function")
-    del missing.meta["val"]
-    parent = updater_module._torch_FakeTensorUpdater
-
-    def node_keyed_init(self, gm):
-        # Exercise the newer constructor/cache contract on older torch as well.
-        # Real incremental propagation is covered separately on the runtime's
-        # actual parent implementation above.
-        self.gm = gm
-        self.processed_hashes = {
-            node: self.hash_node(node)
-            for node in gm.graph.nodes
-            if node is not missing or precache_missing
+    monkeypatch.setattr(_torch_FakeTensorUpdater, "__init__", init_with_storage)
+    updater = FakeTensorUpdater(gm)
+    retained = [node for node in gm.graph.nodes if node is not missing]
+    if storage_type is dict:
+        assert updater.processed_hashes == {
+            node: updater.hash_node(node) for node in retained
         }
+    else:
+        assert updater.processed_hashes == OrderedSet(
+            updater.hash_node(node) for node in retained
+        )
 
-    monkeypatch.setattr(parent, "__init__", node_keyed_init)
-    updater = updater_module.FakeTensorUpdater(graph)
-    assert missing not in updater.processed_hashes
-    assert set(updater.processed_hashes) == set(graph.graph.nodes) - {missing}
-    for node, value in updater.processed_hashes.items():
-        assert value == updater.hash_node(node)
+
+def test_incremental_update_restores_missing_fake_value():
+    gm, missing, populated = _graph()
+    fake_mode = FakeTensorMode()
+    FakeTensorProp(gm, fake_mode).propagate(torch.randn(2, 3))
+    expected = missing.meta.pop("val")
+
+    updater = FakeTensorUpdater(gm)
+    updater.incremental_update(fake_mode)
+
+    restored = missing.meta["val"]
+    assert isinstance(restored, FakeTensor)
+    assert restored.fake_mode is fake_mode
+    assert restored.shape == expected.shape
+    assert restored.stride() == expected.stride()
+    assert restored.dtype == expected.dtype
+    assert populated.meta["val"].shape == restored.shape

@@ -5,6 +5,7 @@
 
 import functools
 import logging
+import math
 import operator
 from typing import (
     Any,
@@ -22,6 +23,7 @@ from typing import (
 import numpy as np
 import torch
 from tensorrt import ITensor as TRTTensor
+from torch._subclasses.fake_tensor import FakeTensor
 from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch.fx.node import Argument, Node, Target
 from torch_tensorrt import ENABLED_FEATURES, _enums
@@ -35,6 +37,8 @@ from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion import impl
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+    DYNAMO_ATEN_CONVERTERS,
+    DYNAMO_CONVERTERS,
     ConverterPriority,
     dynamo_tensorrt_converter,
     has_static_shapes_in_args,
@@ -43,8 +47,12 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 from torch_tensorrt.dynamo.conversion.converter_utils import (
     args_bounds_check,
     enforce_tensor_types,
+    extend_attr_to_tuple,
     get_positive_dim,
     is_only_operator_on_placeholder,
+)
+from torch_tensorrt.dynamo.partitioning._global_partitioner import (
+    TorchTensorRTOperatorSupport,
 )
 from torch_tensorrt.dynamo.utils import DYNAMIC_DIM, extract_var_range_info
 
@@ -1087,73 +1095,140 @@ def aten_ops_neg(
     )
 
 
-try:
-    import modelopt.torch.quantization as mtq  # noqa: F401
+def _get_attr_value(arg: Argument) -> Argument:
+    if isinstance(arg, Node) and arg.op == "get_attr":
+        return operator.attrgetter(str(arg.target))(arg.graph.owning_module)
+    return arg
 
-    assert torch.ops.tensorrt.quantize_op.default
-except Exception as e:
-    _LOGGER.warning(
-        "Unable to import quantization op. Please install modelopt library (https://github.com/NVIDIA/TensorRT-Model-Optimizer?tab=readme-ov-file#installation) to add support for compiling quantized models"
+
+def quantize_op_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # The converter reads these arguments by position.
+    if len(node.args) < 4:
+        _LOGGER.debug("%s runs in PyTorch: keyword arguments", node.name)
+        return False
+    if (node.args[2], node.args[3]) in ((8, 0), (8, 4)):
+        return True
+    if (node.args[2], node.args[3]) != (4, 0):
+        _LOGGER.debug("%s runs in PyTorch: unsupported precision", node.name)
+        return False
+    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    if trt_rtx_targets_turing(settings):
+        _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
+        return False
+    weight = _get_attr_value(node.args[0])
+    amax = _get_attr_value(node.args[1])
+    unsigned = node.kwargs.get("unsigned", args_bounds_check(node.args, 4, False))
+    # TensorRT keeps INT4 only for a constant weight, and its INT4 is signed.
+    if not isinstance(weight, torch.Tensor):
+        _LOGGER.debug("%s runs in PyTorch: INT4 weight is not a constant", node.name)
+        return False
+    if unsigned:
+        _LOGGER.debug("%s runs in PyTorch: unsigned INT4", node.name)
+        return False
+    if impl.quantize.int4_weight_shape(node, weight, amax) is None:
+        _LOGGER.debug("%s runs in PyTorch: no INT4 layout for this weight", node.name)
+        return False
+    return True
+
+
+def aten_ops_quantize_op(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    return impl.quantize.quantize(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        name,
+        args[0],
+        args[1],
+        args[2],
+        args[3],
+        narrow_range=kwargs.get("narrow_range", args_bounds_check(args, 5, True)),
     )
-else:
 
-    @dynamo_tensorrt_converter(
-        torch.ops.tensorrt.quantize_op.default, supports_dynamic_shapes=True
+
+def aten_ops_dynamic_block_quantize_op(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    return impl.dynamic_block_quantize.quantize(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        name,
+        args[0],
+        args[1],
+        args[2],
+        args[3],
+        args[4],
+        args[5],
+        args[6],
     )
-    def aten_ops_quantize_op(
-        ctx: ConversionContext,
-        target: Target,
-        args: Tuple[Argument, ...],
-        kwargs: Dict[str, Argument],
-        name: str,
-    ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-        return impl.quantize.quantize(
-            ctx,
-            target,
-            SourceIR.ATEN,
-            name,
-            args[0],
-            args[1],
-            args[2],
-            args[3],
+
+
+def register_modelopt_converters() -> None:
+    """Register available quantization ops without importing ModelOpt.
+
+    Called again before compilation to handle ModelOpt imported after Torch-TensorRT.
+    """
+    converters = [("quantize_op", aten_ops_quantize_op)]
+    if is_tensorrt_version_supported("10.8.0"):
+        converters.append(
+            ("dynamic_block_quantize_op", aten_ops_dynamic_block_quantize_op)
         )
+    for op_name, converter in converters:
+        packet = getattr(torch.ops.tensorrt, op_name, None)
+        if packet is not None:
+            op = packet.default
+            if op not in DYNAMO_ATEN_CONVERTERS:
+                dynamo_tensorrt_converter(
+                    op,
+                    capability_validator=(
+                        quantize_op_validator if op_name == "quantize_op" else None
+                    ),
+                    supports_dynamic_shapes=True,
+                )(converter)
 
 
-if is_tensorrt_version_supported("10.8.0"):
-    try:
-        import modelopt.torch.quantization as mtq  # noqa: F401
+register_modelopt_converters()
 
-        assert torch.ops.tensorrt.dynamic_block_quantize_op.default
-    except Exception as e:
-        _LOGGER.warning(
-            "Unable to import quantize op. Please install modelopt library (https://github.com/NVIDIA/TensorRT-Model-Optimizer?tab=readme-ov-file#installation) to add support for compiling quantized models"
-        )
-    else:
 
-        @dynamo_tensorrt_converter(
-            torch.ops.tensorrt.dynamic_block_quantize_op.default,
-            supports_dynamic_shapes=True,
-        )
-        def aten_ops_dynamic_block_quantize_op(
-            ctx: ConversionContext,
-            target: Target,
-            args: Tuple[Argument, ...],
-            kwargs: Dict[str, Argument],
-            name: str,
-        ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-            return impl.dynamic_block_quantize.quantize(
-                ctx,
-                target,
-                SourceIR.ATEN,
-                name,
-                args[0],
-                args[1],
-                args[2],
-                args[3],
-                args[4],
-                args[5],
-                args[6],
-            )
+def torchao_dequantize_affine_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # The converter reads these arguments by position.
+    if len(node.args) < 3:
+        _LOGGER.debug("%s runs in PyTorch: keyword arguments", node.name)
+        return False
+    qdata = _get_attr_value(node.args[0])
+    block_size = cast(Sequence[object], node.args[1])
+    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    if trt_rtx_targets_turing(settings) and impl.quantize.is_groupwise_int4(
+        qdata, block_size
+    ):
+        _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
+        return False
+    zero_point = node.kwargs.get("zero_point")
+    if zero_point is None and len(node.args) > 3:
+        zero_point = node.args[3]
+    # TensorRT's INT4 dequantize rejects a nonzero zero-point, and the converter
+    # drops it for the others.
+    if impl.quantize.zero_point_is_nonzero(_get_attr_value(zero_point)):
+        _LOGGER.debug("%s runs in PyTorch: zero-point may be nonzero", node.name)
+        return False
+    if impl.quantize.is_wide_groupwise_int8(qdata, block_size):
+        _LOGGER.debug("%s runs in PyTorch: int8 values outside -8..7", node.name)
+        return False
+    return True
 
 
 try:
@@ -1169,6 +1244,7 @@ else:
 
     @dynamo_tensorrt_converter(
         torch.ops.torchao.dequantize_affine.default,
+        capability_validator=torchao_dequantize_affine_validator,
         supports_dynamic_shapes=False,
     )
     def aten_ops_torchao_dequantize_affine(
@@ -1335,6 +1411,231 @@ else:
             args[3],
             args[4],
             args[5],
+        )
+
+
+def _quantized_decomposed_args(
+    node_args: Tuple[Argument, ...], kwargs: Mapping[str, Argument], target: Target
+) -> Tuple[Argument, Argument, Argument, Optional[int], int, int, Any, Any]:
+    """Return (input, scale, zero_point, axis, quant_min, quant_max, dtype, out_dtype)."""
+    if target in impl.quantize.QUANTIZED_DECOMPOSED_PER_CHANNEL_OPS:
+        input, scale, zero_point, axis, quant_min, quant_max, dtype = node_args[:7]
+    else:
+        input, scale, zero_point, quant_min, quant_max, dtype = node_args[:6]
+        axis = None
+    return (
+        input,
+        scale,
+        zero_point,
+        cast(Optional[int], axis),
+        cast(int, quant_min),
+        cast(int, quant_max),
+        dtype,
+        kwargs.get("out_dtype"),
+    )
+
+
+def quantized_decomposed_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    quantize = node.target in impl.quantize.QUANTIZED_DECOMPOSED_QUANTIZE_OPS
+    per_channel = node.target in impl.quantize.QUANTIZED_DECOMPOSED_PER_CHANNEL_OPS
+    # The converters read these arguments by position.
+    if len(node.args) < (7 if per_channel else 6):
+        return False
+    input, scale, zero_point, axis, quant_min, quant_max, dtype, out_dtype = (
+        _quantized_decomposed_args(node.args, node.kwargs, node.target)
+    )
+
+    def meta_val(arg: Argument) -> Any:
+        if not isinstance(arg, Node):
+            return None
+        return arg.meta.get("val", arg.meta.get("tensor_meta"))
+
+    def meta_dtype(arg: Argument) -> Optional[torch.dtype]:
+        return getattr(meta_val(arg), "dtype", None)
+
+    # Only int8 and uint8 are converted and tested. int16 also has no TensorRT type for a
+    # value that crosses an engine boundary.
+    if dtype not in (torch.int8, torch.uint8):
+        return False
+    # The converters fold the scale and zero point into constants, so both must be known
+    # when the engine is built.
+    if any(
+        isinstance(qparam, Node) and qparam.op != "get_attr"
+        for qparam in (scale, zero_point)
+    ):
+        return False
+    # PyTorch raises for a range beyond the dtype, so that stays in PyTorch to raise there.
+    # quant_min above quant_max stays in PyTorch too: a quantize then gives quant_max, which
+    # only PyTorch's final cast wraps into the dtype. The per-channel dequantize ignores its
+    # range but shares the check, for simplicity; the per-tensor dequantize skips it. A
+    # range computed in the graph is not known when the engine is built.
+    if (quantize or per_channel) and not (
+        isinstance(quant_min, int)
+        and isinstance(quant_max, int)
+        and torch.iinfo(dtype).min <= quant_min <= quant_max <= torch.iinfo(dtype).max
+    ):
+        return False
+    if quantize and zero_point is None:
+        return False
+    if per_channel:
+        rank = len(getattr(meta_val(input), "shape", ()))
+        if not isinstance(axis, int) or not -rank <= axis < rank:
+            return False
+    # dequantize_per_channel subtracts a narrower integer zero point with wraparound, and a
+    # quantize drops the fraction of a float one in its final cast. float32 math matches
+    # neither, so these zero points stay in PyTorch for every op.
+    if isinstance(zero_point, Node) and meta_dtype(zero_point) not in (
+        torch.int32,
+        torch.int64,
+    ):
+        return False
+    # dequantize_per_channel multiplies in the dtype of its scales, so only float32 scales
+    # keep it in float32. The per-channel quantize shares the check.
+    if per_channel and meta_dtype(scale) != torch.float32:
+        return False
+    # convert_pt2e gives one scale per channel along axis. Other shapes stay in PyTorch,
+    # also the few that PyTorch broadcasts.
+    if per_channel and not (
+        len(meta_val(scale).shape) == 1
+        and statically_known_true(
+            meta_val(input).shape[axis] == meta_val(scale).shape[0]
+        )
+    ):
+        return False
+    # PyTorch views the zero points to the length of the scales and raises when they differ.
+    if (
+        per_channel
+        and isinstance(zero_point, Node)
+        and meta_val(zero_point).shape.numel() != meta_val(scale).shape.numel()
+    ):
+        return False
+    if quantize:
+        # The float32 values stand in for the integers only where a dequantize reads them or
+        # an engine output casts them back to the op's dtype. The torch.cond check refuses a
+        # quantize that is a branch output, because that is not an engine output.
+        return meta_dtype(input) in (
+            torch.float32,
+            torch.float16,
+            torch.bfloat16,
+        ) and all(
+            user.op == "output"
+            or user.target in impl.quantize.QUANTIZED_DECOMPOSED_DEQUANTIZE_OPS
+            for user in node.users
+        )
+    # The converter reads int8 values that enter the engine with an int8 dequantize layer,
+    # and TensorRT-RTX has no int8 activations. A converted quantize gives float32 instead.
+    # The partitioners keep a quantize with no other user in its dequantize's engine, unless
+    # their rank or Turing bfloat16 checks, which its own validator does not make, keep it
+    # in PyTorch.
+    if (
+        ENABLED_FEATURES.tensorrt_rtx
+        and isinstance(input, Node)
+        and input.op != "get_attr"
+        and meta_dtype(input) == torch.int8
+        and not (
+            input.target in impl.quantize.QUANTIZED_DECOMPOSED_QUANTIZE_OPS
+            and len(input.users) == 1
+            and input in DYNAMO_CONVERTERS
+            and not TorchTensorRTOperatorSupport._exceeds_max_tensor_rank(input)
+            and not TorchTensorRTOperatorSupport._has_bf16_on_turing(input, settings)
+        )
+    ):
+        return False
+    return meta_dtype(input) == dtype and out_dtype in (
+        None,
+        torch.float32,
+        torch.float16,
+        torch.bfloat16,
+    )
+
+
+if impl.quantize.QUANTIZED_DECOMPOSED_QUANTIZE_OPS:
+
+    @functools.lru_cache(maxsize=None)
+    def _warn_quantized_decomposed_float32() -> None:
+        _LOGGER.warning(
+            "PT2E quantize and dequantize ops (quantized_decomposed) run as float32 "
+            "math, and int8 weights are folded into floating-point constants, so the "
+            "TensorRT engine gets no int8 speed or memory benefit."
+        )
+
+    @dynamo_tensorrt_converter(
+        torch.ops.quantized_decomposed.quantize_per_tensor.default,
+        capability_validator=quantized_decomposed_validator,
+        supports_dynamic_shapes=True,
+    )
+    @dynamo_tensorrt_converter(
+        torch.ops.quantized_decomposed.quantize_per_tensor.tensor,
+        capability_validator=quantized_decomposed_validator,
+        supports_dynamic_shapes=True,
+    )
+    @dynamo_tensorrt_converter(
+        torch.ops.quantized_decomposed.quantize_per_channel.default,
+        capability_validator=quantized_decomposed_validator,
+        supports_dynamic_shapes=True,
+    )
+    def aten_ops_quantized_decomposed_quantize(
+        ctx: ConversionContext,
+        target: Target,
+        args: Tuple[Argument, ...],
+        kwargs: Dict[str, Argument],
+        name: str,
+    ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+        input, scale, zero_point, axis, quant_min, quant_max, _, _ = (
+            _quantized_decomposed_args(args, kwargs, target)
+        )
+        _warn_quantized_decomposed_float32()
+        return impl.quantize.quantize_decomposed(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            name,
+            input,
+            scale,
+            zero_point,
+            quant_min,
+            quant_max,
+            axis,
+        )
+
+    @dynamo_tensorrt_converter(
+        torch.ops.quantized_decomposed.dequantize_per_tensor.default,
+        capability_validator=quantized_decomposed_validator,
+        supports_dynamic_shapes=True,
+    )
+    @dynamo_tensorrt_converter(
+        torch.ops.quantized_decomposed.dequantize_per_tensor.tensor,
+        capability_validator=quantized_decomposed_validator,
+        supports_dynamic_shapes=True,
+    )
+    @dynamo_tensorrt_converter(
+        torch.ops.quantized_decomposed.dequantize_per_channel.default,
+        capability_validator=quantized_decomposed_validator,
+        supports_dynamic_shapes=True,
+    )
+    def aten_ops_quantized_decomposed_dequantize(
+        ctx: ConversionContext,
+        target: Target,
+        args: Tuple[Argument, ...],
+        kwargs: Dict[str, Argument],
+        name: str,
+    ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+        input, scale, zero_point, axis, _, _, _, out_dtype = _quantized_decomposed_args(
+            args, kwargs, target
+        )
+        _warn_quantized_decomposed_float32()
+        return impl.quantize.dequantize_decomposed(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            name,
+            input,
+            scale,
+            zero_point,
+            out_dtype,
+            axis,
         )
 
 
@@ -2011,6 +2312,16 @@ def aten_ops_slice(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    output_shape = None
+    if ctx.current_node is not None:
+        output_val = ctx.current_node.meta.get("val")
+        # Only use export's symbolic metadata, not concrete ShapeProp examples.
+        # In particular, never turn a SymInt's example value into a static size.
+        if isinstance(output_val, FakeTensor):
+            output_shape = tuple(
+                size if isinstance(size, int) else DYNAMIC_DIM
+                for size in output_val.shape
+            )
     return impl.slice.slice_op(
         ctx,
         target,
@@ -2021,6 +2332,7 @@ def aten_ops_slice(
         args_bounds_check(args, 2, replacement=None),
         args_bounds_check(args, 3, replacement=None),
         args_bounds_check(args, 4, replacement=1),
+        output_shape=output_shape,
     )
 
 
@@ -3966,41 +4278,49 @@ _CONV_ARG_INPUT = 0
 _CONV_ARG_STRIDE = 3
 _CONV_ARG_DILATION = 5
 _CONV_ARG_TRANSPOSED = 6
+_CONV_ARG_GROUPS = 8
 
 
-def turing_rejects_forward_convolution(
-    node: Node,
+def turing_rejects_convolution(
+    dtype: Optional[torch.dtype],
     spatial_rank: Optional[int],
     settings: Optional[CompilationSettings] = None,
+    *,
+    node_name: str,
+    transposed: bool,
+    groups: int = 1,
 ) -> bool:
-    """Whether a forward convolution over ``spatial_rank`` spatial dims must fall back.
+    """Reject FP32 3D convolution and deconvolution on Turing.
 
-    No valid kernel config for 3D ConvFwd on SM 7.5 for TensorRT-RTX, a known gap.
-    Transposed convolutions have a separate, dtype-dependent guard in
-    convolution_capability_validator, so callers must only ask about forward ones.
+    Also reject grouped FP16 forward 3D convolution,
+    and account for FP64 truncation after partitioning.
     """
-    unsupported_spatial_rank = 3
-    if spatial_rank != unsupported_spatial_rank:
+    if spatial_rank != 3 or not trt_rtx_targets_turing(settings):
         return False
-    if not trt_rtx_targets_turing(settings):
-        return False
-    _LOGGER.debug(
-        "3D convolution '%s' is not supported on TensorRT-RTX for Turing "
-        "(SM 7.5). Falling back to PyTorch.",
-        node.name,
-    )
-    return True
+    truncate_double = settings is not None and settings.truncate_double
+    if dtype == torch.float64 and truncate_double:
+        dtype = torch.float32
+    is_grouped_fp16_forward = dtype == torch.float16 and groups > 1 and not transposed
+    if dtype == torch.float32 or is_grouped_fp16_forward:
+        _LOGGER.debug(
+            "TensorRT-RTX cannot execute 3D convolution '%s' on Turing (SM 7.5) "
+            "with dtype=%s, groups=%s, and transposed=%s. Use PyTorch.",
+            node_name,
+            dtype,
+            groups,
+            transposed,
+        )
+        return True
+    return False
 
 
 def convolution_capability_validator(
     node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:
-    """Reject transposed convolutions (deconvolutions) that combine
-    stride > 1 with dilation > 1 on TensorRT-RTX — there is no kernel
-    for this case and the build fails with "Strided & Dilated Deconv
-    are currently not supported". Applies to 1D / 2D / 3D ConvTranspose;
-    regular convolutions are unaffected. FP32 3D deconvolution also falls back
-    when Turing is a build target.
+    """Reject convolutions that TRT-RTX cannot execute.
+
+    TRT-RTX does not support transposed convolution with stride > 1 and dilation > 1.
+    On Turing, reject FP32 3D convolution, FP32 3D deconvolution, and grouped FP16 3D convolution.
     """
     if not ENABLED_FEATURES.tensorrt_rtx:
         return True
@@ -4019,28 +4339,21 @@ def convolution_capability_validator(
         )
         return False
 
-    # aten.convolution input is (N, C, *spatial), so ndim - 2 is the spatial rank.
-    # Like every validator in this module this relies on meta["val"] and fails open
-    # when it is absent.
     input_node = node.args[_CONV_ARG_INPUT]
-    val = input_node.meta.get("val") if hasattr(input_node, "meta") else None
-    spatial_rank = val.ndim - 2 if val is not None else None
-    if not args_bounds_check(node.args, _CONV_ARG_TRANSPOSED):
-        if turing_rejects_forward_convolution(node, spatial_rank, settings):
-            return False
-    elif (
-        spatial_rank == 3
-        and val.dtype == torch.float32
-        and trt_rtx_targets_turing(settings)
-    ):
-        _LOGGER.debug(
-            "FP32 3D deconvolution '%s' is not supported on TensorRT-RTX for "
-            "Turing (SM 7.5). Falling back to PyTorch.",
-            node.name,
-        )
-        return False
-
-    return True
+    if (val := getattr(input_node, "meta", {}).get("val")) is not None:
+        dtype = val.dtype
+        spatial_rank = val.ndim - 2
+    else:
+        dtype = None
+        spatial_rank = None
+    return not turing_rejects_convolution(
+        dtype,
+        spatial_rank,
+        settings,
+        node_name=node.name,
+        transposed=args_bounds_check(node.args, _CONV_ARG_TRANSPOSED, False),
+        groups=args_bounds_check(node.args, _CONV_ARG_GROUPS, 1),
+    )
 
 
 @dynamo_tensorrt_converter(
@@ -4165,16 +4478,109 @@ def aten_ops_cdist_forward(
     )
 
 
+_POOL_SPATIAL_RANK = {
+    torch.ops.aten.avg_pool1d.default: 1,
+    torch.ops.aten.avg_pool2d.default: 2,
+    torch.ops.aten.avg_pool3d.default: 3,
+    torch.ops.aten.max_pool1d.default: 1,
+    torch.ops.aten.max_pool2d.default: 2,
+    torch.ops.aten.max_pool3d.default: 3,
+}
+
+
+def _pool_within_limits(pool_node: Node, ceil_mode: bool) -> bool:
+    """TensorRT's limits on the pooling window, stride and padding, which hold in any
+    mode. Sizes that are graph values are left to the converter."""
+    if pool_node.all_input_nodes != [pool_node.args[0]]:
+        return True
+    spatial_rank = _POOL_SPATIAL_RANK[pool_node.target]
+    kernel_size = extend_attr_to_tuple(pool_node.args[1], spatial_rank)
+    # A 1D pool runs as a 2D pool.
+    max_window = impl.pool.MAX_POOLING_WINDOW[max(spatial_rank, 2)]
+    if math.prod(kernel_size) >= max_window:
+        _LOGGER.debug(
+            f"This pooling needs a window of fewer than {max_window} elements, got kernel_size={kernel_size}."
+        )
+        return False
+    stride = args_bounds_check(pool_node.args, 2, replacement=[])
+    stride = extend_attr_to_tuple(stride, spatial_rank) if stride else kernel_size
+    padding = extend_attr_to_tuple(
+        args_bounds_check(pool_node.args, 3, replacement=0), spatial_rank
+    )
+    post_padding = list(padding)
+    if ceil_mode:
+        extra_padding = impl.pool.ceil_mode_extra_padding(kernel_size, stride, padding)
+        post_padding = [p + e for p, e in zip(padding, extra_padding)]
+    max_stride = impl.pool.MAX_POOLING_STRIDE_AND_PADDING
+    if max(*stride, *post_padding) > max_stride:
+        _LOGGER.debug(
+            f"This pooling needs a stride and padding of at most {max_stride}, got stride={stride} and post-padding={post_padding}."
+        )
+        return False
+    max_rtx_window = impl.pool.MAX_RTX_POOLING_WINDOW
+    if ENABLED_FEATURES.tensorrt_rtx and max(kernel_size) > max_rtx_window:
+        _LOGGER.debug(
+            f"TensorRT-RTX needs a pooling window of at most {max_rtx_window} in each dimension, got kernel_size={kernel_size}."
+        )
+        return False
+    return True
+
+
+def _pool_input_supported(
+    pool_node: Node, settings: Optional[CompilationSettings], ceil_mode: bool
+) -> bool:
+    """Whether the pooling converters can take this input. Only ceil_mode pools need the
+    input shape and dtype. A 1D pool or a known unbatched input fails to build in any
+    mode."""
+    import tensorrt as trt
+
+    meta = pool_node.args[0].meta
+    val = meta.get("val", meta.get("tensor_meta"))
+    spatial_rank = _POOL_SPATIAL_RANK[pool_node.target]
+    if spatial_rank == 1:
+        _LOGGER.debug("This pooling in 1D converts only after lowering to 2D.")
+        return False
+    if val is None:
+        if ceil_mode:
+            _LOGGER.debug("This pooling needs the input shape, which is unknown.")
+        return not ceil_mode
+    if len(val.shape) != spatial_rank + 2:
+        _LOGGER.debug(
+            f"This pooling needs a batched input, got shape={tuple(val.shape)}."
+        )
+        return False
+    if not ceil_mode:
+        return True
+    if pool_node.all_input_nodes != [pool_node.args[0]]:
+        _LOGGER.debug(
+            "This pooling needs a kernel_size, stride and padding that are not graph values."
+        )
+        return False
+    if not val.dtype.is_floating_point:
+        _LOGGER.debug(f"This pooling needs a floating point input, got {val.dtype}.")
+        return False
+    if val.dtype == torch.float64 and not (
+        settings is not None and settings.truncate_double
+    ):
+        _LOGGER.debug("This pooling of float64 needs truncate_double=True.")
+        return False
+    # TensorRT 10.3, kept for JetPack, cannot build a strongly typed bfloat16 pool.
+    if val.dtype == torch.bfloat16 and trt.__version__.startswith("10.3."):
+        _LOGGER.debug("This pooling of bfloat16 does not build on TensorRT 10.3.")
+        return False
+    return True
+
+
 def avg_pool_param_validator(
     pool_node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:
     ceil_mode = args_bounds_check(pool_node.args, 4, False)
     divisor_override = args_bounds_check(pool_node.args, 6)
 
-    if ceil_mode is not False:
-        _LOGGER.debug(
-            f"Currently we don't support specifying ceil_mode, got ceil_mode={ceil_mode}."
-        )
+    if not (
+        _pool_input_supported(pool_node, settings, ceil_mode)
+        and _pool_within_limits(pool_node, ceil_mode)
+    ):
         return False
 
     if divisor_override is not None:
@@ -4215,7 +4621,7 @@ def aten_ops_avg_pool(
         source_ir=SourceIR.ATEN,
         name=name,
         input=args[0],
-        kernel_size=args[1],
+        kernel_size=extend_attr_to_tuple(args[1], _POOL_SPATIAL_RANK[target]),
         stride=args_bounds_check(args, 2, replacement=[]),
         padding=args_bounds_check(args, 3, replacement=0),
         ceil_mode=args_bounds_check(args, 4, replacement=False),
@@ -4249,17 +4655,52 @@ def aten_ops_adaptive_avg_pool1d(
     )
 
 
+def adaptive_avg_pool_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # A symbolic trace can keep the output size as a graph value. The pooling bins are
+    # computed from the sizes when the engine is built, and an empty output has none.
+    output_size = node.args[1]
+    if not isinstance(output_size, (list, tuple)) or not all(
+        isinstance(size, int) and size > 0 for size in output_size
+    ):
+        return False
+    meta = node.args[0].meta
+    input_val = meta.get("val", meta.get("tensor_meta"))
+    # The converter reads the sizes from the TensorRT tensor, so it needs no metadata.
+    if input_val is None:
+        return True
+    # Without truncate_double, a float64 engine input does not match the graph.
+    if input_val.dtype == torch.float64 and not (settings and settings.truncate_double):
+        return False
+    # TensorRT cannot build a pooling of an empty channel, and an empty or dynamic pooled
+    # axis has no bins to compute.
+    channels = input_val.shape[-len(output_size) - 1]
+    spatial_size = input_val.shape[-len(output_size) :]
+    return not (isinstance(channels, int) and channels == 0) and all(
+        isinstance(size, int) and size > 0 for size in spatial_size
+    )
+
+
 @dynamo_tensorrt_converter(
-    torch.ops.aten.adaptive_avg_pool2d.default, supports_dynamic_shapes=True
+    torch.ops.aten.adaptive_avg_pool2d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @dynamo_tensorrt_converter(
-    torch.ops.aten._adaptive_avg_pool2d.default, supports_dynamic_shapes=True
+    torch.ops.aten._adaptive_avg_pool2d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @dynamo_tensorrt_converter(
-    torch.ops.aten.adaptive_avg_pool3d.default, supports_dynamic_shapes=True
+    torch.ops.aten.adaptive_avg_pool3d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @dynamo_tensorrt_converter(
-    torch.ops.aten._adaptive_avg_pool3d.default, supports_dynamic_shapes=True
+    torch.ops.aten._adaptive_avg_pool3d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @enforce_tensor_types(
     {
@@ -4412,14 +4853,18 @@ def max_pool_param_validator(
     dilation = args_bounds_check(pool_node.args, 4, 1)
     ceil_mode = args_bounds_check(pool_node.args, 5, False)
 
+    # Export and symbolic traces can write the default dilation as a list of ones.
+    if isinstance(dilation, (list, tuple)) and all(d == 1 for d in dilation):
+        dilation = 1
+
     if dilation != 1:
         _LOGGER.debug(f"Currently we don't support dilation, got dilation={dilation}.")
         return False
 
-    if ceil_mode is not False:
-        _LOGGER.debug(
-            f"Currently we don't support specifying ceil_mode, got ceil_mode={ceil_mode}."
-        )
+    if not (
+        _pool_input_supported(pool_node, settings, ceil_mode)
+        and _pool_within_limits(pool_node, ceil_mode)
+    ):
         return False
 
     return True
@@ -4454,7 +4899,7 @@ def aten_ops_max_pool(
         source_ir=SourceIR.ATEN,
         name=name,
         input=args[0],
-        kernel_size=args[1],
+        kernel_size=extend_attr_to_tuple(args[1], _POOL_SPATIAL_RANK[target]),
         stride=args_bounds_check(args, 2, replacement=[]),
         padding=args_bounds_check(args, 3, replacement=0),
         dilation=args_bounds_check(args, 4, replacement=1),
@@ -5618,7 +6063,7 @@ def _pass_through_source(arg: Argument) -> Argument:
 
 def _is_bf16(arg: Argument) -> bool:
     val = arg.meta.get("val") if isinstance(arg, Node) else None
-    return getattr(val, "dtype", None) == torch.bfloat16
+    return bool(getattr(val, "dtype", None) == torch.bfloat16)
 
 
 def _shares_bf16_query_with_another_attention(node: Node) -> bool:

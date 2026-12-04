@@ -1,0 +1,14 @@
+.. _exhale_function_RuntimeSettings_8h_1a55b64157300052885fb8ac60245112a1:
+
+Function torch_tensorrt::core::runtime::operator<<(std::ostream&, CudaGraphStrategy)
+====================================================================================
+
+- Defined in :ref:`file_core_runtime_RuntimeSettings.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::operator<<(std::ostream&, CudaGraphStrategy)
+   :project: Torch-TensorRT

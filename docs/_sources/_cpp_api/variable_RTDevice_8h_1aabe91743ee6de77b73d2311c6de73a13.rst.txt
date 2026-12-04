@@ -1,0 +1,14 @@
+.. _exhale_variable_RTDevice_8h_1aabe91743ee6de77b73d2311c6de73a13:
+
+Variable torch_tensorrt::core::runtime::DEVICE_INFO_DELIM
+=========================================================
+
+- Defined in :ref:`file_core_runtime_RTDevice.h`
+
+
+Variable Documentation
+----------------------
+
+
+.. doxygenvariable:: torch_tensorrt::core::runtime::DEVICE_INFO_DELIM
+   :project: Torch-TensorRT

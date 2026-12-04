@@ -1,0 +1,17 @@
+.. _exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig:
+
+Struct TRTRuntimeConfig
+=======================
+
+- Defined in :ref:`file_core_runtime_TRTRuntimeConfig.h`
+
+
+Struct Documentation
+--------------------
+
+
+.. doxygenstruct:: torch_tensorrt::core::runtime::TRTRuntimeConfig
+   :project: Torch-TensorRT
+   :members:
+   :protected-members:
+   :undoc-members:

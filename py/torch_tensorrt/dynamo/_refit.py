@@ -109,9 +109,11 @@ def _refit_single_trt_engine_with_gm(
             # Use Tensor to create weights
             weight = mapping[layer_name]
             trt_dtype = dtype._from(weight.dtype).to(trt.DataType)
-            trt_wt_tensor = trt.Weights(
-                trt_dtype, weight.data_ptr(), torch.numel(weight)
-            )
+            count = torch.numel(weight)
+            if refitter.get_weights_prototype(layer_name).dtype == trt.DataType.INT4:
+                # INT4 weights are recorded packed, two values per byte.
+                trt_dtype, count = trt.DataType.INT4, 2 * count
+            trt_wt_tensor = trt.Weights(trt_dtype, weight.data_ptr(), count)
             if not refitter.set_named_weights(
                 layer_name, trt_wt_tensor, trt_wt_location
             ):
@@ -153,6 +155,14 @@ def refit_module_weights(
         verify_output: whether to verify output of refitted module
     Returns:
         A new compiled TensorRT module that has the updated weights.
+    Raises:
+        RuntimeError: if autocast compiled the module and the new weights need ops in
+            FP32 that the engine runs in the low precision type, or the new graph lacks
+            ops that autocast kept in FP32 for their constants. Compile the model again.
+            An engine saved by an earlier version kept no ops in FP32 for their
+            constants, so it raises too when its new weights, or numbers in the
+            graph such as the -1e9 of x.clamp(min=-1e9), become inf in the low
+            precision type, and must be compiled again.
     """
     inline_module = False
     if isinstance(compiled_module, ExportedProgram):
@@ -273,7 +283,7 @@ def refit_module_weights(
         raise AssertionError(
             f"Input graph should be an ExportedProgram but got type {type(new_weight_module)}"
         )
-    new_weight_module = pre_export_lowering(new_weight_module, settings)
+    new_weight_module = pre_export_lowering(new_weight_module, settings, refit=True)
     new_weight_module = new_weight_module.run_decompositions(
         filter_decomposition_table(
             get_decompositions(

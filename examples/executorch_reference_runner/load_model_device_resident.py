@@ -16,13 +16,19 @@ values are right.
 """
 
 import argparse
+import importlib
+import os
 from pathlib import Path
 
 import torch
 
 # Registers TensorRTBackend with ExecuTorch's backend registry as an import side effect. Nothing
 # from this package is referenced below: loading and running a program is ExecuTorch's own API.
-import torch_tensorrt_executorch_runtime  # noqa: F401
+importlib.import_module(
+    "torch_tensorrt_executorch_rtx_runtime"
+    if os.environ.get("TORCH_TENSORRT_EXECUTORCH_USE_RTX") == "1"
+    else "torch_tensorrt_executorch_runtime"
+)
 from executorch.runtime import Runtime
 
 parser = argparse.ArgumentParser()

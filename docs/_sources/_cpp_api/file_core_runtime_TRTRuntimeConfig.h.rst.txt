@@ -1,0 +1,81 @@
+
+.. _file_core_runtime_TRTRuntimeConfig.h:
+
+File TRTRuntimeConfig.h
+=======================
+
+|exhale_lsh| :ref:`Parent directory <dir_core_runtime>` (``core/runtime``)
+
+.. |exhale_lsh| unicode:: U+021B0 .. UPWARDS ARROW WITH TIP LEFTWARDS
+
+
+.. contents:: Contents
+   :local:
+   :backlinks: none
+
+Definition (``core/runtime/TRTRuntimeConfig.h``)
+------------------------------------------------
+
+
+.. toctree::
+   :maxdepth: 1
+
+   program_listing_file_core_runtime_TRTRuntimeConfig.h.rst
+
+
+
+
+
+Includes
+--------
+
+
+- ``NvInfer.h``
+
+- ``core/runtime/RuntimeSettings.h`` (:ref:`file_core_runtime_RuntimeSettings.h`)
+
+- ``cuda_runtime.h``
+
+- ``memory``
+
+- ``ostream``
+
+- ``string``
+
+- ``utility``
+
+
+
+Included By
+-----------
+
+
+- :ref:`file_core_runtime_TRTEngine.h`
+
+
+
+
+Namespaces
+----------
+
+
+- :ref:`namespace_torch_tensorrt`
+
+- :ref:`namespace_torch_tensorrt__core`
+
+- :ref:`namespace_torch_tensorrt__core__runtime`
+
+
+Classes
+-------
+
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig`
+
+
+Functions
+---------
+
+
+- :ref:`exhale_function_TRTRuntimeConfig_8h_1aac5c9dd1b64b80daa11cb63313ebb7bf`
+

@@ -1,0 +1,17 @@
+.. _exhale_class_classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy:
+
+Class CudaGraphStrategy
+=======================
+
+- Defined in :ref:`file_core_runtime_RuntimeSettings.h`
+
+
+Class Documentation
+-------------------
+
+
+.. doxygenclass:: torch_tensorrt::core::runtime::CudaGraphStrategy
+   :project: Torch-TensorRT
+   :members:
+   :protected-members:
+   :undoc-members:

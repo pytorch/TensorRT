@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1a69ff48e1e54cb1ef162c7aa6d1e56614:
+
+Function torch_tensorrt::core::runtime::get_current_device
+==========================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::get_current_device()
+   :project: Torch-TensorRT

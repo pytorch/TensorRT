@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=af9abc9e"></script>
+    <script src="../_static/documentation_options.js?v=47320e87"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -233,13 +233,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -378,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -556,7 +542,8 @@ caused by non-contiguous tensors (e.g. after a <code class="docutils literal not
 large models — especially with <code class="docutils literal notranslate"><span class="pre">optimization_level=3</span></code> (default) or higher.</p>
 <ul>
 <li><p>Check that compilation is actually progressing by enabling debug logging:</p>
-<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="o">...</span><span class="p">,</span> <span class="n">debug</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">dynamo</span><span class="o">.</span><span class="n">Debugger</span><span class="p">(</span><span class="n">log_level</span><span class="o">=</span><span class="s2">"debug"</span><span class="p">):</span>
+    <span class="n">trt_model</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="o">...</span><span class="p">)</span>
 </pre></div>
 </div>
 <p>You should see per-layer TRT build messages. If the last message is stuck at the
@@ -702,31 +689,51 @@ production input.</p></li>
 inference; see <a class="reference internal" href="../tutorials/runtime_opt/cuda_graphs.html#cuda-graphs"><span class="std std-ref">CUDAGraphs and the Output Allocator</span></a>.</p></li>
 </ul>
 </div></blockquote>
-<p><strong>“How do I do weight-only quantization (A16W8 / W8A16)?”</strong></p>
+<p><strong>“How do I do weight-only quantization?”</strong></p>
 <blockquote>
-<div><p>Weight-only quantization compresses model weights to INT8 while keeping activations
-in FP16/BF16. This is common for large language models where memory bandwidth is the
-bottleneck. To do this with ModelOpt, create a custom quantization config that
-enables <code class="docutils literal notranslate"><span class="pre">weight_quantizer</span></code> but disables <code class="docutils literal notranslate"><span class="pre">input_quantizer</span></code>:</p>
+<div><p>Weight-only quantization compresses model weights while keeping activations in
+FP16/BF16. With ModelOpt, use INT4 block quantization of matmul weights, which
+makes those weights about 4x smaller. The gain is weight memory, not speed: in a
+BF16 MLP measured on an A100, INT4 weights ran slower than BF16 weights.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">modelopt.torch.quantization</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">mtq</span>
 
-<span class="c1"># Custom weight-only INT8 config</span>
-<span class="n">quant_cfg</span> <span class="o">=</span> <span class="p">{</span>
-    <span class="s2">"quant_cfg"</span><span class="p">:</span> <span class="p">{</span>
-        <span class="s2">"*weight_quantizer"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"num_bits"</span><span class="p">:</span> <span class="mi">8</span><span class="p">,</span> <span class="s2">"axis"</span><span class="p">:</span> <span class="mi">0</span><span class="p">},</span>
-        <span class="s2">"*input_quantizer"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"enable"</span><span class="p">:</span> <span class="kc">False</span><span class="p">},</span>  <span class="c1"># activations stay FP16</span>
-        <span class="s2">"default"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"enable"</span><span class="p">:</span> <span class="kc">False</span><span class="p">},</span>
-    <span class="p">},</span>
-    <span class="s2">"algorithm"</span><span class="p">:</span> <span class="s2">"max"</span><span class="p">,</span>
-<span class="p">}</span>
-
-<span class="n">mtq</span><span class="o">.</span><span class="n">quantize</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">quant_cfg</span><span class="p">,</span> <span class="n">forward_loop</span><span class="o">=</span><span class="n">calibration_loop</span><span class="p">)</span>
+<span class="n">mtq</span><span class="o">.</span><span class="n">quantize</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">mtq</span><span class="o">.</span><span class="n">INT4_BLOCKWISE_WEIGHT_ONLY_CFG</span><span class="p">,</span> <span class="n">forward_loop</span><span class="o">=</span><span class="n">calibration_loop</span><span class="p">)</span>
 
 <span class="n">trt_model</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span>
     <span class="n">model</span><span class="p">,</span> <span class="n">ir</span><span class="o">=</span><span class="s2">"dynamo"</span><span class="p">,</span> <span class="n">arg_inputs</span><span class="o">=</span><span class="n">inputs</span><span class="p">,</span>
 <span class="p">)</span>
 </pre></div>
 </div>
+<p>TensorRT has INT4 weight-only kernels for matmul weights only, so a convolution
+weight in INT4 is quantized in PyTorch on every run, and TensorRT gets a 16-bit
+weight. <code class="docutils literal notranslate"><span class="pre">INT4_BLOCKWISE_WEIGHT_ONLY_CFG</span></code> also quantizes convolutions, so leave
+them out of the config. Add one entry for each convolution class the model uses.
+This one is for <code class="docutils literal notranslate"><span class="pre">nn.Conv2d</span></code>; add <code class="docutils literal notranslate"><span class="pre">nn.Conv1d</span></code> or <code class="docutils literal notranslate"><span class="pre">nn.Conv3d</span></code> the same way.
+It needs ModelOpt 0.44.0 or later, where <code class="docutils literal notranslate"><span class="pre">quant_cfg</span></code> is a list:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>
+
+<span class="n">quant_cfg</span> <span class="o">=</span> <span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="n">mtq</span><span class="o">.</span><span class="n">INT4_BLOCKWISE_WEIGHT_ONLY_CFG</span><span class="p">)</span>
+<span class="n">quant_cfg</span><span class="p">[</span><span class="s2">"quant_cfg"</span><span class="p">]</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+    <span class="p">{</span><span class="s2">"quantizer_name"</span><span class="p">:</span> <span class="s2">"*weight_quantizer"</span><span class="p">,</span> <span class="s2">"parent_class"</span><span class="p">:</span> <span class="s2">"nn.Conv2d"</span><span class="p">,</span> <span class="s2">"enable"</span><span class="p">:</span> <span class="kc">False</span><span class="p">}</span>
+<span class="p">)</span>
+<span class="n">mtq</span><span class="o">.</span><span class="n">quantize</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">quant_cfg</span><span class="p">,</span> <span class="n">forward_loop</span><span class="o">=</span><span class="n">calibration_loop</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>TensorRT fuses the INT4 dequantize into the matmul only when the layer’s input
+size is a multiple of the block size (128). ModelOpt pads other weights, and
+their engine dequantizes a full 16-bit copy of the weight into scratch memory.</p>
+<p>Keep the default <code class="docutils literal notranslate"><span class="pre">immutable_weights=True</span></code>. A refittable engine, which the
+engine cache needs, builds and can be refit, but TensorRT does not fuse its INT4
+dequantize into the matmul, so INT4 engines that refit or use the engine cache
+are slower. They dequantize every weight into scratch memory on each run. For a
+BF16 gated MLP (4096 to 14336 to 4096) on an A100, one token took 0.76 ms with a
+refittable INT4 engine, 0.27 ms with an immutable one, and 0.24 ms in BF16.</p>
+<p>With TensorRT 11.4, some deeper networks with INT4 weights fail with an illegal
+memory access when the engine runs in the process that built it. The same engine
+runs correctly in a new process, and <code class="docutils literal notranslate"><span class="pre">optimization_level=1</span></code> avoids it.</p>
+<p>INT8 weight-only quantization (<code class="docutils literal notranslate"><span class="pre">mtq.INT8_WEIGHT_ONLY_CFG</span></code>) compiles, but does not
+make the engine smaller: TensorRT keeps INT8 weights only for a matmul whose
+activations are INT8 too, and folds the others back into FP16/BF16 weights.</p>
 <p>See <a class="reference external" href="https://nvidia.github.io/TensorRT-Model-Optimizer/">NVIDIA ModelOpt documentation</a>
 for the full list of built-in quantization configs and customization options.</p>
 <p>For <strong>FP8 weight-only</strong> quantization with TorchAO (no calibration loop), see
@@ -738,7 +745,8 @@ examples keep <code class="docutils literal notranslate"><span class="pre">dequa
 <p>For <strong>INT4 weight-only</strong> quantization with TorchAO, see
 <span class="xref std std-ref">quantize_linear_int4_woq</span>, <span class="xref std std-ref">torch_export_flux_int4_woq</span>, and
 <span class="xref std std-ref">torch_export_qwen3_int4_woq</span>. Use symmetric INT4 (zero zero-point)
-and <code class="docutils literal notranslate"><span class="pre">immutable_weights=True</span></code> so engine constants stay <code class="docutils literal notranslate"><span class="pre">Datatype:</span> <span class="pre">Int4</span></code>.</p>
+and <code class="docutils literal notranslate"><span class="pre">immutable_weights=True</span></code>, so TensorRT can fuse the INT4 dequantize into the
+matmul. The TensorRT 11.4 issue with INT4 weights above applies here too.</p>
 <p>For <strong>NVFP4 weight-only</strong> quantization with TorchAO, see
 <span class="xref std std-ref">quantize_linear_nvfp4_woq</span> and <span class="xref std std-ref">torch_export_flux_nvfp4_woq</span>.
 Export must keep <code class="docutils literal notranslate"><span class="pre">dequantize_nvfp4</span></code> so the engine can keep

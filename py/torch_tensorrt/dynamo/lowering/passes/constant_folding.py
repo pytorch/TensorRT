@@ -216,12 +216,23 @@ def _ieee_float32() -> Iterator[None]:
     with _TF32_FLAGS_LOCK:
         if hasattr(matmul, "fp32_precision"):
             conv = torch.backends.cudnn.conv
-            saved = conv.fp32_precision, matmul.fp32_precision
+            # A setting that inherits reads back as the value it resolves to, and writing that
+            # back would pin it. Newer PyTorch can save what is stored instead.
+            exact = hasattr(torch.backends, "_get_fp32_precision_state")
+            if exact:
+                saved = torch.backends._get_fp32_precision_state(
+                    "cuda.conv", "cuda.matmul"
+                )
+            else:
+                saved = conv.fp32_precision, matmul.fp32_precision
             conv.fp32_precision = matmul.fp32_precision = "ieee"
             try:
                 yield
             finally:
-                conv.fp32_precision, matmul.fp32_precision = saved
+                if exact:
+                    torch.backends._set_fp32_precision_state(saved)
+                else:
+                    conv.fp32_precision, matmul.fp32_precision = saved
         else:
             # PyTorch before 2.9, as on the JetPack build, has only these flags. The matmul one is
             # kept by name: allow_tf32 reads True for both "high" and "medium".
@@ -303,18 +314,11 @@ class _TorchTensorRTConstantFolder(ConstantFolder):  # type: ignore[misc]
         # NVFP4 dequantize_nvfp4, and TorchAO MXFP4 dequantize_mxfp4 when
         # those custom ops are registered).
         self.quantization_ops: Set[torch._ops.OpOverload] = set()
-        try:
-            # modelopt import ensures torch.ops.tensorrt.quantize_op.default is registered
-            import modelopt.torch.quantization as mtq  # noqa: F401
-
-            assert torch.ops.tensorrt.quantize_op.default
-            assert torch.ops.tensorrt.dynamic_block_quantize_op.default
-            self.quantization_ops.add(torch.ops.tensorrt.quantize_op.default)
-            self.quantization_ops.add(
-                torch.ops.tensorrt.dynamic_block_quantize_op.default
-            )
-        except Exception as e:
-            pass
+        # Quantized models register these ops when ModelOpt is imported.
+        for op_name in ("quantize_op", "dynamic_block_quantize_op"):
+            packet = getattr(torch.ops.tensorrt, op_name, None)
+            if packet is not None:
+                self.quantization_ops.add(packet.default)
 
         try:
             import torchao  # noqa: F401

@@ -1,0 +1,14 @@
+.. _exhale_variable_runtime_8h_1aac34e9336606ec11570fa7c636b9025a:
+
+Variable torch_tensorrt::core::runtime::CUDAGRAPHS_MODE
+=======================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Variable Documentation
+----------------------
+
+
+.. doxygenvariable:: torch_tensorrt::core::runtime::CUDAGRAPHS_MODE
+   :project: Torch-TensorRT

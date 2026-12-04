@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1a6c2e4142559ce1695e0c3dee55c76cb3:
+
+Function torch_tensorrt::core::runtime::get_global_profiling_config
+===================================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::get_global_profiling_config()
+   :project: Torch-TensorRT

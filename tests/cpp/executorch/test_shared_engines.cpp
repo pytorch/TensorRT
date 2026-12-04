@@ -9,6 +9,8 @@
 // every SharedEnginesTest case skips, and TORCHTRT_EXECUTORCH_REQUIRE_CUDA=1 turns that skip into a
 // failure. If TensorRT cannot build the engines, every fixture case fails. The other suites need no device.
 
+#include "test_engine_family.h"
+
 #include "torch_tensorrt/executorch/EngineHandle.h"
 #include "torch_tensorrt/executorch/SharedEngineKey.h"
 #include "torch_tensorrt/executorch/SharedEngineTestHooks.h"
@@ -99,7 +101,7 @@ std::vector<std::uint8_t> wrap_engine_plan(
   write_field(blob, 16, static_cast<std::uint64_t>(plan_size));
   std::memcpy(blob.data() + kHeaderSize, metadata.data(), metadata.size());
   std::memcpy(blob.data() + engine_offset, plan, plan_size);
-  return blob;
+  return executorch_test::engine_family_blob(std::move(blob));
 }
 
 std::size_t plan_offset(const std::vector<std::uint8_t>& blob) {
@@ -120,7 +122,7 @@ std::vector<std::uint8_t> named_engine_blob(const std::string& key) {
   auto blob =
       wrap_engine_plan(&kNoEngine, 0, metadata.substr(0, metadata.size() - 1) + R"(,"engine_key":")" + key + "\"}");
   std::memcpy(blob.data(), "TR03", 4);
-  return blob;
+  return executorch_test::engine_family_blob(std::move(blob));
 }
 
 // A program's named data, held in memory. Counts the buffers it handed out that were freed, so a case
@@ -315,8 +317,7 @@ void tap_log(
   if (line.find(kBudgetLine) != std::string_view::npos) {
     budget_lines.fetch_add(1);
   }
-  if (stall_armed.load() && line.rfind("TensorRT: ", 0) == 0 &&
-      line.find("deserializeCudaEngine") != std::string_view::npos) {
+  if (stall_armed.load() && line.rfind("TensorRTBackend::init: failed to deserialize TensorRT engine", 0) == 0) {
     logger_stalled.store(true);
     const std::lock_guard<std::mutex> wait(stall_gate);
   }
@@ -1038,7 +1039,7 @@ TEST(SharedEngineOptionsTest, SetOptionRejectsTheLoadOnlySharingKey) {
   ::executorch::runtime::runtime_init();
   for (bool enabled : {false, true}) {
     BackendOption option = sharing_option(enabled);
-    EXPECT_EQ(::executorch::runtime::set_option("TensorRTBackend", {&option, 1}), Error::InvalidArgument);
+    EXPECT_EQ(::executorch::runtime::set_option(executorch_test::backend_name, {&option, 1}), Error::InvalidArgument);
   }
 }
 
@@ -1056,7 +1057,7 @@ TEST_F(SharedEnginesTest, RejectingTheLoadOnlyKeyDoesNotApplyOtherOptions) {
   } reset{scratch};
   scratch.value = true;
   BackendOption options[] = {scratch, sharing_option(false)};
-  EXPECT_EQ(::executorch::runtime::set_option("TensorRTBackend", {options, 2}), Error::InvalidArgument);
+  EXPECT_EQ(::executorch::runtime::set_option(executorch_test::backend_name, {options, 2}), Error::InvalidArgument);
   Handle handle;
   ASSERT_EQ(handle.load(blob_), Error::Ok);
   EXPECT_FALSE(handle.handle().shared_scratch);

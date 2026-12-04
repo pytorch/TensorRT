@@ -9,6 +9,10 @@ File logging.h
 .. |exhale_lsh| unicode:: U+021B0 .. UPWARDS ARROW WITH TIP LEFTWARDS
 
 
+
+Controls for the logger shared with the native TensorRT runtime. 
+ 
+
 .. contents:: Contents
    :local:
    :backlinks: none
@@ -36,6 +40,12 @@ Includes
 
 
 
+Included By
+-----------
+
+
+- :ref:`file_cpp_include_torch_tensorrt_torch_tensorrt.h`
+
 
 
 
@@ -59,17 +69,17 @@ Functions
 ---------
 
 
-- :ref:`exhale_function_logging_8h_1a56e110feaaba2c3fd44bd201fd21a76a`
+- :ref:`exhale_function_logging_8h_1aeb93445e09adb61f555ce216604f7801`
 
-- :ref:`exhale_function_logging_8h_1a0593f776f469c20469e2f729fc7861a3`
+- :ref:`exhale_function_logging_8h_1a8bc52ec4f6241943bc4aae86e824c7b3`
 
-- :ref:`exhale_function_logging_8h_1a0c012cb374addd90eb1f42eaec570650`
+- :ref:`exhale_function_logging_8h_1a8d1bf4b1bca2a745764ad3991b5e9719`
 
-- :ref:`exhale_function_logging_8h_1ac46ac0901cb97e3ae6e93b45f24e90b8`
+- :ref:`exhale_function_logging_8h_1a454927623b1ed12934c4bcc3122f2b71`
 
-- :ref:`exhale_function_logging_8h_1ad2efd47b6c3689e58ccc595680579ae5`
+- :ref:`exhale_function_logging_8h_1a7bd49a73472520b526d2c17038691560`
 
-- :ref:`exhale_function_logging_8h_1af8f3443813315af7901903d25dd495cc`
+- :ref:`exhale_function_logging_8h_1a056f1e908007198b58fac21e695ce69d`
 
-- :ref:`exhale_function_logging_8h_1a7cb50492421ea9de4e3db895819df6f2`
+- :ref:`exhale_function_logging_8h_1af32f6d4ee79ba3ab12837488370677c6`
 

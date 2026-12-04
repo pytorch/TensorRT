@@ -19,6 +19,18 @@ and run it from Python and C++. To install, follow its
 [Installation](https://docs.pytorch.org/TensorRT/user_guide/runtime_performance/executorch.html#installation)
 section.
 
+## CI coverage
+
+The Linux `executorch-runtime-test` and `executorch-rtx-runtime-test` jobs run the same
+Python suite, native C++ suite, export/load examples, packaged reference runner, and
+CMake consumer against their respective compiler and companion wheels. The RTX job
+selects `torch_tensorrt_executorch_rtx_runtime` and the RTX SDK throughout.
+
+Native tests report skips for unavailable SDK or device capabilities. In particular,
+RTX replay tests skip when the runtime reports the fixture's stream as non-capturable;
+inference through the enqueue fallback is tested separately. The NonZero-based
+scratch-size failure fixture also skips on RTX, which does not support that layer.
+
 ## Version matching
 
 This wheel has to match its Torch-TensorRT wheel: the same PyTorch, ExecuTorch, CUDA and TensorRT,
@@ -193,7 +205,7 @@ export CU_VERSION=cu132
 export CHANNEL=nightly
 export BUILD_VERSION=0.3.0.dev0
 export TORCH_INSTALL_PATH="$(python -c 'import torch; print(torch.__path__[0])')"
-export TENSORRT_CUDA_VERSION_UPPER_BOUND=13.4
+export TENSORRT_CUDA_VERSION_UPPER_BOUND=13.5
 export TENSORRT_RTX_CUDA_VERSION_UPPER_BOUND=13.4
 envsubst < toolchains/ci_workspaces/MODULE.bazel.tmpl > MODULE.bazel
 ```
@@ -210,7 +222,7 @@ python -m pip install pyyaml patchelf tensorrt-cu13 \
   --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" \
   --extra-index-url "https://download.pytorch.org/whl/test/${CU_VERSION}" \
   --extra-index-url https://pypi.nvidia.com/ \
-  "executorch==1.6.0.dev20261105"
+  "executorch==1.6.0.dev20261202"
 export TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION="0.3.0.dev0+${CU_VERSION}"
 python -m pip wheel --no-build-isolation --no-deps \
   --wheel-dir dist py/torch-tensorrt-executorch-runtime
@@ -222,7 +234,12 @@ python -m pip wheel --no-build-isolation --no-deps \
   index while it builds. NVIDIA's index only makes that step faster.
 - The delegate compiles and links against the installed ExecuTorch wheel, which ships the headers,
   the prebuilt runtime and a CMake package. It must be a CUDA wheel. No ExecuTorch source checkout
-  is involved.
+  is involved. PyPI's Linux CUDA wheel has no label in its metadata, so the build reads the label
+  from the wheel's `executorch/version.py`. A version of this wheel with a CUDA label, like the one
+  above, has to require the labelled ExecuTorch build it links, and PyPI has none. So when the pin
+  names a release and ExecuTorch comes from PyPI, build a version without a CUDA label, such as
+  `0.3.0.dev0`, or leave the variable unset. PyPI's Windows ExecuTorch is the CPU build, so on
+  Windows install the CUDA wheel from the PyTorch index.
 - `TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION` sets this wheel's version. Without it, the version
   is the base version in `version.txt` plus `.dev0` and the Git revision. Nightly builds keep this
   wheel's own base version, with the main wheel's date and CUDA suffix, such as
@@ -231,11 +248,16 @@ python -m pip wheel --no-build-isolation --no-deps \
 - A release build of the main wheel (`RELEASE=1`) reads the same variable and records the version
   for its error messages. When `TORCH_TENSORRT_EXECUTORCH_RUNTIME_CHANNEL` names a place that
   carries the pinned ExecuTorch build (`nightly` for a development build, `test` or `pypi` for a
-  release), the main wheel's `executorch` extra requires exactly this version of this wheel. A
-  Windows release wheel for PyPI records no channel, because PyPI's Windows ExecuTorch is the CPU
+  release), the standard main wheel's `executorch` extra requires exactly this version of this
+  wheel. A Windows release wheel for PyPI records no channel, because PyPI's Windows ExecuTorch is the CPU
   build. The Windows release workflow still builds and uploads the companion as a GitHub artifact,
   using ExecuTorch from the PyTorch CUDA indexes. Install that companion with the CUDA indexes
   shown below.
+- The RTX main wheel's `executorch` and `all` extras install ExecuTorch without the
+  companion for now. Automatic RTX companion dependencies must stay disabled until
+  the release team owns `torch-tensorrt-executorch-rtx-runtime` on PyPI and has
+  uploaded its first trusted wheel. Build and install the RTX companion from source
+  using the instructions below in the meantime.
 
 Install the result with PyTorch's indexes for your CUDA version. The ExecuTorch build it pins is
 on one of them: a development build on the nightly index, a release on the test and stable
@@ -263,6 +285,13 @@ python -m pip install --no-build-isolation --no-deps \
 Run this again after changing native code or CMake files. Restart any process that loaded the
 delegate, because rebuilding does not update a loaded library. Python changes are visible at once.
 For strict editable mode, add `--config-settings editable_mode=strict`.
+
+On Linux, editable installs build for the local host and do not require a manylinux release
+toolchain. Their RUNPATH includes the active environment's dependency directories because the
+delegate lives in the checkout. They still check native dependencies, shared runtime registration,
+and the requested RUNPATH.
+Regular wheel builds enforce the manylinux symbol-version policy and require the release
+toolchain described above. Set `TORCH_TENSORRT_EXECUTORCH_USE_RTX=1` for an RTX editable install.
 
 ### Lean TensorRT runtime
 
@@ -305,7 +334,57 @@ whose directory is on the delegate's search path.
 ### Environment variables
 
 - `TORCH_TENSORRT_SKIP_DELEGATE_REGISTRATION`: import the package without loading the delegate.
-- `TORCH_TENSORRT_ALLOW_UNPINNED_EXECUTORCH`: build against an ExecuTorch other than the pinned one.
+- `TORCH_TENSORRT_ALLOW_UNPINNED_EXECUTORCH`: build against an ExecuTorch other than the pinned
+  CUDA build, or build a version with a CUDA label against an ExecuTorch with no label in its
+  metadata.
 - `TORCH_TENSORRT_EXECUTORCH_DEBUG`: build the delegate with debug information.
 
 Each accepts `1`, `true`, `yes` or `on`, in any case. Any other value, or no value, means off.
+
+
+## TensorRT-RTX variant
+
+Build an independent companion for a Torch-TensorRT-RTX compiler environment with
+CUDA 13 and the repository-pinned ExecuTorch CUDA wheel installed:
+
+```sh
+export CU_VERSION=cu134
+export TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION="0.3.0.dev0+${CU_VERSION}"
+TORCH_TENSORRT_EXECUTORCH_USE_RTX=1 python -m pip wheel \
+  --no-build-isolation --no-deps --wheel-dir dist \
+  ./py/torch-tensorrt-executorch-runtime
+python -m pip install dist/torch_tensorrt_executorch_rtx_runtime-*.whl
+```
+
+Run the wheel build in the same manylinux release environment as the standard
+companion. Its native dependency and symbol-version checks also apply to RTX;
+a newer host compiler cannot produce a correctly tagged release wheel by
+retagging its output. On Windows x86-64, set the same environment variable and
+`TensorRTRTX_ROOT` to the RTX C++ SDK before building from a developer shell.
+Windows ARM64 is not supported by the pinned ExecuTorch package.
+
+The resulting distribution is `torch-tensorrt-executorch-rtx-runtime`. It requires
+`tensorrt-rtx-cu13`, carries `libexecutorch_backend_tensorrt_rtx.so` (or the Windows
+DLL), and registers `TensorRTRTXBackend`:
+
+```python
+import torch_tensorrt_executorch_rtx_runtime  # registers the RTX delegate
+from executorch.runtime import Runtime
+
+program = Runtime.get().load_program("model.pte")
+method = program.load_method("forward")
+outputs = method.execute(inputs)
+```
+
+Compile and save the program using Torch-TensorRT-RTX and
+`torch_tensorrt.save(..., output_format="executorch")`. Backend selection is
+automatic. RTX and standard TensorRT engines are different artifacts and cannot
+be exchanged. Additional partitioners, including ExecuTorch's CUDA partitioner,
+can handle operators outside the RTX partitions.
+
+For C++ consumers, find `executorch_backend_tensorrt_rtx` and link
+`executorch::backend_tensorrt_rtx`. Its CMake prefix is the RTX companion's package
+directory, found with registration disabled just as in the standard recipe.
+Persistent RTX runtime-cache files are not exposed yet. Static and dynamic-shape
+execution and delegate CUDA graphs are covered by
+`tests/py/dynamo/executorch/test_rtx_runtime.py`.

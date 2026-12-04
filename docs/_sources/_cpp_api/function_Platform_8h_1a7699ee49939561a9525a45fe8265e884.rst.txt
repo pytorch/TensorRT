@@ -1,0 +1,14 @@
+.. _exhale_function_Platform_8h_1a7699ee49939561a9525a45fe8265e884:
+
+Function torch_tensorrt::core::runtime::get_current_platform
+============================================================
+
+- Defined in :ref:`file_core_runtime_Platform.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::get_current_platform()
+   :project: Torch-TensorRT

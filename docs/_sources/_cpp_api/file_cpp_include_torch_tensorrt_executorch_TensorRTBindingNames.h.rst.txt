@@ -9,10 +9,6 @@ File TensorRTBindingNames.h
 .. |exhale_lsh| unicode:: U+021B0 .. UPWARDS ARROW WITH TIP LEFTWARDS
 
 
-
-Re-exports the shared binding-name helpers into the ExecuTorch backend. 
- 
-
 .. contents:: Contents
    :local:
    :backlinks: none
@@ -28,19 +24,13 @@ Definition (``cpp/include/torch_tensorrt/executorch/TensorRTBindingNames.h``)
 
 
 
-Detailed Description
---------------------
-
-The delegate has to map ExecuTorch's positional arguments onto TensorRT's named bindings, and the rules for that are shared with the standard runtime. Rather than restate them, this header pulls torch_tensorrt::core::runtime's helpers in, so both runtimes agree by construction. The include is spelled two ways because the installed tarball and the in-repo build lay the core runtime out differently.
-Everything here lives in a ``detail`` namespace: it is shared with the standard runtime, not part of the ExecuTorch backend's public API. 
-
 
 
 Includes
 --------
 
 
-- ``core/runtime/TensorRTBindingNames.h``
+- ``core/runtime/TensorRTBindingNames.h`` (:ref:`file_core_runtime_TensorRTBindingNames.h`)
 
 
 

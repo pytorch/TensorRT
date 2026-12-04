@@ -10,7 +10,7 @@ Two halves have to agree for a zero-copy ``.pte`` to be correct:
 
 The interesting failures are all silent -- a rewired mutation whose buffer is
 still staged simply never updates -- so most of what is asserted here is which
-mutations are left alone, which mis-shapes raise, and that a marked buffer that
+mutations are left alone, which invalid shapes raise, and that a marked buffer that
 is never un-staged is caught rather than dropped.
 """
 
@@ -37,6 +37,7 @@ from torch.export.exported_program import (  # noqa: E402
 from torch_tensorrt.executorch import _zero_copy as Z  # noqa: E402
 from torch_tensorrt.executorch.backend import (  # noqa: E402
     ZERO_COPY_KV_COMPILE_SPEC_KEY,
+    get_backend_id,
 )
 
 # The graphs below are built around torch.ops.tensorrt.execute_engine, which only
@@ -2234,6 +2235,7 @@ def test_a_mixed_alias_engine_derives_the_narrower_set_and_is_then_refused():
     from torch_tensorrt.executorch._zero_copy import _aliased_inputs_by_output_index
     from torch_tensorrt.executorch.backend import (
         TensorRTBackend,
+        TensorRTRTXBackend,
         _serialize_elided_output_names,
     )
     from torch_tensorrt.executorch.partitioner import TensorRTPartitioner
@@ -2277,7 +2279,12 @@ def test_a_mixed_alias_engine_derives_the_narrower_set_and_is_then_refused():
     assert elided == {"out_k"}
 
     with pytest.raises(ValueError, match="Partial elision is not expressible"):
-        TensorRTBackend.preprocess(
+        backend = (
+            TensorRTRTXBackend
+            if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx
+            else TensorRTBackend
+        )
+        backend.preprocess(
             program,
             [
                 CompileSpec(
@@ -2606,7 +2613,7 @@ def _assert_marked_buffers_reach_the_engine_unstaged(program):
     reached = {
         arg
         for node in _real_delegates(graph_module)
-        if _lowered_module(graph_module, node).backend_id == "TensorRTBackend"
+        if _lowered_module(graph_module, node).backend_id == get_backend_id()
         for arg in node.args[1:]
         if isinstance(arg, torch.fx.Node)
     }
@@ -3153,8 +3160,8 @@ def test_zero_copy_kv_beside_an_executorch_cuda_delegate(retrace):
     }
     assert sorted(backends.values()) == [
         "CudaBackend",
-        "TensorRTBackend",
-        "TensorRTBackend",
+        get_backend_id(),
+        get_backend_id(),
     ], (
         f"the method no longer lowers to TensorRT/CudaBackend/TensorRT "
         f"({sorted(backends.values())}), so it does not cover the sandwiched "
@@ -3170,7 +3177,7 @@ def test_zero_copy_kv_beside_an_executorch_cuda_delegate(retrace):
         ]
 
     kv_delegates = [node for node in delegates if _marked_args(node)]
-    assert len(kv_delegates) == 1 and backends[kv_delegates[0]] == "TensorRTBackend", (
+    assert len(kv_delegates) == 1 and backends[kv_delegates[0]] == get_backend_id(), (
         "the aliased buffers must reach exactly one TensorRT delegate; "
         f"got {[(backends[n], _marked_args(n)) for n in kv_delegates]}"
     )

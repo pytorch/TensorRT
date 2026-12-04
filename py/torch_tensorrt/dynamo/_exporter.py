@@ -156,11 +156,13 @@ def transform(
 
     Returns an inlined torch.fx.GraphModule
     """
-    # Make a copy the graph since this function transforms the input graph and changes it's attributes.
-    # This transformed graph is meant to be consumed by `create_trt_exp_program`
+    # GraphModule.__deepcopy__ drops the unlifted program's input range constraints.
+    range_constraints = getattr(gm, "range_constraints", None)
     gm = copy.deepcopy(
         gm, memo=deepcopy_memo_sharing_tensors(gm) if share_tensors else None
     )
+    if isinstance(range_constraints, Mapping):
+        gm.range_constraints = dict(range_constraints)
 
     # Inline TensorRT submodules
     inline_trt_modules(gm, cross_compile_module, expose_aliased_mutations)

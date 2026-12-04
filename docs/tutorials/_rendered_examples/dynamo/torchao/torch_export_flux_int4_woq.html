@@ -44,7 +44,7 @@
 <link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../../_static/documentation_options.js?v=af9abc9e"></script>
+    <script src="../../../../_static/documentation_options.js?v=47320e87"></script>
     <script src="../../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -236,13 +236,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../../../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -381,13 +374,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../../../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -558,7 +544,7 @@ document.write(`
 <h1>Compiling FLUX.1-dev with TorchAO INT4 weight-only quantization<a class="headerlink" href="#Compiling-FLUX.1-dev-with-TorchAO-INT4-weight-only-quantization" title="Link to this heading">#</a></h1>
 <p>This example quantizes the transformer of <a class="reference external" href="https://huggingface.co/black-forest-labs/FLUX.1-dev">FLUX.1-dev</a> to <strong>symmetric</strong> group-wise INT4 with TorchAO, then compiles it with the Torch-TensorRT Dynamo backend.</p>
 <p>Weight-only INT4 keeps activations in BF16 and stores Linear weights as packed INT4 plus group-wise scales. After export, Torch-TensorRT maps dequantize_affine to TensorRT IDequantizeLayer and re-packs the unpacked int8 qdata into a trt.DataType.INT4 constant.</p>
-<p>You need access to FLUX.1-dev on Hugging Face. Quantization is done layer-by-layer on GPU so the rest of the pipeline can stay on CPU. Compile with immutable_weights=True (INT4 constants cannot be refit from int8 graph weights). On 32GB cards, park the text encoders during compile and generate from precomputed prompt embeddings so T5 and the TRT execution context are not resident together.</p>
+<p>You need access to FLUX.1-dev on Hugging Face. Quantization is done layer-by-layer on GPU so the rest of the pipeline can stay on CPU. Compile with immutable_weights=True, so TensorRT can fuse the INT4 dequantize into the matmul. On 32GB cards, park the text encoders during compile and generate from precomputed prompt embeddings so T5 and the TRT execution context are not resident together.</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>torchao<span class="w"> </span>diffusers<span class="w"> </span>transformers<span class="w"> </span>accelerate<span class="w"> </span>sentencepiece<span class="w"> </span>protobuf
 </pre></div>
 </div>
@@ -680,7 +666,7 @@ with exclude_dq_from_constant_folding():
 <h2>Compile with Torch-TensorRT<a class="headerlink" href="#Compile-with-Torch-TensorRT" title="Link to this heading">#</a></h2>
 <div class="admonition note">
 <div class="admonition-title"><h4></div><p>Note</p>
-</h4><p><p>Compilation of the 12B transformer takes on the order of 20–30 minutes. immutable_weights=True is required: the converter packs int8 qdata into INT4 at build time, and refit would push Int8 weights at an Int4 prototype.</p>
+</h4><p><p>Compilation of the 12B transformer takes on the order of 20–30 minutes. immutable_weights=True lets TensorRT fuse the INT4 dequantize into the matmul. A refittable engine dequantizes in FP32 instead.</p>
 </p></div>
 <div class="nbinput nblast docutils container">
 <div class="prompt highlight-none notranslate"><div class="highlight"><pre><span></span>[ ]:

@@ -6,7 +6,7 @@ import io
 import pytest
 import torch
 from torch.export.graph_signature import ConstantArgument, InputKind, TensorArgument
-from torch_tensorrt.dynamo._exporter import create_trt_exp_program
+from torch_tensorrt.dynamo._exporter import create_trt_exp_program, export
 
 CONSTANTS = [(2, 3), (2.0, 3.0), (True, False), ("fixed", "different"), (None, 0)]
 
@@ -146,7 +146,7 @@ def test_rebuilt_program_preserves_generated_input_guards():
             "scale": None,
         },
     )
-    rebuilt = create_trt_exp_program(original.module())
+    rebuilt = export(original.module(), use_legacy_exporter=True, share_tensors=True)
     assert rebuilt.range_constraints == original.range_constraints
     assert not any(n.op == "call_module" for n in rebuilt.graph.nodes)
     saved = io.BytesIO()

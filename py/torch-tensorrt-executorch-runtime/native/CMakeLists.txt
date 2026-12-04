@@ -15,7 +15,12 @@ if(NOT TORCH_TENSORRT_SOURCE_DIR)
 endif()
 
 list(APPEND CMAKE_MODULE_PATH "${TORCH_TENSORRT_SOURCE_DIR}/cmake/Modules")
-find_package(TensorRT REQUIRED)
+option(TORCH_TENSORRT_EXECUTORCH_USE_RTX "Build the TensorRT-RTX ExecuTorch delegate" OFF)
+if(TORCH_TENSORRT_EXECUTORCH_USE_RTX)
+  find_package(TensorRTRTX 1.7 REQUIRED)
+else()
+  find_package(TensorRT REQUIRED)
+endif()
 # libnvinfer also holds the engine builder, which a process that only runs engines never uses, yet
 # its code is mapped and its static initializers run in every such process. The lean library supports
 # only engines compiled with version_compatible=True that use no TensorRT plugin, and some layers
@@ -23,6 +28,9 @@ find_package(TensorRT REQUIRED)
 # wheel build does not pass it.
 option(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME
   "Link TensorRT's lean runtime library instead of libnvinfer and libnvinfer_plugin" OFF)
+if(TORCH_TENSORRT_EXECUTORCH_USE_RTX AND TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
+  message(FATAL_ERROR "TensorRT-RTX has no lean runtime; choose one engine family")
+endif()
 if(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
   if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME is supported on Linux only.")
@@ -46,7 +54,7 @@ if(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
       "${_tensorrt_real}, and the file name of ${_tensorrt_lean_real} does not show the same full "
       "version. Set TensorRT_ROOT to one TensorRT installation that includes both.")
   endif()
-elseif(NOT TARGET TensorRT::nvinfer_plugin)
+elseif(NOT TORCH_TENSORRT_EXECUTORCH_USE_RTX AND NOT TARGET TensorRT::nvinfer_plugin)
   message(FATAL_ERROR
     "The TensorRT delegate requires TensorRT's plugin library (nvinfer_plugin), which was "
     "not found. Set TensorRT_ROOT to a TensorRT installation that includes it, or "
@@ -110,7 +118,10 @@ target_link_libraries(executorch_backend_tensorrt PRIVATE
   executorch::extension_cuda
   CUDA::cudart
   Threads::Threads)
-if(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
+if(TORCH_TENSORRT_EXECUTORCH_USE_RTX)
+  target_link_libraries(executorch_backend_tensorrt PRIVATE TensorRTRTX::runtime)
+  set_target_properties(executorch_backend_tensorrt PROPERTIES OUTPUT_NAME executorch_backend_tensorrt_rtx)
+elseif(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
   target_compile_definitions(executorch_backend_tensorrt PRIVATE TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
   target_link_libraries(executorch_backend_tensorrt PRIVATE TensorRT::nvinfer_lean)
 else()
@@ -196,14 +207,37 @@ endif()
 #
 # This delegate requires CUDA 13, whose runtime wheel uses the shared cu13 directory.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+option(TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD
+  "Build for this development host rather than a distributable manylinux wheel" OFF)
 set(TORCH_TENSORRT_DELEGATE_RUNPATH
   "$ORIGIN"
   "$ORIGIN/../../executorch/lib"
   "$ORIGIN/../../tensorrt_libs"
   "$ORIGIN/../../nvidia/cu13/lib")
+if(TORCH_TENSORRT_EXECUTORCH_USE_RTX)
+  list(REMOVE_ITEM TORCH_TENSORRT_DELEGATE_RUNPATH "$ORIGIN/../../tensorrt_libs")
+  list(APPEND TORCH_TENSORRT_DELEGATE_RUNPATH "$ORIGIN/../../tensorrt_rtx_libs")
+endif()
 # TensorRT's lean wheel installs the library in a sibling directory of its own.
 if(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
   list(INSERT TORCH_TENSORRT_DELEGATE_RUNPATH 2 "$ORIGIN/../../tensorrt_lean_libs")
+endif()
+if(TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD)
+  # The delegate lives in the checkout (or the strict editable link tree), not
+  # beside the dependency wheels. Local builds may name this active environment;
+  # distributable builds retain only the relocatable ORIGIN entries above.
+  set(_editable_site_packages "$<TARGET_FILE_DIR:executorch::runtime>/../..")
+  list(APPEND TORCH_TENSORRT_DELEGATE_RUNPATH
+    "$<TARGET_FILE_DIR:executorch::runtime>"
+    "${_editable_site_packages}/nvidia/cu13/lib")
+  if(TORCH_TENSORRT_EXECUTORCH_USE_RTX)
+    list(APPEND TORCH_TENSORRT_DELEGATE_RUNPATH "${_editable_site_packages}/tensorrt_rtx_libs")
+  else()
+    list(APPEND TORCH_TENSORRT_DELEGATE_RUNPATH "${_editable_site_packages}/tensorrt_libs")
+    if(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
+      list(APPEND TORCH_TENSORRT_DELEGATE_RUNPATH "${_editable_site_packages}/tensorrt_lean_libs")
+    endif()
+  endif()
 endif()
 string(JOIN ":" TORCH_TENSORRT_DELEGATE_RUNPATH_COLONS ${TORCH_TENSORRT_DELEGATE_RUNPATH})
 
@@ -216,6 +250,13 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
   set(TORCH_TENSORRT_MANYLINUX_TAG "manylinux_2_28_x86_64")
 else()
   message(FATAL_ERROR "Unsupported companion architecture: ${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+
+if(TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD)
+  # PEP 660 installs the library into the checkout for use on this host. Its temporary
+  # linux wheel makes no manylinux promise. Retain every structural artifact check,
+  # but use a local policy that permits this environment's dependency paths.
+  set(TORCH_TENSORRT_MANYLINUX_TAG editable)
 endif()
 
 set_target_properties(executorch_backend_tensorrt PROPERTIES
@@ -313,6 +354,6 @@ if(TORCH_TENSORRT_READELF AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
       # missing, and the loader cannot substitute for this check: any runner with a CUDA toolkit
       # installed resolves libcudart out of ld.so.cache whatever the RUNPATH says.
       "${TORCH_TENSORRT_DELEGATE_RUNPATH_COLONS}"
-      "${TORCH_TENSORRT_MANYLINUX_TAG}"
+      ${TORCH_TENSORRT_MANYLINUX_TAG}
     VERBATIM)
 endif()

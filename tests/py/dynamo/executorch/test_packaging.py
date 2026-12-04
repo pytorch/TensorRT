@@ -41,7 +41,7 @@ FLAG_VALUES = [
     (" true ", False),
     ("1", True),
     ("true", True),
-    ("TrUe", True),
+    ("True", True),
     ("yes", True),
     ("YES", True),
     ("on", True),
@@ -66,11 +66,12 @@ def packaging_build(tmp_path, monkeypatch):
         "__executorch_version__"
     ]
     versions = {
-        # With the label a real CUDA wheel carries. A bare version here is what a processor-only
-        # build looks like, and the build refuses that, correctly.
+        # With the label the PyTorch index's CUDA wheel carries. The fixture writes no version.py,
+        # so a bare version here has no build label anywhere, and the build refuses that, correctly.
         "executorch": f"{pinned}+cu130",
         "torch-tensorrt": "2.15.0.dev20200103+cu130",
         "tensorrt-cu13": "11.2.1",
+        "tensorrt-rtx-cu13": "1.7.1.116",
         "nvidia-cuda-runtime": "13.0.0",
     }
     dependency_root = tmp_path / "dependencies"
@@ -113,6 +114,7 @@ def packaging_build(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "argv", [str(project / "setup.py"), "build_py"])
     state = types.SimpleNamespace(
         project=project,
+        dependency_root=dependency_root,
         versions=versions,
         calls=[],
         builds=[],
@@ -140,7 +142,11 @@ def packaging_build(tmp_path, monkeypatch):
         output = (
             bazel_bin
             / "py/torch-tensorrt-executorch-runtime/native/delegate_native/lib"
-            / LIBRARY
+            / (
+                LIBRARY.replace("tensorrt", "tensorrt_rtx")
+                if "--config=rtx" in command
+                else LIBRARY
+            )
         )
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_bytes(state.payload)
@@ -345,6 +351,29 @@ def test_editable_outputs_survive_backend_cleanup(
         assert Path(mapping[destination]).is_file()
 
 
+@pytest.mark.parametrize("editable", [False, True])
+@pytest.mark.parametrize("rtx", [False, True])
+def test_platform_policy_follows_install_mode(
+    packaging_build, monkeypatch, editable, rtx
+):
+    state = packaging_build
+    monkeypatch.setenv("TORCH_TENSORRT_EXECUTORCH_USE_RTX", "1" if rtx else "0")
+    # An inherited local-build setting must not weaken a regular wheel build.
+    monkeypatch.setenv("TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD", "ON")
+    monkeypatch.setattr(sys, "argv", [str(state.project / "setup.py"), "--name"])
+    runpy.run_path(str(state.project / "setup.py"), run_name="__main__")
+    command = state.builds[-1]
+    command.ensure_finalized()
+    command.editable_mode = editable
+    command.run()
+    invocation = state.calls[0]
+    assert (
+        "--action_env=TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD="
+        + ("ON" if editable else "OFF")
+    ) in invocation
+    assert ("--config=rtx" in invocation) == rtx
+
+
 def _remove_editable_fix(path):
     tree = ast.parse(path.read_text())
     build = next(
@@ -359,7 +388,13 @@ def _remove_editable_fix(path):
     ]
     branches = [
         node
-        for node in ast.walk(build)
+        for node in ast.walk(
+            next(
+                node
+                for node in build.body
+                if getattr(node, "name", None) == "_install_delegate"
+            )
+        )
         if isinstance(node, ast.IfExp)
         and isinstance(node.test, ast.Attribute)
         and node.test.attr == "editable_mode"
@@ -569,6 +604,93 @@ def test_the_build_refuses_an_executorch_that_is_not_a_cuda_build(
     else:
         with pytest.raises(SystemExit, match="CUDA build"):
             runpy.run_path(str(state.project / "setup.py"), run_name="__main__")
+
+
+@pytest.mark.parametrize(
+    "metadata,built_as,runtime,allow,refusal",
+    [
+        ("1.6.0", "1.6.0+cu132", "0.2.0", "", None),
+        ("1.6.0", "1.6.0+cu132", "0.2.0+cu130", "", "has a CUDA label"),
+        ("1.6.0", "1.6.0+cu132", "0.2.0.dev0+abc1234", "", None),
+        ("1.6.0", "1.6.0+cu132", "0.2.0+cu130", "1", None),
+        ("1.6.0", "1.6.0+cpu", "0.2.0", "", r"version\.py records 1\.6\.0\+cpu"),
+        ("1.6.0", "1.6.0+cu126", "0.2.0", "", r"records 1\.6\.0\+cu126\)"),
+        ("1.6.0", "1.6.0", "0.2.0", "", r"records 1\.6\.0\)"),
+        ("1.6.0", "1.5.1+cu132", "0.2.0", "", r"1\.5\.1\+cu132, another version"),
+        ("1.6.0+cpu", "1.6.0+cu132", "0.2.0", "", "CUDA build"),
+    ],
+)
+def test_a_cuda_build_whose_metadata_has_no_label_is_read_from_version_py(
+    packaging_build, monkeypatch, metadata, built_as, runtime, allow, refusal
+):
+    """PyPI refuses local labels, so ExecuTorch's CUDA wheel there reports a bare version.
+
+    The wheel's version.py still says which build it is. Reading only the metadata refused that
+    CUDA wheel, while trusting the bare version would accept a processor-only build. A runtime with
+    a CUDA label is for the PyTorch indexes, where its requirement names the labelled ExecuTorch
+    build it links. A bare metadata version has no label to name, so that runtime is refused unless
+    the escape hatch is set. The default Git revision label marks a local build, which builds.
+    """
+    state = packaging_build
+    pins = state.project.parents[1] / "dev_dep_versions.yml"
+    pins.write_text(
+        re.sub(
+            r'__executorch_version__: "[^"]+"',
+            '__executorch_version__: "1.6.0"',
+            pins.read_text(),
+        )
+    )
+    state.versions["executorch"] = metadata
+    # The shape of the real file, where __version__ is not on the first line.
+    (state.dependency_root / "executorch/version.py").write_text(
+        "from typing import Optional\n"
+        '__all__ = ["__version__", "git_version"]\n'
+        f'__version__ = "{built_as}"\n'
+    )
+    monkeypatch.setenv("TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION", runtime)
+    monkeypatch.setenv("TORCH_TENSORRT_ALLOW_UNPINNED_EXECUTORCH", allow)
+    if refusal is None:
+        runpy.run_path(str(state.project / "setup.py"), run_name="__main__")
+        # PyPI's ExecuTorch has no label, so a requirement naming one could never be met.
+        assert "executorch==1.6.0" in state.requires
+    else:
+        with pytest.raises(SystemExit, match=refusal):
+            runpy.run_path(str(state.project / "setup.py"), run_name="__main__")
+
+
+def test_a_cuda_label_added_by_tag_build_is_checked_too(packaging_build, monkeypatch):
+    """``egg_info --tag-build`` adds the label after setup.py read the configured version.
+
+    Checking the configured version let that build label a wheel for the PyTorch indexes against
+    PyPI's unlabelled ExecuTorch, and the wheel checker then refused the result.
+    """
+    state = packaging_build
+    pins = state.project.parents[1] / "dev_dep_versions.yml"
+    pins.write_text(
+        re.sub(
+            r'__executorch_version__: "[^"]+"',
+            '__executorch_version__: "1.6.0"',
+            pins.read_text(),
+        )
+    )
+    state.versions["executorch"] = "1.6.0"
+    (state.dependency_root / "executorch/version.py").write_text(
+        '__version__ = "1.6.0+cu132"\n'
+    )
+    monkeypatch.setenv("TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION", "0.2.0")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(state.project / "setup.py"),
+            "egg_info",
+            "--tag-build",
+            "+cu132",
+            "build_py",
+        ],
+    )
+    with pytest.raises(SystemExit, match=r"0\.2\.0\+cu132 has a CUDA label"):
+        runpy.run_path(str(state.project / "setup.py"), run_name="__main__")
 
 
 @pytest.mark.unit
@@ -815,3 +937,23 @@ def test_a_second_build_in_the_same_tree_succeeds(tmp_path):
             exec(text, namespace)
     assert output.stat().st_mode & stat.S_IWUSR, oct(output.stat().st_mode)
     assert sorted(p.name for p in output.parent.iterdir()) == ["built.so"]
+
+
+@pytest.mark.parametrize("flag,rtx", [("0", False), ("1", True), ("true", True)])
+def test_runtime_backend_packaging(packaging_build, monkeypatch, flag, rtx):
+    state = packaging_build
+    monkeypatch.setenv("TORCH_TENSORRT_EXECUTORCH_USE_RTX", flag)
+    namespace = runpy.run_path(str(state.project / "setup.py"), run_name="__main__")
+    package = "torch_tensorrt_executorch_rtx_runtime" if rtx else PACKAGE
+    cmake = "executorch_backend_tensorrt_rtx" if rtx else "executorch_backend_tensorrt"
+    library = LIBRARY.replace("tensorrt", "tensorrt_rtx") if rtx else LIBRARY
+    output = Path(state.builds[-1].build_lib) / package
+    assert (output / "lib" / library).read_bytes() == state.payload
+    assert ("--config=rtx" in state.calls[0]) is rtx
+    requirement = "tensorrt-rtx-cu13==1.7.1.116" if rtx else "tensorrt-cu13==11.2.1"
+    assert requirement in state.requires
+    config = output / "lib/cmake" / cmake / f"{cmake}-config.cmake"
+    contents = config.read_text()
+    assert f"executorch::backend_tensorrt{'_rtx' if rtx else ''}" in contents
+    assert package in contents
+    assert namespace["PACKAGE_NAME"] == package

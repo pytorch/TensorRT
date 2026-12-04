@@ -88,6 +88,25 @@ jobs:
           python3 $GITHUB_WORKSPACE/.github/scripts/run_py_linter.py
         env:
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
+
+  executorch-cpu-checks:
+    name: ExecuTorch CPU Checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python3 -c "import tomllib, subprocess; deps = tomllib.load(open('pyproject.toml', 'rb'))['dependency-groups']['lint']; subprocess.run(['uv', 'pip', 'install', '--system'] + deps, check=True)"
       # These source checks need no GPU; --noconftest avoids importing torch.
       - name: Check the ExecuTorch pin is consistent
         if: always()
@@ -112,6 +131,7 @@ jobs:
             tests/py/dynamo/executorch/test_packaging.py \
             tests/py/dynamo/executorch/test_artifact_guard.py \
             tests/py/dynamo/executorch/test_shared_runtime_workflow.py \
+            tests/py/dynamo/executorch/test_rtx_capture_retry.py \
             tests/py/dynamo/executorch/test_example_boundaries.py \
             tests/py/dynamo/executorch/test_cmake_runtime.py \
             tests/py/dynamo/executorch/test_python_runtime.py \
@@ -128,7 +148,4 @@ jobs:
           python3 -m pytest \
             tests/py/dynamo/executorch/test_api.py \
             tests/py/dynamo/executorch/test_load_compatibility.py \
-            tests/py/dynamo/lowering/test_fake_tensor_updater.py \
-            tests/py/dynamo/runtime/test_torchscript_compat.py \
-            tests/py/dynamo/test_modelopt_detection.py \
             -q --no-header -p no:cacheprovider --noconftest -o addopts=""

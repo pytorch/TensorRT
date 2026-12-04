@@ -248,6 +248,41 @@ To query programmatically whether a specific op has a converter:
 
 ----
 
+Packed variable-length attention
+-------------------------------
+
+``torch.nn.attention.varlen.varlen_attn`` can be lowered to supported SDPA
+operations when the packed sequence boundaries are constant module buffers.
+The lowering constructs a boolean block-diagonal mask so that a query cannot
+read keys from another packed sequence. It supports FP16 and BF16 inputs,
+different query/key sequence lengths, a custom scale, and grouped-query
+attention. ``decompose_attention=True`` also applies to the generated SDPA.
+
+This initial lowering requires static, positive Q/K/V shapes, int32 cumulative
+lengths, non-causal full attention, and ``immutable_weights=True``. Runtime
+boundaries, causal/sliding-window attention, paged KV caches, ``seqused_k``,
+explicit ``num_splits``, and auxiliary LSE/RNG outputs remain in PyTorch.
+Explicit ``torch_executed_ops`` and ``torch_executed_modules`` exclusions are
+respected. Refit is declined because changing a boundary buffer would otherwise
+leave a stale mask in the engine.
+
+The mask has ``total_q * total_k`` elements. This dense implementation is meant
+for short packed windows; removing a PyTorch partition does not guarantee a
+speedup over PyTorch's dedicated variable-length kernel. Measure both correctness
+and end-to-end execution time for the intended workload.
+
+The following example exports the three-window model from issue #5039, requires
+full TensorRT compilation, checks against both PyTorch varlen attention and
+an independent per-window FP32 reference, and reports compilation time separately
+from warmed CUDA-event latency. It does not download a pretrained model:
+
+.. code-block:: bash
+
+    python examples/dynamo/packed_varlen_attention.py --dtype fp16
+    python examples/dynamo/packed_varlen_attention.py --dtype bf16 --output /tmp/varlen-bf16.json
+
+----
+
 FAQ
 ---
 

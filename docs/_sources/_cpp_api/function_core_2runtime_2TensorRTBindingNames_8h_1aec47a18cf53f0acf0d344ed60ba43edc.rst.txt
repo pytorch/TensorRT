@@ -1,0 +1,14 @@
+.. _exhale_function_core_2runtime_2TensorRTBindingNames_8h_1aec47a18cf53f0acf0d344ed60ba43edc:
+
+Function torch_tensorrt::core::runtime::parse_binding_index
+===========================================================
+
+- Defined in :ref:`file_core_runtime_TensorRTBindingNames.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::parse_binding_index(const std::string&, std::size_t&)
+   :project: Torch-TensorRT

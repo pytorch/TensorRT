@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=af9abc9e"></script>
+    <script src="../../_static/documentation_options.js?v=47320e87"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -230,13 +230,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -376,13 +369,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
   </ul>
 </nav></div>
           
@@ -506,7 +492,6 @@ document.write(`
     <span class="n">Any</span><span class="p">,</span>
     <span class="n">Callable</span><span class="p">,</span>
     <span class="n">Dict</span><span class="p">,</span>
-    <span class="n">List</span><span class="p">,</span>
     <span class="n">Literal</span><span class="p">,</span>
     <span class="n">Optional</span><span class="p">,</span>
     <span class="n">Sequence</span><span class="p">,</span>
@@ -517,6 +502,7 @@ document.write(`
 <span class="p">)</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch.export</span><span class="w"> </span><span class="kn">import</span> <span class="n">ExportedProgram</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt._enums</span><span class="w"> </span><span class="kn">import</span> <span class="n">dtype</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt._features</span><span class="w"> </span><span class="kn">import</span> <span class="n">ENABLED_FEATURES</span><span class="p">,</span> <span class="n">needs_cross_compile</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt._Input</span><span class="w"> </span><span class="kn">import</span> <span class="n">Input</span>
@@ -524,27 +510,8 @@ document.write(`
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.runtime._CudaGraphsTorchTensorRTModule</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">CudaGraphsTorchTensorRTModule</span><span class="p">,</span>
 <span class="p">)</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">typing_extensions</span><span class="w"> </span><span class="kn">import</span> <span class="n">TypeGuard</span>
-
-<span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">fx_frontend</span><span class="p">:</span>
-    <span class="kn">import</span><span class="w"> </span><span class="nn">torch.fx</span>
-    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.fx</span><span class="w"> </span><span class="kn">import</span> <span class="n">InputTensorSpec</span>
-    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.fx.lower</span><span class="w"> </span><span class="kn">import</span> <span class="nb">compile</span> <span class="k">as</span> <span class="n">fx_compile</span>
-    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.fx.utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">LowerPrecision</span>
-
-    <span class="n">InputType</span> <span class="o">=</span> <span class="n">Union</span><span class="p">[</span><span class="n">Input</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]</span>
-<span class="k">else</span><span class="p">:</span>
-    <span class="n">InputType</span> <span class="o">=</span> <span class="n">Union</span><span class="p">[</span><span class="n">Input</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]</span>  <span class="c1"># type: ignore</span>
-
-<span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">torchscript_frontend</span><span class="p">:</span>
-    <span class="kn">import</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span>
-    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts._compiler</span><span class="w"> </span><span class="kn">import</span> <span class="nb">compile</span> <span class="k">as</span> <span class="n">torchscript_compile</span>
-    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts._compiler</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-        <span class="n">convert_method_to_trt_engine</span> <span class="k">as</span> <span class="n">ts_convert_method_to_trt_engine</span><span class="p">,</span>
-    <span class="p">)</span>
 
 <span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">dynamo_frontend</span><span class="p">:</span>
-    <span class="kn">from</span><span class="w"> </span><span class="nn">torch.export</span><span class="w"> </span><span class="kn">import</span> <span class="n">ExportedProgram</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._compiler</span><span class="w"> </span><span class="kn">import</span> <span class="nb">compile</span> <span class="k">as</span> <span class="n">dynamo_compile</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._compiler</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
         <span class="n">convert_exported_program_to_serialized_trt_engine</span> <span class="k">as</span> <span class="n">dynamo_convert_exported_program_to_serialized_trt_engine</span><span class="p">,</span>
@@ -557,6 +524,9 @@ document.write(`
     <span class="p">)</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._compiler</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
         <span class="n">save_cross_compiled_exported_program</span> <span class="k">as</span> <span class="n">dynamo_save_cross_compiled_exported_program</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._compiler</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+        <span class="n">validate_compiler_kwargs</span><span class="p">,</span>
     <span class="p">)</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._defaults</span><span class="w"> </span><span class="kn">import</span> <span class="n">default_device</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._tracer</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
@@ -584,6 +554,31 @@ document.write(`
 <span class="p">]</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_reject_enabled_precisions_for_dynamo</span><span class="p">(</span>
+    <span class="n">enabled_precisions</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Set</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">dtype</span><span class="p">]]],</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">enabled_precisions</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+            <span class="s2">"`enabled_precisions` has been removed from Dynamo compilation. "</span>
+            <span class="s2">"Dynamo compilation is strongly typed and uses the "</span>
+            <span class="s2">"precisions in the model. Use the autocast options to change model "</span>
+            <span class="s2">"precision."</span>
+        <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_prepare_dynamo_compiler_kwargs</span><span class="p">(</span>
+    <span class="n">kwargs</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span>
+    <span class="n">compiler</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span>
+    <span class="o">*</span><span class="p">,</span>
+    <span class="n">strip_strict</span><span class="p">:</span> <span class="nb">bool</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
+    <span class="n">compiler_kwargs</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="n">v</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">kwargs</span><span class="o">.</span><span class="n">items</span><span class="p">()</span> <span class="k">if</span> <span class="n">k</span> <span class="o">!=</span> <span class="s2">"strict"</span><span class="p">}</span> <span class="k">if</span> <span class="n">strip_strict</span> <span class="k">else</span> <span class="n">kwargs</span>
+    <span class="p">)</span>
+    <span class="n">validate_compiler_kwargs</span><span class="p">(</span><span class="n">compiler_kwargs</span><span class="p">,</span> <span class="n">compiler</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">compiler_kwargs</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_has_executorch_exir</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
     <span class="k">try</span><span class="p">:</span>
         <span class="k">return</span> <span class="n">importlib</span><span class="o">.</span><span class="n">util</span><span class="o">.</span><span class="n">find_spec</span><span class="p">(</span><span class="s2">"executorch.exir"</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
@@ -591,17 +586,9 @@ document.write(`
         <span class="k">return</span> <span class="kc">False</span>
 
 
-<span class="k">def</span><span class="w"> </span><span class="nf">_non_fx_input_interface</span><span class="p">(</span>
-    <span class="n">inputs</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="n">Input</span> <span class="o">|</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">],</span>
-<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">TypeGuard</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="n">Input</span> <span class="o">|</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]]:</span>
-    <span class="k">return</span> <span class="nb">all</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">Input</span><span class="p">))</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">inputs</span><span class="p">)</span>
-
-
 <span class="k">class</span><span class="w"> </span><span class="nc">_IRType</span><span class="p">(</span><span class="n">Enum</span><span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Enum to determine the type of IR selected for model compilation"""</span>
 
-    <span class="n">ts</span> <span class="o">=</span> <span class="mi">0</span>
-    <span class="n">fx</span> <span class="o">=</span> <span class="mi">1</span>
     <span class="n">dynamo</span> <span class="o">=</span> <span class="mi">2</span>
     <span class="n">torch_compile</span> <span class="o">=</span> <span class="mi">3</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="mi">4</span>
@@ -611,18 +598,12 @@ document.write(`
 <span class="w">    </span><span class="sd">"""Enum to determine the type of model provided as input"""</span>
 
     <span class="n">nn</span> <span class="o">=</span> <span class="mi">0</span>
-    <span class="n">ts</span> <span class="o">=</span> <span class="mi">1</span>
     <span class="n">fx</span> <span class="o">=</span> <span class="mi">2</span>
     <span class="n">ep</span> <span class="o">=</span> <span class="mi">3</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_parse_module_type</span><span class="p">(</span><span class="n">module</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">_ModuleType</span><span class="p">:</span>
-    <span class="k">if</span> <span class="nb">any</span><span class="p">(</span>
-        <span class="nb">isinstance</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="n">t</span><span class="p">)</span>
-        <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">ScriptModule</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">ScriptFunction</span><span class="p">]</span>
-    <span class="p">):</span>
-        <span class="k">return</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">ts</span>
-    <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">GraphModule</span><span class="p">):</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">GraphModule</span><span class="p">):</span>
         <span class="k">return</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">fx</span>
     <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="n">ExportedProgram</span><span class="p">):</span>
         <span class="k">return</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">ep</span>
@@ -633,42 +614,30 @@ document.write(`
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_get_target_fe</span><span class="p">(</span><span class="n">module_type</span><span class="p">:</span> <span class="n">_ModuleType</span><span class="p">,</span> <span class="n">ir</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">_IRType</span><span class="p">:</span>
-    <span class="n">module_is_tsable</span> <span class="o">=</span> <span class="nb">any</span><span class="p">(</span><span class="n">module_type</span> <span class="o">==</span> <span class="n">t</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="p">[</span><span class="n">_ModuleType</span><span class="o">.</span><span class="n">nn</span><span class="p">,</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">ts</span><span class="p">])</span>
-    <span class="n">module_is_fxable</span> <span class="o">=</span> <span class="nb">any</span><span class="p">(</span><span class="n">module_type</span> <span class="o">==</span> <span class="n">t</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="p">[</span><span class="n">_ModuleType</span><span class="o">.</span><span class="n">nn</span><span class="p">,</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">fx</span><span class="p">])</span>
+    <span class="n">module_is_traceable</span> <span class="o">=</span> <span class="nb">any</span><span class="p">(</span>
+        <span class="n">module_type</span> <span class="o">==</span> <span class="n">t</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="p">[</span><span class="n">_ModuleType</span><span class="o">.</span><span class="n">nn</span><span class="p">,</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">fx</span><span class="p">]</span>
+    <span class="p">)</span>
     <span class="n">module_is_exportable</span> <span class="o">=</span> <span class="n">module_type</span> <span class="o">==</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">ep</span>
 
-    <span class="n">ir_targets_torchscript</span> <span class="o">=</span> <span class="nb">any</span><span class="p">(</span><span class="n">ir</span> <span class="o">==</span> <span class="n">opt</span> <span class="k">for</span> <span class="n">opt</span> <span class="ow">in</span> <span class="p">[</span><span class="s2">"torchscript"</span><span class="p">,</span> <span class="s2">"ts"</span><span class="p">])</span>
-    <span class="n">ir_targets_fx</span> <span class="o">=</span> <span class="n">ir</span> <span class="o">==</span> <span class="s2">"fx"</span>
     <span class="n">ir_targets_dynamo</span> <span class="o">=</span> <span class="n">ir</span> <span class="o">==</span> <span class="s2">"dynamo"</span>
     <span class="n">ir_targets_torch_compile</span> <span class="o">=</span> <span class="n">ir</span> <span class="o">==</span> <span class="s2">"torch_compile"</span>
 
-    <span class="k">if</span> <span class="n">module_is_tsable</span> <span class="ow">and</span> <span class="n">ir_targets_torchscript</span><span class="p">:</span>
-        <span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">torchscript_frontend</span><span class="p">:</span>
-            <span class="k">return</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">ts</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-                <span class="s2">"Requested using the TS frontend but the TS frontend is not available in this build of Torch-TensorRT"</span>
-            <span class="p">)</span>
-    <span class="k">elif</span> <span class="n">module_is_fxable</span> <span class="ow">and</span> <span class="n">ir_targets_fx</span><span class="p">:</span>
-        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
-            <span class="s2">"FX frontend is deprecated. Please use the Dynamo frontend instead."</span><span class="p">,</span>
-            <span class="ne">DeprecationWarning</span><span class="p">,</span>
-            <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+    <span class="k">if</span> <span class="n">ir</span> <span class="ow">in</span> <span class="p">{</span><span class="s2">"ts"</span><span class="p">,</span> <span class="s2">"torchscript"</span><span class="p">}:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"TorchScript support has been removed. Use ir='dynamo' instead."</span>
         <span class="p">)</span>
-        <span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">fx_frontend</span><span class="p">:</span>
-            <span class="k">return</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">fx</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-                <span class="s2">"Requested using the FX frontend but the FX frontend is not available in this build of Torch-TensorRT"</span>
-            <span class="p">)</span>
-    <span class="k">elif</span> <span class="p">(</span><span class="n">module_is_fxable</span> <span class="ow">or</span> <span class="n">module_is_exportable</span><span class="p">)</span> <span class="ow">and</span> <span class="n">ir_targets_dynamo</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">ir</span> <span class="o">==</span> <span class="s2">"fx"</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"FX frontend support has been removed. Use ir='dynamo' instead."</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="p">(</span><span class="n">module_is_traceable</span> <span class="ow">or</span> <span class="n">module_is_exportable</span><span class="p">)</span> <span class="ow">and</span> <span class="n">ir_targets_dynamo</span><span class="p">:</span>
         <span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">dynamo_frontend</span><span class="p">:</span>
             <span class="k">return</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">dynamo</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
                 <span class="s2">"Requested using the Dynamo frontend but the Dynamo frontend is not available in this build of Torch-TensorRT"</span>
             <span class="p">)</span>
-    <span class="k">elif</span> <span class="n">module_is_fxable</span> <span class="ow">and</span> <span class="n">ir_targets_torch_compile</span><span class="p">:</span>
+    <span class="k">elif</span> <span class="n">module_is_traceable</span> <span class="ow">and</span> <span class="n">ir_targets_torch_compile</span><span class="p">:</span>
         <span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">dynamo_frontend</span><span class="p">:</span>
             <span class="k">return</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">torch_compile</span>
         <span class="k">else</span><span class="p">:</span>
@@ -678,21 +647,15 @@ document.write(`
     <span class="k">else</span><span class="p">:</span>
         <span class="k">if</span> <span class="n">ir</span> <span class="o">==</span> <span class="s2">"default"</span><span class="p">:</span>
             <span class="c1"># Options are listed in order of preference</span>
-            <span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">dynamo_frontend</span> <span class="ow">and</span> <span class="n">module_is_fxable</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">dynamo_frontend</span> <span class="ow">and</span> <span class="n">module_is_traceable</span><span class="p">:</span>
                 <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"ir was set to default, using dynamo frontend"</span><span class="p">)</span>
                 <span class="k">return</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">dynamo</span>
-            <span class="k">elif</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">torchscript_frontend</span> <span class="ow">and</span> <span class="n">module_is_tsable</span><span class="p">:</span>
-                <span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">dynamo_frontend</span><span class="p">:</span>
-                    <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
-                        <span class="s2">"Input is a torchscript module but the ir was not specified (default=dynamo), please set ir=torchscript to suppress the warning."</span>
-                    <span class="p">)</span>
-                <span class="k">return</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">ts</span>
             <span class="k">elif</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">dynamo_frontend</span> <span class="ow">and</span> <span class="n">module_is_exportable</span><span class="p">:</span>
                 <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"ir was set to default, using dynamo frontend"</span><span class="p">)</span>
                 <span class="k">return</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">dynamo</span>
             <span class="k">else</span><span class="p">:</span>
                 <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-                    <span class="sa">f</span><span class="s2">"Module was provided in an unsupported format</span><span class="se">\n</span><span class="s2">Installed frontends:</span><span class="se">\n\t</span><span class="s2">Dynamo - </span><span class="si">{</span><span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">dynamo_frontend</span><span class="si">}</span><span class="se">\n\t</span><span class="s2">TorchScript - </span><span class="si">{</span><span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">torchscript_frontend</span><span class="si">}</span><span class="se">\n\t</span><span class="s2">FX - </span><span class="si">{</span><span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">fx_frontend</span><span class="si">}</span><span class="s2">)"</span>
+                    <span class="sa">f</span><span class="s2">"Module was provided in an unsupported format</span><span class="se">\n</span><span class="s2">Installed frontends:</span><span class="se">\n\t</span><span class="s2">Dynamo - </span><span class="si">{</span><span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">dynamo_frontend</span><span class="si">}</span><span class="s2">"</span>
                 <span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Unknown ir was requested"</span><span class="p">)</span>
@@ -703,14 +666,12 @@ document.write(`
 <span class="k">def</span><span class="w"> </span><span class="nf">compile</span><span class="p">(</span>
     <span class="n">module</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
     <span class="n">ir</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"default"</span><span class="p">,</span>
-    <span class="n">inputs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Sequence</span><span class="p">[</span><span class="n">InputType</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">inputs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Sequence</span><span class="p">[</span><span class="n">Input</span> <span class="o">|</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">arg_inputs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Sequence</span><span class="p">[</span><span class="n">Sequence</span><span class="p">[</span><span class="n">Any</span><span class="p">]]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">kwarg_inputs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">enabled_precisions</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Set</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">dtype</span><span class="p">]]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
-<span class="p">)</span> <span class="o">-&gt;</span> <span class="p">(</span>
-    <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span> <span class="o">|</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">ScriptModule</span> <span class="o">|</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">GraphModule</span> <span class="o">|</span> <span class="n">Callable</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span>
-<span class="p">):</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span> <span class="o">|</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">GraphModule</span> <span class="o">|</span> <span class="n">Callable</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n">Any</span><span class="p">]:</span>
 <span class="w">    </span><span class="sd">"""Compile a PyTorch module for NVIDIA GPUs using TensorRT</span>
 
 <span class="sd">    Takes a existing PyTorch module and a set of settings to configure the compiler</span>
@@ -720,7 +681,7 @@ document.write(`
 <span class="sd">    Converts specifically the forward method of a Module</span>
 
 <span class="sd">    Arguments:</span>
-<span class="sd">        module (Union(torch.nn.Module,torch.jit.ScriptModule): Source module</span>
+<span class="sd">        module (Union[torch.nn.Module, torch.fx.GraphModule, torch.export.ExportedProgram]): Source module</span>
 
 <span class="sd">    Keyword Arguments:</span>
 <span class="sd">        inputs (List[Union(torch_tensorrt.Input, torch.Tensor)]): **Required** List of specifications of input shape, dtype and memory layout for inputs to the module. This argument is required. Input Sizes can be specified as torch sizes, tuples or lists. dtypes can be specified using</span>
@@ -740,77 +701,24 @@ document.write(`
 <span class="sd">                ]</span>
 <span class="sd">        arg_inputs (Tuple[Any, ...]): Same as inputs. Alias for better understanding with kwarg_inputs.</span>
 <span class="sd">        kwarg_inputs (dict[Any, ...]): Optional, kwarg inputs to the module forward function.</span>
-<span class="sd">        enabled_precision (Set(Union(torch.dtype, torch_tensorrt.dtype))): The set of datatypes that TensorRT can use when selecting kernels</span>
-<span class="sd">        ir (str): The requested strategy to compile. (Options: default - Let Torch-TensorRT decide, ts - TorchScript with scripting path)</span>
+<span class="sd">        enabled_precisions (Optional[Set[Union[torch.dtype, torch_tensorrt.dtype]]]): Removed option. Dynamo and ``torch_compile`` reject this option; express precision in the model or use the Dynamo autocast options instead.</span>
+<span class="sd">        ir (str): The requested strategy to compile. (Options: default - Let Torch-TensorRT decide, dynamo - torch.export, torch_compile - torch.compile)</span>
 <span class="sd">        **kwargs: Additional settings for the specific requested strategy (See submodules for more info)</span>
 
 <span class="sd">    Returns:</span>
 <span class="sd">        torch.nn.Module: Compiled Module, when run it will execute via TensorRT</span>
 <span class="sd">    """</span>
 
-    <span class="n">input_list</span> <span class="o">=</span> <span class="n">inputs</span> <span class="k">if</span> <span class="n">inputs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="p">[]</span>
-    <span class="c1"># Default for legacy FX/TS frontends; not used for the Dynamo path</span>
-    <span class="n">enabled_precisions_set</span><span class="p">:</span> <span class="n">Set</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">dtype</span><span class="p">]]</span> <span class="o">=</span> <span class="p">(</span>
-        <span class="n">enabled_precisions</span> <span class="k">if</span> <span class="n">enabled_precisions</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="p">{</span><span class="n">torch</span><span class="o">.</span><span class="n">float32</span><span class="p">}</span>
-    <span class="p">)</span>
-
     <span class="n">module_type</span> <span class="o">=</span> <span class="n">_parse_module_type</span><span class="p">(</span><span class="n">module</span><span class="p">)</span>
     <span class="n">target_ir</span> <span class="o">=</span> <span class="n">_get_target_fe</span><span class="p">(</span><span class="n">module_type</span><span class="p">,</span> <span class="n">ir</span><span class="p">)</span>
-    <span class="k">if</span> <span class="n">target_ir</span> <span class="o">==</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">ts</span><span class="p">:</span>
-        <span class="n">ts_mod</span> <span class="o">=</span> <span class="n">module</span>
-        <span class="k">if</span> <span class="n">module_type</span> <span class="o">==</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">nn</span><span class="p">:</span>
-            <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
-                <span class="s2">"Module was provided as a torch.nn.Module, trying to script the module with torch.jit.script. In the event of a failure please preconvert your module to TorchScript"</span>
-            <span class="p">)</span>
-            <span class="n">ts_mod</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">script</span><span class="p">(</span><span class="n">module</span><span class="p">)</span>
-        <span class="k">assert</span> <span class="n">_non_fx_input_interface</span><span class="p">(</span><span class="n">input_list</span><span class="p">)</span>
-        <span class="n">compiled_ts_module</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">ScriptModule</span> <span class="o">=</span> <span class="n">torchscript_compile</span><span class="p">(</span>
-            <span class="n">ts_mod</span><span class="p">,</span>
-            <span class="n">inputs</span><span class="o">=</span><span class="n">input_list</span><span class="p">,</span>
-            <span class="n">enabled_precisions</span><span class="o">=</span><span class="n">enabled_precisions_set</span><span class="p">,</span>
-            <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+    <span class="k">if</span> <span class="n">target_ir</span> <span class="o">==</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">dynamo</span><span class="p">:</span>
+        <span class="n">_reject_enabled_precisions_for_dynamo</span><span class="p">(</span><span class="n">enabled_precisions</span><span class="p">)</span>
+        <span class="n">compiler_kwargs</span> <span class="o">=</span> <span class="n">_prepare_dynamo_compiler_kwargs</span><span class="p">(</span>
+            <span class="n">kwargs</span><span class="p">,</span>
+            <span class="n">dynamo_compile</span><span class="p">,</span>
+            <span class="n">strip_strict</span><span class="o">=</span><span class="n">module_type</span> <span class="o">!=</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">ep</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="k">return</span> <span class="n">compiled_ts_module</span>
-    <span class="k">elif</span> <span class="n">target_ir</span> <span class="o">==</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">fx</span><span class="p">:</span>
-        <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
-            <span class="s2">"FX frontend is deprecated. Please use the Dynamo frontend instead."</span><span class="p">,</span>
-            <span class="ne">DeprecationWarning</span><span class="p">,</span>
-            <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
-        <span class="p">)</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">fx_frontend</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
-                <span class="s2">"FX frontend is not enabled, cannot compile with target_ir=fx"</span>
-            <span class="p">)</span>
 
-        <span class="k">if</span> <span class="p">(</span>
-            <span class="n">torch</span><span class="o">.</span><span class="n">float16</span> <span class="ow">in</span> <span class="n">enabled_precisions_set</span>
-            <span class="ow">or</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">half</span> <span class="ow">in</span> <span class="n">enabled_precisions_set</span>
-        <span class="p">):</span>
-            <span class="n">lower_precision</span> <span class="o">=</span> <span class="n">LowerPrecision</span><span class="o">.</span><span class="n">FP16</span>
-        <span class="k">elif</span> <span class="p">(</span>
-            <span class="n">torch</span><span class="o">.</span><span class="n">float32</span> <span class="ow">in</span> <span class="n">enabled_precisions_set</span>
-            <span class="ow">or</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">float</span> <span class="ow">in</span> <span class="n">enabled_precisions_set</span>
-        <span class="p">):</span>
-            <span class="n">lower_precision</span> <span class="o">=</span> <span class="n">LowerPrecision</span><span class="o">.</span><span class="n">FP32</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Precision </span><span class="si">{</span><span class="n">enabled_precisions_set</span><span class="si">}</span><span class="s2"> not supported on FX"</span><span class="p">)</span>
-
-        <span class="k">def</span><span class="w"> </span><span class="nf">_fx_input_interface</span><span class="p">(</span>
-            <span class="n">inputs</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="n">Input</span> <span class="o">|</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span> <span class="o">|</span> <span class="n">InputTensorSpec</span><span class="p">],</span>
-        <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">TypeGuard</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="n">InputTensorSpec</span> <span class="o">|</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]]:</span>
-            <span class="k">return</span> <span class="nb">all</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">InputTensorSpec</span><span class="p">))</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">inputs</span><span class="p">)</span>
-
-        <span class="k">assert</span> <span class="n">_fx_input_interface</span><span class="p">(</span><span class="n">input_list</span><span class="p">)</span>
-        <span class="n">compiled_fx_module</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span> <span class="o">=</span> <span class="n">fx_compile</span><span class="p">(</span>
-            <span class="n">module</span><span class="p">,</span>
-            <span class="n">input_list</span><span class="p">,</span>
-            <span class="n">lower_precision</span><span class="o">=</span><span class="n">lower_precision</span><span class="p">,</span>
-            <span class="n">explicit_batch_dimension</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-            <span class="n">dynamic_batch</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
-            <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
-        <span class="p">)</span>
-        <span class="k">return</span> <span class="n">compiled_fx_module</span>
-    <span class="k">elif</span> <span class="n">target_ir</span> <span class="o">==</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">dynamo</span><span class="p">:</span>
         <span class="c1"># Prepare torch and torchtrt inputs</span>
         <span class="k">if</span> <span class="n">arg_inputs</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">inputs</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">kwarg_inputs</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"'arg_inputs' and 'inputs' should not both be None."</span><span class="p">)</span>
@@ -851,17 +759,20 @@ document.write(`
         <span class="n">trt_graph_module</span> <span class="o">=</span> <span class="n">dynamo_compile</span><span class="p">(</span>
             <span class="n">exp_program</span><span class="p">,</span>
             <span class="n">arg_inputs</span><span class="o">=</span><span class="n">torchtrt_arg_inputs</span><span class="p">,</span>
-            <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+            <span class="o">**</span><span class="n">compiler_kwargs</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="k">return</span> <span class="n">trt_graph_module</span>
     <span class="k">elif</span> <span class="n">target_ir</span> <span class="o">==</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">torch_compile</span><span class="p">:</span>
+        <span class="n">_reject_enabled_precisions_for_dynamo</span><span class="p">(</span><span class="n">enabled_precisions</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">torch_compile</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">)</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"Module is an unknown format or the ir requested is unknown"</span><span class="p">)</span></div>
 
 
 
-<span class="nd">@needs_cross_compile</span>  <span class="c1"># type: ignore[misc]</span>
+<div class="viewcode-block" id="cross_compile_for_windows">
+<a class="viewcode-back" href="../../py_api/torch_tensorrt.html#torch_tensorrt.cross_compile_for_windows">[docs]</a>
+<span class="nd">@needs_cross_compile</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">cross_compile_for_windows</span><span class="p">(</span>
     <span class="n">module</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">,</span>
     <span class="n">file_path</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
@@ -902,10 +813,17 @@ document.write(`
 <span class="sd">                ]</span>
 <span class="sd">        arg_inputs (Tuple[Any, ...]): Same as inputs. Alias for better understanding with kwarg_inputs.</span>
 <span class="sd">        kwarg_inputs (dict[Any, ...]): Optional, kwarg inputs to the module forward function.</span>
-<span class="sd">        enabled_precision (Set(Union(torch.dtype, torch_tensorrt.dtype))): The set of datatypes that TensorRT can use when selecting kernels</span>
+<span class="sd">        enabled_precisions (Optional[Set[Union[torch.dtype, torch_tensorrt.dtype]]]): Removed from the Dynamo frontend used by cross-compilation. Passing this option raises ``TypeError``; express precision in the model or use the Dynamo autocast options instead.</span>
 <span class="sd">        **kwargs: Additional settings for the specific requested strategy (See submodules for more info)</span>
 
 <span class="sd">    """</span>
+
+    <span class="n">_reject_enabled_precisions_for_dynamo</span><span class="p">(</span><span class="n">enabled_precisions</span><span class="p">)</span>
+    <span class="n">compiler_kwargs</span> <span class="o">=</span> <span class="n">_prepare_dynamo_compiler_kwargs</span><span class="p">(</span>
+        <span class="n">kwargs</span><span class="p">,</span>
+        <span class="n">dynamo_cross_compile_for_windows</span><span class="p">,</span>
+        <span class="n">strip_strict</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="p">)</span>
 
     <span class="k">if</span> <span class="n">platform</span><span class="o">.</span><span class="n">system</span><span class="p">()</span> <span class="o">!=</span> <span class="s2">"Linux"</span> <span class="ow">or</span> <span class="n">platform</span><span class="o">.</span><span class="n">architecture</span><span class="p">()[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="s2">"64bit"</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
@@ -949,11 +867,12 @@ document.write(`
     <span class="n">trt_gm</span> <span class="o">=</span> <span class="n">dynamo_cross_compile_for_windows</span><span class="p">(</span>
         <span class="n">exp_program</span><span class="p">,</span>
         <span class="n">arg_inputs</span><span class="o">=</span><span class="n">torchtrt_arg_inputs</span><span class="p">,</span>
-        <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+        <span class="o">**</span><span class="n">compiler_kwargs</span><span class="p">,</span>
     <span class="p">)</span>
 
     <span class="n">dynamo_save_cross_compiled_exported_program</span><span class="p">(</span><span class="n">trt_gm</span><span class="p">,</span> <span class="n">file_path</span><span class="p">)</span>
-    <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"successfully compiled and saved the module for windows"</span><span class="p">)</span>
+    <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"successfully compiled and saved the module for windows"</span><span class="p">)</span></div>
+
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">torch_compile</span><span class="p">(</span><span class="n">module</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
@@ -984,12 +903,12 @@ document.write(`
     <span class="n">enabled_precisions</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Set</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">dtype</span><span class="p">]]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bytes</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Convert a TorchScript module method to a serialized TensorRT engine</span>
+<span class="w">    </span><span class="sd">"""Convert a PyTorch module to a serialized TensorRT engine</span>
 
-<span class="sd">    Converts a specified method of a module to a serialized TensorRT engine given a dictionary of conversion settings</span>
+<span class="sd">    Converts the forward method of a module to a serialized TensorRT engine.</span>
 
 <span class="sd">    Arguments:</span>
-<span class="sd">        module (Union(torch.nn.Module,torch.jit.ScriptModule): Source module</span>
+<span class="sd">        module (Union[torch.nn.Module, torch.fx.GraphModule, torch.export.ExportedProgram]): Source module</span>
 
 <span class="sd">    Keyword Arguments:</span>
 <span class="sd">        inputs (List[Union(torch_tensorrt.Input, torch.Tensor)]): **Required** List of specifications of input shape, dtype and memory layout for inputs to the module. This argument is required. Input Sizes can be specified as torch sizes, tuples or lists. dtypes can be specified using</span>
@@ -1010,17 +929,12 @@ document.write(`
 
 <span class="sd">        arg_inputs (Tuple[Any, ...]): Same as inputs. Alias for better understanding with kwarg_inputs.</span>
 <span class="sd">        kwarg_inputs (dict[Any, ...]): Optional, kwarg inputs to the module forward function.</span>
-<span class="sd">        enabled_precision (Set(Union(torch.dtype, torch_tensorrt.dtype))): The set of datatypes that TensorRT can use when selecting kernels</span>
-<span class="sd">        ir (str): The requested strategy to compile. (Options: default - Let Torch-TensorRT decide, ts - TorchScript with scripting path)</span>
+<span class="sd">        enabled_precisions (Optional[Set[Union[torch.dtype, torch_tensorrt.dtype]]]): Removed option. The Dynamo path rejects this option; express precision in the model or use the Dynamo autocast options instead.</span>
+<span class="sd">        ir (str): The requested strategy to compile. (Options: default - Let Torch-TensorRT decide, dynamo - torch.export, torch_compile - torch.compile)</span>
 <span class="sd">        **kwargs: Additional settings for the specific requested strategy (See submodules for more info)</span>
 <span class="sd">    Returns:</span>
 <span class="sd">        bytes: Serialized TensorRT engine, can either be saved to a file or deserialized via TensorRT APIs</span>
 <span class="sd">    """</span>
-    <span class="c1"># Default for legacy TS frontend; not used for the Dynamo path</span>
-    <span class="n">enabled_precisions_set</span> <span class="o">=</span> <span class="p">(</span>
-        <span class="n">enabled_precisions</span> <span class="k">if</span> <span class="n">enabled_precisions</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="p">{</span><span class="n">torch</span><span class="o">.</span><span class="n">float</span><span class="p">}</span>
-    <span class="p">)</span>
-
     <span class="k">if</span> <span class="n">arg_inputs</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">inputs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">AssertionError</span><span class="p">(</span><span class="s2">"'arg_inputs' and 'inputs' should not both be None."</span><span class="p">)</span>
 
@@ -1032,26 +946,18 @@ document.write(`
 
     <span class="n">module_type</span> <span class="o">=</span> <span class="n">_parse_module_type</span><span class="p">(</span><span class="n">module</span><span class="p">)</span>
     <span class="n">target_ir</span> <span class="o">=</span> <span class="n">_get_target_fe</span><span class="p">(</span><span class="n">module_type</span><span class="p">,</span> <span class="n">ir</span><span class="p">)</span>
-    <span class="k">if</span> <span class="n">target_ir</span> <span class="o">==</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">ts</span><span class="p">:</span>
-        <span class="n">ts_mod</span> <span class="o">=</span> <span class="n">module</span>
-        <span class="k">if</span> <span class="n">module_type</span> <span class="o">==</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">nn</span><span class="p">:</span>
-            <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
-                <span class="s2">"Module was provided as a torch.nn.Module, trying to script the module with torch.jit.script. In the event of a failure please preconvert your module to TorchScript"</span>
-            <span class="p">)</span>
-            <span class="n">ts_mod</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">script</span><span class="p">(</span><span class="n">module</span><span class="p">)</span>
-        <span class="n">serialized_engine</span><span class="p">:</span> <span class="nb">bytes</span> <span class="o">=</span> <span class="n">ts_convert_method_to_trt_engine</span><span class="p">(</span>
-            <span class="n">ts_mod</span><span class="p">,</span>
-            <span class="n">inputs</span><span class="o">=</span><span class="n">arg_inputs</span><span class="p">,</span>
-            <span class="n">method_name</span><span class="o">=</span><span class="n">method_name</span><span class="p">,</span>
-            <span class="n">enabled_precisions</span><span class="o">=</span><span class="n">enabled_precisions_set</span><span class="p">,</span>
-            <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+    <span class="k">if</span> <span class="n">method_name</span> <span class="o">!=</span> <span class="s2">"forward"</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"Only method_name='forward' is supported by the Dynamo frontend."</span>
         <span class="p">)</span>
-        <span class="k">return</span> <span class="n">serialized_engine</span>
-    <span class="k">elif</span> <span class="n">target_ir</span> <span class="o">==</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">fx</span><span class="p">:</span>
-        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
-            <span class="s2">"convert_method_to_trt_engine call is not supported for ir=fx"</span>
+    <span class="k">if</span> <span class="n">target_ir</span> <span class="o">==</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">dynamo</span><span class="p">:</span>
+        <span class="n">_reject_enabled_precisions_for_dynamo</span><span class="p">(</span><span class="n">enabled_precisions</span><span class="p">)</span>
+        <span class="n">compiler_kwargs</span> <span class="o">=</span> <span class="n">_prepare_dynamo_compiler_kwargs</span><span class="p">(</span>
+            <span class="n">kwargs</span><span class="p">,</span>
+            <span class="n">dynamo_convert_exported_program_to_serialized_trt_engine</span><span class="p">,</span>
+            <span class="n">strip_strict</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
         <span class="p">)</span>
-    <span class="k">elif</span> <span class="n">target_ir</span> <span class="o">==</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">dynamo</span><span class="p">:</span>
+
         <span class="c1"># Prepare torch and torchtrt inputs</span>
         <span class="k">if</span> <span class="n">kwarg_inputs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">kwarg_inputs</span> <span class="o">=</span> <span class="p">{}</span>
@@ -1082,7 +988,7 @@ document.write(`
                 <span class="n">exp_program</span><span class="p">,</span>
                 <span class="n">arg_inputs</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span><span class="n">normalized_arg_inputs</span><span class="p">),</span>
                 <span class="n">kwarg_inputs</span><span class="o">=</span><span class="n">torchtrt_kwarg_inputs</span><span class="p">,</span>
-                <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+                <span class="o">**</span><span class="n">compiler_kwargs</span><span class="p">,</span>
             <span class="p">),</span>
         <span class="p">)</span>
     <span class="k">elif</span> <span class="n">target_ir</span> <span class="o">==</span> <span class="n">_IRType</span><span class="o">.</span><span class="n">torch_compile</span><span class="p">:</span>
@@ -1120,12 +1026,12 @@ document.write(`
     <span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""</span>
-<span class="sd">    Load a TorchScript, ExportedProgram, or ExecuTorch program.</span>
+<span class="sd">    Load an ExportedProgram or ExecuTorch program.</span>
 
 <span class="sd">    Arguments:</span>
 <span class="sd">        file_path (str): Path to file on the disk</span>
 <span class="sd">        extra_files (dict[str, Any]): Extra files to load with the model</span>
-<span class="sd">        format (Optional[str]): None detects TorchScript and ExportedProgram files.</span>
+<span class="sd">        format (Optional[str]): None loads an ExportedProgram file.</span>
 <span class="sd">            The deprecated ``"executorch"`` option loads a ``.pte`` program.</span>
 
 <span class="sd">    Example:</span>
@@ -1136,7 +1042,7 @@ document.write(`
 
 <span class="sd">    Raises:</span>
 <span class="sd">        ImportError: If ExecuTorch format is requested without its runtime dependencies</span>
-<span class="sd">        ValueError: If the format is unsupported or neither standard loader accepts the file</span>
+<span class="sd">        ValueError: If the format is unsupported or the ExportedProgram loader rejects the file</span>
 
 <span class="sd">    Note:</span>
 <span class="sd">        ``format="executorch"`` preserves the legacy ``method_names`` property,</span>
@@ -1190,32 +1096,11 @@ document.write(`
         <span class="p">)</span>
         <span class="k">return</span> <span class="n">exp_program</span>
 
-    <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
-        <span class="kn">import</span><span class="w"> </span><span class="nn">traceback</span>
-
-        <span class="n">traceback</span><span class="o">.</span><span class="n">print_exc</span><span class="p">()</span>
-        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">"Loading the provided file </span><span class="si">{</span><span class="n">file_path</span><span class="si">}</span><span class="s2"> via torch.export.load() failed with the following error"</span><span class="p">,</span>
-            <span class="n">exc_info</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-        <span class="p">)</span>
-
-    <span class="k">try</span><span class="p">:</span>
-        <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Loading the provided file </span><span class="si">{</span><span class="n">file_path</span><span class="si">}</span><span class="s2"> using torch.jit.load()"</span><span class="p">)</span>
-        <span class="n">ts_module</span> <span class="o">=</span> <span class="n">function_overload_with_kwargs</span><span class="p">(</span>
-            <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">load</span><span class="p">,</span>
-            <span class="n">file_path</span><span class="p">,</span>
-            <span class="n">_extra_files</span><span class="o">=</span><span class="n">extra_files</span><span class="p">,</span>
-            <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
-        <span class="p">)</span>
-        <span class="k">return</span> <span class="n">ts_module</span>
     <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
-        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">"Loading the provided file </span><span class="si">{</span><span class="n">file_path</span><span class="si">}</span><span class="s2"> via torch.jit.load() (after failing to load with torch.export.load()) failed with the following error: </span><span class="si">{</span><span class="n">e</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
-            <span class="n">exc_info</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-        <span class="p">)</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">"The file </span><span class="si">{</span><span class="n">file_path</span><span class="si">}</span><span class="s2"> doesn't correspond to a valid Torchscript module or ExportedProgram. Please verify the file path."</span>
-        <span class="p">)</span></div>
+            <span class="sa">f</span><span class="s2">"The file </span><span class="si">{</span><span class="n">file_path</span><span class="si">}</span><span class="s2"> doesn't correspond to a valid ExportedProgram. "</span>
+            <span class="s2">"TorchScript loading is no longer supported."</span>
+        <span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">e</span></div>
 
 
 
@@ -1245,7 +1130,7 @@ document.write(`
     <span class="o">*</span><span class="p">,</span>
     <span class="n">extra_files</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">output_format</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span>
-        <span class="s2">"exported_program"</span><span class="p">,</span> <span class="s2">"torchscript"</span><span class="p">,</span> <span class="s2">"aot_inductor"</span><span class="p">,</span> <span class="s2">"executorch"</span>
+        <span class="s2">"exported_program"</span><span class="p">,</span> <span class="s2">"aot_inductor"</span><span class="p">,</span> <span class="s2">"executorch"</span>
     <span class="p">]</span> <span class="o">=</span> <span class="s2">"exported_program"</span><span class="p">,</span>
     <span class="n">inputs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Sequence</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span> <span class="o">|</span> <span class="n">Input</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">arg_inputs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Sequence</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span> <span class="o">|</span> <span class="n">Input</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -1261,11 +1146,11 @@ document.write(`
 <span class="sd">    Save the model to disk in the specified output format.</span>
 
 <span class="sd">    Arguments:</span>
-<span class="sd">        module (Optional(torch.jit.ScriptModule | torch.export.ExportedProgram | torch.fx.GraphModule | CudaGraphsTorchTensorRTModule)): Compiled Torch-TensorRT module</span>
+<span class="sd">        module (Optional(torch.export.ExportedProgram | torch.fx.GraphModule | CudaGraphsTorchTensorRTModule)): Compiled Torch-TensorRT module</span>
 <span class="sd">        inputs (Union[torch.Tensor, torch_tensorrt.Input]): Torch input tensors or Input specifications</span>
 <span class="sd">        arg_inputs (Tuple[Union[torch.Tensor, torch_tensorrt.Input], ...]): Same as inputs. Alias for better understanding with kwarg_inputs.</span>
 <span class="sd">        kwarg_inputs (dict[str, Union[torch.Tensor, torch_tensorrt.Input]]): Optional, kwarg inputs to the module forward function.</span>
-<span class="sd">        output_format (str): Format to save the model. Options include exported_program | torchscript | aot_inductor | executorch.</span>
+<span class="sd">        output_format (str): Format to save the model. Options include exported_program | aot_inductor | executorch.</span>
 <span class="sd">        retrace (Optional[bool]): When the module type is a fx.GraphModule, this option re-exports the graph using torch.export.export(strict=False) to save it.</span>
 
 <span class="sd">                Defaults to True, except for ``output_format="executorch"``, where it defaults to False:</span>
@@ -1414,7 +1299,7 @@ document.write(`
         <span class="c1"># is, so writing a .pte needs no example inputs.</span>
         <span class="n">retrace</span> <span class="o">=</span> <span class="n">output_format</span> <span class="o">!=</span> <span class="s2">"executorch"</span>
     <span class="n">module_type</span> <span class="o">=</span> <span class="n">_parse_module_type</span><span class="p">(</span><span class="n">module</span><span class="p">)</span>
-    <span class="n">accepted_formats</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"exported_program"</span><span class="p">,</span> <span class="s2">"torchscript"</span><span class="p">,</span> <span class="s2">"aot_inductor"</span><span class="p">,</span> <span class="s2">"executorch"</span><span class="p">}</span>
+    <span class="n">accepted_formats</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"exported_program"</span><span class="p">,</span> <span class="s2">"aot_inductor"</span><span class="p">,</span> <span class="s2">"executorch"</span><span class="p">}</span>
     <span class="k">if</span> <span class="n">arg_inputs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">all</span><span class="p">(</span>
         <span class="nb">isinstance</span><span class="p">(</span><span class="nb">input</span><span class="p">,</span> <span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">Input</span><span class="p">))</span> <span class="k">for</span> <span class="nb">input</span> <span class="ow">in</span> <span class="n">arg_inputs</span>
     <span class="p">):</span>
@@ -1453,7 +1338,7 @@ document.write(`
 
     <span class="k">if</span> <span class="n">output_format</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">accepted_formats</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">"Provided output_format </span><span class="si">{</span><span class="n">output_format</span><span class="si">}</span><span class="s2"> is not supported. Supported options are exported_program | torchscript | aot_inductor | executorch"</span>
+            <span class="sa">f</span><span class="s2">"Provided output_format </span><span class="si">{</span><span class="n">output_format</span><span class="si">}</span><span class="s2"> is not supported. Supported options are exported_program | aot_inductor | executorch"</span>
         <span class="p">)</span>
     <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"executorch"</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">_has_executorch_exir</span><span class="p">():</span>
         <span class="k">raise</span> <span class="ne">ImportError</span><span class="p">(</span>
@@ -1566,8 +1451,11 @@ document.write(`
                     <span class="sa">f</span><span class="s2">"Inferred dynamic_shapes from torch_tensorrt.Input objects with min/opt/max specifications: </span><span class="si">{</span><span class="n">dynamic_shapes</span><span class="si">}</span><span class="s2">"</span>
                 <span class="p">)</span>
 
+        <span class="k">assert</span> <span class="n">arg_inputs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
         <span class="n">arg_tensors</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">get_torch_inputs</span><span class="p">(</span><span class="n">arg_inputs</span><span class="p">,</span> <span class="n">default_device</span><span class="p">()))</span>
-        <span class="n">kwarg_tensors</span> <span class="o">=</span> <span class="n">get_torch_inputs</span><span class="p">(</span><span class="n">kwarg_inputs</span><span class="p">,</span> <span class="n">default_device</span><span class="p">())</span>
+        <span class="n">kwarg_tensors</span> <span class="o">=</span> <span class="n">cast</span><span class="p">(</span>
+            <span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">],</span> <span class="n">get_torch_inputs</span><span class="p">(</span><span class="n">kwarg_inputs</span><span class="p">,</span> <span class="n">default_device</span><span class="p">())</span>
+        <span class="p">)</span>
 
     <span class="k">else</span><span class="p">:</span>
         <span class="c1"># Mixed case: some inputs are Tensors, some are Input objects</span>
@@ -1680,49 +1568,142 @@ document.write(`
 
     <span class="k">if</span> <span class="n">module_type</span> <span class="o">==</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">nn</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-            <span class="s2">"Input model is of type nn.Module. Saving nn.Module directly is not supported. Supported model types torch.jit.ScriptModule | torch.fx.GraphModule | torch.export.ExportedProgram."</span>
+            <span class="s2">"Input model is of type nn.Module. Saving nn.Module directly is not supported. Supported model types torch.fx.GraphModule | torch.export.ExportedProgram."</span>
         <span class="p">)</span>
-    <span class="k">elif</span> <span class="n">module_type</span> <span class="o">==</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">ts</span><span class="p">:</span>
-        <span class="k">if</span> <span class="n">output_format</span> <span class="o">!=</span> <span class="s2">"torchscript"</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-                <span class="s2">"Provided model is a torch.jit.ScriptModule but the output_format specified is not torchscript. Other output formats are not supported"</span>
+    <span class="k">elif</span> <span class="n">module_type</span> <span class="o">==</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">ep</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">arg_inputs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+                <span class="s2">"Provided model is a torch.export.ExportedProgram, inputs or arg_inputs is not necessary during save, it uses the inputs or arg_inputs provided during export and compile"</span>
             <span class="p">)</span>
-        <span class="k">else</span><span class="p">:</span>
-            <span class="k">if</span> <span class="n">arg_inputs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-                <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
-                    <span class="s2">"Provided model is a torch.jit.ScriptModule, inputs or arg_inputs is not necessary during save."</span>
-                <span class="p">)</span>
+        <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"exported_program"</span><span class="p">:</span>
+            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._exporter</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+                <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">,</span>
+            <span class="p">)</span>
+
+            <span class="c1"># A retraced exported_program's signature omits the engines'</span>
+            <span class="c1"># aliased KV mutations, so declare them here -- before</span>
+            <span class="c1"># normalization, which rewrites the engine constants the pass</span>
+            <span class="c1"># reads aliased_io from.</span>
+            <span class="n">module</span> <span class="o">=</span> <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">(</span><span class="n">module</span><span class="p">)</span>
+            <span class="n">_normalize_engine_constants_to_python</span><span class="p">(</span><span class="n">module</span><span class="p">)</span>
             <span class="n">function_overload_with_kwargs</span><span class="p">(</span>
-                <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">save</span><span class="p">,</span>
+                <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">save</span><span class="p">,</span>
                 <span class="n">module</span><span class="p">,</span>
                 <span class="n">file_path</span><span class="p">,</span>
-                <span class="n">_extra_files</span><span class="o">=</span><span class="n">extra_files</span><span class="p">,</span>
+                <span class="n">pickle_protocol</span><span class="o">=</span><span class="n">pickle_protocol</span><span class="p">,</span>
+                <span class="n">extra_files</span><span class="o">=</span><span class="n">extra_files</span><span class="p">,</span>
                 <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
             <span class="p">)</span>
-    <span class="k">elif</span> <span class="n">module_type</span> <span class="o">==</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">ep</span><span class="p">:</span>
-        <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"torchscript"</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-                <span class="s2">"Provided model is a torch.export.ExportedProgram but the output_format specified is torchscript. Please verify the output_format"</span>
+        <span class="k">elif</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"aot_inductor"</span><span class="p">:</span>
+            <span class="k">if</span> <span class="nb">any</span><span class="p">(</span>
+                <span class="nb">getattr</span><span class="p">(</span><span class="n">sub</span><span class="p">,</span> <span class="s2">"aliased_io"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+                <span class="k">for</span> <span class="n">_sub_name</span><span class="p">,</span> <span class="n">sub</span> <span class="ow">in</span> <span class="n">module</span><span class="o">.</span><span class="n">graph_module</span><span class="o">.</span><span class="n">named_modules</span><span class="p">()</span>
+            <span class="p">):</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+                    <span class="s2">"Module has TensorRT engine(s) with aliased I/O (e.g. KV-cache), "</span>
+                    <span class="s2">"but output_format='aot_inductor' does not declare those aliased "</span>
+                    <span class="s2">"outputs as buffer mutations. The saved program's signature will "</span>
+                    <span class="s2">"not reflect the in-place update."</span>
+                <span class="p">)</span>
+            <span class="n">inductor_configs</span> <span class="o">=</span> <span class="p">{}</span>
+            <span class="k">if</span> <span class="s2">"inductor_configs"</span> <span class="ow">in</span> <span class="n">kwargs</span><span class="p">:</span>
+                <span class="n">inductor_configs</span> <span class="o">=</span> <span class="n">kwargs</span><span class="p">[</span><span class="s2">"inductor_configs"</span><span class="p">]</span>
+
+            <span class="n">torch</span><span class="o">.</span><span class="n">_inductor</span><span class="o">.</span><span class="n">aoti_compile_and_package</span><span class="p">(</span>
+                <span class="n">module</span><span class="p">,</span>
+                <span class="n">inductor_configs</span><span class="o">=</span><span class="n">inductor_configs</span><span class="p">,</span>
+                <span class="n">package_path</span><span class="o">=</span><span class="n">file_path</span><span class="p">,</span>
+            <span class="p">)</span>
+        <span class="k">elif</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"executorch"</span><span class="p">:</span>
+            <span class="n">_save_as_executorch</span><span class="p">(</span>
+                <span class="n">module</span><span class="p">,</span>
+                <span class="n">file_path</span><span class="p">,</span>
+                <span class="n">partitioners</span><span class="o">=</span><span class="n">executorch_partitioners</span><span class="p">,</span>
+                <span class="n">compile_specs</span><span class="o">=</span><span class="n">executorch_compile_specs</span><span class="p">,</span>
+                <span class="n">backend_config</span><span class="o">=</span><span class="n">executorch_backend_config</span><span class="p">,</span>
+                <span class="n">constant_methods</span><span class="o">=</span><span class="n">executorch_constant_methods</span><span class="p">,</span>
+                <span class="n">transform_passes</span><span class="o">=</span><span class="n">executorch_transform_passes</span><span class="p">,</span>
+                <span class="n">compile_config</span><span class="o">=</span><span class="n">executorch_compile_config</span><span class="p">,</span>
+                <span class="n">generate_etrecord</span><span class="o">=</span><span class="n">executorch_generate_etrecord</span><span class="p">,</span>
+                <span class="n">weight_streaming_budget_per_engine</span><span class="o">=</span><span class="n">executorch_weight_streaming_budget_per_engine</span><span class="p">,</span>
+                <span class="n">use_cuda_graphs</span><span class="o">=</span><span class="n">use_cuda_graphs</span><span class="p">,</span>
+                <span class="n">zero_copy_kv</span><span class="o">=</span><span class="n">executorch_zero_copy_kv</span><span class="p">,</span>
+                <span class="n">external_engine_data</span><span class="o">=</span><span class="n">executorch_external_engine_data</span><span class="p">,</span>
             <span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
+                <span class="s2">"Attempted to serialize an exported program with an unsupported format. Exported programs support exported_program and aot_inductor"</span>
+            <span class="p">)</span>
+    <span class="k">elif</span> <span class="n">module_type</span> <span class="o">==</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">fx</span><span class="p">:</span>
+        <span class="c1"># torch.export truncates the engines' aliased KV outputs at the fx</span>
+        <span class="c1"># boundary, so a retraced program's signature omits an update the engine</span>
+        <span class="c1"># performs unless the mutations are re-declared; the legacy exporter</span>
+        <span class="c1"># instead exposes them at transform time. The declaration pass skips</span>
+        <span class="c1"># buffers that already carry a spec, so every branch below can run it</span>
+        <span class="c1"># whichever exporter produced the program. aot_inductor is left</span>
+        <span class="c1"># undeclared: whether an aliased in-place mutation survives</span>
+        <span class="c1"># functionalization under inductor is unverified.</span>
+        <span class="c1">#</span>
+        <span class="c1"># Copy-back is gated per-branch below: the legacy exporter declares it</span>
+        <span class="c1"># itself and consumes the trailing values while doing so.</span>
+        <span class="c1">#</span>
+        <span class="c1"># The program is discarded once saved, so it can share the module's</span>
+        <span class="c1"># tensors instead of copying every weight. Not with a caller's partitioner:</span>
+        <span class="c1"># its backend may free what it lowers, as CudaBackend's low_memory_mode</span>
+        <span class="c1"># does, and that would free the module's weights.</span>
+        <span class="n">share_tensors</span> <span class="o">=</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"exported_program"</span> <span class="ow">or</span> <span class="p">(</span>
+            <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"executorch"</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">executorch_partitioners</span>
+        <span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">retrace</span><span class="p">:</span>
+            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._exporter</span><span class="w"> </span><span class="kn">import</span> <span class="n">export</span>
+
             <span class="k">if</span> <span class="n">arg_inputs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
                 <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
-                    <span class="s2">"Provided model is a torch.export.ExportedProgram, inputs or arg_inputs is not necessary during save, it uses the inputs or arg_inputs provided during export and compile"</span>
-                <span class="p">)</span>
-            <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"exported_program"</span><span class="p">:</span>
-                <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._exporter</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-                    <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">,</span>
+                    <span class="s2">"Provided model is a torch.fx.GraphModule and retrace is False, inputs or arg_inputs is not necessary during save."</span>
                 <span class="p">)</span>
 
-                <span class="c1"># A retraced exported_program's signature omits the engines'</span>
-                <span class="c1"># aliased KV mutations, so declare them here -- before</span>
-                <span class="c1"># normalization, which rewrites the engine constants the pass</span>
-                <span class="c1"># reads aliased_io from.</span>
-                <span class="n">module</span> <span class="o">=</span> <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">(</span><span class="n">module</span><span class="p">)</span>
-                <span class="n">_normalize_engine_constants_to_python</span><span class="p">(</span><span class="n">module</span><span class="p">)</span>
+            <span class="c1"># Default for retrace=False is the legacy exporter (pure graph surgery,</span>
+            <span class="c1"># no re-execution). Override with use_legacy_exporter if provided.</span>
+            <span class="n">_use_legacy</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="n">use_legacy_exporter</span> <span class="k">if</span> <span class="n">use_legacy_exporter</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">True</span>
+            <span class="p">)</span>
+            <span class="n">exp_program</span> <span class="o">=</span> <span class="n">export</span><span class="p">(</span>
+                <span class="n">module</span><span class="p">,</span>
+                <span class="n">arg_inputs</span><span class="o">=</span><span class="n">arg_tensors</span><span class="p">,</span>
+                <span class="n">kwarg_inputs</span><span class="o">=</span><span class="n">kwarg_tensors</span><span class="p">,</span>
+                <span class="n">dynamic_shapes</span><span class="o">=</span><span class="n">dynamic_shapes</span><span class="p">,</span>
+                <span class="n">use_legacy_exporter</span><span class="o">=</span><span class="n">_use_legacy</span><span class="p">,</span>
+                <span class="n">share_tensors</span><span class="o">=</span><span class="n">share_tensors</span><span class="p">,</span>
+            <span class="p">)</span>
+
+            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._exporter</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+                <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">,</span>
+            <span class="p">)</span>
+
+            <span class="c1"># On this path the legacy exporter is what declares copy-back, except</span>
+            <span class="c1"># under output_format="executorch", where torch_tensorrt.executorch</span>
+            <span class="c1"># .export() declares it for whatever source shape it is handed. The</span>
+            <span class="c1"># remaining combination leaves it undeclared.</span>
+            <span class="k">if</span> <span class="p">(</span>
+                <span class="ow">not</span> <span class="n">_use_legacy</span>
+                <span class="ow">and</span> <span class="n">output_format</span> <span class="o">!=</span> <span class="s2">"executorch"</span>
+                <span class="ow">and</span> <span class="n">module</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"_copyback_mutation_buffers"</span><span class="p">)</span>
+            <span class="p">):</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+                    <span class="s2">"Module has non-KV mutable buffer(s) needing copy-back, but "</span>
+                    <span class="s2">"retrace=False with use_legacy_exporter=False does not declare "</span>
+                    <span class="s2">"them. The saved program's signature will not reflect those "</span>
+                    <span class="s2">"updates. Use the legacy exporter, or retrace=True."</span>
+                <span class="p">)</span>
+
+            <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"exported_program"</span><span class="p">:</span>
+                <span class="c1"># Must precede normalization, which rewrites the engine constants</span>
+                <span class="c1"># this pass reads aliased_io from.</span>
+                <span class="n">exp_program</span> <span class="o">=</span> <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">(</span><span class="n">exp_program</span><span class="p">)</span>
+                <span class="n">_normalize_engine_constants_to_python</span><span class="p">(</span><span class="n">exp_program</span><span class="p">)</span>
                 <span class="n">function_overload_with_kwargs</span><span class="p">(</span>
                     <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">save</span><span class="p">,</span>
-                    <span class="n">module</span><span class="p">,</span>
+                    <span class="n">exp_program</span><span class="p">,</span>
                     <span class="n">file_path</span><span class="p">,</span>
                     <span class="n">pickle_protocol</span><span class="o">=</span><span class="n">pickle_protocol</span><span class="p">,</span>
                     <span class="n">extra_files</span><span class="o">=</span><span class="n">extra_files</span><span class="p">,</span>
@@ -1731,7 +1712,7 @@ document.write(`
             <span class="k">elif</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"aot_inductor"</span><span class="p">:</span>
                 <span class="k">if</span> <span class="nb">any</span><span class="p">(</span>
                     <span class="nb">getattr</span><span class="p">(</span><span class="n">sub</span><span class="p">,</span> <span class="s2">"aliased_io"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-                    <span class="k">for</span> <span class="n">_sub_name</span><span class="p">,</span> <span class="n">sub</span> <span class="ow">in</span> <span class="n">module</span><span class="o">.</span><span class="n">graph_module</span><span class="o">.</span><span class="n">named_modules</span><span class="p">()</span>
+                    <span class="k">for</span> <span class="n">_sub_name</span><span class="p">,</span> <span class="n">sub</span> <span class="ow">in</span> <span class="n">module</span><span class="o">.</span><span class="n">named_modules</span><span class="p">()</span>
                 <span class="p">):</span>
                     <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
                         <span class="s2">"Module has TensorRT engine(s) with aliased I/O (e.g. KV-cache), "</span>
@@ -1744,13 +1725,14 @@ document.write(`
                     <span class="n">inductor_configs</span> <span class="o">=</span> <span class="n">kwargs</span><span class="p">[</span><span class="s2">"inductor_configs"</span><span class="p">]</span>
 
                 <span class="n">torch</span><span class="o">.</span><span class="n">_inductor</span><span class="o">.</span><span class="n">aoti_compile_and_package</span><span class="p">(</span>
-                    <span class="n">module</span><span class="p">,</span>
+                    <span class="n">exp_program</span><span class="p">,</span>
                     <span class="n">inductor_configs</span><span class="o">=</span><span class="n">inductor_configs</span><span class="p">,</span>
                     <span class="n">package_path</span><span class="o">=</span><span class="n">file_path</span><span class="p">,</span>
                 <span class="p">)</span>
             <span class="k">elif</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"executorch"</span><span class="p">:</span>
+                <span class="n">exp_program</span> <span class="o">=</span> <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">(</span><span class="n">exp_program</span><span class="p">)</span>
                 <span class="n">_save_as_executorch</span><span class="p">(</span>
-                    <span class="n">module</span><span class="p">,</span>
+                    <span class="n">exp_program</span><span class="p">,</span>
                     <span class="n">file_path</span><span class="p">,</span>
                     <span class="n">partitioners</span><span class="o">=</span><span class="n">executorch_partitioners</span><span class="p">,</span>
                     <span class="n">compile_specs</span><span class="o">=</span><span class="n">executorch_compile_specs</span><span class="p">,</span>
@@ -1768,51 +1750,29 @@ document.write(`
                 <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
                     <span class="s2">"Attempted to serialize an exported program with an unsupported format. Exported programs support exported_program and aot_inductor"</span>
                 <span class="p">)</span>
-    <span class="k">elif</span> <span class="n">module_type</span> <span class="o">==</span> <span class="n">_ModuleType</span><span class="o">.</span><span class="n">fx</span><span class="p">:</span>
-        <span class="c1"># The module type is torch.fx.GraphModule</span>
-        <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"torchscript"</span><span class="p">:</span>
-            <span class="n">module_ts</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span>
-                <span class="n">module</span><span class="p">,</span> <span class="n">arg_inputs</span><span class="p">,</span> <span class="n">example_kwarg_inputs</span><span class="o">=</span><span class="n">kwarg_inputs</span>
-            <span class="p">)</span>
-            <span class="n">function_overload_with_kwargs</span><span class="p">(</span>
-                <span class="n">torch</span><span class="o">.</span><span class="n">jit</span><span class="o">.</span><span class="n">save</span><span class="p">,</span>
-                <span class="n">module_ts</span><span class="p">,</span>
-                <span class="n">file_path</span><span class="p">,</span>
-                <span class="n">_extra_files</span><span class="o">=</span><span class="n">extra_files</span><span class="p">,</span>
-                <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
-            <span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="c1"># torch.export truncates the engines' aliased KV outputs at the fx</span>
-            <span class="c1"># boundary, so a retraced program's signature omits an update the engine</span>
-            <span class="c1"># performs unless the mutations are re-declared; the legacy exporter</span>
-            <span class="c1"># instead exposes them at transform time. The declaration pass skips</span>
-            <span class="c1"># buffers that already carry a spec, so every branch below can run it</span>
-            <span class="c1"># whichever exporter produced the program. aot_inductor is left</span>
-            <span class="c1"># undeclared: whether an aliased in-place mutation survives</span>
-            <span class="c1"># functionalization under inductor is unverified.</span>
-            <span class="c1">#</span>
-            <span class="c1"># Copy-back is gated per-branch below: the legacy exporter declares it</span>
-            <span class="c1"># itself and consumes the trailing values while doing so.</span>
-            <span class="c1">#</span>
-            <span class="c1"># The program is discarded once saved, so it can share the module's</span>
-            <span class="c1"># tensors instead of copying every weight. Not with a caller's partitioner:</span>
-            <span class="c1"># its backend may free what it lowers, as CudaBackend's low_memory_mode</span>
-            <span class="c1"># does, and that would free the module's weights.</span>
-            <span class="n">share_tensors</span> <span class="o">=</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"exported_program"</span> <span class="ow">or</span> <span class="p">(</span>
-                <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"executorch"</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">executorch_partitioners</span>
+            <span class="c1"># When retrace=True with a TRT-compiled GraphModule that has dynamic shapes,</span>
+            <span class="c1"># use torch.export.export on the inlined graph to get a fully</span>
+            <span class="c1"># standards-compliant ExportedProgram. Override with use_legacy_exporter</span>
+            <span class="c1"># if provided.</span>
+            <span class="n">has_symbolic_metadata</span> <span class="o">=</span> <span class="nb">any</span><span class="p">(</span>
+                <span class="nb">isinstance</span><span class="p">(</span><span class="n">dim</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">SymInt</span><span class="p">)</span>
+                <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">module</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span>
+                <span class="k">if</span> <span class="n">node</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"placeholder"</span> <span class="ow">and</span> <span class="s2">"val"</span> <span class="ow">in</span> <span class="n">node</span><span class="o">.</span><span class="n">meta</span>
+                <span class="k">for</span> <span class="n">dim</span> <span class="ow">in</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">meta</span><span class="p">[</span><span class="s2">"val"</span><span class="p">],</span> <span class="s2">"shape"</span><span class="p">,</span> <span class="p">[])</span>
             <span class="p">)</span>
-            <span class="k">if</span> <span class="ow">not</span> <span class="n">retrace</span><span class="p">:</span>
+            <span class="n">_use_legacy</span> <span class="o">=</span> <span class="kc">False</span>
+            <span class="k">if</span> <span class="n">has_symbolic_metadata</span> <span class="ow">and</span> <span class="n">dynamic_shapes</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
                 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._exporter</span><span class="w"> </span><span class="kn">import</span> <span class="n">export</span>
 
                 <span class="k">if</span> <span class="n">arg_inputs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-                    <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
-                        <span class="s2">"Provided model is a torch.fx.GraphModule and retrace is False, inputs or arg_inputs is not necessary during save."</span>
+                    <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
+                        <span class="s2">"Provided model is a torch.fx.GraphModule with dynamic shapes and retrace is True. "</span>
+                        <span class="s2">"Using existing symbolic metadata instead of retracing. Input specs are not necessary."</span>
                     <span class="p">)</span>
-
-                <span class="c1"># Default for retrace=False is the legacy exporter (pure graph surgery,</span>
-                <span class="c1"># no re-execution). Override with use_legacy_exporter if provided.</span>
+                <span class="c1"># Default for this path is the non-legacy exporter.</span>
                 <span class="n">_use_legacy</span> <span class="o">=</span> <span class="p">(</span>
-                    <span class="n">use_legacy_exporter</span> <span class="k">if</span> <span class="n">use_legacy_exporter</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">True</span>
+                    <span class="n">use_legacy_exporter</span> <span class="k">if</span> <span class="n">use_legacy_exporter</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="kc">False</span>
                 <span class="p">)</span>
                 <span class="n">exp_program</span> <span class="o">=</span> <span class="n">export</span><span class="p">(</span>
                     <span class="n">module</span><span class="p">,</span>
@@ -1822,211 +1782,100 @@ document.write(`
                     <span class="n">use_legacy_exporter</span><span class="o">=</span><span class="n">_use_legacy</span><span class="p">,</span>
                     <span class="n">share_tensors</span><span class="o">=</span><span class="n">share_tensors</span><span class="p">,</span>
                 <span class="p">)</span>
-
-                <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._exporter</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-                    <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">,</span>
-                <span class="p">)</span>
-
-                <span class="c1"># On this path the legacy exporter is what declares copy-back, except</span>
-                <span class="c1"># under output_format="executorch", where torch_tensorrt.executorch</span>
-                <span class="c1"># .export() declares it for whatever source shape it is handed. The</span>
-                <span class="c1"># remaining combination leaves it undeclared.</span>
-                <span class="k">if</span> <span class="p">(</span>
-                    <span class="ow">not</span> <span class="n">_use_legacy</span>
-                    <span class="ow">and</span> <span class="n">output_format</span> <span class="o">!=</span> <span class="s2">"executorch"</span>
-                    <span class="ow">and</span> <span class="n">module</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"_copyback_mutation_buffers"</span><span class="p">)</span>
-                <span class="p">):</span>
-                    <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
-                        <span class="s2">"Module has non-KV mutable buffer(s) needing copy-back, but "</span>
-                        <span class="s2">"retrace=False with use_legacy_exporter=False does not declare "</span>
-                        <span class="s2">"them. The saved program's signature will not reflect those "</span>
-                        <span class="s2">"updates. Use the legacy exporter, or retrace=True."</span>
-                    <span class="p">)</span>
-
-                <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"exported_program"</span><span class="p">:</span>
-                    <span class="c1"># Must precede normalization, which rewrites the engine constants</span>
-                    <span class="c1"># this pass reads aliased_io from.</span>
-                    <span class="n">exp_program</span> <span class="o">=</span> <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">(</span><span class="n">exp_program</span><span class="p">)</span>
-                    <span class="n">_normalize_engine_constants_to_python</span><span class="p">(</span><span class="n">exp_program</span><span class="p">)</span>
-                    <span class="n">function_overload_with_kwargs</span><span class="p">(</span>
-                        <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">save</span><span class="p">,</span>
-                        <span class="n">exp_program</span><span class="p">,</span>
-                        <span class="n">file_path</span><span class="p">,</span>
-                        <span class="n">pickle_protocol</span><span class="o">=</span><span class="n">pickle_protocol</span><span class="p">,</span>
-                        <span class="n">extra_files</span><span class="o">=</span><span class="n">extra_files</span><span class="p">,</span>
-                        <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
-                    <span class="p">)</span>
-                <span class="k">elif</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"aot_inductor"</span><span class="p">:</span>
-                    <span class="k">if</span> <span class="nb">any</span><span class="p">(</span>
-                        <span class="nb">getattr</span><span class="p">(</span><span class="n">sub</span><span class="p">,</span> <span class="s2">"aliased_io"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-                        <span class="k">for</span> <span class="n">_sub_name</span><span class="p">,</span> <span class="n">sub</span> <span class="ow">in</span> <span class="n">module</span><span class="o">.</span><span class="n">named_modules</span><span class="p">()</span>
-                    <span class="p">):</span>
-                        <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
-                            <span class="s2">"Module has TensorRT engine(s) with aliased I/O (e.g. KV-cache), "</span>
-                            <span class="s2">"but output_format='aot_inductor' does not declare those aliased "</span>
-                            <span class="s2">"outputs as buffer mutations. The saved program's signature will "</span>
-                            <span class="s2">"not reflect the in-place update."</span>
-                        <span class="p">)</span>
-                    <span class="n">inductor_configs</span> <span class="o">=</span> <span class="p">{}</span>
-                    <span class="k">if</span> <span class="s2">"inductor_configs"</span> <span class="ow">in</span> <span class="n">kwargs</span><span class="p">:</span>
-                        <span class="n">inductor_configs</span> <span class="o">=</span> <span class="n">kwargs</span><span class="p">[</span><span class="s2">"inductor_configs"</span><span class="p">]</span>
-
-                    <span class="n">torch</span><span class="o">.</span><span class="n">_inductor</span><span class="o">.</span><span class="n">aoti_compile_and_package</span><span class="p">(</span>
-                        <span class="n">exp_program</span><span class="p">,</span>
-                        <span class="n">inductor_configs</span><span class="o">=</span><span class="n">inductor_configs</span><span class="p">,</span>
-                        <span class="n">package_path</span><span class="o">=</span><span class="n">file_path</span><span class="p">,</span>
-                    <span class="p">)</span>
-                <span class="k">elif</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"executorch"</span><span class="p">:</span>
-                    <span class="n">exp_program</span> <span class="o">=</span> <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">(</span><span class="n">exp_program</span><span class="p">)</span>
-                    <span class="n">_save_as_executorch</span><span class="p">(</span>
-                        <span class="n">exp_program</span><span class="p">,</span>
-                        <span class="n">file_path</span><span class="p">,</span>
-                        <span class="n">partitioners</span><span class="o">=</span><span class="n">executorch_partitioners</span><span class="p">,</span>
-                        <span class="n">compile_specs</span><span class="o">=</span><span class="n">executorch_compile_specs</span><span class="p">,</span>
-                        <span class="n">backend_config</span><span class="o">=</span><span class="n">executorch_backend_config</span><span class="p">,</span>
-                        <span class="n">constant_methods</span><span class="o">=</span><span class="n">executorch_constant_methods</span><span class="p">,</span>
-                        <span class="n">transform_passes</span><span class="o">=</span><span class="n">executorch_transform_passes</span><span class="p">,</span>
-                        <span class="n">compile_config</span><span class="o">=</span><span class="n">executorch_compile_config</span><span class="p">,</span>
-                        <span class="n">generate_etrecord</span><span class="o">=</span><span class="n">executorch_generate_etrecord</span><span class="p">,</span>
-                        <span class="n">weight_streaming_budget_per_engine</span><span class="o">=</span><span class="n">executorch_weight_streaming_budget_per_engine</span><span class="p">,</span>
-                        <span class="n">use_cuda_graphs</span><span class="o">=</span><span class="n">use_cuda_graphs</span><span class="p">,</span>
-                        <span class="n">zero_copy_kv</span><span class="o">=</span><span class="n">executorch_zero_copy_kv</span><span class="p">,</span>
-                        <span class="n">external_engine_data</span><span class="o">=</span><span class="n">executorch_external_engine_data</span><span class="p">,</span>
-                    <span class="p">)</span>
-                <span class="k">else</span><span class="p">:</span>
-                    <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
-                        <span class="s2">"Attempted to serialize an exported program with an unsupported format. Exported programs support exported_program and aot_inductor"</span>
-                    <span class="p">)</span>
             <span class="k">else</span><span class="p">:</span>
-                <span class="c1"># When retrace=True with a TRT-compiled GraphModule that has dynamic shapes,</span>
-                <span class="c1"># use torch.export.export on the inlined graph to get a fully</span>
-                <span class="c1"># standards-compliant ExportedProgram. Override with use_legacy_exporter</span>
-                <span class="c1"># if provided.</span>
-                <span class="n">has_symbolic_metadata</span> <span class="o">=</span> <span class="nb">any</span><span class="p">(</span>
-                    <span class="nb">isinstance</span><span class="p">(</span><span class="n">dim</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">SymInt</span><span class="p">)</span>
-                    <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">module</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span>
-                    <span class="k">if</span> <span class="n">node</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"placeholder"</span> <span class="ow">and</span> <span class="s2">"val"</span> <span class="ow">in</span> <span class="n">node</span><span class="o">.</span><span class="n">meta</span>
-                    <span class="k">for</span> <span class="n">dim</span> <span class="ow">in</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">meta</span><span class="p">[</span><span class="s2">"val"</span><span class="p">],</span> <span class="s2">"shape"</span><span class="p">,</span> <span class="p">[])</span>
-                <span class="p">)</span>
-                <span class="n">_use_legacy</span> <span class="o">=</span> <span class="kc">False</span>
-                <span class="k">if</span> <span class="n">has_symbolic_metadata</span> <span class="ow">and</span> <span class="n">dynamic_shapes</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-                    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._exporter</span><span class="w"> </span><span class="kn">import</span> <span class="n">export</span>
-
-                    <span class="k">if</span> <span class="n">arg_inputs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-                        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
-                            <span class="s2">"Provided model is a torch.fx.GraphModule with dynamic shapes and retrace is True. "</span>
-                            <span class="s2">"Using existing symbolic metadata instead of retracing. Input specs are not necessary."</span>
-                        <span class="p">)</span>
-                    <span class="c1"># Default for this path is the non-legacy exporter.</span>
-                    <span class="n">_use_legacy</span> <span class="o">=</span> <span class="p">(</span>
-                        <span class="n">use_legacy_exporter</span>
-                        <span class="k">if</span> <span class="n">use_legacy_exporter</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
-                        <span class="k">else</span> <span class="kc">False</span>
-                    <span class="p">)</span>
-                    <span class="n">exp_program</span> <span class="o">=</span> <span class="n">export</span><span class="p">(</span>
-                        <span class="n">module</span><span class="p">,</span>
-                        <span class="n">arg_inputs</span><span class="o">=</span><span class="n">arg_tensors</span><span class="p">,</span>
-                        <span class="n">kwarg_inputs</span><span class="o">=</span><span class="n">kwarg_tensors</span><span class="p">,</span>
-                        <span class="n">dynamic_shapes</span><span class="o">=</span><span class="n">dynamic_shapes</span><span class="p">,</span>
-                        <span class="n">use_legacy_exporter</span><span class="o">=</span><span class="n">_use_legacy</span><span class="p">,</span>
-                        <span class="n">share_tensors</span><span class="o">=</span><span class="n">share_tensors</span><span class="p">,</span>
-                    <span class="p">)</span>
-                <span class="k">else</span><span class="p">:</span>
-                    <span class="c1"># Regular GraphModule or no dynamic shapes - retrace normally</span>
-                    <span class="k">if</span> <span class="n">has_symbolic_metadata</span><span class="p">:</span>
-                        <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
-                            <span class="s2">"The provided module has symbolic metadata and retrace is True, however there is no dynamic shapes information available either explicitly or derived from arg/kwarg inputs (torch_tensorrt.Input) "</span>
-                            <span class="s2">"This may lead to incorrect tracing and overly restrictive shape guards when the exported program is loaded. Please specify the dynamic shapes either explicitly or derived from arg/kwarg inputs"</span>
-                        <span class="p">)</span>
-
-                    <span class="k">if</span> <span class="p">(</span><span class="n">arg_inputs</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">arg_inputs</span> <span class="o">==</span> <span class="p">())</span> <span class="ow">and</span> <span class="p">(</span>
-                        <span class="n">kwarg_tensors</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">kwarg_tensors</span> <span class="o">==</span> <span class="p">{}</span>
-                    <span class="p">):</span>
-                        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
-                            <span class="s2">"Provided model is a torch.fx.GraphModule without existing shape metadata and retrace is True, however no inputs specs were provided. "</span>
-                            <span class="s2">"Please provide valid torch.Tensors or torch_tensorrt.Input objects as inputs to retrace and save the model"</span>
-                        <span class="p">)</span>
-                    <span class="n">exp_program</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">export</span><span class="p">(</span>
-                        <span class="n">module</span><span class="p">,</span>
-                        <span class="n">args</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span><span class="n">arg_tensors</span><span class="p">),</span>
-                        <span class="n">kwargs</span><span class="o">=</span><span class="n">kwarg_tensors</span><span class="p">,</span>
-                        <span class="n">dynamic_shapes</span><span class="o">=</span><span class="n">dynamic_shapes</span><span class="p">,</span>
-                        <span class="n">strict</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
-                    <span class="p">)</span>
-
-                <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._exporter</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-                    <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">,</span>
-                <span class="p">)</span>
-
-                <span class="c1"># create_trt_exp_program already declares the copy-back mutations and</span>
-                <span class="c1"># consumes their trailing outputs, so what trails the graph on that path</span>
-                <span class="c1"># is a genuine user output. Only the torch.export paths leave the values</span>
-                <span class="c1"># to be reclassified.</span>
-                <span class="n">_copyback_bufs</span> <span class="o">=</span> <span class="p">(</span>
-                    <span class="p">[]</span>
-                    <span class="k">if</span> <span class="n">_use_legacy</span>
-                    <span class="k">else</span> <span class="n">module</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"_copyback_mutation_buffers"</span><span class="p">,</span> <span class="p">[])</span>
-                <span class="p">)</span>
-
-                <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"aot_inductor"</span> <span class="ow">and</span> <span class="nb">any</span><span class="p">(</span>
-                    <span class="nb">getattr</span><span class="p">(</span><span class="n">sub</span><span class="p">,</span> <span class="s2">"aliased_io"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-                    <span class="k">for</span> <span class="n">_sub_name</span><span class="p">,</span> <span class="n">sub</span> <span class="ow">in</span> <span class="n">module</span><span class="o">.</span><span class="n">named_modules</span><span class="p">()</span>
-                <span class="p">):</span>
+                <span class="c1"># Regular GraphModule or no dynamic shapes - retrace normally</span>
+                <span class="k">if</span> <span class="n">has_symbolic_metadata</span><span class="p">:</span>
                     <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
-                        <span class="s2">"Module has TensorRT engine(s) with aliased I/O (e.g. KV-cache), "</span>
-                        <span class="s2">"but output_format='aot_inductor' does not declare those aliased "</span>
-                        <span class="s2">"outputs as buffer mutations. The saved program's signature will "</span>
-                        <span class="s2">"not reflect the in-place update."</span>
+                        <span class="s2">"The provided module has symbolic metadata and retrace is True, however there is no dynamic shapes information available either explicitly or derived from arg/kwarg inputs (torch_tensorrt.Input) "</span>
+                        <span class="s2">"This may lead to incorrect tracing and overly restrictive shape guards when the exported program is loaded. Please specify the dynamic shapes either explicitly or derived from arg/kwarg inputs"</span>
                     <span class="p">)</span>
 
-                <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"exported_program"</span><span class="p">:</span>
-                    <span class="c1"># Must precede normalization, which rewrites the engine constants</span>
-                    <span class="c1"># this pass reads aliased_io from.</span>
-                    <span class="n">exp_program</span> <span class="o">=</span> <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">(</span>
-                        <span class="n">exp_program</span><span class="p">,</span> <span class="n">copyback_buffers</span><span class="o">=</span><span class="n">_copyback_bufs</span>
+                <span class="k">if</span> <span class="p">(</span><span class="n">arg_inputs</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">arg_inputs</span> <span class="o">==</span> <span class="p">())</span> <span class="ow">and</span> <span class="p">(</span>
+                    <span class="n">kwarg_tensors</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">kwarg_tensors</span> <span class="o">==</span> <span class="p">{}</span>
+                <span class="p">):</span>
+                    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                        <span class="s2">"Provided model is a torch.fx.GraphModule without existing shape metadata and retrace is True, however no inputs specs were provided. "</span>
+                        <span class="s2">"Please provide valid torch.Tensors or torch_tensorrt.Input objects as inputs to retrace and save the model"</span>
                     <span class="p">)</span>
-                    <span class="n">_normalize_engine_constants_to_python</span><span class="p">(</span><span class="n">exp_program</span><span class="p">)</span>
-                    <span class="n">function_overload_with_kwargs</span><span class="p">(</span>
-                        <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">save</span><span class="p">,</span>
-                        <span class="n">exp_program</span><span class="p">,</span>
-                        <span class="n">file_path</span><span class="p">,</span>
-                        <span class="n">pickle_protocol</span><span class="o">=</span><span class="n">pickle_protocol</span><span class="p">,</span>
-                        <span class="n">extra_files</span><span class="o">=</span><span class="n">extra_files</span><span class="p">,</span>
-                        <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
-                    <span class="p">)</span>
-                <span class="k">elif</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"aot_inductor"</span><span class="p">:</span>
-                    <span class="n">inductor_configs</span> <span class="o">=</span> <span class="p">{}</span>
-                    <span class="k">if</span> <span class="s2">"inductor_configs"</span> <span class="ow">in</span> <span class="n">kwargs</span><span class="p">:</span>
-                        <span class="n">inductor_configs</span> <span class="o">=</span> <span class="n">kwargs</span><span class="p">[</span><span class="s2">"inductor_configs"</span><span class="p">]</span>
+                <span class="n">exp_program</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">export</span><span class="p">(</span>
+                    <span class="n">module</span><span class="p">,</span>
+                    <span class="n">args</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span><span class="n">arg_tensors</span><span class="p">),</span>
+                    <span class="n">kwargs</span><span class="o">=</span><span class="n">kwarg_tensors</span><span class="p">,</span>
+                    <span class="n">dynamic_shapes</span><span class="o">=</span><span class="n">dynamic_shapes</span><span class="p">,</span>
+                    <span class="n">strict</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+                <span class="p">)</span>
 
-                    <span class="n">torch</span><span class="o">.</span><span class="n">_inductor</span><span class="o">.</span><span class="n">aoti_compile_and_package</span><span class="p">(</span>
-                        <span class="n">exp_program</span><span class="p">,</span>
-                        <span class="n">inductor_configs</span><span class="o">=</span><span class="n">inductor_configs</span><span class="p">,</span>
-                        <span class="n">package_path</span><span class="o">=</span><span class="n">file_path</span><span class="p">,</span>
-                    <span class="p">)</span>
-                <span class="k">elif</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"executorch"</span><span class="p">:</span>
-                    <span class="n">exp_program</span> <span class="o">=</span> <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">(</span>
-                        <span class="n">exp_program</span><span class="p">,</span> <span class="n">copyback_buffers</span><span class="o">=</span><span class="n">_copyback_bufs</span>
-                    <span class="p">)</span>
-                    <span class="n">_save_as_executorch</span><span class="p">(</span>
-                        <span class="n">exp_program</span><span class="p">,</span>
-                        <span class="n">file_path</span><span class="p">,</span>
-                        <span class="n">partitioners</span><span class="o">=</span><span class="n">executorch_partitioners</span><span class="p">,</span>
-                        <span class="n">compile_specs</span><span class="o">=</span><span class="n">executorch_compile_specs</span><span class="p">,</span>
-                        <span class="n">backend_config</span><span class="o">=</span><span class="n">executorch_backend_config</span><span class="p">,</span>
-                        <span class="n">constant_methods</span><span class="o">=</span><span class="n">executorch_constant_methods</span><span class="p">,</span>
-                        <span class="n">transform_passes</span><span class="o">=</span><span class="n">executorch_transform_passes</span><span class="p">,</span>
-                        <span class="n">compile_config</span><span class="o">=</span><span class="n">executorch_compile_config</span><span class="p">,</span>
-                        <span class="n">generate_etrecord</span><span class="o">=</span><span class="n">executorch_generate_etrecord</span><span class="p">,</span>
-                        <span class="n">weight_streaming_budget_per_engine</span><span class="o">=</span><span class="n">executorch_weight_streaming_budget_per_engine</span><span class="p">,</span>
-                        <span class="n">use_cuda_graphs</span><span class="o">=</span><span class="n">use_cuda_graphs</span><span class="p">,</span>
-                        <span class="n">zero_copy_kv</span><span class="o">=</span><span class="n">executorch_zero_copy_kv</span><span class="p">,</span>
-                        <span class="n">external_engine_data</span><span class="o">=</span><span class="n">executorch_external_engine_data</span><span class="p">,</span>
-                    <span class="p">)</span>
-                <span class="k">else</span><span class="p">:</span>
-                    <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
-                        <span class="s2">"Attempted to serialize an exported program with an unsupported format. Exported programs support exported_program and aot_inductor"</span>
-                    <span class="p">)</span></div>
+            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._exporter</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+                <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">,</span>
+            <span class="p">)</span>
+
+            <span class="c1"># create_trt_exp_program already declares the copy-back mutations and</span>
+            <span class="c1"># consumes their trailing outputs, so what trails the graph on that path</span>
+            <span class="c1"># is a genuine user output. Only the torch.export paths leave the values</span>
+            <span class="c1"># to be reclassified.</span>
+            <span class="n">_copyback_bufs</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="p">[]</span> <span class="k">if</span> <span class="n">_use_legacy</span> <span class="k">else</span> <span class="n">module</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"_copyback_mutation_buffers"</span><span class="p">,</span> <span class="p">[])</span>
+            <span class="p">)</span>
+
+            <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"aot_inductor"</span> <span class="ow">and</span> <span class="nb">any</span><span class="p">(</span>
+                <span class="nb">getattr</span><span class="p">(</span><span class="n">sub</span><span class="p">,</span> <span class="s2">"aliased_io"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+                <span class="k">for</span> <span class="n">_sub_name</span><span class="p">,</span> <span class="n">sub</span> <span class="ow">in</span> <span class="n">module</span><span class="o">.</span><span class="n">named_modules</span><span class="p">()</span>
+            <span class="p">):</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+                    <span class="s2">"Module has TensorRT engine(s) with aliased I/O (e.g. KV-cache), "</span>
+                    <span class="s2">"but output_format='aot_inductor' does not declare those aliased "</span>
+                    <span class="s2">"outputs as buffer mutations. The saved program's signature will "</span>
+                    <span class="s2">"not reflect the in-place update."</span>
+                <span class="p">)</span>
+
+            <span class="k">if</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"exported_program"</span><span class="p">:</span>
+                <span class="c1"># Must precede normalization, which rewrites the engine constants</span>
+                <span class="c1"># this pass reads aliased_io from.</span>
+                <span class="n">exp_program</span> <span class="o">=</span> <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">(</span>
+                    <span class="n">exp_program</span><span class="p">,</span> <span class="n">copyback_buffers</span><span class="o">=</span><span class="n">_copyback_bufs</span>
+                <span class="p">)</span>
+                <span class="n">_normalize_engine_constants_to_python</span><span class="p">(</span><span class="n">exp_program</span><span class="p">)</span>
+                <span class="n">function_overload_with_kwargs</span><span class="p">(</span>
+                    <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">save</span><span class="p">,</span>
+                    <span class="n">exp_program</span><span class="p">,</span>
+                    <span class="n">file_path</span><span class="p">,</span>
+                    <span class="n">pickle_protocol</span><span class="o">=</span><span class="n">pickle_protocol</span><span class="p">,</span>
+                    <span class="n">extra_files</span><span class="o">=</span><span class="n">extra_files</span><span class="p">,</span>
+                    <span class="o">**</span><span class="n">kwargs</span><span class="p">,</span>
+                <span class="p">)</span>
+            <span class="k">elif</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"aot_inductor"</span><span class="p">:</span>
+                <span class="n">inductor_configs</span> <span class="o">=</span> <span class="p">{}</span>
+                <span class="k">if</span> <span class="s2">"inductor_configs"</span> <span class="ow">in</span> <span class="n">kwargs</span><span class="p">:</span>
+                    <span class="n">inductor_configs</span> <span class="o">=</span> <span class="n">kwargs</span><span class="p">[</span><span class="s2">"inductor_configs"</span><span class="p">]</span>
+
+                <span class="n">torch</span><span class="o">.</span><span class="n">_inductor</span><span class="o">.</span><span class="n">aoti_compile_and_package</span><span class="p">(</span>
+                    <span class="n">exp_program</span><span class="p">,</span>
+                    <span class="n">inductor_configs</span><span class="o">=</span><span class="n">inductor_configs</span><span class="p">,</span>
+                    <span class="n">package_path</span><span class="o">=</span><span class="n">file_path</span><span class="p">,</span>
+                <span class="p">)</span>
+            <span class="k">elif</span> <span class="n">output_format</span> <span class="o">==</span> <span class="s2">"executorch"</span><span class="p">:</span>
+                <span class="n">exp_program</span> <span class="o">=</span> <span class="n">_declare_aliased_kv_mutations_on_ep</span><span class="p">(</span>
+                    <span class="n">exp_program</span><span class="p">,</span> <span class="n">copyback_buffers</span><span class="o">=</span><span class="n">_copyback_bufs</span>
+                <span class="p">)</span>
+                <span class="n">_save_as_executorch</span><span class="p">(</span>
+                    <span class="n">exp_program</span><span class="p">,</span>
+                    <span class="n">file_path</span><span class="p">,</span>
+                    <span class="n">partitioners</span><span class="o">=</span><span class="n">executorch_partitioners</span><span class="p">,</span>
+                    <span class="n">compile_specs</span><span class="o">=</span><span class="n">executorch_compile_specs</span><span class="p">,</span>
+                    <span class="n">backend_config</span><span class="o">=</span><span class="n">executorch_backend_config</span><span class="p">,</span>
+                    <span class="n">constant_methods</span><span class="o">=</span><span class="n">executorch_constant_methods</span><span class="p">,</span>
+                    <span class="n">transform_passes</span><span class="o">=</span><span class="n">executorch_transform_passes</span><span class="p">,</span>
+                    <span class="n">compile_config</span><span class="o">=</span><span class="n">executorch_compile_config</span><span class="p">,</span>
+                    <span class="n">generate_etrecord</span><span class="o">=</span><span class="n">executorch_generate_etrecord</span><span class="p">,</span>
+                    <span class="n">weight_streaming_budget_per_engine</span><span class="o">=</span><span class="n">executorch_weight_streaming_budget_per_engine</span><span class="p">,</span>
+                    <span class="n">use_cuda_graphs</span><span class="o">=</span><span class="n">use_cuda_graphs</span><span class="p">,</span>
+                    <span class="n">zero_copy_kv</span><span class="o">=</span><span class="n">executorch_zero_copy_kv</span><span class="p">,</span>
+                    <span class="n">external_engine_data</span><span class="o">=</span><span class="n">executorch_external_engine_data</span><span class="p">,</span>
+                <span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
+                    <span class="s2">"Attempted to serialize an exported program with an unsupported format. Exported programs support exported_program and aot_inductor"</span>
+                <span class="p">)</span></div>
 
 
 

@@ -37,6 +37,9 @@ struct EngineHandle {
   // the same device and weight streaming request, so the weights are on the device once. The context
   // and everything below it stay this handle's own.
   std::shared_ptr<nvinfer1::ICudaEngine> engine;
+#ifdef TRT_MAJOR_RTX
+  TRTUniquePtr<nvinfer1::IRuntimeConfig> runtime_config;
+#endif
   TRTUniquePtr<nvinfer1::IExecutionContext> exec_ctx;
   std::vector<std::string> input_binding_names;
   std::vector<std::string> output_binding_names;
@@ -57,6 +60,9 @@ struct EngineHandle {
   uint64_t shape_epoch = 0;
   // Whether inferShapes has succeeded since the shapes or the profile last changed.
   bool shapes_inferred = false;
+  // What exec_ctx reports for each output's shape, read right after inferShapes succeeds, so a call whose shapes
+  // did not change skips one TensorRT lookup by name per output.
+  std::vector<nvinfer1::Dims> output_dims;
   size_t num_inputs = 0;
   size_t num_outputs = 0;
   // The ExecuTorch type of each binding, inputs then outputs, read once at init so execute() checks each
