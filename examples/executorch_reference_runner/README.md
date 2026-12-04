@@ -64,7 +64,7 @@ You need:
 
 ```bash
 # The ExecuTorch commit pinned in MODULE.bazel.
-EXECUTORCH_REF="${EXECUTORCH_REF:-1daaf36236b3223111d3ae3cd832931ea7de3c62}"
+EXECUTORCH_REF="${EXECUTORCH_REF:-0c1d31a9c598f08d380bae2d8b1de81927af3958}"
 git clone --filter=blob:none --no-checkout https://github.com/pytorch/executorch.git executorch
 pushd executorch
 git fetch --depth 1 origin "${EXECUTORCH_REF}"

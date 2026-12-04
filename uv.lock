@@ -778,7 +778,7 @@ wheels = [
 
 [[package]]
 name = "executorch"
-version = "1.6.0.dev20261105+cu132"
+version = "1.6.0.dev20261202+cu132"
 source = { registry = "https://download.pytorch.org/whl/nightly/cu132" }
 dependencies = [
     { name = "coremltools", marker = "(python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform != 'win32') or (python_full_version >= '3.14' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext') or (platform_machine != 'x86_64' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext') or (sys_platform == 'win32' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
@@ -799,23 +799,23 @@ dependencies = [
     { name = "scikit-learn", marker = "(python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform != 'win32') or (python_full_version >= '3.14' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext') or (platform_machine != 'x86_64' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext') or (sys_platform == 'win32' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
     { name = "sympy" },
     { name = "tabulate" },
-    { name = "torchao", version = "0.19.0.dev20261029+cpu", source = { registry = "https://download.pytorch.org/whl/nightly/cpu" }, marker = "sys_platform == 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
-    { name = "torchao", version = "0.19.0.dev20261029+cu132", source = { registry = "https://download.pytorch.org/whl/nightly/cu132" }, marker = "sys_platform != 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
+    { name = "torchao", version = "0.19.0.dev20261203+cpu", source = { registry = "https://download.pytorch.org/whl/nightly/cpu" }, marker = "sys_platform == 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
+    { name = "torchao", version = "0.19.0.dev20261203+cu132", source = { registry = "https://download.pytorch.org/whl/nightly/cu132" }, marker = "sys_platform != 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
     { name = "typing-extensions" },
 ]
 wheels = [
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp311-cp311-manylinux_2_28_aarch64.whl", upload-time = "2026-11-05T12:07:51Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp311-cp311-manylinux_2_28_x86_64.whl", upload-time = "2026-11-05T12:20:08Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp311-cp311-win_amd64.whl", upload-time = "2026-11-05T12:49:19Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp312-cp312-manylinux_2_28_aarch64.whl", upload-time = "2026-11-05T12:07:58Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp312-cp312-manylinux_2_28_x86_64.whl", upload-time = "2026-11-05T12:20:08Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp312-cp312-win_amd64.whl", upload-time = "2026-11-05T12:49:22Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp313-cp313-manylinux_2_28_aarch64.whl", upload-time = "2026-11-05T12:07:52Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp313-cp313-manylinux_2_28_x86_64.whl", upload-time = "2026-11-05T12:20:03Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp313-cp313-win_amd64.whl", upload-time = "2026-11-05T12:49:20Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp314-cp314-manylinux_2_28_aarch64.whl", upload-time = "2026-11-05T12:07:51Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp314-cp314-manylinux_2_28_x86_64.whl", upload-time = "2026-11-05T12:20:14Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261105%2Bcu132-cp314-cp314-win_amd64.whl", upload-time = "2026-11-05T12:49:24Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp311-cp311-manylinux_2_28_aarch64.whl", upload-time = "2026-12-02T12:15:37Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp311-cp311-manylinux_2_28_x86_64.whl", upload-time = "2026-12-02T12:31:51Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp311-cp311-win_amd64.whl", upload-time = "2026-12-02T12:57:41Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp312-cp312-manylinux_2_28_aarch64.whl", upload-time = "2026-12-02T12:15:42Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp312-cp312-manylinux_2_28_x86_64.whl", upload-time = "2026-12-02T12:31:45Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp312-cp312-win_amd64.whl", upload-time = "2026-12-02T12:57:41Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp313-cp313-manylinux_2_28_aarch64.whl", upload-time = "2026-12-02T12:15:43Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp313-cp313-manylinux_2_28_x86_64.whl", upload-time = "2026-12-02T12:31:46Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp313-cp313-win_amd64.whl", upload-time = "2026-12-02T12:57:50Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp314-cp314-manylinux_2_28_aarch64.whl", upload-time = "2026-12-02T12:15:35Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp314-cp314-manylinux_2_28_x86_64.whl", upload-time = "2026-12-02T12:31:43Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp314-cp314-win_amd64.whl", upload-time = "2026-12-02T12:57:38Z" },
 ]
 
 [[package]]
@@ -3477,50 +3477,50 @@ wheels = [
 
 [[package]]
 name = "tensorrt"
-version = "11.4.0.106"
+version = "11.5.0.63"
 source = { registry = "https://pypi.nvidia.com/" }
 dependencies = [
     { name = "tensorrt-cu13", marker = "sys_platform != 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
 ]
-sdist = { url = "https://pypi.nvidia.com/tensorrt/tensorrt-11.4.0.106.tar.gz", hash = "sha256:5cba2c13470b578788ca4a344e53dc7a9fdfe7aba78673a8d4849e8af13b54f5" }
+sdist = { url = "https://pypi.nvidia.com/tensorrt/tensorrt-11.5.0.63.tar.gz", hash = "sha256:291965245b3b283eb11eafcf43cab4ca5352d9a734e9cf91d4c17522d799967a" }
 
 [[package]]
 name = "tensorrt-cu13"
-version = "11.4.0.106"
+version = "11.5.0.63"
 source = { registry = "https://pypi.nvidia.com/" }
 dependencies = [
     { name = "tensorrt-cu13-bindings" },
     { name = "tensorrt-cu13-libs" },
 ]
-sdist = { url = "https://pypi.nvidia.com/tensorrt-cu13/tensorrt_cu13-11.4.0.106.tar.gz", hash = "sha256:ae8489f9e0b9593eaa67ced3422864f5d5d597bbcb2caafb58f8afb293977271" }
+sdist = { url = "https://pypi.nvidia.com/tensorrt-cu13/tensorrt_cu13-11.5.0.63.tar.gz", hash = "sha256:4c76804934c95650235d4d982d82a7778d5eac2b94455ab742c8bada9cfa252d" }
 
 [[package]]
 name = "tensorrt-cu13-bindings"
-version = "11.4.0.106"
+version = "11.5.0.63"
 source = { registry = "https://pypi.nvidia.com/" }
 wheels = [
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp311-none-manylinux_2_28_x86_64.whl", hash = "sha256:d072ac2a095e2be749fefc847adfb25d5ebe70303401df62ede8fe67a59f27fc" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp311-none-manylinux_2_35_aarch64.whl", hash = "sha256:e4aec79137bd5a822bde0b68b7cb439657dc89896ab8646bd05ec21ed0105ea9" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp311-none-win_amd64.whl", hash = "sha256:92cd3e441084dd9c7944a4d9a09d24042a2c794d1266934e6b5316b93a8ee3d9" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp312-none-manylinux_2_28_x86_64.whl", hash = "sha256:5fc7a6c412881f7212030893bd5531b1a0ff415c72c7678dfe4ead7a7765b38d" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp312-none-manylinux_2_35_aarch64.whl", hash = "sha256:b5e20f07857f1065ecc80cfb319acf62bd39755b512baa8e1932014edf1aab6c" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp312-none-win_amd64.whl", hash = "sha256:29f4a027db683f5b86824cc7df79d357a1b6f3b8401761ef6497c1ae81f21dc3" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp313-none-manylinux_2_28_x86_64.whl", hash = "sha256:bac9a362c9189b5f5dd0444213913846e4b46003237834958e890eff57d86ed5" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp313-none-manylinux_2_35_aarch64.whl", hash = "sha256:9b070517bbd1ae157a60a07fc6a9f5a055aecf7b160fa3ef679ad08beb440982" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp313-none-win_amd64.whl", hash = "sha256:9a6027837063208e5f9239640bd7b8f5fad525ab99323a6e8337f091538d6fad" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp314-none-manylinux_2_28_x86_64.whl", hash = "sha256:233f5f02af7940b7cf15a5b526fc16b203d93181473a58588937bf401ca1d293" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp314-none-manylinux_2_35_aarch64.whl", hash = "sha256:e6398a45a2b059f22efca25cb0f00d286fea9dceb44ddb1b5bce5c322b97e618" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.4.0.106-cp314-none-win_amd64.whl", hash = "sha256:b5e2f99fbb5e7279479317f08f42b98b2ecedc1eff8413c4be57bdb91b2b317f" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp311-none-manylinux_2_28_x86_64.whl", hash = "sha256:f2300990ad4036926b52510afe3d38d9a6b8a16c865c10afb6d380e14674add3" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp311-none-manylinux_2_35_aarch64.whl", hash = "sha256:83d42142046d39f51b42ccb6ec064f6280114585d9edbc80c9f1379714347564" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp311-none-win_amd64.whl", hash = "sha256:515554ce00e122cd2583137fadbeed2383bdbdd29bd81dffae4435c7f793d2d3" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp312-none-manylinux_2_28_x86_64.whl", hash = "sha256:fb210dd6fd291c57c449f18a4ae5fffd1ccd6598bd2ccc420e51d253fbb9d16a" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp312-none-manylinux_2_35_aarch64.whl", hash = "sha256:a92154698ad0665896cad29974ef8d0b9f4fac8528bc9420e57a64b773eff3db" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp312-none-win_amd64.whl", hash = "sha256:f33ec48e513dc3c68a075b109f50893c06968d42a615b6b05047345fda39ca0f" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp313-none-manylinux_2_28_x86_64.whl", hash = "sha256:30a6be939e66418e3ad494f76eb07a4e91e52d4e553b988d650d67e2e8d78c22" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp313-none-manylinux_2_35_aarch64.whl", hash = "sha256:216cca2dba8916e3cbceb690d85f1a471533942e7cdf8d638333db8db0bf0d69" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp313-none-win_amd64.whl", hash = "sha256:7848584b512fac83419de39071ceb16efcfac9706e0909607892e1207a137ef6" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp314-none-manylinux_2_28_x86_64.whl", hash = "sha256:d0dcd7f07a7ab9f79e213805032f183b6ef0a2b1f300eb82b2dfd4a393cd183f" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp314-none-manylinux_2_35_aarch64.whl", hash = "sha256:e19429cd72dfb5cf775973ef34b0225f84e436b60e30cded803b4b3b2dfbbf90" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-bindings/tensorrt_cu13_bindings-11.5.0.63-cp314-none-win_amd64.whl", hash = "sha256:a0485052f56c0ffe1fab3784db3581e818fd5ad6ad5e1e41c1384cf95d31d8f6" },
 ]
 
 [[package]]
 name = "tensorrt-cu13-libs"
-version = "11.4.0.106"
+version = "11.5.0.63"
 source = { registry = "https://pypi.nvidia.com/" }
 wheels = [
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-libs/tensorrt_cu13_libs-11.4.0.106-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:c538a1d6203e2f5de0604ddadcf4e1df4099c645e0b58201754fb281f5d562de" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-libs/tensorrt_cu13_libs-11.4.0.106-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:1d521cda14e86b8785ccd85de9ce47de61db04837f802a677d497d95d4d2343c" },
-    { url = "https://pypi.nvidia.com/tensorrt-cu13-libs/tensorrt_cu13_libs-11.4.0.106-py3-none-win_amd64.whl", hash = "sha256:4d6a6e8b644f7f24df686c13809de7935eb3878d2a48cda1c7342c31143d4c16" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-libs/tensorrt_cu13_libs-11.5.0.63-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:56f4b6764cf86ed22202234b7a89d22a6b817493ab76f0c9d1a8d55d8497efdc" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-libs/tensorrt_cu13_libs-11.5.0.63-py3-none-manylinux_2_35_aarch64.whl", hash = "sha256:40787f61b12232cf53658e8404adadf2315f05d6fa6f52cc294efad6dcd85b97" },
+    { url = "https://pypi.nvidia.com/tensorrt-cu13-libs/tensorrt_cu13_libs-11.5.0.63-py3-none-win_amd64.whl", hash = "sha256:d656f2e523e822993915ef8d7b70557afab69182f19315ddc8c326eacef2d645" },
 ]
 
 [[package]]
@@ -3778,23 +3778,23 @@ test-ext = [
 ]
 torchao-quantization = [
     { name = "mslk", marker = "sys_platform != 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
-    { name = "torchao", version = "0.19.0.dev20261029+cpu", source = { registry = "https://download.pytorch.org/whl/nightly/cpu" }, marker = "sys_platform == 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
-    { name = "torchao", version = "0.19.0.dev20261029+cu132", source = { registry = "https://download.pytorch.org/whl/nightly/cu132" }, marker = "sys_platform != 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
+    { name = "torchao", version = "0.19.0.dev20261203+cpu", source = { registry = "https://download.pytorch.org/whl/nightly/cpu" }, marker = "sys_platform == 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
+    { name = "torchao", version = "0.19.0.dev20261203+cu132", source = { registry = "https://download.pytorch.org/whl/nightly/cu132" }, marker = "sys_platform != 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "dllist" },
-    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'all') or (sys_platform == 'linux' and extra == 'all')", specifier = ">=1.6.0.dev20261105,<1.7" },
-    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'executorch') or (sys_platform == 'linux' and extra == 'executorch')", specifier = ">=1.6.0.dev20261105,<1.7" },
+    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'all') or (sys_platform == 'linux' and extra == 'all')", specifier = ">=1.6.0.dev20261202,<1.7" },
+    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'executorch') or (sys_platform == 'linux' and extra == 'executorch')", specifier = ">=1.6.0.dev20261202,<1.7" },
     { name = "filelock", specifier = ">=4.2.1" },
     { name = "numpy" },
     { name = "packaging", specifier = ">=23" },
     { name = "psutil" },
-    { name = "tensorrt", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=11.4.0,<11.5.0" },
-    { name = "tensorrt-cu13", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=11.4.0,<11.5.0" },
-    { name = "tensorrt-cu13-bindings", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=11.4.0,<11.5.0" },
-    { name = "tensorrt-cu13-libs", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=11.4.0,<11.5.0" },
+    { name = "tensorrt", marker = "platform_machine == 'aarch64' and sys_platform == 'linux'", specifier = ">=11.5.0,<11.6.0" },
+    { name = "tensorrt-cu13", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=11.5.0,<11.6.0" },
+    { name = "tensorrt-cu13-bindings", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=11.5.0,<11.6.0" },
+    { name = "tensorrt-cu13-libs", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=11.5.0,<11.6.0" },
     { name = "torch", specifier = ">=2.16.0.dev0,<2.17.0", index = "https://download.pytorch.org/whl/nightly/cu132" },
     { name = "typing-extensions", specifier = ">=4.7.0" },
 ]
@@ -3890,7 +3890,7 @@ torchao-quantization = [
 
 [[package]]
 name = "torchao"
-version = "0.19.0.dev20261029+cpu"
+version = "0.19.0.dev20261203+cpu"
 source = { registry = "https://download.pytorch.org/whl/nightly/cpu" }
 resolution-markers = [
     "python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32'",
@@ -3899,13 +3899,13 @@ resolution-markers = [
     "python_full_version < '3.11.5' and platform_machine == 'AMD64' and sys_platform == 'win32'",
 ]
 wheels = [
-    { url = "https://download.pytorch.org/whl/nightly/cpu/torchao-0.19.0.dev20261029%2Bcpu-cp310-abi3-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", upload-time = "2026-10-29T00:35:48Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cpu/torchao-0.19.0.dev20261029%2Bcpu-py3-none-any.whl", upload-time = "2026-10-29T00:22:57Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cpu/torchao-0.19.0.dev20261203%2Bcpu-cp310-abi3-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", upload-time = "2026-12-03T00:42:16Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cpu/torchao-0.19.0.dev20261203%2Bcpu-py3-none-any.whl", upload-time = "2026-12-03T00:43:51Z" },
 ]
 
 [[package]]
 name = "torchao"
-version = "0.19.0.dev20261029+cu132"
+version = "0.19.0.dev20261203+cu132"
 source = { registry = "https://download.pytorch.org/whl/nightly/cu132" }
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'linux'",
@@ -3914,8 +3914,8 @@ resolution-markers = [
     "python_full_version < '3.11.5' and sys_platform == 'linux'",
 ]
 wheels = [
-    { url = "https://download.pytorch.org/whl/nightly/cu132/torchao-0.19.0.dev20261029%2Bcu132-cp310-abi3-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", upload-time = "2026-10-29T00:35:42Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/torchao-0.19.0.dev20261029%2Bcu132-cp310-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", upload-time = "2026-10-29T00:22:59Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/torchao-0.19.0.dev20261203%2Bcu132-cp310-abi3-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", upload-time = "2026-12-03T00:37:39Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/torchao-0.19.0.dev20261203%2Bcu132-cp310-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl", upload-time = "2026-12-03T00:45:17Z" },
 ]
 
 [[package]]

@@ -205,7 +205,7 @@ export CU_VERSION=cu132
 export CHANNEL=nightly
 export BUILD_VERSION=0.3.0.dev0
 export TORCH_INSTALL_PATH="$(python -c 'import torch; print(torch.__path__[0])')"
-export TENSORRT_CUDA_VERSION_UPPER_BOUND=13.4
+export TENSORRT_CUDA_VERSION_UPPER_BOUND=13.5
 export TENSORRT_RTX_CUDA_VERSION_UPPER_BOUND=13.4
 envsubst < toolchains/ci_workspaces/MODULE.bazel.tmpl > MODULE.bazel
 ```
@@ -222,7 +222,7 @@ python -m pip install pyyaml patchelf tensorrt-cu13 \
   --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" \
   --extra-index-url "https://download.pytorch.org/whl/test/${CU_VERSION}" \
   --extra-index-url https://pypi.nvidia.com/ \
-  "executorch==1.6.0.dev20261105"
+  "executorch==1.6.0.dev20261202"
 export TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION="0.3.0.dev0+${CU_VERSION}"
 python -m pip wheel --no-build-isolation --no-deps \
   --wheel-dir dist py/torch-tensorrt-executorch-runtime
@@ -234,7 +234,12 @@ python -m pip wheel --no-build-isolation --no-deps \
   index while it builds. NVIDIA's index only makes that step faster.
 - The delegate compiles and links against the installed ExecuTorch wheel, which ships the headers,
   the prebuilt runtime and a CMake package. It must be a CUDA wheel. No ExecuTorch source checkout
-  is involved.
+  is involved. PyPI's Linux CUDA wheel has no label in its metadata, so the build reads the label
+  from the wheel's `executorch/version.py`. A version of this wheel with a CUDA label, like the one
+  above, has to require the labelled ExecuTorch build it links, and PyPI has none. So when the pin
+  names a release and ExecuTorch comes from PyPI, build a version without a CUDA label, such as
+  `0.3.0.dev0`, or leave the variable unset. PyPI's Windows ExecuTorch is the CPU build, so on
+  Windows install the CUDA wheel from the PyTorch index.
 - `TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION` sets this wheel's version. Without it, the version
   is the base version in `version.txt` plus `.dev0` and the Git revision. Nightly builds keep this
   wheel's own base version, with the main wheel's date and CUDA suffix, such as
@@ -329,7 +334,9 @@ whose directory is on the delegate's search path.
 ### Environment variables
 
 - `TORCH_TENSORRT_SKIP_DELEGATE_REGISTRATION`: import the package without loading the delegate.
-- `TORCH_TENSORRT_ALLOW_UNPINNED_EXECUTORCH`: build against an ExecuTorch other than the pinned one.
+- `TORCH_TENSORRT_ALLOW_UNPINNED_EXECUTORCH`: build against an ExecuTorch other than the pinned
+  CUDA build, or build a version with a CUDA label against an ExecuTorch with no label in its
+  metadata.
 - `TORCH_TENSORRT_EXECUTORCH_DEBUG`: build the delegate with debug information.
 
 Each accepts `1`, `true`, `yes` or `on`, in any case. Any other value, or no value, means off.

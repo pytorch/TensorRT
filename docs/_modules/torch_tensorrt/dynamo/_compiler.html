@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=f1b59f28"></script>
+    <script src="../../../_static/documentation_options.js?v=201b73dd"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -913,7 +913,7 @@ document.write(`
     <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"Lowered Input graph: "</span> <span class="o">+</span> <span class="nb">str</span><span class="p">(</span><span class="n">gm</span><span class="o">.</span><span class="n">graph</span><span class="p">))</span>
 
     <span class="c1"># Move the weights in the state_dict to CPU</span>
-    <span class="k">if</span> <span class="n">offload_module_to_cpu</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">settings</span><span class="o">.</span><span class="n">offload_module_to_cpu</span><span class="p">:</span>
         <span class="c1"># Complex lowering can return a new module without the weights that only</span>
         <span class="c1"># constant folding read, so offload the module lowering started from too.</span>
         <span class="n">deallocate_module</span><span class="p">(</span><span class="n">unlowered_gm</span><span class="p">)</span>
@@ -922,7 +922,7 @@ document.write(`
             <span class="s2">"The PyTorch model was moved to the CPU to allocate all GPU memory to TensorRT. To retain the model on the GPU, set offload_module_to_cpu=False"</span>
         <span class="p">)</span>
         <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="sa">f</span><span class="s2">"CPU memory usage after CPU offload: </span><span class="si">{</span><span class="n">get_cpu_memory_usage</span><span class="p">()</span><span class="si">}</span><span class="s2"> MB"</span><span class="p">)</span>
-    <span class="k">elif</span> <span class="ow">not</span> <span class="n">is_analyzing</span><span class="p">():</span>
+    <span class="k">elif</span> <span class="ow">not</span> <span class="n">is_analyzing</span><span class="p">()</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">settings</span><span class="o">.</span><span class="n">dryrun</span><span class="p">:</span>
         <span class="n">remaining_memory</span><span class="p">,</span> <span class="n">total_memory</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">cuda</span><span class="o">.</span><span class="n">mem_get_info</span><span class="p">()</span>
         <span class="k">if</span> <span class="n">remaining_memory</span> <span class="o">&lt;</span> <span class="n">total_memory</span> <span class="o">//</span> <span class="mi">2</span><span class="p">:</span>
             <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
@@ -1385,7 +1385,7 @@ document.write(`
     <span class="n">assert_no_kv_alias_markers_survived</span><span class="p">(</span><span class="n">gm</span><span class="p">,</span> <span class="n">_no_kv_alias_writes</span><span class="p">)</span>
 
     <span class="c1"># Move the weights in the state_dict to CPU</span>
-    <span class="k">if</span> <span class="n">offload_module_to_cpu</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">settings</span><span class="o">.</span><span class="n">offload_module_to_cpu</span><span class="p">:</span>
         <span class="c1"># Complex lowering can return a new module without the weights that only</span>
         <span class="c1"># constant folding read, so offload the module lowering started from too.</span>
         <span class="n">deallocate_module</span><span class="p">(</span><span class="n">unlowered_gm</span><span class="p">)</span>
@@ -1394,7 +1394,7 @@ document.write(`
             <span class="s2">"The PyTorch model was moved to the CPU to allocate all GPU memory to TensorRT. To retain the model on the GPU, set offload_module_to_cpu=False"</span>
         <span class="p">)</span>
         <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="sa">f</span><span class="s2">"CPU memory usage after CPU offload: </span><span class="si">{</span><span class="n">get_cpu_memory_usage</span><span class="p">()</span><span class="si">}</span><span class="s2"> MB"</span><span class="p">)</span>
-    <span class="k">elif</span> <span class="ow">not</span> <span class="n">is_analyzing</span><span class="p">():</span>
+    <span class="k">elif</span> <span class="ow">not</span> <span class="n">is_analyzing</span><span class="p">()</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">settings</span><span class="o">.</span><span class="n">dryrun</span><span class="p">:</span>
         <span class="n">remaining_memory</span><span class="p">,</span> <span class="n">total_memory</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">cuda</span><span class="o">.</span><span class="n">mem_get_info</span><span class="p">()</span>
         <span class="k">if</span> <span class="n">remaining_memory</span> <span class="o">&lt;</span> <span class="n">total_memory</span> <span class="o">//</span> <span class="mi">2</span><span class="p">:</span>
             <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>

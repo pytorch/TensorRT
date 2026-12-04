@@ -680,6 +680,23 @@ Model Zoo
 
 .. raw:: html
 
+    <div class="sphx-glr-thumbcontainer" tooltip="Run from a source build containing the packed-attention lowering::">
+
+.. only:: html
+
+  .. image:: /tutorials/_rendered_examples/dynamo/images/thumb/sphx_glr_packed_varlen_attention_thumb.png
+    :alt:
+
+  :ref:`sphx_glr_tutorials__rendered_examples_dynamo_packed_varlen_attention.py`
+
+.. raw:: html
+
+      <div class="sphx-glr-thumbnail-title">Validate and benchmark constant-boundary packed attention without model downloads.</div>
+    </div>
+
+
+.. raw:: html
+
     <div class="sphx-glr-thumbcontainer" tooltip="Here we demonstrate how to deploy a model quantized to INT8 or FP8 using the Dynamo frontend of...">
 
 .. only:: html
@@ -876,6 +893,7 @@ Model Zoo
    /tutorials/_rendered_examples/dynamo/mutable_torchtrt_module_example
    /tutorials/_rendered_examples/dynamo/weight_streaming_example
    /tutorials/_rendered_examples/dynamo/torch_export_sam2
+   /tutorials/_rendered_examples/dynamo/packed_varlen_attention
    /tutorials/_rendered_examples/dynamo/vgg16_ptq
    /tutorials/_rendered_examples/dynamo/engine_caching_example
    /tutorials/_rendered_examples/dynamo/engine_converter_binding_names
