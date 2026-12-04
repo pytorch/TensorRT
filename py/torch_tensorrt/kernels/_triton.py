@@ -9,12 +9,12 @@ import logging
 import operator
 import re
 from collections.abc import Mapping
-from typing import Any, Callable, Dict, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple, cast
 
 import torch
+from torch_tensorrt.kernels import _common
 
 from packaging.version import InvalidVersion, Version
-from torch_tensorrt.kernels import _common
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -241,7 +241,10 @@ def make_symint32_args(
 
 
 def validate_launch_grid(op_name: str, value: Any) -> Tuple[Any, ...]:
-    return _common.validate_launch_grid(op_name, value, frontend="triton_op")
+    return cast(
+        Tuple[Any, ...],
+        _common.validate_launch_grid(op_name, value, frontend="triton_op"),
+    )
 
 
 def make_dtype_capability_validator(
@@ -252,16 +255,19 @@ def make_dtype_capability_validator(
     artifact: Optional[CompiledTritonArtifact] = None,
 ) -> Callable[..., bool]:
     """Check tensor dtypes before enforcing Triton's compiled device target."""
-    return _common.make_dtype_capability_validator(
-        op_name,
-        "Triton",
-        [param.dtype for param in layout.inputs],
-        [param.dtype for param in layout.outputs],
-        user_validator,
-        target_validator=(
-            None
-            if artifact is None
-            else lambda device: validate_target(artifact, device)
+    return cast(
+        Callable[..., bool],
+        _common.make_dtype_capability_validator(
+            op_name,
+            "Triton",
+            [param.dtype for param in layout.inputs],
+            [param.dtype for param in layout.outputs],
+            user_validator,
+            target_validator=(
+                None
+                if artifact is None
+                else lambda device: validate_target(artifact, device)
+            ),
         ),
     )
 
@@ -374,6 +380,30 @@ def _triton_import() -> Any:
     return triton
 
 
+def _pointer_alignment_attrs(
+    kernel: Any, signature: Dict[str, str]
+) -> Dict[Tuple[int, ...], List[List[Any]]]:
+    """Specialize every pointer parameter as 16-byte aligned.
+
+    Triton's JIT applies this specialization (``tt.divisibility=16``) to any
+    tensor whose ``data_ptr()`` is 16-byte aligned, and it is what lets the
+    compiler emit vectorized global loads and stores. An AOT compile has no
+    tensors to inspect, so without it every pointer is treated as possibly
+    unaligned and memory-bound kernels fall back to byte- or half-word-wide
+    accesses -- an uint8-unpacking GEMV ran ~1.5x slower inside the engine than
+    under the JIT.
+
+    The assumption is TensorRT's contract, not a guess: tensor addresses passed
+    to ``IExecutionContext::setTensorAddress`` must be at least 256-byte
+    aligned, and TensorRT allocates the engine's internal tensors itself.
+    """
+    return {
+        (kernel.arg_names.index(name),): [["tt.divisibility", 16]]
+        for name, ty in signature.items()
+        if ty.startswith("*")
+    }
+
+
 def _compile_within_driver_isa(
     triton: Any,
     kernel: Any,
@@ -399,6 +429,7 @@ def _compile_within_driver_isa(
             fn=kernel,
             signature=dict(signature),
             constexprs=dict(constexprs),
+            attrs=_pointer_alignment_attrs(kernel, signature),
         )
         opts = dict(options)
         if ptx_version is not None:
