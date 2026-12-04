@@ -27,7 +27,10 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     ConverterRegistry,
 )
-from torch_tensorrt.dynamo.conversion.converter_utils import makes_uint8_tensor
+from torch_tensorrt.dynamo.conversion.converter_utils import (
+    makes_uint8_tensor,
+    reads_int8_or_int16_sum,
+)
 from torch_tensorrt.dynamo.partitioning._global_partitioner import (
     TorchTensorRTOperatorSupport,
 )
@@ -59,6 +62,7 @@ class OpSupportTester(ops.OperatorSupportBase):  # type: ignore
         self.fallback_reasons: Dict[str, Set[str]] = {}
         self.node_support: Dict[str, bool] = {}
         self.node_reasons: Dict[str, Set[str]] = {}
+        self._int8_or_int16_sums: Dict[torch.fx.Node, bool] = {}
         self.torch_executed_ops = torch_executed_ops
         self._non_target_device_cache: Dict[torch.fx.Node, bool] = {}
         self.torch_executed_modules = torch_executed_modules
@@ -131,6 +135,14 @@ class OpSupportTester(ops.OperatorSupportBase):  # type: ignore
                     self.unsupported_operators.get(node_name, 0) + 1
                 )
             self._record_fallback(node, node_name, "uint8 tensor inside the engine")
+            return False
+
+        if reads_int8_or_int16_sum(node, self._int8_or_int16_sums):
+            if not node.is_impure():
+                self.unsupported_operators[node_name] = (
+                    self.unsupported_operators.get(node_name, 0) + 1
+                )
+            self._record_fallback(node, node_name, "int8 or int16 sum input")
             return False
 
         if TorchTensorRTOperatorSupport._has_bf16_on_turing(node, settings):

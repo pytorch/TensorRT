@@ -233,6 +233,14 @@ def convert_binary_elementwise(
     )
     trt_promoted_type = promoted_type.to(trt.DataType)
 
+    # PyTorch keeps these results bool, so True + True is True, not 2.
+    if trt_promoted_type == trt.DataType.BOOL:
+        op_type = {
+            trt.ElementWiseOperation.SUM: trt.ElementWiseOperation.OR,
+            trt.ElementWiseOperation.MAX: trt.ElementWiseOperation.OR,
+            trt.ElementWiseOperation.PROD: trt.ElementWiseOperation.AND,
+            trt.ElementWiseOperation.MIN: trt.ElementWiseOperation.AND,
+        }.get(op_type, op_type)
     # TensorRT's elementwise layer only accepts bool operands for genuine
     # boolean logic ops (AND/OR/XOR). Two bool operands (e.g. mask * mask)
     # correctly promote to bool by PyTorch's own rules, but every other op

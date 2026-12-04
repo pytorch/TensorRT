@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import torch
+import torch_tensorrt
 from parameterized import param, parameterized
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt import Input
@@ -350,6 +351,49 @@ class TestPoolConverter(DispatchTestCase):
             inputs,
             use_dynamo_tracer=True,
             enable_passes=True,
+        )
+
+    @parameterized.expand(
+        [
+            ("max", torch.ops.aten.max_pool2d.default),
+            ("avg", torch.ops.aten.avg_pool2d.default),
+        ]
+    )
+    def test_pool2d_integer(self, _, pool):
+        # float32 would give 123456792, so integer pooling runs in PyTorch. CUDA has
+        # no integer pooling, so the compiled module runs on the CPU.
+        class TestModule(torch.nn.Module):
+            def forward(self, x):
+                return pool(x, [2, 2])
+
+        x = torch.full((1, 1, 2, 2), 123456789)
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(TestModule(), (x,)),
+            arg_inputs=[x.cuda()],
+            min_block_size=1,
+        )
+        names = [name for name, _ in compiled.named_children()]
+        self.assertFalse(any("_run_on_acc" in name for name in names))
+        torch.testing.assert_close(compiled(x), TestModule()(x), rtol=0, atol=0)
+
+    def test_max_pool2d_int8(self):
+        # TensorRT max-pools int8 exactly, so it stays in the engine.
+        class TestModule(torch.nn.Module):
+            def forward(self, x):
+                return torch.ops.aten.max_pool2d.default(x, [2, 2])
+
+        x = torch.tensor(
+            [[[[-128, 127, -128, -128], [5, -1, -128, -127]]]], dtype=torch.int8
+        )
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(TestModule(), (x,)),
+            arg_inputs=[x.cuda()],
+            min_block_size=1,
+        )
+        names = [name for name, _ in compiled.named_children()]
+        self.assertTrue(any("_run_on_acc" in name for name in names))
+        torch.testing.assert_close(
+            compiled(x.cuda()).cpu(), TestModule()(x), rtol=0, atol=0
         )
 
 

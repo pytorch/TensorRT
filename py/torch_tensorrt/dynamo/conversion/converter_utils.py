@@ -159,7 +159,8 @@ def is_only_operator_on_placeholder(
 
 
 # Ops that only move data. TensorRT has no uint8 layers for them, so the interpreter widens a
-# uint8 input to int32 first; the values are the same, and nothing computes on them.
+# uint8 input to int32 first, the whole input even when the op keeps only part of it. The
+# values are the same, and nothing computes on them.
 UINT8_DATA_MOVEMENT_OPS = {
     torch.ops.aten.permute.default,
     torch.ops.aten._reshape_copy.default,
@@ -169,6 +170,7 @@ UINT8_DATA_MOVEMENT_OPS = {
     torch.ops.aten.squeeze.dim,
     torch.ops.aten.squeeze.dims,
     torch.ops.aten.expand.default,
+    torch.ops.aten.select.int,
     torch.ops.aten.slice.Tensor,
     torch.ops.aten.cat.default,
     torch.ops.aten.split.Tensor,
@@ -206,13 +208,19 @@ def makes_uint8_tensor(node: torch.fx.Node) -> bool:
     slice_scatter that overwrites the whole tensor with a uint8 source, can hand an
     engine input through as it is, the where converter widens uint8 values first,
     and the interpreter widens the uint8 input of an op that only moves data, so
-    they are left to their converters. The quantize_decomposed converters keep their
-    integer results in float32. A get_attr is not refused: uint8 weights are packed FP4
-    that the quantization converters read themselves.
+    they are left to their converters. A cast to uint8 is left to its converter too:
+    the validator accepts it only from a source the converter turns into the widened
+    int32 value. The quantize_decomposed converters keep their integer results in
+    float32. A get_attr is not refused: uint8 weights are packed FP4 that the
+    quantization converters read themselves.
     """
     if node.op not in CALLABLE_NODE_OPS:
         return False
-    if node.target in (torch.ops.aten.clone.default, torch.ops.aten.where.self):
+    if node.target in (
+        torch.ops.aten.clone.default,
+        torch.ops.aten.where.self,
+        torch.ops.aten._to_copy.default,
+    ):
         return False
     if node.target in impl.quantize.QUANTIZED_DECOMPOSED_QUANTIZE_OPS:
         return False
@@ -242,6 +250,97 @@ def makes_uint8_tensor(node: torch.fx.Node) -> bool:
     leaves, _ = tree_flatten(node.meta.get("val"))
     return any(
         isinstance(leaf, torch.Tensor) and leaf.dtype == torch.uint8 for leaf in leaves
+    )
+
+
+def node_meta(arg: Any) -> Any:
+    """The tensor metadata of a graph value: the val export records, else the
+    tensor_meta shape propagation records. Either has a shape and a dtype."""
+    if not isinstance(arg, torch.fx.Node):
+        return None
+    for key in ("val", "tensor_meta"):
+        value = arg.meta.get(key)
+        if isinstance(getattr(value, "dtype", None), torch.dtype):
+            return value
+    return None
+
+
+def node_dtype(arg: Any) -> Optional[torch.dtype]:
+    """The dtype of a graph value from node_meta, else from its dtype argument."""
+    value = node_meta(arg)
+    if value is not None:
+        return value.dtype
+    dtype = arg.kwargs.get("dtype") if isinstance(arg, torch.fx.Node) else None
+    return dtype if isinstance(dtype, torch.dtype) else None
+
+
+def is_cpu_scalar(arg: Any) -> bool:
+    """Whether a graph value or constant is a 0-d tensor on the CPU, which PyTorch
+    divides by as by a number."""
+    value = arg.meta.get("val") if isinstance(arg, torch.fx.Node) else arg
+    return (
+        isinstance(value, torch.Tensor)
+        and value.dim() == 0
+        and value.device.type == "cpu"
+    )
+
+
+def _is_int8_or_int16(node: torch.fx.Node) -> bool:
+    value = node.meta.get("val", node.meta.get("tensor_meta"))
+    # A split gives a tuple, and its items are read through getitem. TensorMetadata is
+    # itself a tuple.
+    if isinstance(value, (list, tuple)) and not hasattr(value, "dtype"):
+        dtypes = [getattr(item, "dtype", None) for item in value]
+    else:
+        dtypes = [node_dtype(node)]
+    return any(dtype in (torch.int8, torch.int16) for dtype in dtypes)
+
+
+def _int8_or_int16_from_sum(arg: Any, cache: Dict[torch.fx.Node, bool]) -> bool:
+    """Whether ``arg`` is an int8 or int16 sum or product, or is computed from one in
+    the same dtype. An int8 or int16 torch.cond result counts as one, since its
+    branches can hold a sum the guard does not look into.
+
+    ``cache`` keeps the answer for each node, so a partitioner that asks for every node
+    of a long int8 chain walks it once."""
+    sources = (
+        torch.ops.aten.sum.default,
+        torch.ops.aten.sum.dim_IntList,
+        torch.ops.aten.prod.default,
+        torch.ops.aten.prod.dim_int,
+        torch.ops.higher_order.cond,
+    )
+    pending = [arg] if isinstance(arg, torch.fx.Node) else []
+    while pending:
+        node = pending[-1]
+        if node in cache:
+            pending.pop()
+        elif not _is_int8_or_int16(node) or node.target in sources:
+            cache[node] = node.target in sources and _is_int8_or_int16(node)
+            pending.pop()
+        else:
+            inputs = [i for i in node.all_input_nodes if i not in cache]
+            if inputs:
+                pending.extend(inputs)
+            else:
+                cache[node] = any(cache[i] for i in node.all_input_nodes)
+                pending.pop()
+    return isinstance(arg, torch.fx.Node) and cache[arg]
+
+
+def reads_int8_or_int16_sum(
+    node: torch.fx.Node, cache: Optional[Dict[torch.fx.Node, bool]] = None
+) -> bool:
+    """Return True if the node reads an int8 or int16 sum or product, which
+    sum_prod_validator keeps in PyTorch, or a value computed from one in that dtype.
+
+    The engine has no int8 or int16 math to wrap like PyTorch, and an int8 or int16
+    engine input fails the build, so the ops that read such a value stay in PyTorch
+    too, up to the cast that widens it.
+    """
+    cache = {} if cache is None else cache
+    return node.op in CALLABLE_NODE_OPS and any(
+        _int8_or_int16_from_sum(input, cache) for input in node.all_input_nodes
     )
 
 
@@ -311,16 +410,35 @@ def wrap_to_uint8(
 ) -> Any:
     """Return an integer value modulo 256, which is how PyTorch converts it to uint8."""
     if isinstance(value, TRTTensor):
-        # remainder() goes through trunc_div, which multiplies by the divisor and overflows
-        # near the integer limits. value - floor(value / 256) * 256 stays in range.
-        quotient = impl.elementwise.floor_divide(
-            ctx, target, SourceIR.ATEN, f"{name}_floor_div", value, 256
+        # TensorRT's integer DIV truncates exactly, while its FLOOR_DIV is wrong for
+        # large values before 10.14. A negative remainder moves up by 256.
+        quotient = impl.elementwise.convert_binary_elementwise(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_div",
+            trt.ElementWiseOperation.DIV,
+            value,
+            256,
         )
         multiple = impl.elementwise.mul(
             ctx, target, SourceIR.ATEN, f"{name}_mul", quotient, 256
         )
-        return impl.elementwise.sub(
+        remainder = impl.elementwise.sub(
             ctx, target, SourceIR.ATEN, f"{name}_sub", value, multiple
+        )
+        return impl.condition.where(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_where",
+            impl.elementwise.add(
+                ctx, target, SourceIR.ATEN, f"{name}_add", remainder, 256
+            ),
+            remainder,
+            impl.elementwise.lt(
+                ctx, target, SourceIR.ATEN, f"{name}_negative", remainder, 0
+            ),
         )
     with unset_fake_temporarily():
         # 256 does not fit in an int8 constant.
@@ -389,7 +507,9 @@ def broadcast_to_same_shape(
         expanded_dims = [-1] * len(lhs_val_shape)
 
         for dim in range(rank):
-            expanded_dims[dim] = max(lhs_val_shape[dim], rhs_val_shape[dim])
+            sizes = (lhs_val_shape[dim], rhs_val_shape[dim])
+            # A size of 0 broadcasts against 1 to 0, where max() gives 1.
+            expanded_dims[dim] = 0 if 0 in sizes else max(sizes)
 
         expanded_shape = tuple(expanded_dims)
 
@@ -1418,9 +1538,11 @@ def promote_trt_tensors_to_same_dtype(
     elif lhs.dtype == trt.bool and rhs.dtype == trt.bool:
         # Case 2: If both tensors are bool types, preserve bool
         promoted_dtype = trt.bool
+    elif trt.int64 in (lhs.dtype, rhs.dtype):
+        # Case 3: int64 with another integer or bool stays int64 instead of narrowing
+        promoted_dtype = trt.int64
     else:
-        # Case 3: If both tensors are int types (e.g., int32, int64), promote to int32
-        # (Note: TensorRT does not support int64 for many ops like select/where)
+        # Case 4: Other integer or bool pairs promote to int32
         promoted_dtype = trt.int32
 
     # Cast both tensors to the promoted dtype

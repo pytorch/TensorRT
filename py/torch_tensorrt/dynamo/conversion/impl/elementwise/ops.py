@@ -4,12 +4,14 @@
 import logging
 from typing import Optional, Union
 
+import numpy as np
 import tensorrt as trt
 import torch
 import torch_tensorrt.dynamo.conversion.impl as impl
 from tensorrt import ITensor as TRTTensor
 from torch.fx.node import Target
 from torch_tensorrt import _enums
+from torch_tensorrt._utils import is_tensorrt_version_supported
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion.converter_utils import (
@@ -62,6 +64,8 @@ def trunc_div(
     name: str,
     input: TRTTensor,
     other: TRTTensor,
+    output_dtype: Optional[torch.dtype] = None,
+    divisor_is_cpu_scalar: bool = False,
 ) -> TRTTensor:
     """
     Perform trunc divide on Tensor, result of divide will be round toward zero.
@@ -73,80 +77,148 @@ def trunc_div(
         target: node target
         source_ir (SourceIR): Source IR calling the function.
         name: namespace for the op
-        input: divisor.
-        other: dividend.
+        input: dividend.
+        other: divisor.
+        output_dtype: the graph's dtype of an integer result, which can be int64
+            while the engine holds an operand in int32. Defaults to the promoted
+            dtype.
+        divisor_is_cpu_scalar: whether the divisor is a 0-d tensor on the CPU,
+            which PyTorch divides by as by a number.
 
     Returns:
         A TensorRT tensor represent the result of trunc divide.
     """
+    result_dtype = _result_dtype(ctx, input, other)
+    # A number the graph computes, such as a dynamic size, comes as a tensor. PyTorch
+    # also divides by a 0-d tensor on the CPU, such as torch.tensor(7.0) made in
+    # forward, as by a number, also when it is an engine input.
+    other_is_number = (
+        isinstance(other, (int, float))
+        or (
+            isinstance(other, TRTTensor)
+            and (other in ctx.python_ints or other in ctx.python_floats)
+        )
+        or divisor_is_cpu_scalar
+    )
     input, other = python_ints_as_0d(ctx, target, source_ir, name, input, other)
-    prod_output = convert_binary_elementwise(
-        ctx,
-        target,
-        source_ir,
-        f"{name}_prod",
-        trt.ElementWiseOperation.PROD,
-        input,
-        other,
-    )
+    half_dtype = None
+    if result_dtype is not None and result_dtype.is_floating_point:
+        if (
+            result_dtype == torch.float64
+            and not ctx.compilation_settings.truncate_double
+        ):
+            raise ValueError(
+                "TensorRT does not support float64 (double) precision. To resolve this, please set truncate_double=True in your compilation settings and re-run the model."
+            )
+        # PyTorch divides in the promoted float dtype. A float16 or bfloat16 tensor
+        # divided by a number is computed in float32 and only the result is rounded, so
+        # 3590 / 7 is 512 and not 513.
+        calc_dtype = torch.float32
+        if result_dtype in (torch.float16, torch.bfloat16):
+            if other_is_number:
+                half_dtype = result_dtype
+            else:
+                calc_dtype = result_dtype
+        input = _as_dtype(ctx, input, calc_dtype, f"{name}_input_float")
+        other = _as_dtype(ctx, other, calc_dtype, f"{name}_other_float")
+    elif result_dtype is not None:
+        # PyTorch divides a bool tensor as an integer of the promoted dtype: int64 next
+        # to a number, so a quotient times 10**12 does not wrap, and int32 next to an
+        # int32 tensor. An int32 engine tensor can hold an int64 argmax, so the graph's
+        # dtype comes first.
+        int_dtype = output_dtype
+        if int_dtype not in (torch.int32, torch.int64):
+            int_dtype = torch.int64 if result_dtype == torch.bool else result_dtype
+        if int_dtype in (torch.int32, torch.int64):
+            # TensorRT's DIV truncates integers toward zero, with no ABS to overflow at
+            # the integer minimum. An int32 DIV builds several times slower than an
+            # int64 one, which gives the same quotient. Casting to the result dtype
+            # first wraps an int64 0-d divisor to int32, as PyTorch does.
+            input, other = (
+                _as_dtype(
+                    ctx,
+                    _as_dtype(ctx, value, int_dtype, f"{name}_{label}_result"),
+                    torch.int64,
+                    f"{name}_{label}_int64",
+                )
+                for value, label in ((input, "input"), (other, "other"))
+            )
+            quotient = convert_binary_elementwise(
+                ctx,
+                target,
+                source_ir,
+                f"{name}_output",
+                trt.ElementWiseOperation.DIV,
+                input,
+                other,
+            )
+            if int_dtype == torch.int64:
+                return quotient
+            return cast_trt_tensor(ctx, quotient, trt.int32, f"{name}_output_int32")
 
-    sign_output = sign(
-        ctx,
-        target,
-        source_ir,
-        name,
-        prod_output,
-    )
-
-    # Convert constant input into ITensor for UnaryOperation. A scalar stays 0-d, so a 0-d
-    # tensor does not gain a dim.
+    # The dtype checks below read both operands as ITensors. A scalar is 0-d next to a
+    # 0-d tensor, so the result does not gain a dim, and 1-d otherwise, so a size of
+    # shape (1,) keeps its shape.
     if not isinstance(input, trt.tensorrt.ITensor):
-        input = get_trt_tensor(ctx, input, f"{name}_input", min_rank=0)
+        input = get_trt_tensor(
+            ctx, input, f"{name}_input", min_rank=0 if len(other.shape) == 0 else 1
+        )
     if not isinstance(other, trt.tensorrt.ITensor):
         other = get_trt_tensor(
             ctx,
             other,
             f"{name}_other",
             dtype=_enums.dtype._from(input.dtype).to(torch.dtype),
-            min_rank=0,
+            min_rank=0 if len(input.shape) == 0 else 1,
         )
 
-    abs_input_output = convert_unary(
+    if not any(
+        _enums.dtype._from(value.dtype).to(torch.dtype).is_floating_point
+        for value in (input, other)
+    ):
+        return convert_binary_elementwise(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_output",
+            trt.ElementWiseOperation.DIV,
+            input,
+            other,
+        )
+
+    # Rounding the quotient itself toward zero keeps its sign, also for a quotient that
+    # rounds to -0.0 and for the infinity a 0 divisor gives.
+    quotient = convert_binary_elementwise(
         ctx,
         target,
         source_ir,
-        f"{name}_abs_input",
-        trt.UnaryOperation.ABS,
+        f"{name}_quotient",
+        trt.ElementWiseOperation.DIV,
         input,
-    )
-    abs_other_output = convert_unary(
-        ctx,
-        target,
-        source_ir,
-        f"{name}_abs_other",
-        trt.UnaryOperation.ABS,
         other,
     )
-    abs_floor_output = convert_binary_elementwise(
+    floor = convert_unary(
+        ctx, target, source_ir, f"{name}_floor", trt.UnaryOperation.FLOOR, quotient
+    )
+    ceil = convert_unary(
+        ctx, target, source_ir, f"{name}_ceil", trt.UnaryOperation.CEIL, quotient
+    )
+    negative = convert_binary_elementwise(
         ctx,
         target,
         source_ir,
-        f"{name}_floor_div",
-        trt.ElementWiseOperation.FLOOR_DIV,
-        abs_input_output,
-        abs_other_output,
+        f"{name}_negative",
+        trt.ElementWiseOperation.LESS,
+        quotient,
+        0,
     )
-    output = convert_binary_elementwise(
-        ctx,
-        target,
-        source_ir,
-        f"{name}_output",
-        trt.ElementWiseOperation.PROD,
-        abs_floor_output,
-        sign_output,
-    )
-
-    return output
+    layer = ctx.net.add_select(negative, ceil, floor)
+    set_layer_name(layer, target, f"{name}_output", source_ir)
+    if half_dtype is not None:
+        return cast_trt_tensor(
+            ctx, layer.get_output(0), half_dtype, f"{name}_output_half"
+        )
+    return layer.get_output(0)
 
 
 def rsqrt(
@@ -157,7 +229,7 @@ def rsqrt(
     input: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input, TRTTensor)) and (
-        input.dtype == trt.int8 or input.dtype == trt.int32
+        input.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input = cast_trt_tensor(ctx, input, trt.float32, f"{name}_cast")
     sqrt_trt_output = convert_unary(
@@ -189,6 +261,71 @@ def fmod(
     name: str,
     input: TRTTensor,
     other: TRTTensor,
+    output_dtype: Optional[torch.dtype] = None,
+    divisor_is_cpu_scalar: bool = False,
+) -> TRTTensor:
+    """fmod as input - trunc(input / other) * other.
+
+    For floats this is not exact like PyTorch's fmod: float32 rounds the quotient past
+    2**24, and TensorRT may round the product before the subtraction, so the result can
+    be off by the rounding of trunc(input / other) * other. fmod(825730212560896, 0.7)
+    gives -26203216 instead of 0.454. output_dtype and divisor_is_cpu_scalar are as in
+    trunc_div.
+    """
+    result_dtype = _result_dtype(ctx, input, other)
+    input, other = python_ints_as_0d(ctx, target, source_ir, name, input, other)
+    if result_dtype not in (torch.float16, torch.bfloat16, torch.float32):
+        return _fmod(
+            ctx,
+            target,
+            source_ir,
+            name,
+            input,
+            other,
+            output_dtype,
+            divisor_is_cpu_scalar,
+        )
+    # PyTorch casts both operands to the promoted float dtype, so a float16 divisor of
+    # 0.7 is rounded first, and computes float16 and bfloat16 in float32 and rounds only
+    # the result.
+    input, other = (
+        _as_dtype(
+            ctx,
+            _as_dtype(ctx, value, result_dtype, f"{name}_{label}"),
+            torch.float32,
+            f"{name}_{label}_float32",
+        )
+        for value, label in ((input, "input"), (other, "other"))
+    )
+    output = _fmod(
+        ctx,
+        target,
+        source_ir,
+        name,
+        input,
+        other,
+        output_dtype,
+        divisor_is_cpu_scalar,
+    )
+    if result_dtype == torch.float32:
+        return output
+    return cast_trt_tensor(
+        ctx,
+        output,
+        _enums.dtype._from(result_dtype).to(trt.DataType),
+        f"{name}_output_half",
+    )
+
+
+def _fmod(
+    ctx: ConversionContext,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    input: TRTTensor,
+    other: TRTTensor,
+    output_dtype: Optional[torch.dtype],
+    divisor_is_cpu_scalar: bool,
 ) -> TRTTensor:
     # NOTE: TRT doesnt currently implement fmod so we need multiple operations to perform it
     trunc_div_value = trunc_div(
@@ -198,6 +335,8 @@ def fmod(
         name + "_trunc_div",
         input,
         other,
+        output_dtype,
+        divisor_is_cpu_scalar,
     )
     prod_value = convert_binary_elementwise(
         ctx,
@@ -224,8 +363,8 @@ def fmod(
     # whole number comes out one too large and the result takes the sign opposite to
     # input: fmod(4.2, 1.4) gave -1.2e-07 instead of 1.4. Add |other| back in that case.
     dtype = _enums.dtype._from(sub_value.dtype).to(torch.dtype)
-    input = get_trt_tensor(ctx, input, f"{name}_input_tensor", dtype=dtype)
-    other = get_trt_tensor(ctx, other, f"{name}_other_tensor", dtype=dtype)
+    input = get_trt_tensor(ctx, input, f"{name}_input_tensor", dtype=dtype, min_rank=0)
+    other = get_trt_tensor(ctx, other, f"{name}_other_tensor", dtype=dtype, min_rank=0)
     input_sign = sign(ctx, target, source_ir, f"{name}_input_sign", input)
     sub_sign = sign(ctx, target, source_ir, f"{name}_sub_sign", sub_value)
     signs = convert_binary_elementwise(
@@ -267,8 +406,42 @@ def fmod(
         sub_value,
         step,
     )
-    return impl.condition.where(
+    output = impl.condition.where(
         ctx, target, source_ir, f"{name}_where", corrected, sub_value, overshoot
+    )
+    # x / inf truncates to 0 and 0 * inf is NaN, but fmod(x, inf) is x. For a finite
+    # other a quotient of 0 gives input anyway.
+    output = impl.condition.where(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_infinite_other",
+        input,
+        output,
+        eq(ctx, target, source_ir, f"{name}_quotient_zero", trunc_div_value, 0),
+    )
+    # A zero result takes the sign of input, as in PyTorch: fmod(-4.0, 2.0) is -0.0,
+    # while input - quotient * other gives +0.0.
+    zero = convert_binary_elementwise(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_zero",
+        trt.ElementWiseOperation.EQUAL,
+        output,
+        0,
+    )
+    signed_zero = convert_binary_elementwise(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_signed_zero",
+        trt.ElementWiseOperation.PROD,
+        input,
+        0,
+    )
+    return impl.condition.where(
+        ctx, target, source_ir, f"{name}_zero_sign", signed_zero, output, zero
     )
 
 
@@ -279,32 +452,176 @@ def remainder(
     name: str,
     input: TRTTensor,
     other: TRTTensor,
+    output_dtype: Optional[torch.dtype] = None,
+    divisor_is_cpu_scalar: bool = False,
 ) -> TRTTensor:
-    fmod1_value = fmod(
+    """remainder as fmod with the sign of other.
+
+    Like fmod, it is not exact past quotients of 2**24. It stays between 0 and other up
+    to quotients of about 2**48 in float32. output_dtype and divisor_is_cpu_scalar are
+    as in trunc_div.
+    """
+    input, other = python_ints_as_0d(ctx, target, source_ir, name, input, other)
+    mod = fmod(
         ctx,
         target,
         source_ir,
-        f"{name}_fmod1",
+        f"{name}_fmod",
         input,
         other,
+        output_dtype,
+        divisor_is_cpu_scalar,
     )
-    added_value = add(
+    other = cast_trt_tensor(
+        ctx,
+        get_trt_tensor(
+            ctx,
+            other,
+            f"{name}_other_tensor",
+            dtype=_enums.dtype._from(mod.dtype).to(torch.dtype),
+            min_rank=0,
+        ),
+        mod.dtype,
+        f"{name}_other_cast",
+    )
+    if mod.dtype in (trt.float32, trt.float16, trt.bfloat16):
+        # Past quotients of 2**24 fmod is not exact and can give more than |other|.
+        # There fmod of mod + other brings it back below |other|, with the sign of a zero
+        # result taken from input.
+        input = get_trt_tensor(
+            ctx,
+            input,
+            f"{name}_input_tensor",
+            dtype=_enums.dtype._from(mod.dtype).to(torch.dtype),
+            min_rank=0,
+        )
+        again = fmod(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_fmod_again",
+            add(ctx, target, source_ir, f"{name}_add_again", mod, other),
+            other,
+            output_dtype,
+            divisor_is_cpu_scalar,
+        )
+        again = impl.condition.where(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_again_zero_sign",
+            mul(
+                ctx,
+                target,
+                source_ir,
+                f"{name}_signed_zero",
+                cast_trt_tensor(ctx, input, mod.dtype, f"{name}_input_cast"),
+                0.0,
+            ),
+            again,
+            eq(ctx, target, source_ir, f"{name}_again_zero", again, 0),
+        )
+        mod = impl.condition.where(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_reduced",
+            again,
+            mod,
+            ge(
+                ctx,
+                target,
+                source_ir,
+                f"{name}_big",
+                impl.unary.abs(
+                    ctx,
+                    target,
+                    source_ir,
+                    f"{name}_quotient_abs",
+                    div(
+                        ctx,
+                        target,
+                        source_ir,
+                        f"{name}_quotient",
+                        cast_trt_tensor(ctx, input, trt.float32, f"{name}_input_f32"),
+                        cast_trt_tensor(ctx, other, trt.float32, f"{name}_other_f32"),
+                    ),
+                ),
+                2.0**24,
+            ),
+        )
+    # As in PyTorch, add other once to a nonzero fmod whose sign differs from it. Taking
+    # fmod of that sum instead turns -1e-30 % 0.7 into 0 and not 0.7.
+    signs_differ = logical_xor(
         ctx,
         target,
         source_ir,
-        f"{name}_add",
-        fmod1_value,
-        other,
+        f"{name}_signs_differ",
+        lt(ctx, target, source_ir, f"{name}_mod_negative", mod, 0),
+        lt(ctx, target, source_ir, f"{name}_other_negative", other, 0),
     )
-    fmod2_value = fmod(
+    step = logical_and(
         ctx,
         target,
         source_ir,
-        f"{name}_fmod2",
-        added_value,
-        other,
+        f"{name}_step",
+        signs_differ,
+        ne(ctx, target, source_ir, f"{name}_mod_nonzero", mod, 0),
     )
-    return fmod2_value
+    return impl.condition.where(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_where",
+        add(ctx, target, source_ir, f"{name}_add", mod, other),
+        mod,
+        step,
+    )
+
+
+def _result_dtype(
+    ctx: ConversionContext,
+    input: Union[TRTTensor, torch.Tensor, np.ndarray, int, float],
+    other: Union[TRTTensor, torch.Tensor, np.ndarray, int, float],
+) -> Optional[torch.dtype]:
+    """The dtype PyTorch's type promotion gives ``input`` and ``other``, or None if
+    neither is a tensor."""
+
+    def promotes_like(
+        value: Union[TRTTensor, torch.Tensor, np.ndarray, int, float],
+    ) -> Union[torch.Tensor, int, float]:
+        if isinstance(value, TRTTensor):
+            # A number the graph computes, such as a dynamic size or a size divided by
+            # 7, promotes as a number, also next to a 0-d tensor.
+            if value in ctx.python_ints:
+                return 0
+            if value in ctx.python_floats:
+                return 0.0
+            dtype = _enums.dtype._from(value.dtype).to(torch.dtype)
+            return torch.empty((1,) * len(value.shape), dtype=dtype)
+        if isinstance(value, (torch.Tensor, np.ndarray)):
+            value = torch.as_tensor(value)
+            return torch.empty((1,) * value.ndim, dtype=value.dtype)
+        return value
+
+    operands = (promotes_like(input), promotes_like(other))
+    if not any(isinstance(operand, torch.Tensor) for operand in operands):
+        return None
+    return torch.result_type(*operands)
+
+
+def _as_dtype(
+    ctx: ConversionContext,
+    value: Union[TRTTensor, torch.Tensor, np.ndarray, int, float],
+    dtype: torch.dtype,
+    name: str,
+) -> TRTTensor:
+    return cast_trt_tensor(
+        ctx,
+        get_trt_tensor(ctx, value, name, dtype=dtype, min_rank=0),
+        _enums.dtype._from(dtype).to(trt.DataType),
+        f"{name}_cast",
+    )
 
 
 def atan2(
@@ -722,16 +1039,81 @@ def floor_divide(
     name: str,
     lhs_val: Union[TRTTensor, int, float],
     rhs_val: Union[TRTTensor, int, float],
+    output_dtype: Optional[torch.dtype] = None,
 ) -> TRTTensor:
-    return convert_binary_elementwise(
+    """output_dtype is as in trunc_div."""
+    integers = (torch.int32, torch.int64)
+    promoted_dtype = _result_dtype(ctx, lhs_val, rhs_val)
+    result_dtype = promoted_dtype
+    if promoted_dtype in integers and output_dtype in integers:
+        result_dtype = output_dtype
+    native = result_dtype not in integers or is_tensorrt_version_supported("10.14")
+    if native and result_dtype == promoted_dtype:
+        return convert_binary_elementwise(
+            ctx,
+            target,
+            source_ir,
+            name,
+            trt.ElementWiseOperation.FLOOR_DIV,
+            lhs_val,
+            rhs_val,
+        )
+    lhs_val, rhs_val = python_ints_as_0d(ctx, target, source_ir, name, lhs_val, rhs_val)
+    # Casting to the result dtype first wraps an int64 0-d divisor to int32, as
+    # PyTorch does.
+    lhs, rhs = (
+        _as_dtype(ctx, value, result_dtype, f"{name}_{label}_result")
+        for value, label in ((lhs_val, "lhs"), (rhs_val, "rhs"))
+    )
+    if native:
+        return convert_binary_elementwise(
+            ctx,
+            target,
+            source_ir,
+            name,
+            trt.ElementWiseOperation.FLOOR_DIV,
+            lhs,
+            rhs,
+        )
+    # Before 10.14, TensorRT's FLOOR_DIV is wrong for integers past 2**24, while its DIV
+    # truncates exactly. The floor is one less where the truncated quotient leaves a
+    # remainder of the other sign than the divisor.
+    lhs, rhs = (
+        _as_dtype(ctx, value, torch.int64, f"{name}_{label}_int64")
+        for value, label in ((lhs, "lhs"), (rhs, "rhs"))
+    )
+    quotient = convert_binary_elementwise(
+        ctx, target, source_ir, f"{name}_trunc", trt.ElementWiseOperation.DIV, lhs, rhs
+    )
+    product = mul(ctx, target, source_ir, f"{name}_product", quotient, rhs)
+    remainder = sub(ctx, target, source_ir, f"{name}_remainder", lhs, product)
+    other_sign = logical_xor(
         ctx,
         target,
         source_ir,
-        name,
-        trt.ElementWiseOperation.FLOOR_DIV,
-        lhs_val,
-        rhs_val,
+        f"{name}_other_sign",
+        lt(ctx, target, source_ir, f"{name}_remainder_negative", remainder, 0),
+        lt(ctx, target, source_ir, f"{name}_divisor_negative", rhs, 0),
     )
+    rounded_up = logical_and(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_rounded_up",
+        ne(ctx, target, source_ir, f"{name}_inexact", remainder, 0),
+        other_sign,
+    )
+    floor = sub(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_floor",
+        quotient,
+        cast_trt_tensor(ctx, rounded_up, trt.int64, f"{name}_correction"),
+    )
+    if result_dtype == torch.int32:
+        floor = cast_trt_tensor(ctx, floor, trt.int32, f"{name}_int32")
+    return floor
 
 
 def logical_and(

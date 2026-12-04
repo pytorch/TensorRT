@@ -13,6 +13,25 @@ from .harness import DispatchTestCase
 class TestAmaxConverter(DispatchTestCase):
     @parameterized.expand(
         [
+            ("amax", torch.ops.aten.amax.default),
+            ("amin", torch.ops.aten.amin.default),
+            ("max", torch.ops.aten.max.default),
+            ("min", torch.ops.aten.min.default),
+        ]
+    )
+    def test_int32_reduction_is_exact(self, _, op):
+        # Through float32, 123456789 became 123456792.
+        class Reduce(nn.Module):
+            def forward(self, x):
+                return op(x, [1]) if "am" in op.__name__ else op(x)
+
+        x = torch.tensor(
+            [[123456789, -123456789, 7], [16777217, 5, 0]], dtype=torch.int32
+        )
+        self.run_test(Reduce(), [x], rtol=0, atol=0)
+
+    @parameterized.expand(
+        [
             ((3, 2, 4), 1, True),
             ((2, 3, 4, 5), 3, True),
             ((2, 3, 4, 5), 2, False),
@@ -126,6 +145,23 @@ class TestAmaxConverter(DispatchTestCase):
             Amax(dim),
             input_specs,
         )
+
+    @parameterized.expand(
+        [
+            ("amax", lambda i: torch.ops.aten.amax.default(i, [0])),
+            ("amin", lambda i: torch.ops.aten.amin.default(i, [0])),
+            ("max_dim", lambda i: torch.ops.aten.max.dim(i, 0)[0]),
+        ]
+    )
+    def test_extremum_of_argmax_keeps_int64(self, _, extremum):
+        # The engine holds the int64 argmax in int32, so times 65536 the extremum
+        # would wrap to 0.
+        class Extremum(nn.Module):
+            def forward(self, x):
+                return extremum(torch.ops.aten.argmax.default(x, -1)) * 65536
+
+        x = torch.eye(2, 65537).flip(-1)
+        self.run_test(Extremum(), [x], rtol=0, atol=0)
 
 
 if __name__ == "__main__":
