@@ -194,7 +194,8 @@ class low_memory:
 
     Attributes:
         model: the last model passed to :meth:`map_weights`; ``None`` until :meth:`map_weights` runs.
-        weights_file: the file holding ``model``'s weights; ``None`` until :meth:`map_weights` runs.
+        weights_file: the file holding ``model``'s weights; ``None`` until :meth:`map_weights` runs, or when
+            ``model`` has none.
         compile_settings: the settings to pass to ``torch_tensorrt.dynamo.compile``.
         report: what :meth:`map_weights` did (bytes mapped); ``None`` until :meth:`map_weights` runs.
     """
@@ -318,7 +319,10 @@ class low_memory:
         except BaseException:
             path.unlink(missing_ok=True)
             raise
-        delete_file_when_unmapped(path)
+        if report.mapped_bytes:
+            delete_file_when_unmapped(path)
+        else:  # nothing views a file with no weights, so its mapping is already gone
+            path.unlink(missing_ok=True)
         release_host_and_device_memory()
         held = sum(nbytes for ref, nbytes in loaded.values() if not ref.expired())
         # A view keeps the tensor it views, so an expanded buffer, such as SigLIP's position ids, keeps a
@@ -330,7 +334,7 @@ class low_memory:
                 "gradients, a state_dict copy or an optimizer. Drop it to free them."
             )
         self.model = model
-        self.weights_file = path
+        self.weights_file = path if report.mapped_bytes else None
         self.report = report
         self._mapped_models.append(model)
         return report
