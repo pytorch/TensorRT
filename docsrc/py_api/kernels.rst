@@ -120,7 +120,7 @@ bypass the corresponding auto-derivation:
 * ``aot_fn`` — TensorRT AOT impl with signature
   ``(inputs, outputs, tactic) -> (KernelLaunchParams, SymExprs | None)``.
   When both ``eager_fn`` and ``aot_fn`` are supplied, ``spec.geometry``
-  may be omitted.
+  may be omitted. See :ref:`kernels_shared_memory_limit` for ``shared_mem``.
 * ``schema`` — explicit Torch schema (for example
   ``"(Tensor x, float alpha) -> Tensor"``). Falls back to deriving from
   ``spec.inputs`` / ``spec.outputs`` if both are present, else to
@@ -255,6 +255,10 @@ a positive launch grid and a kernel that masks every load and store.
    unchecked pointer binding. Register a second op for a second dtype —
    multi-config autotuning and dtype specialization are not yet supported.
 
+   A kernel that needs more dynamic shared memory than TensorRT allows it is
+   declined the same way (see :ref:`kernels_shared_memory_limit`). Fewer
+   ``num_stages`` or smaller tiles reduce the requirement.
+
    Triton emits PTX at the ISA version of its own bundled ``ptxas``, which
    can be newer than the installed CUDA driver accepts.  ``triton_op``
    attempts to detect the driver's maximum ISA and recompiles at that version
@@ -265,12 +269,17 @@ a positive launch grid and a kernel that masks every load and store.
    The AOT launcher currently supports ordinary, non-clustered CUDA launches.
    Registration fails closed if Triton's compiler metadata layout is incomplete
    or reports non-zero global/profile scratch, multiple CTAs per cluster, a
-   non-32 warp size, cooperative launch, programmatic dependent launch, tensor
-   memory, or tensor-descriptor metadata. Zero-sized scratch parameters are
-   retained in Triton's PTX and rely on TensorRT padding unused arguments with
-   null. This launch behavior has been validated with TensorRT 11.2 and Triton
-   3.5.0 and 3.8.0. The general QDP API version requirement above does not imply
-   that this Triton launch behavior has been validated on every earlier release.
+   non-32 warp size, cooperative launch, programmatic dependent launch, more
+   tensor memory columns than an SM has (512, or 576 on sm_107, as in the
+   loader of Triton 3.9), or tensor-descriptor metadata. A kernel that uses tensor memory
+   (``tcgen05`` code) allocates it itself, so an ordinary launch serves it.
+   Zero-sized scratch parameters are retained in Triton's PTX and rely on
+   TensorRT padding unused arguments with null. This launch behavior has been
+   validated with TensorRT 11.2 and Triton 3.5.0 and 3.8.0. Kernels that use
+   tensor memory have been run only on Jetson Thor (sm_110), with TensorRT 11.4
+   and Triton 3.9.0. The general QDP API version requirement above does not
+   imply that this Triton launch behavior has been validated on every earlier
+   release.
 
 Measuring and tuning configurations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -305,7 +314,7 @@ CuTe DSL entry point
 
 See the :ref:`cutedsl_op` example for a complete kernel and dynamic-shape
 engine. Registration uses a generated ``@cute.jit`` host wrapper and the
-shared :func:`ptx_op` registration path. Inference launches embedded PTX
+same registration path as :func:`ptx_op`. Inference launches embedded PTX
 without importing CuTe DSL.
 
 The current CUDA device determines the target, including architecture-specific
@@ -318,10 +327,11 @@ driver; serialized engines retain these compatibility requirements.
 Kernels index contiguous TensorRT buffers and must guard their loads and
 stores. ``meta_fn`` must describe contiguous outputs with the compiled dtypes.
 The caller must provide enough ``shared_mem`` for the kernel; launch limits
-and scalar ranges must hold throughout the input profile. Empty tensors
-require a positive grid. Native tensor arguments, TMA descriptors, clusters,
-and compiler-added workspaces are unsupported; kernels may construct CuTe
-tensors internally from pointers.
+and scalar ranges must hold throughout the input profile, and ``shared_mem``
+has a limit (see :ref:`kernels_shared_memory_limit`). Empty tensors require a
+positive grid. Native tensor arguments, TMA
+descriptors, clusters, and compiler-added workspaces are unsupported; kernels
+may construct CuTe tensors internally from pointers.
 
 By default pointers assume only byte alignment, which is always safe but
 prevents vectorized memory access. Pass ``pointer_alignment=16`` (or a mapping
@@ -466,6 +476,42 @@ are checked before TensorRT accepts the launch.
    current device is checked by loading it through the CUDA driver; a different
    target cannot be checked locally and must be validated on that target before
    deployment.
+
+.. _kernels_shared_memory_limit:
+
+Shared memory limit
+-------------------
+
+TensorRT launches plugin kernels without CUDA's opt-in for large shared memory
+(`pytorch/TensorRT#5010 <https://github.com/pytorch/TensorRT/issues/5010>`_).
+So a launch gets only the CUDA driver's default limit on dynamic shared memory
+for its kernel. The limit is usually 48 KiB minus the kernel's static shared
+memory, and the driver reports it for each kernel. A launch over it fails when
+the engine runs, and TensorRT gives no reason. The entry points check it:
+
+* :func:`cuda_kernel_op` and :func:`ptx_op`: when ``aot_fn`` returns a constant
+  ``shared_mem`` over the limit, or a negative one, the engine build fails and
+  says why. For a custom tactic over the limit it only logs a warning, because
+  TensorRT can drop that tactic and build with another one. If it is the op's
+  only tactic, TensorRT keeps it, and the engine fails when it runs.
+* :func:`triton_op` and :func:`cutedsl_op`: a kernel over the limit is declined
+  at conversion with a warning. It runs in PyTorch through its ``eager_fn``
+  when the surrounding partition allows it. Without an ``eager_fn`` it could
+  not run at all, so registration fails instead. ``cutedsl_op`` reads the
+  exact limit when registration loads the PTX, and a PTX the driver cannot
+  load fails registration. ``triton_op`` checks 48 KiB at registration and the
+  exact limit at conversion, so registering a Triton kernel does not use the
+  GPU. Static shared arrays from inline assembly make the exact limit lower
+  than 48 KiB, so give such a Triton kernel an ``eager_fn``. Without one, a
+  kernel between the two limits registers and then cannot run.
+
+Apart from ``cutedsl_op``, the exact limit is read with ``cuda-python``, once
+per kernel and GPU, when a graph is converted or an engine is built. Without
+``cuda-python``, or when the driver cannot load the PTX, a warning says so,
+once per kernel and GPU, and the next build tries again. The engine build then
+does not check the launch, because a kernel with more than 48 KiB of static
+arrays can launch with more than 48 KiB on some GPUs, and ``triton_op``
+declines kernels over 48 KiB.
 
 Kernel signature convention
 ---------------------------
