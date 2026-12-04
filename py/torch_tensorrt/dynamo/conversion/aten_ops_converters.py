@@ -5,6 +5,7 @@
 
 import functools
 import logging
+import math
 import operator
 from typing import (
     Any,
@@ -46,6 +47,7 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 from torch_tensorrt.dynamo.conversion.converter_utils import (
     args_bounds_check,
     enforce_tensor_types,
+    extend_attr_to_tuple,
     get_positive_dim,
     is_only_operator_on_placeholder,
 )
@@ -4476,16 +4478,109 @@ def aten_ops_cdist_forward(
     )
 
 
+_POOL_SPATIAL_RANK = {
+    torch.ops.aten.avg_pool1d.default: 1,
+    torch.ops.aten.avg_pool2d.default: 2,
+    torch.ops.aten.avg_pool3d.default: 3,
+    torch.ops.aten.max_pool1d.default: 1,
+    torch.ops.aten.max_pool2d.default: 2,
+    torch.ops.aten.max_pool3d.default: 3,
+}
+
+
+def _pool_within_limits(pool_node: Node, ceil_mode: bool) -> bool:
+    """TensorRT's limits on the pooling window, stride and padding, which hold in any
+    mode. Sizes that are graph values are left to the converter."""
+    if pool_node.all_input_nodes != [pool_node.args[0]]:
+        return True
+    spatial_rank = _POOL_SPATIAL_RANK[pool_node.target]
+    kernel_size = extend_attr_to_tuple(pool_node.args[1], spatial_rank)
+    # A 1D pool runs as a 2D pool.
+    max_window = impl.pool.MAX_POOLING_WINDOW[max(spatial_rank, 2)]
+    if math.prod(kernel_size) >= max_window:
+        _LOGGER.debug(
+            f"This pooling needs a window of fewer than {max_window} elements, got kernel_size={kernel_size}."
+        )
+        return False
+    stride = args_bounds_check(pool_node.args, 2, replacement=[])
+    stride = extend_attr_to_tuple(stride, spatial_rank) if stride else kernel_size
+    padding = extend_attr_to_tuple(
+        args_bounds_check(pool_node.args, 3, replacement=0), spatial_rank
+    )
+    post_padding = list(padding)
+    if ceil_mode:
+        extra_padding = impl.pool.ceil_mode_extra_padding(kernel_size, stride, padding)
+        post_padding = [p + e for p, e in zip(padding, extra_padding)]
+    max_stride = impl.pool.MAX_POOLING_STRIDE_AND_PADDING
+    if max(*stride, *post_padding) > max_stride:
+        _LOGGER.debug(
+            f"This pooling needs a stride and padding of at most {max_stride}, got stride={stride} and post-padding={post_padding}."
+        )
+        return False
+    max_rtx_window = impl.pool.MAX_RTX_POOLING_WINDOW
+    if ENABLED_FEATURES.tensorrt_rtx and max(kernel_size) > max_rtx_window:
+        _LOGGER.debug(
+            f"TensorRT-RTX needs a pooling window of at most {max_rtx_window} in each dimension, got kernel_size={kernel_size}."
+        )
+        return False
+    return True
+
+
+def _pool_input_supported(
+    pool_node: Node, settings: Optional[CompilationSettings], ceil_mode: bool
+) -> bool:
+    """Whether the pooling converters can take this input. Only ceil_mode pools need the
+    input shape and dtype. A 1D pool or a known unbatched input fails to build in any
+    mode."""
+    import tensorrt as trt
+
+    meta = pool_node.args[0].meta
+    val = meta.get("val", meta.get("tensor_meta"))
+    spatial_rank = _POOL_SPATIAL_RANK[pool_node.target]
+    if spatial_rank == 1:
+        _LOGGER.debug("This pooling in 1D converts only after lowering to 2D.")
+        return False
+    if val is None:
+        if ceil_mode:
+            _LOGGER.debug("This pooling needs the input shape, which is unknown.")
+        return not ceil_mode
+    if len(val.shape) != spatial_rank + 2:
+        _LOGGER.debug(
+            f"This pooling needs a batched input, got shape={tuple(val.shape)}."
+        )
+        return False
+    if not ceil_mode:
+        return True
+    if pool_node.all_input_nodes != [pool_node.args[0]]:
+        _LOGGER.debug(
+            "This pooling needs a kernel_size, stride and padding that are not graph values."
+        )
+        return False
+    if not val.dtype.is_floating_point:
+        _LOGGER.debug(f"This pooling needs a floating point input, got {val.dtype}.")
+        return False
+    if val.dtype == torch.float64 and not (
+        settings is not None and settings.truncate_double
+    ):
+        _LOGGER.debug("This pooling of float64 needs truncate_double=True.")
+        return False
+    # TensorRT 10.3, kept for JetPack, cannot build a strongly typed bfloat16 pool.
+    if val.dtype == torch.bfloat16 and trt.__version__.startswith("10.3."):
+        _LOGGER.debug("This pooling of bfloat16 does not build on TensorRT 10.3.")
+        return False
+    return True
+
+
 def avg_pool_param_validator(
     pool_node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:
     ceil_mode = args_bounds_check(pool_node.args, 4, False)
     divisor_override = args_bounds_check(pool_node.args, 6)
 
-    if ceil_mode is not False:
-        _LOGGER.debug(
-            f"Currently we don't support specifying ceil_mode, got ceil_mode={ceil_mode}."
-        )
+    if not (
+        _pool_input_supported(pool_node, settings, ceil_mode)
+        and _pool_within_limits(pool_node, ceil_mode)
+    ):
         return False
 
     if divisor_override is not None:
@@ -4526,7 +4621,7 @@ def aten_ops_avg_pool(
         source_ir=SourceIR.ATEN,
         name=name,
         input=args[0],
-        kernel_size=args[1],
+        kernel_size=extend_attr_to_tuple(args[1], _POOL_SPATIAL_RANK[target]),
         stride=args_bounds_check(args, 2, replacement=[]),
         padding=args_bounds_check(args, 3, replacement=0),
         ceil_mode=args_bounds_check(args, 4, replacement=False),
@@ -4560,17 +4655,52 @@ def aten_ops_adaptive_avg_pool1d(
     )
 
 
+def adaptive_avg_pool_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # A symbolic trace can keep the output size as a graph value. The pooling bins are
+    # computed from the sizes when the engine is built, and an empty output has none.
+    output_size = node.args[1]
+    if not isinstance(output_size, (list, tuple)) or not all(
+        isinstance(size, int) and size > 0 for size in output_size
+    ):
+        return False
+    meta = node.args[0].meta
+    input_val = meta.get("val", meta.get("tensor_meta"))
+    # The converter reads the sizes from the TensorRT tensor, so it needs no metadata.
+    if input_val is None:
+        return True
+    # Without truncate_double, a float64 engine input does not match the graph.
+    if input_val.dtype == torch.float64 and not (settings and settings.truncate_double):
+        return False
+    # TensorRT cannot build a pooling of an empty channel, and an empty or dynamic pooled
+    # axis has no bins to compute.
+    channels = input_val.shape[-len(output_size) - 1]
+    spatial_size = input_val.shape[-len(output_size) :]
+    return not (isinstance(channels, int) and channels == 0) and all(
+        isinstance(size, int) and size > 0 for size in spatial_size
+    )
+
+
 @dynamo_tensorrt_converter(
-    torch.ops.aten.adaptive_avg_pool2d.default, supports_dynamic_shapes=True
+    torch.ops.aten.adaptive_avg_pool2d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @dynamo_tensorrt_converter(
-    torch.ops.aten._adaptive_avg_pool2d.default, supports_dynamic_shapes=True
+    torch.ops.aten._adaptive_avg_pool2d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @dynamo_tensorrt_converter(
-    torch.ops.aten.adaptive_avg_pool3d.default, supports_dynamic_shapes=True
+    torch.ops.aten.adaptive_avg_pool3d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @dynamo_tensorrt_converter(
-    torch.ops.aten._adaptive_avg_pool3d.default, supports_dynamic_shapes=True
+    torch.ops.aten._adaptive_avg_pool3d.default,
+    capability_validator=adaptive_avg_pool_validator,
+    supports_dynamic_shapes=True,
 )
 @enforce_tensor_types(
     {
@@ -4723,14 +4853,18 @@ def max_pool_param_validator(
     dilation = args_bounds_check(pool_node.args, 4, 1)
     ceil_mode = args_bounds_check(pool_node.args, 5, False)
 
+    # Export and symbolic traces can write the default dilation as a list of ones.
+    if isinstance(dilation, (list, tuple)) and all(d == 1 for d in dilation):
+        dilation = 1
+
     if dilation != 1:
         _LOGGER.debug(f"Currently we don't support dilation, got dilation={dilation}.")
         return False
 
-    if ceil_mode is not False:
-        _LOGGER.debug(
-            f"Currently we don't support specifying ceil_mode, got ceil_mode={ceil_mode}."
-        )
+    if not (
+        _pool_input_supported(pool_node, settings, ceil_mode)
+        and _pool_within_limits(pool_node, ceil_mode)
+    ):
         return False
 
     return True
@@ -4765,7 +4899,7 @@ def aten_ops_max_pool(
         source_ir=SourceIR.ATEN,
         name=name,
         input=args[0],
-        kernel_size=args[1],
+        kernel_size=extend_attr_to_tuple(args[1], _POOL_SPATIAL_RANK[target]),
         stride=args_bounds_check(args, 2, replacement=[]),
         padding=args_bounds_check(args, 3, replacement=0),
         dilation=args_bounds_check(args, 4, replacement=1),
