@@ -1,3 +1,4 @@
+import contextlib
 import platform
 import unittest
 from types import SimpleNamespace
@@ -21,10 +22,24 @@ from ..quantization_utils import quantization_available
 from ..testing_utilities import lower_graph_testing
 
 # TensorRT's attention layer and bfloat16 need SM 8.0; before it attention is decomposed.
+BEFORE_SM80 = torch.cuda.is_available() and torch.cuda.get_device_capability() < (8, 0)
 needs_sm80 = unittest.skipIf(
-    torch.cuda.is_available() and torch.cuda.get_device_capability() < (8, 0),
-    "needs SM 8.0 for TensorRT's attention layer and bfloat16",
+    BEFORE_SM80, "needs SM 8.0 for TensorRT's attention layer and bfloat16"
 )
+
+
+@contextlib.contextmanager
+def _targeting(capability):
+    """Compile for a GPU of this compute capability with standard TensorRT."""
+    with (
+        mock.patch(
+            "torch_tensorrt._features.ENABLED_FEATURES",
+            ENABLED_FEATURES._replace(tensorrt_rtx=False),
+        ),
+        mock.patch("torch.cuda.get_device_capability", return_value=capability),
+        mock.patch("torch.cuda.is_available", return_value=True),
+    ):
+        yield
 
 
 class TestDecomposeUnsupportedAttention(TestCase):
@@ -37,15 +52,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
 
         inputs = tuple(torch.randn(1, 2, 4, 8) for _ in range(3))
         for capability, decomposed in (((7, 0), True), ((7, 5), True), ((8, 0), False)):
-            with (
-                self.subTest(capability=capability),
-                mock.patch(
-                    "torch_tensorrt._features.ENABLED_FEATURES",
-                    ENABLED_FEATURES._replace(tensorrt_rtx=False),
-                ),
-                mock.patch("torch.cuda.get_device_capability", return_value=capability),
-                mock.patch("torch.cuda.is_available", return_value=True),
-            ):
+            with self.subTest(capability=capability), _targeting(capability):
                 gm = torch.export.export(SDPA(), inputs).module()
                 settings = CompilationSettings(decompose_attention=False)
                 sdpa = next(
@@ -67,6 +74,76 @@ class TestDecomposeUnsupportedAttention(TestCase):
                 ]
                 self.assertEqual(not remaining, decomposed)
                 torch.testing.assert_close(gm(*inputs), SDPA()(*inputs))
+
+    def test_efficient_attention_with_dropout_stays_for_pytorch_before_ampere(self):
+        # The decomposition applies no dropout, so an efficient attention with dropout stays in PyTorch.
+        class Efficient(nn.Module):
+            def __init__(self, dropout):
+                super().__init__()
+                self.dropout = dropout
+
+            def forward(self, q, k, v):
+                return torch.ops.aten._scaled_dot_product_efficient_attention.default(
+                    q, k, v, None, True, self.dropout
+                )[0]
+
+        inputs = tuple(torch.randn(1, 2, 4, 8) for _ in range(3))
+        settings = CompilationSettings(decompose_attention=False)
+        for dropout, decomposed in ((0.0, True), (0.1, False)):
+            with self.subTest(dropout=dropout), _targeting((7, 5)):
+                gm = torch.export.export(Efficient(dropout), inputs).module()
+                gm = decompose_unsupported_attention(gm, settings)
+                attention = [n for n in gm.graph.nodes if "attention" in str(n.target)]
+                self.assertEqual(not attention, decomposed)
+
+    def test_fully_masked_16_bit_query_gives_zeros_before_ampere(self):
+        # PyTorch gives zeros for a query that the mask hides all keys from. Before SM 8.0 the 16-bit attention
+        # is decomposed, and the decomposition may run in PyTorch, where a plain 16-bit softmax gives NaN.
+        class Attention(nn.Module):
+            def __init__(self, op):
+                super().__init__()
+                self.op = op
+
+            def forward(self, q, k, v, mask):
+                if self.op == "efficient":
+                    return (
+                        torch.ops.aten._scaled_dot_product_efficient_attention.default(
+                            q, k, v, mask, False
+                        )[0]
+                    )
+                return torch.ops.aten.scaled_dot_product_attention.default(
+                    q, k, v, mask
+                )
+
+        settings = CompilationSettings(decompose_attention=False)
+        for op, mask_dtype in (
+            ("sdpa", torch.bool),
+            ("sdpa", torch.float16),
+            ("efficient", torch.float16),
+        ):
+            with self.subTest(op=op, mask=mask_dtype), _targeting((7, 5)):
+                torch.manual_seed(0)
+                inputs = [
+                    torch.randn(1, 2, 4, 8, dtype=torch.float16) for _ in range(3)
+                ]
+                visible = torch.ones(1, 2, 4, 4, dtype=torch.bool)
+                visible[0, :, 1] = False
+                if mask_dtype != torch.bool:
+                    visible = torch.zeros(visible.shape, dtype=mask_dtype).masked_fill(
+                        ~visible, float("-inf")
+                    )
+                inputs.append(visible)
+                gm = torch.export.export(Attention(op), tuple(inputs)).module()
+                gm = decompose_unsupported_attention(gm, settings)
+
+                self.assertFalse(
+                    [n for n in gm.graph.nodes if "attention" in str(n.target)]
+                )
+                q, k, v, mask = inputs
+                expected = torch.nn.functional.scaled_dot_product_attention(
+                    q, k, v, attn_mask=mask
+                )
+                torch.testing.assert_close(gm(*inputs), expected, rtol=1e-2, atol=1e-2)
 
     def test_turing_fp32_attention_left_intact_for_pytorch_fallback(self):
         class SDPA(nn.Module):
@@ -569,7 +646,6 @@ class TestDecomposeUnsupportedAttention(TestCase):
         )
 
     @unittest.skipIf(not torch.cuda.is_available(), "builds a TensorRT engine")
-    @needs_sm80
     def test_fully_masked_query_gives_zeros(self):
         # PyTorch gives zeros for a query that the mask hides all keys from.
         import torch_tensorrt
@@ -618,6 +694,8 @@ class TestDecomposeUnsupportedAttention(TestCase):
                 fully_masked=fully_masked,
                 upcast=upcast,
             ):
+                if dtype == torch.bfloat16 and BEFORE_SM80:
+                    self.skipTest("bfloat16 needs SM 8.0")
                 torch.manual_seed(0)
                 inputs = [
                     torch.randn(2, 4, 16, 32, device="cuda", dtype=dtype)

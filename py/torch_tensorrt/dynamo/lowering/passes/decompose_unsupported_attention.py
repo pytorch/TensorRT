@@ -167,6 +167,9 @@ def _inline_traced_decomp(
     example_args = tuple(_example_val(a) for a in node.args)
     example_kwargs = {k: _example_val(v) for k, v in node.kwargs.items()}
     example_kwargs["use_fp32_acc"] = settings.use_fp32_acc
+    # Before SM 8.0 every masked 16-bit attention is decomposed, and the decomposition may run in PyTorch,
+    # where a 16-bit softmax gives NaN for a query that the mask hides all keys from.
+    example_kwargs["safe_softmax"] = attention_layer_unavailable(settings)
 
     def wrapped(*args: Any) -> Any:
         return decomp_fn(*args, **example_kwargs)
@@ -278,11 +281,15 @@ def decompose_unsupported_attention(
                 declined.append((node, decomp))
                 continue
         # The converter leaves the efficient attention it declines to PyTorch, unless the attention layer
-        # does not build on the target GPU and the decomposition can compute the attention.
+        # does not build on the target GPU and the decomposition can compute the attention. The
+        # decomposition applies no dropout, so an attention with dropout stays in PyTorch, which applies it.
         elif not scaled_dot_product_efficient_attention_validator(node, settings):
-            if attention_layer_unavailable(
-                settings
-            ) and _efficient_decomposition_applies(node):
+            has_dropout = len(node.args) > 5 and node.args[5] != 0.0
+            if (
+                attention_layer_unavailable(settings)
+                and not has_dropout
+                and _efficient_decomposition_applies(node)
+            ):
                 declined.append((node, _FP32_ATTENTION[_EFFICIENT]))
             continue
         if node.target in _FP32_ATTENTION and _fp32_attention_layer_fails(node):

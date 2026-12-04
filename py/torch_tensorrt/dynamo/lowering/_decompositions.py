@@ -557,6 +557,7 @@ def scaled_dot_product_attention_decomposition(
     scale: Optional[float] = None,
     enable_gqa: bool = False,
     use_fp32_acc: bool = False,
+    safe_softmax: bool = False,
 ) -> torch.Tensor:
     output_dtype = query.dtype
     promote_intermediates = use_fp32_acc and query.dtype == torch.float16
@@ -618,12 +619,13 @@ def scaled_dot_product_attention_decomposition(
     # amax needs at least one key. With none, the softmax below is empty and the output is zeros, as in PyTorch.
     if (
         attn_mask is not None
-        and attn_weight.dtype in (torch.float32, torch.float64)
+        and (safe_softmax or attn_weight.dtype in (torch.float32, torch.float64))
         and not statically_known_true(S == 0)
     ):
         # As PyTorch's _safe_softmax: zeros, not NaN, for a query that the mask hides all keys from. A 16-bit
-        # softmax is left alone, as this would stop TensorRT's fused 16-bit attention, which gives zeros. A 16-bit
-        # attention that is not fused, such as one with different key and value head sizes, still gives NaN.
+        # softmax is left alone unless safe_softmax is set, as this would stop TensorRT's fused 16-bit attention,
+        # which gives zeros. A 16-bit attention that is not fused, such as one with different key and value head
+        # sizes, still gives NaN.
         hidden = attn_weight.amax(-1, keepdim=True) == float("-inf")
         attn_weight = torch.where(hidden, 0.0, torch.softmax(attn_weight, dim=-1))
     else:
@@ -683,6 +685,7 @@ def scaled_dot_product_efficient_attention_decomposition(
     *,
     scale: Optional[float] = None,
     use_fp32_acc: bool = False,
+    safe_softmax: bool = False,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     attn = scaled_dot_product_attention_decomposition(
         query,
@@ -693,6 +696,7 @@ def scaled_dot_product_efficient_attention_decomposition(
         is_causal,
         scale=scale,
         use_fp32_acc=use_fp32_acc,
+        safe_softmax=safe_softmax,
     )
     return attn, None, None, None
 
