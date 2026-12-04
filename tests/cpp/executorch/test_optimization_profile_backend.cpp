@@ -418,6 +418,42 @@ TEST_F(ProfileBackendTest, AFreshThreadCanSwitchProfiles) {
   EXPECT_EQ(cudaStreamDestroy(caller), cudaSuccess);
 }
 
+// A switch of optimization profile changes the context for every later call, so a call that would need one while
+// its stream captures a CUDA graph is refused before it records anything, and the capture stays valid.
+TEST_F(ProfileBackendTest, ACallThatWouldSwitchProfilesDuringACaptureIsRefused) {
+  Engine e;
+  ASSERT_EQ(e.load(blob_), Error::Ok);
+  auto guard = OptimizationProfileGuard::automatic();
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  ASSERT_EQ(e.run(4, 16, 0.0f, stream), Error::Ok);
+  ASSERT_EQ(e.run(1, 8, 0.0f, stream), Error::Ok);
+  ASSERT_EQ(e.active(), kDecode);
+  void* captured_target = nullptr;
+  ASSERT_EQ(cudaMalloc(&captured_target, 16), cudaSuccess);
+
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const cudaError_t memset_err = cudaMemsetAsync(captured_target, 0, 16, stream);
+  const Error refused = e.execute(4, 16, stream);
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+  size_t nodes = 0;
+  if (graph != nullptr) {
+    cudaGraphGetNodes(graph, nullptr, &nodes);
+    cudaGraphDestroy(graph);
+  }
+
+  EXPECT_EQ(memset_err, cudaSuccess);
+  EXPECT_EQ(refused, Error::NotSupported) << "execute() did not refuse a profile switch on a capturing stream";
+  EXPECT_EQ(end_err, cudaSuccess) << "the refused run invalidated the capture: " << cudaGetErrorString(end_err);
+  EXPECT_EQ(nodes, 1u) << "the refused run recorded work into the caller's graph";
+  EXPECT_EQ(e.active(), kDecode);
+  EXPECT_EQ(e.run(4, 16, 0.0f, stream), Error::Ok) << "the engine does not switch after the refusal";
+
+  EXPECT_EQ(cudaFree(captured_target), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+
 // Handles of one shared engine each have their own context, so each keeps its
 // own active profile, including while both run at once.
 TEST_F(ProfileBackendTest, HandlesOfASharedEngineSwitchIndependently) {

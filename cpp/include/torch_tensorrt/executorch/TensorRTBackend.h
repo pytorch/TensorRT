@@ -135,7 +135,10 @@ inline constexpr char kSharedEnginesKey[] = "use_shared_engines";
  * The engine keeps the graphs it records on green contexts, so destroy
  * it before any green context it ran on. A stream of another device fails. An
  * engine on the shared activation scratch pool also fails on a stream of another
- * regular context; see kSharedActivationScratchKey.
+ * regular context; see kSharedActivationScratchKey. Unless the GPU lacks
+ * stream-ordered memory, an engine loaded with this key refuses a call on a
+ * stream that is capturing a CUDA graph with Error::NotSupported, because later
+ * calls replace the buffers its own graphs use.
  */
 inline constexpr char kCudaGraphsKey[] = "use_cuda_graphs";
 
@@ -163,11 +166,27 @@ class TensorRTBackend final : public ::executorch::runtime::BackendInterface {
    * its executorch::extension::cuda::CallerStreamGuard selected.
    *
    * Returns once the work is finished, whatever memory it was given, so outputs
-   * are readable as soon as this returns. The stream in use must be on the
-   * engine's device, and calls on one handle must not overlap each other or its
-   * destruction. Every buffer passed in must stay alive and unchanged until this
-   * returns. Freeing one while the call runs is not detectable here or anywhere
-   * below, and returns a plausible wrong answer rather than an error.
+   * are readable as soon as this returns. On a stream that is capturing a CUDA
+   * graph the work is recorded instead, and runs when the graph is launched,
+   * whichever thread began the capture, so do not share the selected stream
+   * with a thread that may capture it. A call is refused with
+   * Error::NotSupported before it records anything when it needs a larger
+   * buffer of the delegate, a switch of optimization profile, other input
+   * shapes than the last call that was not captured, or, on a GPU that cannot
+   * read pageable host memory, a copy from or to it. GPU work a method recorded
+   * before a refused call stays in the graph. Other calls that a capture
+   * cannot take invalidate it; the backend README lists what a recording needs.
+   * The stream in use must be on the engine's device, and calls on one handle
+   * must not overlap each other or its destruction. Do not call this while a
+   * replay of a graph that recorded a call of this handle may run, and do not
+   * run two such replays at once. While such a graph is in use, every call of
+   * this handle must keep the input shapes, buffer addresses and optimization
+   * profile the graph recorded, or a replay returns a wrong answer with no
+   * error. Every buffer passed in must stay alive and unchanged until this
+   * returns, and for a recorded call, alive while the graph is in use and
+   * unchanged while a replay may run. Freeing one while the call runs is not
+   * detectable here or anywhere below, and returns a plausible wrong answer
+   * rather than an error.
    *
    * With the shared activation scratch pool (kSharedActivationScratchKey) one
    * buffer per device backs every context created while the option was on. What
@@ -183,20 +202,25 @@ class TensorRTBackend final : public ::executorch::runtime::BackendInterface {
    *     of it. If the caller parks work that only the caller will release once
    *     execute() returns, the call does not return. Do not hold a pooled call
    *     behind something it has to come back to release.
-   *   - Capturing a CUDA graph around this delegate is not supported, with the
-   *     option on or off. A handle that claims pooled scratch refuses a
-   *     capturing selected stream with Error::NotSupported. Other streams are
-   *     not checked. Do not overlap execution with a Global capture on any
-   *     thread or a ThreadLocal capture on the calling thread, even with the
+   *   - A handle that claims pooled scratch refuses a capturing selected
+   *     stream with Error::NotSupported, and so does one that replays CUDA
+   *     graphs of its own (kCudaGraphsKey). Any other handle can be recorded
+   *     into a graph captured on the selected stream when it meets the
+   *     conditions the backend README lists. Other streams are not checked.
+   *     Do not overlap execution with a Global capture of another stream on
+   *     any thread or a ThreadLocal one on the calling thread, even with the
    *     option off or with an engine that needs no scratch: the call can
    *     invalidate it.
    *   - cudaDeviceReset() invalidates the pool without emptying it, and the next
    *     call on that device uses what it destroyed. There is no guard: do not
    *     reset a device this backend has run a pooled engine on.
    *   - Pool failures share error codes with other failures in execute().
-   *     Error::NotSupported can also mean an output resize was refused.
-   *     Error::Internal can mean handoff event creation, cudaFree(nullptr), or
-   *     the final stream synchronization failed. The CUDA call can fail because
+   *     Error::NotSupported can also mean an output resize was refused, or
+   *     that an unpooled call on a capturing stream was refused, as described
+   *     above. Error::InvalidProgram can also mean the query of whether the
+   *     stream is capturing failed, pooled or not. Error::Internal can mean
+   *     handoff event creation, cudaFree(nullptr), or the final stream
+   *     synchronization failed. The CUDA call can fail because
    *     of a capture or an earlier device fault. Check the error log for the
    *     cause.
    *
@@ -222,7 +246,8 @@ class TensorRTBackend final : public ::executorch::runtime::BackendInterface {
       ET_UNUSED ::executorch::runtime::BackendOptionContext& context,
       const ::executorch::runtime::Span<::executorch::runtime::BackendOption>& backend_options) override;
 
-  /// @brief Releases the handle; execute() already waited for its work.
+  /// @brief Releases the handle. execute() waited for every call it did not record,
+  /// and every CUDA graph that recorded one must be out of use first.
   void destroy(::executorch::runtime::DelegateHandle* handle) const override;
 
  private:
