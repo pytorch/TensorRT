@@ -1,12 +1,30 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
+from unittest import mock
+
 import torch
 import torch.nn as nn
+import torch_tensorrt
 from parameterized import parameterized
 from torch.testing._internal.common_utils import run_tests
+from torch_tensorrt import Input
+from torch_tensorrt.dynamo.conversion import aten_ops_converters
 
 from .harness import DispatchTestCase, skip_if_trt_rtx_turing
+
+
+class AddmmActivation(nn.Module):
+    def __init__(self, use_gelu, beta=1, alpha=1):
+        super().__init__()
+        self.use_gelu, self.beta, self.alpha = use_gelu, beta, alpha
+
+    # Named bias, not input: with input, torch_tensorrt.compile gives the Input specs
+    # to the wrong arguments.
+    def forward(self, bias, mat1, mat2):
+        return torch.ops.aten._addmm_activation.default(
+            bias, mat1, mat2, beta=self.beta, alpha=self.alpha, use_gelu=self.use_gelu
+        )
 
 
 class TestAddmmConverter(DispatchTestCase):
@@ -66,6 +84,150 @@ class TestAddmmConverter(DispatchTestCase):
             Addmm(),
             inputs,
         )
+
+    @parameterized.expand(
+        [
+            (True, 1, 1),
+            (False, 1, 1),
+            (True, 0.5, 2.5),
+            (False, 0.5, 2.5),
+            (True, 0, 1),
+            (False, 0, 1),
+        ]
+    )
+    def test_addmm_activation(self, use_gelu, beta, alpha):
+        skip_if_trt_rtx_turing(self, "aten._addmm_activation (an FP32 GEMM)")
+
+        inputs = [
+            torch.randn(16),
+            torch.randn(8, 32),
+            torch.randn(32, 16),
+        ]
+
+        # On TensorRT this bound pins the tanh GELU, since exact GELU differs from it by
+        # up to 5e-4. TensorRT-RTX ignores disable_tf32, so its bound cannot tell them apart.
+        self.run_test(
+            AddmmActivation(use_gelu, beta, alpha),
+            inputs,
+            rtol=0,
+            atol=1e-1 if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx else 5e-5,
+            disable_tf32=True,
+        )
+
+    @parameterized.expand(
+        [
+            (dtype, use_gelu)
+            for dtype in (torch.float16, torch.bfloat16)
+            for use_gelu in (True, False)
+        ]
+    )
+    def test_addmm_activation_16_bit(self, dtype, use_gelu):
+        if dtype == torch.bfloat16:
+            skip_if_trt_rtx_turing(self, "bfloat16")
+
+        inputs = [
+            torch.randn(16, dtype=dtype),
+            torch.randn(8, 32, dtype=dtype),
+            torch.randn(32, 16, dtype=dtype),
+        ]
+
+        # The engine rounds the product to 16 bits before the bias and the activation.
+        self.run_test(AddmmActivation(use_gelu), inputs, rtol=2e-2, atol=2e-2)
+
+    def test_addmm_activation_dynamic_rows(self):
+        skip_if_trt_rtx_turing(self, "aten._addmm_activation (an FP32 GEMM)")
+
+        model = AddmmActivation(use_gelu=True)
+        compiled = torch_tensorrt.compile(
+            model,
+            ir="dynamo",
+            inputs=[
+                Input(shape=(16,)),
+                Input(min_shape=(1, 32), opt_shape=(8, 32), max_shape=(64, 32)),
+                Input(shape=(32, 16)),
+            ],
+            min_block_size=1,
+        )
+        self.assertEqual(
+            sum("_run_on_acc" in name for name, _ in compiled.named_children()), 1
+        )
+        # The harness runs one shape, so run the one engine at several row counts.
+        bias, mat2 = torch.randn(16).cuda(), torch.randn(32, 16).cuda()
+        for rows in (1, 8, 64):
+            mat1 = torch.randn(rows, 32).cuda()
+            torch.testing.assert_close(
+                compiled(bias, mat1, mat2),
+                model(bias, mat1, mat2),
+                rtol=1e-2,
+                atol=1e-2,
+            )
+
+    @parameterized.expand(
+        [
+            ("turing_target",),
+            ("float64",),
+            ("float64_truncated",),
+        ]
+    )
+    def test_addmm_activation_partitioning(self, case):
+        # The op stays in PyTorch when a Turing target declines its FP32 GEMM, or when a
+        # float64 input comes without truncate_double.
+        skip_if_trt_rtx_turing(self, "aten._addmm_activation (an FP32 GEMM)")
+
+        op = torch.ops.aten._addmm_activation.default
+        model = AddmmActivation(use_gelu=True)
+        dtype = torch.float64 if case.startswith("float64") else torch.float32
+        inputs = [
+            torch.randn(16, dtype=dtype).cuda(),
+            torch.randn(8, 32, dtype=dtype).cuda(),
+            torch.randn(32, 16, dtype=dtype).cuda(),
+        ]
+        # TensorRT-RTX with a Turing target sets this check, which plain TensorRT never does.
+        with mock.patch.object(
+            aten_ops_converters,
+            "trt_rtx_targets_turing",
+            return_value=case == "turing_target",
+        ):
+            compiled = torch_tensorrt.dynamo.compile(
+                torch.export.export(model, tuple(inputs)),
+                arg_inputs=inputs,
+                min_block_size=1,
+                truncate_double=case == "float64_truncated",
+            )
+
+        in_engine = case == "float64_truncated"
+        self.assertEqual(
+            sum("_run_on_acc" in name for name, _ in compiled.named_children()),
+            int(in_engine),
+        )
+        self.assertEqual(
+            sum(node.target == op for node in compiled.graph.nodes), int(not in_engine)
+        )
+        # TF32 is on by default, and puts the engine about 4e-3 from eager here.
+        torch.testing.assert_close(
+            compiled(*inputs), model(*inputs), rtol=1e-2, atol=1e-2
+        )
+
+    @parameterized.expand(
+        [
+            ("rows", (16,), (0, 32), (32, 16)),
+            ("columns", (0,), (8, 32), (32, 0)),
+            ("inner", (16,), (8, 0), (0, 16)),
+        ]
+    )
+    def test_addmm_activation_empty_operand(
+        self, _, bias_shape, mat1_shape, mat2_shape
+    ):
+        op = torch.ops.aten._addmm_activation.default
+        model = AddmmActivation(use_gelu=False)
+        inputs = [torch.randn(s).cuda() for s in (bias_shape, mat1_shape, mat2_shape)]
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, tuple(inputs)),
+            arg_inputs=inputs,
+            min_block_size=1,
+        )
+        self.assertEqual(sum(node.target == op for node in compiled.graph.nodes), 1)
+        torch.testing.assert_close(compiled(*inputs), model(*inputs))
 
 
 if __name__ == "__main__":
