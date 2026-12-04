@@ -32,9 +32,11 @@ from torch_tensorrt.dynamo.partitioning._global_partitioner import (
     TorchTensorRTOperatorSupport,
 )
 from torch_tensorrt.dynamo.partitioning.common import (
+    add_sort_key_fusions,
     get_node_module_types,
     node_in_torch_executed_module,
     recompute_input_only_nodes,
+    sort_keys_supported,
 )
 from torch_tensorrt.dynamo.utils import to_torch_device
 
@@ -158,6 +160,17 @@ class OpSupportTester(ops.OperatorSupportBase):  # type: ignore
                 node,
                 node_name,
                 "data-dependent output shape (fallback_data_dependent_ops=True)",
+            )
+            return False
+
+        if not sort_keys_supported(
+            node, lambda n: self.node_support.get(n.name, False)
+        ):
+            self.unsupported_operators[node_name] = (
+                self.unsupported_operators.get(node_name, 0) + 1
+            )
+            self._record_fallback(
+                node, node_name, "a key op of the stable sort runs in PyTorch"
             )
             return False
 
@@ -289,6 +302,8 @@ class TRTPartitioner(_SplitterBase):  # type: ignore
                 self.fusions = {}
             else:
                 self.fusions = FxNetAccFusionsFinder(module, set(self.acc_nodes))()
+            # A converted stable sort stays in the engine of the ops that make its keys.
+            add_sort_key_fusions(self.fusions, self.acc_nodes)
 
             # Modify deps to add more deps for fused nodes
             self.deps = self.find_deps()
