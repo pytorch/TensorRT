@@ -3,13 +3,23 @@
 
 """Export a ModelOpt-quantized model to a .pte, then load and run it with the ExecuTorch runtime."""
 
+import importlib
 import importlib.util
 
 import pytest
 
+from ..quantization_utils import quantization_available
+
 pytest.importorskip("executorch.exir")
 
 import torch  # noqa: E402
+import torch_tensorrt  # noqa: E402
+
+_COMPANION = (
+    "torch_tensorrt_executorch_rtx_runtime"
+    if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx
+    else "torch_tensorrt_executorch_runtime"
+)
 
 # Each precision's Model Optimizer config, and the lowest compute capability that has its kernels. TensorRT
 # runs int8 on every GPU it supports.
@@ -18,13 +28,14 @@ _PRECISIONS = {"int8": ("INT8_DEFAULT_CFG", (0, 0)), "fp8": ("FP8_DEFAULT_CFG", 
 
 @pytest.fixture(autouse=True)
 def requires_runtime():
+    if not quantization_available("modelopt"):
+        pytest.skip("ModelOpt not installed or quantization tests disabled")
     # Decided at run time, not collection time, for the reason test_cuda_partitioner_composition.py
     # gives: remote GPU runners collect off the GPU host.
     if not torch.cuda.is_available():
         pytest.skip("needs a CUDA device to build and run a TensorRT engine")
-    for package in ("torch_tensorrt_executorch_runtime", "modelopt"):
-        if importlib.util.find_spec(package) is None:
-            pytest.skip(f"needs the {package} package")
+    if importlib.util.find_spec(_COMPANION) is None:
+        pytest.skip("needs the torch_tensorrt_executorch_runtime package")
 
 
 class _Model(torch.nn.Module):
@@ -83,7 +94,7 @@ def test_a_quantized_engine_runs_in_executorch_like_its_compiled_module(
     """
     if torch.cuda.get_device_capability() < _PRECISIONS[precision][1]:
         pytest.skip(f"TensorRT builds {precision} only on newer GPUs")
-    import torch_tensorrt_executorch_runtime  # noqa: F401
+    importlib.import_module(_COMPANION)
     from executorch.runtime import Runtime
 
     inputs = (torch.randn(16, 1024, device="cuda"),)
@@ -92,7 +103,13 @@ def test_a_quantized_engine_runs_in_executorch_like_its_compiled_module(
     _save(float_pte, inputs)
 
     operators, delegates = _operators_and_delegates(quantized_pte)
-    assert delegates == {"TensorRTBackend"}
+    assert delegates == {
+        (
+            "TensorRTRTXBackend"
+            if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx
+            else "TensorRTBackend"
+        )
+    }
     # Only the copies that move host inputs and outputs to and from the GPU run outside the engine.
     assert operators <= {"et_copy::_h2d_copy", "et_copy::_d2h_copy"}, operators
     # Two 1024x1024 float32 weights are 8 MiB, and 2 MiB in 8 bits. Half leaves room for the rest of the

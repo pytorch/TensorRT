@@ -21,6 +21,8 @@ Functions
 
 .. autofunction:: save
 
+.. autofunction:: compile_and_save
+
 .. autofunction:: load
 
 Classes
@@ -61,7 +63,4 @@ Submodules
 
 :doc:`torch_tensorrt.logging <logging>` |
 :doc:`torch_tensorrt.dynamo <dynamo>` |
-:doc:`torch_tensorrt.runtime <runtime>` |
-:doc:`torch_tensorrt.ts <ts>` |
-:doc:`torch_tensorrt.ptq <ptq>` |
-:doc:`torch_tensorrt.fx <fx>`
+:doc:`torch_tensorrt.runtime <runtime>`

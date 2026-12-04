@@ -49,7 +49,7 @@ ls -lart $TORCH_INSTALL_PATH/include/fmt/
 # CU_VERSION in the PyTorch wheel format (for example, cu134).
 case "${CU_VERSION}" in
     cu13*)
-        export TENSORRT_CUDA_VERSION_UPPER_BOUND="13.4"
+        export TENSORRT_CUDA_VERSION_UPPER_BOUND="13.5"
         export TENSORRT_RTX_CUDA_VERSION_UPPER_BOUND="13.4"
         ;;
     *)

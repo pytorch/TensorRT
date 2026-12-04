@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=bb6d21c2"></script>
+    <script src="../../_static/documentation_options.js?v=47320e87"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -188,6 +188,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -334,6 +334,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -739,6 +739,35 @@ engine build:</p>
 </div>
 </section>
 <hr class="docutils" />
+<section id="packed-variable-length-attention">
+<h2>Packed variable-length attention<a class="headerlink" href="#packed-variable-length-attention" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">torch.nn.attention.varlen.varlen_attn</span></code> can be lowered to supported SDPA
+operations when the packed sequence boundaries are constant module buffers.
+The lowering constructs a boolean block-diagonal mask so that a query cannot
+read keys from another packed sequence. It supports FP16 and BF16 inputs,
+different query/key sequence lengths, a custom scale, and grouped-query
+attention. <code class="docutils literal notranslate"><span class="pre">decompose_attention=True</span></code> also applies to the generated SDPA.</p>
+<p>This initial lowering requires static, positive Q/K/V shapes, int32 cumulative
+lengths, non-causal full attention, and <code class="docutils literal notranslate"><span class="pre">immutable_weights=True</span></code>. Runtime
+boundaries, causal/sliding-window attention, paged KV caches, <code class="docutils literal notranslate"><span class="pre">seqused_k</span></code>,
+explicit <code class="docutils literal notranslate"><span class="pre">num_splits</span></code>, and auxiliary LSE/RNG outputs remain in PyTorch.
+Explicit <code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code> and <code class="docutils literal notranslate"><span class="pre">torch_executed_modules</span></code> exclusions are
+respected. Refit is declined because changing a boundary buffer would otherwise
+leave a stale mask in the engine.</p>
+<p>The mask has <code class="docutils literal notranslate"><span class="pre">total_q</span> <span class="pre">*</span> <span class="pre">total_k</span></code> elements. This dense implementation is meant
+for short packed windows; removing a PyTorch partition does not guarantee a
+speedup over PyTorch’s dedicated variable-length kernel. Measure both correctness
+and end-to-end execution time for the intended workload.</p>
+<p>The following example exports the three-window model from issue #5039, requires
+full TensorRT compilation, checks against both PyTorch varlen attention and
+an independent per-window FP32 reference, and reports compilation time separately
+from warmed CUDA-event latency. It does not download a pretrained model:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>examples/dynamo/packed_varlen_attention.py<span class="w"> </span>--dtype<span class="w"> </span>fp16
+python<span class="w"> </span>examples/dynamo/packed_varlen_attention.py<span class="w"> </span>--dtype<span class="w"> </span>bf16<span class="w"> </span>--output<span class="w"> </span>/tmp/varlen-bf16.json
+</pre></div>
+</div>
+</section>
+<hr class="docutils" />
 <section id="faq">
 <h2>FAQ<a class="headerlink" href="#faq" title="Link to this heading">#</a></h2>
 <p><strong>“My model has a custom C++/CUDA extension. Will it work?”</strong></p>
@@ -840,6 +869,7 @@ and model snippet.</p>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#option-3-use-a-custom-tensorrt-plugin">Option 3: Use a Custom TensorRT Plugin</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#option-4-restructure-the-model">Option 4: Restructure the Model</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#checking-coverage-before-compilation">Checking Coverage Before Compilation</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#packed-variable-length-attention">Packed variable-length attention</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#faq">FAQ</a></li>
 </ul>
   </nav></div>

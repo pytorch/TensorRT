@@ -8,6 +8,8 @@
 // policy alone. The engine has two profiles with disjoint ranges, so which one ran
 // is observable from which shapes succeed as well as from profiles.active.
 
+#include "test_engine_family.h"
+
 #include "torch_tensorrt/executorch/EngineHandle.h"
 #include "torch_tensorrt/executorch/TensorRTBackend.h"
 
@@ -100,7 +102,7 @@ std::vector<uint8_t> build_blob(bool two_profiles, bool softmax = false) {
   std::memcpy(blob.data() + 16, &engine_size, sizeof(engine_size));
   std::memcpy(blob.data() + metadata_offset, metadata.data(), metadata.size());
   std::memcpy(blob.data() + engine_offset, plan->data(), plan->size());
-  return blob;
+  return executorch_test::engine_family_blob(std::move(blob));
 }
 
 std::vector<float> expected_output(const std::vector<float>& x, int rows, int cols, bool softmax) {
@@ -170,8 +172,10 @@ class Engine {
   // before and after, so a fresh thread can call this with no CUDA call of its own.
   Error execute(int rows, int cols, std::optional<cudaStream_t> stream = std::nullopt) {
     SizesType sizes[] = {rows, cols};
-    TensorImpl in(ScalarType::Float, 2, sizes, input_);
-    TensorImpl out(ScalarType::Float, 2, sizes, output_);
+    DimOrderType dim_order[] = {0, 1};
+    StridesType strides[] = {cols, 1};
+    TensorImpl in(ScalarType::Float, 2, sizes, input_, dim_order, strides);
+    TensorImpl out(ScalarType::Float, 2, sizes, output_, dim_order, strides);
     EValue in_value{Tensor(&in)};
     EValue out_value{Tensor(&out)};
     EValue* args[] = {&in_value, &out_value};

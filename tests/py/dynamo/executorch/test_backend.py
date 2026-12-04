@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import ast
+import base64
 import operator
+import pickle
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +13,7 @@ import pytest
 
 executorch = pytest.importorskip("executorch.exir")
 
+import tensorrt  # noqa: E402
 import torch  # noqa: E402
 from executorch.exir.backend.compile_spec_schema import CompileSpec  # noqa: E402
 from torch.export.graph_signature import InputKind  # noqa: E402
@@ -22,6 +25,7 @@ from torch_tensorrt.dynamo.runtime._TorchTensorRTModule import (  # noqa: E402
     OUTPUT_BINDING_NAMES_IDX,
     REQUIRES_OUTPUT_ALLOCATOR_IDX,
     SERIALIZATION_LEN,
+    SERIALIZED_METADATA_IDX,
 )
 from torch_tensorrt.executorch.backend import (  # noqa: E402
     TensorRTBackend,
@@ -32,6 +36,14 @@ from torch_tensorrt.executorch.serialization import (  # noqa: E402
     TENSORRT_MAGIC_NAMED_ENGINE,
     deserialize_engine,
 )
+
+
+@pytest.fixture(autouse=True)
+def standard_preprocess_fixtures(monkeypatch):
+    # These unit fixtures construct standard TensorRT envelopes without compiling
+    # engines. Keep that independent of the installed SDK; the explicit RTX cases
+    # below select RTX and check its distinct envelope and cross-family rejection.
+    monkeypatch.setattr(tensorrt, "_package_name", "tensorrt")
 
 
 class _SchemaTarget:
@@ -186,6 +198,32 @@ def test_preprocess_rejects_output_allocator():
 
 
 @pytest.mark.unit
+def test_preprocess_rejects_an_engine_with_a_pytorch_plugin():
+    engine_info = [""] * SERIALIZATION_LEN
+    engine_info[ENGINE_IDX] = _engine_tensor(b"engine")
+    engine_info[SERIALIZED_METADATA_IDX] = base64.b64encode(
+        pickle.dumps({"pytorch_plugin_ops": ["aten.index_put.default"]})
+    ).decode("utf-8")
+    edge_program = _build_edge_program(engine_info)
+
+    with pytest.raises(RuntimeError, match="runs aten.index_put.default with TensorRT"):
+        TensorRTBackend.preprocess(edge_program, [])
+
+
+@pytest.mark.unit
+def test_preprocess_rejects_an_engine_saved_without_the_plugin_mark():
+    engine_info = [""] * SERIALIZATION_LEN
+    engine_info[ENGINE_IDX] = _engine_tensor(b"engine")
+    engine_info[SERIALIZED_METADATA_IDX] = base64.b64encode(
+        pickle.dumps({"num_user_outputs": 1})
+    ).decode("utf-8")
+    edge_program = _build_edge_program(engine_info)
+
+    with pytest.raises(RuntimeError, match="older Torch-TensorRT"):
+        TensorRTBackend.preprocess(edge_program, [])
+
+
+@pytest.mark.unit
 def test_preprocess_serializes_engine_blob():
     engine_info = [""] * SERIALIZATION_LEN
     engine_info[ENGINE_IDX] = _engine_tensor(b"engine-bytes")
@@ -201,6 +239,7 @@ def test_preprocess_serializes_engine_blob():
     assert _named_engine(result) == b"engine-bytes"
     _, metadata = deserialize_engine(result.processed_bytes)
     assert metadata.device_id == 2
+    assert metadata.tensorrt_version == tensorrt.__version__
     assert [binding.name for binding in metadata.io_bindings] == ["x", "y"]
     assert [binding.is_input for binding in metadata.io_bindings] == [True, False]
 
@@ -415,6 +454,42 @@ def test_preprocess_rejects_non_placeholder_engine_input():
 
     with pytest.raises(ValueError, match="not delegate runtime placeholders"):
         TensorRTBackend.preprocess(edge_program, [])
+
+
+def _typed_edge_program(input_dtype, output_dtype):
+    engine_info = [""] * SERIALIZATION_LEN
+    engine_info[ENGINE_IDX] = _engine_tensor(b"engine-bytes")
+    engine_info[INPUT_BINDING_NAMES_IDX] = "x"
+    engine_info[OUTPUT_BINDING_NAMES_IDX] = "out"
+    edge_program = _build_edge_program(engine_info)
+    for node in edge_program.graph_module.graph.nodes:
+        if node.op == "placeholder":
+            node.meta["val"] = torch.empty(3, dtype=input_dtype)
+        elif node.op == "call_function":
+            node.meta["val"] = [torch.empty(3, dtype=output_dtype)]
+    return edge_program
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "input_dtype, output_dtype, message",
+    [
+        (torch.float32, torch.float64, "engine output 'out' is torch.float64"),
+        (torch.int16, torch.float32, "engine input 'x' is torch.int16"),
+    ],
+)
+def test_preprocess_rejects_a_dtype_tensorrt_cannot_bind(
+    input_dtype, output_dtype, message
+):
+    # TensorRT bound such a tensor as another type, so the native runtime would
+    # read the program's buffer as that type and return garbage.
+    edge_program = _typed_edge_program(input_dtype, output_dtype)
+
+    with pytest.raises(ValueError, match=message) as excinfo:
+        TensorRTBackend.preprocess(edge_program, [])
+    assert ("truncate_double=True" in str(excinfo.value)) == (
+        torch.float64 in (input_dtype, output_dtype)
+    )
 
 
 @pytest.mark.unit
@@ -928,3 +1003,49 @@ def test_preprocess_rejects_a_malformed_external_engine_spec(specs, message):
         TensorRTBackend.preprocess(
             _simple_engine_program(_engine_tensor(b"engine-bytes")), specs
         )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("package", [None, "tensorrt", "tensorrt_rtx"])
+def test_get_backend_id_uses_the_selected_class_name(monkeypatch, package):
+    from torch_tensorrt.executorch import backend as backend_module
+    from torch_tensorrt.executorch.backend import TensorRTRTXBackend, get_backend_id
+
+    if package is None:
+        monkeypatch.delattr(tensorrt, "_package_name", raising=False)
+    else:
+        monkeypatch.setattr(tensorrt, "_package_name", package, raising=False)
+    backend = TensorRTRTXBackend if package == "tensorrt_rtx" else TensorRTBackend
+    selected_backend = type("SelectedBackend", (), {})
+    monkeypatch.setattr(backend_module, backend.__name__, selected_backend)
+    assert get_backend_id() == selected_backend.__name__
+
+
+@pytest.mark.unit
+def test_rtx_preprocess_uses_distinct_backend_and_blob(monkeypatch):
+    from torch_tensorrt.executorch.backend import TensorRTRTXBackend, get_backend_id
+
+    monkeypatch.setattr(tensorrt, "_package_name", "tensorrt_rtx")
+    engine_info = [""] * SERIALIZATION_LEN
+    engine_info[ENGINE_IDX] = _engine_tensor(b"rtx-engine")
+    engine_info[DEVICE_IDX] = "0"
+    engine_info[INPUT_BINDING_NAMES_IDX] = "input_0"
+    engine_info[OUTPUT_BINDING_NAMES_IDX] = "output_0"
+    program = _build_edge_program(engine_info)
+    assert get_backend_id() == "TensorRTRTXBackend"
+    result = TensorRTRTXBackend.preprocess(program, [])
+    assert result.processed_bytes[:4] == b"RX03"
+    _, metadata = deserialize_engine(result.processed_bytes)
+    assert metadata.engine_family == "tensorrt_rtx"
+    assert _named_engine(result) == b"rtx-engine"
+    with pytest.raises(ValueError, match="requires tensorrt"):
+        TensorRTBackend.preprocess(program, [])
+
+
+@pytest.mark.unit
+def test_rtx_preprocess_rejects_standard_compiler(monkeypatch):
+    from torch_tensorrt.executorch.backend import TensorRTRTXBackend
+
+    monkeypatch.setattr(tensorrt, "_package_name", "tensorrt")
+    with pytest.raises(ValueError, match="requires tensorrt_rtx"):
+        TensorRTRTXBackend.preprocess(None, [])

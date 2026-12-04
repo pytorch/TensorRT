@@ -1,0 +1,29 @@
+.. _dir_core_runtime:
+
+
+Directory runtime
+=================
+
+
+|exhale_lsh| :ref:`Parent directory <dir_core>` (``core``)
+
+.. |exhale_lsh| unicode:: U+021B0 .. UPWARDS ARROW WITH TIP LEFTWARDS
+
+
+*Directory path:* ``core/runtime``
+
+
+Files
+-----
+
+- :ref:`file_core_runtime_CUDAGraphUtils.h`
+- :ref:`file_core_runtime_Platform.h`
+- :ref:`file_core_runtime_RTDevice.h`
+- :ref:`file_core_runtime_runtime.h`
+- :ref:`file_core_runtime_RuntimeSettings.h`
+- :ref:`file_core_runtime_TensorRTBindingNames.h`
+- :ref:`file_core_runtime_TRTEngine.h`
+- :ref:`file_core_runtime_TRTEngineProfiler.h`
+- :ref:`file_core_runtime_TRTRuntimeConfig.h`
+
+

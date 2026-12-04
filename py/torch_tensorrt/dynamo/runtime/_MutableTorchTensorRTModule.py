@@ -22,6 +22,7 @@ from torch_tensorrt.dynamo._compiler import compile as dynamo_compile
 from torch_tensorrt.dynamo._refit import refit_module_weights
 from torch_tensorrt.dynamo.utils import (
     deallocate_module,
+    is_quantized_by_modelopt,
     pin_torch_executed_state,
     to_torch_device,
     to_torch_tensorrt_device,
@@ -107,12 +108,7 @@ def _digest_state_dict(state_dict: Dict[str, torch.Tensor]) -> Dict[str, bytes]:
 
 def _is_modelopt_quantized(model: torch.nn.Module) -> bool:
     """Return True if the model has been quantized with the modelopt library."""
-    try:
-        from modelopt.torch.quantization.nn import TensorQuantizer
-
-        return any(isinstance(m, TensorQuantizer) for m in model.modules())
-    except ImportError:
-        return False
+    return is_quantized_by_modelopt(model)
 
 
 def _offload_original_model(module: "MutableTorchTensorRTModule") -> None:
@@ -234,6 +230,14 @@ class MutableTorchTensorRTModule(object):
         self.exp_program: Any = None
         self.arg_inputs: tuple[Any, ...] = tuple()
         self.kwarg_inputs: dict[str, Any] = {}
+        # It refits and recompiles from the source module's weights, which a user may update in place:
+        # releasing mapped weights would drop such updates.
+        if kwargs.get("release_weights_after_build") is True:
+            raise ValueError(
+                "release_weights_after_build is not supported by MutableTorchTensorRTModule, "
+                "which refits and recompiles from the source module's weights."
+            )
+        kwargs["release_weights_after_build"] = False
         self.additional_settings = kwargs
         self.strict = strict
         self.prefer_deferred_runtime_asserts_over_guards = (
@@ -799,20 +803,23 @@ class MutableTorchTensorRTModule(object):
         module.pytorch_model = None
         module.exp_program = None
         module.serialize_dynamic_shapes()
-        torch.save(module, path, pickle_protocol=4)
-        # Restore deleted attributes
-        module.exp_program = exp_program
-        module.pytorch_model = _make_refit_change_trigger(
-            module.original_model, module.refit_state
-        )
-        cls = module.__class__
-        module.__class__ = type(
-            module.original_model.__class__.__name__,
-            (cls, module.original_model.__class__),
-            {},
-        )
+        try:
+            torch.save(module, path, pickle_protocol=4)
+        finally:
+            # Restore deleted attributes
+            module.deserialize_dynamic_shapes()
+            module.exp_program = exp_program
+            module.pytorch_model = _make_refit_change_trigger(
+                module.original_model, module.refit_state
+            )
+            cls = module.__class__
+            module.__class__ = type(
+                module.original_model.__class__.__name__,
+                (cls, module.original_model.__class__),
+                {},
+            )
 
-        module.init_finished = True
+            module.init_finished = True
 
     @staticmethod
     def load(path: str) -> Any:

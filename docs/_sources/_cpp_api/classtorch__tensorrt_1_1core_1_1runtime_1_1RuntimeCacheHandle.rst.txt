@@ -1,0 +1,26 @@
+.. _exhale_class_classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle:
+
+Class RuntimeCacheHandle
+========================
+
+- Defined in :ref:`file_core_runtime_RuntimeSettings.h`
+
+
+Inheritance Relationships
+-------------------------
+
+Base Type
+*********
+
+- ``public CustomClassHolder``
+
+
+Class Documentation
+-------------------
+
+
+.. doxygenclass:: torch_tensorrt::core::runtime::RuntimeCacheHandle
+   :project: Torch-TensorRT
+   :members:
+   :protected-members:
+   :undoc-members:

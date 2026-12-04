@@ -1,0 +1,17 @@
+.. _exhale_class_classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList:
+
+Class DeviceList
+================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Class Documentation
+-------------------
+
+
+.. doxygenclass:: torch_tensorrt::core::runtime::DeviceList
+   :project: Torch-TensorRT
+   :members:
+   :protected-members:
+   :undoc-members:

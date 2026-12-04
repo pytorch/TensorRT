@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1a2f122f23ebdd225bde4cae48bdbb26eb:
+
+Function torch_tensorrt::core::runtime::get_dla_supported_SMs
+=============================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::get_dla_supported_SMs()
+   :project: Torch-TensorRT

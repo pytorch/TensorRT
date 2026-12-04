@@ -4,7 +4,7 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_pkg//:pkg.bzl", "pkg_tar")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
-load("//toolchains/torch_nccl:defs.bzl", "if_torch_nccl", "if_torch_nccl2")
+load("//toolchains/torch_nccl:defs.bzl", "if_torch_legacy_nccl", "if_torch_nccl", "if_torch_nccl2")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -136,6 +136,7 @@ cc_library(
         "TRTEngineProfiler.cpp",
         "TRTRuntimeConfig.cpp",
         "execute_engine.cpp",
+        "metadata.cpp",
         "runtime.cpp",
         "runtime_utils.cpp",
     ],
@@ -149,9 +150,8 @@ cc_library(
         "TensorRTBindingNames.h",
         "runtime.h",
     ],
-    # Whether TensorRT has nvinfer1::IRuntimeConfig is decided from its version
-    # macros in TRTRuntimeConfig.h (TORCHTRT_HAS_IRUNTIME_CONFIG()), not here.
-    defines = if_torch_nccl(["USE_C10D_NCCL"]) + if_torch_nccl2(["TORCHTRT_HAS_PROCESS_GROUP_NCCL2"]),
+    # TRTRuntimeConfig.h determines IRuntimeConfig support from TensorRT's version.
+    defines = if_torch_nccl(["USE_C10D_NCCL"]) + if_torch_legacy_nccl(["TORCHTRT_HAS_LEGACY_PROCESS_GROUP_NCCL"]) + if_torch_nccl2(["TORCHTRT_HAS_PROCESS_GROUP_NCCL2"]),
     linkopts = [
         "-lstdc++fs",
     ],
@@ -160,6 +160,7 @@ cc_library(
         ":tensorrt_binding_names",
         "//core/plugins:torch_tensorrt_plugins",
         "//core/util:prelude",
+        "//cpp:api_headers",
     ] + if_torch_nccl(["@torch_nccl//:nccl_headers"]) + select({
         ":jetpack": ["@tensorrt_l4t//:nvinfer"],
         ":rtx_sbsa": ["@tensorrt_rtx_sbsa//:nvinfer"],

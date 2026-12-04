@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=bb6d21c2"></script>
+    <script src="../../_static/documentation_options.js?v=47320e87"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -188,6 +188,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -334,6 +334,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -539,14 +539,15 @@ document.write(`
                   
   <section id="quantization-int8-fp8-fp4">
 <span id="quantization"></span><h1>Quantization (INT8 / FP8 / FP4)<a class="headerlink" href="#quantization-int8-fp8-fp4" title="Link to this heading">#</a></h1>
-<p>Torch-TensorRT supports post-training quantization (PTQ) with <strong>INT8</strong>, <strong>FP8</strong>, and
-<strong>FP4</strong> precisions via NVIDIA’s
+<p>Torch-TensorRT supports post-training quantization (PTQ) with <strong>INT8</strong>, <strong>FP8</strong>,
+<strong>FP4</strong>, and <strong>INT4 weight-only</strong> precisions via NVIDIA’s
 <a class="reference external" href="https://github.com/NVIDIA/TensorRT-Model-Optimizer">ModelOpt</a> library, and
 <strong>FP8 weight-only</strong>, <strong>static FP8</strong>, <strong>INT4 weight-only</strong>, <strong>NVFP4
 weight-only</strong>, and <strong>MXFP4</strong> (<code class="docutils literal notranslate"><span class="pre">MXDynamicActivationMXWeightConfig</span></code>) via
 <a class="reference external" href="https://github.com/pytorch/ao">TorchAO</a>. Quantizers insert
 quantize/dequantize (QDQ) nodes into the model graph; Torch-TensorRT then
-converts those nodes into TRT quantization layers and sets the appropriate builder flags.</p>
+converts those nodes into TRT quantization layers and sets the appropriate builder flags.
+PyTorch PT2E graphs work differently, see <a class="reference internal" href="#pt2e-qdq"><span class="std std-ref">PT2E graphs</span></a>.</p>
 <hr class="docutils" />
 <section id="prerequisites">
 <h2>Prerequisites<a class="headerlink" href="#prerequisites" title="Link to this heading">#</a></h2>
@@ -654,7 +655,8 @@ TensorRT ≥ 10.8 and a Blackwell GPU.</p>
 </div>
 <p><code class="docutils literal notranslate"><span class="pre">MutableTorchTensorRTModule</span></code> handles the <code class="docutils literal notranslate"><span class="pre">export_torch_mode</span></code> context automatically
 when quantization precisions are detected — no manual wrapping required. See
-<a class="reference internal" href="../runtime_performance/mutable_module.html#mutable-module"><span class="std std-ref">MutableTorchTensorRTModule</span></a>.</p>
+<a class="reference internal" href="../runtime_performance/mutable_module.html#mutable-module"><span class="std std-ref">MutableTorchTensorRTModule</span></a>. Its engines are always refittable, so it dequantizes INT4
+weight-only weights in FP32, which TensorRT does not fuse into the matmul and is slower.</p>
 </section>
 <hr class="docutils" />
 <section id="torch-compile-path">
@@ -671,6 +673,8 @@ when quantization precisions are detected — no manual wrapping required. See
 <span class="n">output</span> <span class="o">=</span> <span class="n">trt_model</span><span class="p">(</span><span class="o">*</span><span class="n">inputs</span><span class="p">)</span>
 </pre></div>
 </div>
+<p>With <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> the weights are run-time inputs, not constants, so a ModelOpt
+INT4 weight-only quantize runs in PyTorch and the weights are not stored in 4 bits.</p>
 </section>
 <hr class="docutils" />
 <section id="torchao-fp8-weight-only-quantization">
@@ -715,15 +719,20 @@ Tensor Core MMA.</p>
 <p>TensorRT’s <code class="docutils literal notranslate"><span class="pre">IDequantizeLayer</span></code> rejects nonzero zero-points, so examples use
 TorchAO’s <strong>symmetric</strong> <code class="docutils literal notranslate"><span class="pre">Int4Tensor.from_hp</span></code> path (the float8-activation
 branch, then restore BF16 as the activation dtype). Default
-<code class="docutils literal notranslate"><span class="pre">Int4WeightOnlyConfig</span></code> is asymmetric and will fail conversion.</p>
+<code class="docutils literal notranslate"><span class="pre">Int4WeightOnlyConfig</span></code> is asymmetric, so do not use it with this path.</p>
 <p>Parent <code class="docutils literal notranslate"><span class="pre">Int4Tensor</span></code> Linear dispatches to fused mslk kernels and never calls
 <code class="docutils literal notranslate"><span class="pre">dequantize()</span></code>. Promote weights to <code class="docutils literal notranslate"><span class="pre">Int4TensorNonDecomposed</span></code> so export emits
 <code class="docutils literal notranslate"><span class="pre">torch.ops.torchao.dequantize_affine</span></code>. The converter re-packs the unpacked
-int8 qdata into <code class="docutils literal notranslate"><span class="pre">trt.DataType.INT4</span></code>. Blocked INT4 DQ currently uses an FP32
-DQ output, then a cast back to BF16.</p>
-<p>Compile with <code class="docutils literal notranslate"><span class="pre">immutable_weights=True</span></code>. The converter packs INT4 at build
-time; engine refit would push the graph’s int8 qdata at an INT4 prototype
-(<code class="docutils literal notranslate"><span class="pre">refit</span> <span class="pre">weights</span> <span class="pre">data</span> <span class="pre">type</span> <span class="pre">Int8</span> <span class="pre">must</span> <span class="pre">equal</span> <span class="pre">to</span> <span class="pre">weights</span> <span class="pre">prototype</span> <span class="pre">Int4</span></code>).</p>
+int8 qdata into <code class="docutils literal notranslate"><span class="pre">trt.DataType.INT4</span></code>. With BF16 scales, as in the example,
+the weights are dequantized straight to BF16, so TensorRT can fuse the
+dequantize into the matmul. With TensorRT 11.4, some deeper networks with INT4
+weights fail with an illegal memory access when the engine runs in the process
+that built it. The same engine runs correctly in a new process, and
+<code class="docutils literal notranslate"><span class="pre">optimization_level=1</span></code> avoids it.</p>
+<p>Compile with <code class="docutils literal notranslate"><span class="pre">immutable_weights=True</span></code>. A refittable engine can be refit, but
+it dequantizes INT4 weights in FP32, and TensorRT does not fuse that into the
+matmul. So INT4 engines that refit or use the engine cache, which needs refittable
+engines, are slower: 2 to 3 times in a measured BF16 MLP.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">quantize_linear_int4_symmetric</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">group_size</span><span class="o">=</span><span class="mi">128</span><span class="p">)</span>
 <span class="n">model</span> <span class="o">=</span> <span class="n">pre_process_model_for_export</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
 
@@ -847,7 +856,9 @@ then Linear layers are rewritten so export emits
 graph (inserted by ModelOpt), the
 <code class="docutils literal notranslate"><span class="pre">aten_ops_quantize_op</span></code> converter maps them to TRT <code class="docutils literal notranslate"><span class="pre">IQuantizeLayer</span></code> /
 <code class="docutils literal notranslate"><span class="pre">IDequantizeLayer</span></code> pairs. The TRT builder then fuses these with adjacent compute layers
-(e.g. Conv, Linear) to produce INT8 or FP8 kernel variants.</p>
+(e.g. Conv, Linear) to produce INT8 or FP8 kernel variants. An INT4 <code class="docutils literal notranslate"><span class="pre">quantize_op</span></code> on a
+constant matmul weight (ModelOpt INT4 weight-only) is quantized at build time instead, and
+becomes an INT4 constant with only an <code class="docutils literal notranslate"><span class="pre">IDequantizeLayer</span></code>.</p>
 <p>For TorchAO weight-only graphs, <code class="docutils literal notranslate"><span class="pre">torch.ops.torchao.dequantize_affine.default</span></code> is
 mapped to <code class="docutils literal notranslate"><span class="pre">IDequantizeLayer</span></code> (weight constant stays FP8 or INT4, activations stay
 high precision). Group-wise INT4 qdata is re-packed from unpacked int8 into a
@@ -865,8 +876,20 @@ block size 32).</p>
 <p>For ModelOpt FP4, <code class="docutils literal notranslate"><span class="pre">torch.ops.tensorrt.dynamic_block_quantize_op.default</span></code> nodes
 are converted via the dynamic block quantize converter, which uses TRT’s
 <code class="docutils literal notranslate"><span class="pre">add_dynamic_quantize</span></code> API (TRT ≥ 10.8).</p>
-<p>The <code class="docutils literal notranslate"><span class="pre">constant_folding</span></code> lowering pass explicitly marks quantization ops as <em>impure</em> to
-prevent their scales from being folded away before the TRT conversion step.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">constant_folding</span></code> lowering pass explicitly marks the ModelOpt and TorchAO
+quantization ops as <em>impure</em> to prevent their scales from being folded away before the
+TRT conversion step.</p>
+<p id="pt2e-qdq">For PyTorch PT2E graphs (<code class="docutils literal notranslate"><span class="pre">convert_pt2e</span></code>), the <code class="docutils literal notranslate"><span class="pre">quantized_decomposed</span></code> quantize and
+dequantize ops are not mapped to TRT quantization layers, because TRT’s quantize layer is
+symmetric and has no uint8 output. Each op is built from elementwise layers in float32,
+where every int8 and uint8 value is exact; only an int8 engine input is read through a
+dequantize layer with a scale of 1. These ops are left out of the impure set on purpose:
+the engine would compute a weight’s dequantize in floating point anyway, so constant
+folding turns each int8 weight into a floating-point constant of the dequantize’s output
+dtype. So the engine gets no INT8 speed or memory gain. Results match PyTorch, except that
+a value on a halfway point can move by one quantization step.
+Full conversion needs <code class="docutils literal notranslate"><span class="pre">torch.export</span></code>. Some cases stay in PyTorch, for example run-time
+scales, and on TensorRT-RTX an int8 dequantize whose quantize has other users.</p>
 </section>
 <hr class="docutils" />
 <section id="verifying-quantized-layers">
@@ -951,9 +974,15 @@ Install <code class="docutils literal notranslate"><span class="pre">torchao</sp
 <dt><strong>TorchAO INT4 weights folded to BF16, or engine constants are Int8 not Int4</strong></dt><dd><p>The graph must keep <code class="docutils literal notranslate"><span class="pre">dequantize_affine</span></code> (same preprocess / constant-fold
 exclusion as FP8 WOQ). Group-wise INT4 also requires the INT4 pack path in
 the converter; per-channel INT8-style DQ will not emit <code class="docutils literal notranslate"><span class="pre">Datatype:</span> <span class="pre">Int4</span></code>.
-Use symmetric quantization (zero zero-point) and <code class="docutils literal notranslate"><span class="pre">immutable_weights=True</span></code>.</p>
+Use symmetric quantization (zero zero-point). <code class="docutils literal notranslate"><span class="pre">immutable_weights=True</span></code> is
+not needed for INT4 constants, but it lets TensorRT fuse the INT4 dequantize
+into the matmul.</p>
 </dd>
-<dt><strong>“IDequantizeLayer rejects nonzero zero_point” / INT4 compile fails</strong></dt><dd><p>TorchAO’s default INT4 config is asymmetric. Use
+<dt><strong>Asymmetric dequantize runs in PyTorch</strong></dt><dd><p>TensorRT’s INT4 dequantize rejects a nonzero zero-point, and the converter
+does not apply one for other weights. So a <code class="docutils literal notranslate"><span class="pre">dequantize_affine</span></code> with a
+nonzero zero-point, for example from <code class="docutils literal notranslate"><span class="pre">IntxWeightOnlyConfig</span></code> with
+<code class="docutils literal notranslate"><span class="pre">MappingType.ASYMMETRIC</span></code>, runs in PyTorch. TorchAO’s default INT4 config
+is asymmetric too. Use
 <code class="docutils literal notranslate"><span class="pre">quantize_linear_int4_symmetric</span></code> (or <code class="docutils literal notranslate"><span class="pre">convert_hub_int4_to_symmetric_trt</span></code>
 for Hub checkpoints) as in <span class="xref std std-ref">quantize_linear_int4_woq</span>.</p>
 </dd>

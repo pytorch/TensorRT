@@ -41,8 +41,7 @@ pipe.unet = torch.compile(  # %%
     pipe.unet,
     backend=backend,
     options={
-        "truncate_long_and_double": True,
-        "precision": torch.float16,
+        "truncate_double": True,
     },
     dynamic=False,
 )

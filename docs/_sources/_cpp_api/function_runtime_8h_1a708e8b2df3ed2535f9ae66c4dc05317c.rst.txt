@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1a708e8b2df3ed2535f9ae66c4dc05317c:
+
+Function torch_tensorrt::core::runtime::get_profile_execution
+=============================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::get_profile_execution()
+   :project: Torch-TensorRT

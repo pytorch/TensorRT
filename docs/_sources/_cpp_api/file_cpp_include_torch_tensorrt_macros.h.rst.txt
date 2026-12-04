@@ -45,8 +45,6 @@ Namespaces
 
 - :ref:`namespace_torch_tensorrt`
 
-- :ref:`namespace_torch_tensorrt__torchscript`
-
 
 Defines
 -------

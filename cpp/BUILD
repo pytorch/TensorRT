@@ -2,8 +2,55 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_pkg//:pkg.bzl", "pkg_tar")
+load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
 
 package(default_visibility = ["//visibility:public"])
+
+# Header-only so core/runtime can implement the public API without depending
+# on the logging wrapper or reintroducing the TorchScript compiler.
+cc_library(
+    name = "api_headers",
+    hdrs = [
+        "include/torch_tensorrt/logging.h",
+        "include/torch_tensorrt/macros.h",
+        "include/torch_tensorrt/torch_tensorrt.h",
+    ],
+    strip_include_prefix = "include",
+)
+
+cc_library(
+    name = "torch_tensorrt",
+    srcs = ["src/logging.cpp"],
+    deps = [
+        ":api_headers",
+        "//core/runtime",
+        "//core/util/logging",
+    ],
+    alwayslink = True,
+)
+
+filegroup(
+    name = "api_header_files",
+    srcs = [
+        "include/torch_tensorrt/logging.h",
+        "include/torch_tensorrt/macros.h",
+        "include/torch_tensorrt/torch_tensorrt.h",
+    ],
+)
+
+pkg_tar(
+    name = "include",
+    srcs = [":api_header_files"],
+    strip_prefix = "include/torch_tensorrt",
+)
+
+pkg_files(
+    name = "include_pkg_files",
+    srcs = [":api_header_files"],
+    prefix = "include",
+    strip_prefix = "include",
+)
 
 config_setting(
     name = "linux_x86_64",
@@ -89,29 +136,6 @@ config_setting(
 )
 
 cc_library(
-    name = "torch_tensorrt",
-    srcs = [
-        "src/compile_spec.cpp",
-        "src/logging.cpp",
-        "src/torch_tensorrt.cpp",
-        "src/types.cpp",
-    ],
-    hdrs = [
-        "include/torch_tensorrt/logging.h",
-        "include/torch_tensorrt/macros.h",
-        "include/torch_tensorrt/torch_tensorrt.h",
-    ],
-    linkstatic = True,
-    strip_include_prefix = "include/",
-    deps = [
-        "//core",
-        "//core/ir",
-        "//core/util:prelude",
-    ],
-    alwayslink = True,
-)
-
-cc_library(
     name = "tensorrt_executorch_blob_header",
     srcs = [
         "src/torch_tensorrt/executorch/TensorRTBlobHeader.cpp",
@@ -158,11 +182,21 @@ cc_library(
     ],
     target_compatible_with = select({
         ":linux_x86_64": [],
+        ":rtx_sbsa": [],
+        ":rtx_x86_64": [],
         ":sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = select({
         ":linux_x86_64": [
+            "@executorch//:executorch_headers",
+            "@executorch//:extension_cuda",
+        ],
+        ":rtx_sbsa": [
+            "@executorch//:executorch_headers",
+            "@executorch//:extension_cuda",
+        ],
+        ":rtx_x86_64": [
             "@executorch//:executorch_headers",
             "@executorch//:extension_cuda",
         ],
@@ -205,11 +239,19 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = select({
         ":linux_x86_64": [],
+        ":rtx_sbsa": [],
+        ":rtx_x86_64": [],
         ":sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = select({
         ":linux_x86_64": [
+            "@cuda//:cuda_headers",
+        ],
+        ":rtx_sbsa": [
+            "@cuda//:cuda_headers",
+        ],
+        ":rtx_x86_64": [
             "@cuda//:cuda_headers",
         ],
         ":sbsa": [
@@ -229,10 +271,10 @@ cc_library(
     strip_include_prefix = "src",
 )
 
-# The one internal entry point of :tensorrt_executorch_backend that its test calls
-# directly. Under src/ for the same reason as the pool header above: it is an
-# implementation detail of execute(), and an installed header declaring it would
-# make it API from the next release.
+# Internal steps of :tensorrt_executorch_backend, split out so its test can call
+# install_pooled_scratch directly. Under src/ for the same reason as the pool
+# header above: they are implementation details of execute(), and an installed
+# header declaring them would make them API from the next release.
 #
 # It carries the definition and not only the declaration, so the target stands on
 # its own: a header target whose symbol another target defines links only for a
@@ -248,6 +290,8 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = select({
         ":linux_x86_64": [],
+        ":rtx_sbsa": [],
+        ":rtx_x86_64": [],
         ":sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -255,6 +299,14 @@ cc_library(
         ":linux_x86_64": [
             "@executorch//:executorch_headers",
             "@tensorrt//:nvinfer",
+        ],
+        ":rtx_sbsa": [
+            "@executorch//:executorch_headers",
+            "@tensorrt_rtx_sbsa//:nvinfer",
+        ],
+        ":rtx_x86_64": [
+            "@executorch//:executorch_headers",
+            "@tensorrt_rtx//:nvinfer",
         ],
         ":sbsa": [
             "@executorch//:executorch_headers",
@@ -277,6 +329,8 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = select({
         ":linux_x86_64": [],
+        ":rtx_sbsa": [],
+        ":rtx_x86_64": [],
         ":sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -303,6 +357,8 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = select({
         ":linux_x86_64": [],
+        ":rtx_sbsa": [],
+        ":rtx_x86_64": [],
         ":sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -311,6 +367,12 @@ cc_library(
         ":tensorrt_executorch_shared_scratch_pool_reset",
     ] + select({
         ":linux_x86_64": [
+            "@cuda//:cudart",
+        ],
+        ":rtx_sbsa": [
+            "@cuda//:cudart",
+        ],
+        ":rtx_x86_64": [
             "@cuda//:cudart",
         ],
         ":sbsa": [
@@ -342,6 +404,8 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = select({
         ":linux_x86_64": [],
+        ":rtx_sbsa": [],
+        ":rtx_x86_64": [],
         ":sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -350,6 +414,14 @@ cc_library(
         ":linux_x86_64": [
             "@executorch//:executorch_headers",
             "@tensorrt//:nvinfer",
+        ],
+        ":rtx_sbsa": [
+            "@executorch//:executorch_headers",
+            "@tensorrt_rtx_sbsa//:nvinfer",
+        ],
+        ":rtx_x86_64": [
+            "@executorch//:executorch_headers",
+            "@tensorrt_rtx//:nvinfer",
         ],
         ":sbsa": [
             "@executorch//:executorch_headers",
@@ -369,11 +441,15 @@ cc_library(
     # resolve to an empty list.
     target_compatible_with = select({
         ":linux_x86_64": [],
+        ":rtx_sbsa": [],
+        ":rtx_x86_64": [],
         ":sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = select({
         ":linux_x86_64": ["@tensorrt//:nvinfer"],
+        ":rtx_sbsa": ["@tensorrt_rtx_sbsa//:nvinfer"],
+        ":rtx_x86_64": ["@tensorrt_rtx//:nvinfer"],
         ":sbsa": ["@tensorrt_sbsa//:nvinfer"],
         "//conditions:default": [],
     }),
@@ -398,6 +474,8 @@ cc_library(
     # against, avoiding any runtime plugin/dlopen dependency.
     target_compatible_with = select({
         ":linux_x86_64": [],
+        ":rtx_sbsa": [],
+        ":rtx_x86_64": [],
         ":sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -416,12 +494,26 @@ cc_library(
             "@executorch//:executorch_headers",
             "@executorch//:extension_cuda",
             "@tensorrt//:nvinfer",
+            "@tensorrt//:nvinferplugin",
+        ],
+        ":rtx_sbsa": [
+            "@cuda//:cudart",
+            "@executorch//:executorch_headers",
+            "@executorch//:extension_cuda",
+            "@tensorrt_rtx_sbsa//:nvinfer",
+        ],
+        ":rtx_x86_64": [
+            "@cuda//:cudart",
+            "@executorch//:executorch_headers",
+            "@executorch//:extension_cuda",
+            "@tensorrt_rtx//:nvinfer",
         ],
         ":sbsa": [
             "@cuda//:cudart",
             "@executorch//:executorch_headers",
             "@executorch//:extension_cuda",
             "@tensorrt_sbsa//:nvinfer",
+            "@tensorrt_sbsa//:nvinferplugin",
         ],
         "//conditions:default": [],
     }),
@@ -439,6 +531,8 @@ cc_library(
     strip_include_prefix = "src",
     target_compatible_with = select({
         ":linux_x86_64": [],
+        ":rtx_sbsa": [],
+        ":rtx_x86_64": [],
         ":sbsa": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
@@ -461,16 +555,6 @@ filegroup(
         "src/torch_tensorrt/executorch/TensorRTBlobHeader.cpp",
         "src/torch_tensorrt/executorch/WeightStreamingBudget.cpp",
     ],
-)
-
-filegroup(
-    name = "api_headers",
-    srcs = glob(
-        ["include/**/*.h"],
-        exclude = [
-            "include/torch_tensorrt/executorch/**/*.h",
-        ],
-    ),
 )
 
 filegroup(

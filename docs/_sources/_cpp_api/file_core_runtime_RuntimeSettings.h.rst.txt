@@ -1,0 +1,103 @@
+
+.. _file_core_runtime_RuntimeSettings.h:
+
+File RuntimeSettings.h
+======================
+
+|exhale_lsh| :ref:`Parent directory <dir_core_runtime>` (``core/runtime``)
+
+.. |exhale_lsh| unicode:: U+021B0 .. UPWARDS ARROW WITH TIP LEFTWARDS
+
+
+
+Per-engine runtime settings and TensorRT-RTX strategy types. 
+ 
+
+.. contents:: Contents
+   :local:
+   :backlinks: none
+
+Definition (``core/runtime/RuntimeSettings.h``)
+-----------------------------------------------
+
+
+.. toctree::
+   :maxdepth: 1
+
+   program_listing_file_core_runtime_RuntimeSettings.h.rst
+
+
+
+
+
+Includes
+--------
+
+
+- ``ATen/core/Tensor.h``
+
+- ``ATen/core/ivalue.h``
+
+- ``NvInfer.h``
+
+- ``memory``
+
+- ``mutex``
+
+- ``ostream``
+
+- ``string``
+
+- ``string_view``
+
+- ``torch/custom_class.h``
+
+- ``vector``
+
+
+
+Included By
+-----------
+
+
+- :ref:`file_core_runtime_TRTEngine.h`
+
+- :ref:`file_core_runtime_TRTRuntimeConfig.h`
+
+
+
+
+Namespaces
+----------
+
+
+- :ref:`namespace_torch_tensorrt`
+
+- :ref:`namespace_torch_tensorrt__core`
+
+- :ref:`namespace_torch_tensorrt__core__runtime`
+
+
+Classes
+-------
+
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings`
+
+- :ref:`exhale_class_classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy`
+
+- :ref:`exhale_class_classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy`
+
+- :ref:`exhale_class_classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle`
+
+
+Functions
+---------
+
+
+- :ref:`exhale_function_RuntimeSettings_8h_1ab01c7d2f7107e5e11a86c1b7cdfa1718`
+
+- :ref:`exhale_function_RuntimeSettings_8h_1aaa9c76c1c9c1fcae925899ad7909943a`
+
+- :ref:`exhale_function_RuntimeSettings_8h_1a55b64157300052885fb8ac60245112a1`
+
