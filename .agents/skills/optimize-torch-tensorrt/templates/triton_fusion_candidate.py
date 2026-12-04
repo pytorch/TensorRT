@@ -2,10 +2,11 @@
 
 Copy this file per candidate, rename ``OP_NAMESPACE``/``OP_NAME`` to something
 unique, replace the kernel, ``meta_fn``/``eager_fn`` and the pattern matcher,
-then evaluate it in a fresh process with::
+then evaluate it in a fresh process with ``SKILL_DIR`` set to the absolute
+path of the directory containing ``SKILL.md``::
 
     /absolute/path/to/env/bin/python \\
-        <repo>/.agents/skills/optimize-torch-tensorrt/scripts/evaluate_candidate.py \\
+        "$SKILL_DIR/scripts/evaluate_candidate.py" \\
         ... --candidate path/to/this_file.py
 
 Importing this module registers the custom op, its TensorRT AOT QDP plugin and

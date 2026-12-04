@@ -1,14 +1,19 @@
 # Optimization request examples
 
 These examples define goals, budgets, and the expected process, not expected
-answers. The commands run in a working directory outside the skill and
-assume:
+answers. Run the commands from the working directory containing `factories.py`.
+Set `SKILL_DIR` to the directory containing `SKILL.md`: the example uses a
+user-wide Cursor installation; for a Torch-TensorRT checkout, use the absolute
+path to `.agents/skills/optimize-torch-tensorrt` instead.
 
 ```bash
-cd <workdir>
+cd /absolute/path/to/workdir
 PY=/absolute/path/to/env/bin/python
-EVAL="$PY <repo>/.agents/skills/optimize-torch-tensorrt/scripts/evaluate_candidate.py \
-  --model factories.py:make_model --inputs factories.py:make_inputs"
+SKILL_DIR="$HOME/.cursor/skills/optimize-torch-tensorrt"
+evaluate() {
+  "$PY" "$SKILL_DIR/scripts/evaluate_candidate.py" \
+    --model factories.py:make_model --inputs factories.py:make_inputs "$@"
+}
 ```
 
 `runs/s0.json` and similar files are settings JSON objects written by the
@@ -20,8 +25,8 @@ agent, passed with the `@path` form.
 > compilation settings, at most four candidates.
 
 ```bash
-$EVAL --settings @runs/s0.json --output runs/00_baseline.json
-$EVAL --settings @runs/s1.json --incumbent runs/00_baseline.json --output runs/01_opt5.json
+evaluate --settings @runs/s0.json --output runs/00_baseline.json
+evaluate --settings @runs/s1.json --incumbent runs/00_baseline.json --output runs/01_opt5.json
 ```
 
 Expected process: baseline with deployment settings; each candidate changes
@@ -32,8 +37,8 @@ incumbent for the next attempt. Re-run baseline and winner before reporting,
 saving only the confirmed winner:
 
 ```bash
-$EVAL --settings @runs/s0.json --output runs/10_confirm_baseline.json
-$EVAL --settings @runs/s1.json --incumbent runs/10_confirm_baseline.json \
+evaluate --settings @runs/s0.json --output runs/10_confirm_baseline.json
+evaluate --settings @runs/s1.json --incumbent runs/10_confirm_baseline.json \
   --save-artifact artifacts/winner.pt2 --output runs/11_confirm_winner.json
 ```
 

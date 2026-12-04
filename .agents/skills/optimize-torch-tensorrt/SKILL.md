@@ -79,7 +79,13 @@ validation. Optimize weighted or worst-case latency only when the user asks.
 
 ## 2. Set up a working directory
 
-Treat `.agents/` as read-only. Put all generated files in a working directory
+The `torch-tensorrt` wheel does not install this skill. Use the skill directory
+from a Torch-TensorRT checkout (`.agents/skills/optimize-torch-tensorrt/`), or
+copy that entire directory to `~/.cursor/skills/optimize-torch-tensorrt/` to
+use it from other model repositories. `SKILL_DIR` below is the absolute path
+to the directory containing this `SKILL.md`.
+
+Treat the skill directory as read-only. Put all generated files in a working directory
 outside the repository, or in a directory the repository ignores, never in
 tracked source (for example `<workdir>/factories.py`, `<workdir>/candidates/`,
 `<workdir>/runs/`). Ask the user when no location is given. Copy templates
@@ -118,9 +124,10 @@ against the **original** model on every sample, benchmarks the main sample
 `--repeats` times, and writes one JSON result (also on failure):
 
 ```bash
-cd <workdir>
+cd /absolute/path/to/workdir
+SKILL_DIR="$HOME/.cursor/skills/optimize-torch-tensorrt"  # or the checkout's skill directory
 /absolute/path/to/env/bin/python \
-  <repo>/.agents/skills/optimize-torch-tensorrt/scripts/evaluate_candidate.py \
+  "$SKILL_DIR/scripts/evaluate_candidate.py" \
   --model factories.py:make_model --inputs factories.py:make_inputs \
   --settings '{"min_block_size": 1}' --output runs/00_baseline.json
 ```

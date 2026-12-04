@@ -215,11 +215,11 @@ incumbent's exact command with `--profile`. The evaluator profiles the same
 compiled module it validated (engine profiling disabled, under
 `--cudagraphs` when requested) on the benchmark sample, after the benchmark
 (or after validation with `--skip-benchmark`), so profiling never affects
-`latency_ms`. `$EVAL` is the command prefix defined in
+`latency_ms`. `evaluate` is the shell function defined in
 [examples.md](examples.md):
 
 ```bash
-$EVAL --settings @runs/s3.json --candidate candidates/a_v1.py \
+evaluate --settings @runs/s3.json --candidate candidates/a_v1.py \
   --profile --skip-benchmark --output runs/03_profile.json
 ```
 
