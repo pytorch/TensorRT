@@ -122,7 +122,7 @@ def aot_callback(request, monkeypatch):
             _cutedsl,
             "compile_to_ptx",
             lambda *args: _cutedsl.CompiledCuteDSLArtifact(
-                b"ptx", "kernel", (128, 1, 1), 0, (9, 0)
+                b"ptx", "kernel", (128, 1, 1), 0, (9, 0), 48 * 1024
             ),
         )
         monkeypatch.setattr(_cutedsl, "validate_target", lambda *args: None)

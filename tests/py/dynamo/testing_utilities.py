@@ -4,7 +4,7 @@
 import unittest
 from copy import deepcopy
 from functools import partial
-from typing import Any, List, Sequence, Set
+from typing import Any, List, Optional, Sequence, Set
 
 import torch
 from torch._dynamo.utils import detect_fake_mode
@@ -18,6 +18,38 @@ from torch_tensorrt.dynamo.lowering import (
 )
 
 DECIMALS_OF_AGREEMENT = 4
+
+
+def grouped_mm_kernel_requirements_missing() -> Optional[str]:
+    """What this machine lacks for the grouped GEMM kernel, or None.
+
+    Reads the machine directly, not through the converter's own check, so a check that
+    wrongly declines fails the kernel tests instead of skipping them.
+    """
+    import importlib.util
+
+    import torch_tensorrt
+    from packaging.version import Version
+
+    if not torch_tensorrt.ENABLED_FEATURES.qdp_plugin:
+        return "TensorRT plugins (tensorrt.plugin) are not available"
+    if not torch.cuda.is_available() or torch.cuda.get_device_capability() < (8, 0):
+        return "it needs a GPU with compute capability 8.0 or newer"
+    try:
+        import triton
+    except ImportError:
+        return "Triton is not installed"
+    needed = "3.7" if torch.cuda.get_device_capability() == (11, 0) else "3.5"
+    if Version(triton.__version__) < Version(needed):
+        return f"it needs Triton {needed} or newer; found {triton.__version__}"
+    # cuda-python older than 12.8 has cuda.cuda and no cuda.bindings.
+    for module in ("cuda.bindings", "cuda.cuda"):
+        try:
+            if importlib.util.find_spec(module) is not None:
+                return None
+        except (ImportError, ValueError):
+            continue
+    return "cuda-python is not installed"
 
 
 def fx_dynamo_testing_backend(
