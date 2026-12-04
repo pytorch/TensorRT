@@ -5360,6 +5360,65 @@ def aten_ops_addmm(
     )
 
 
+def addmm_activation_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    input_val, mat1_val, mat2_val = (
+        arg.meta.get("val", arg.meta.get("tensor_meta")) for arg in node.args[:3]
+    )
+    if input_val is None or mat1_val is None or mat2_val is None:
+        return False
+    # Without truncate_double, a float64 engine input does not match the graph.
+    if input_val.dtype == torch.float64 and not (settings and settings.truncate_double):
+        return False
+    # The addmm helper cannot build an empty product, and with an empty inner dimension
+    # PyTorch's CUDA op returns the bias without the activation.
+    if any(
+        isinstance(size, int) and size == 0
+        for size in (*mat1_val.shape, *mat2_val.shape)
+    ):
+        return False
+    return gemm_capability_validator(node, settings)
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten._addmm_activation.default,
+    capability_validator=addmm_activation_validator,
+    supports_dynamic_shapes=True,
+)
+@enforce_tensor_types(
+    {
+        0: (TRTTensor,),
+        1: (np.ndarray, torch.Tensor, TRTTensor),
+        2: (np.ndarray, torch.Tensor, TRTTensor),
+    }
+)
+def aten_ops_addmm_activation(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    out = impl.addmm.addmm(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        f"{name}_addmm",
+        args[0],
+        args[1],
+        args[2],
+        beta=kwargs.get("beta", 1),
+        alpha=kwargs.get("alpha", 1),
+    )
+    if kwargs.get("use_gelu", False):
+        # PyTorch's CUDA op applies the tanh approximation of GELU at every beta.
+        return impl.activation.gelu(
+            ctx, target, SourceIR.ATEN, f"{name}_gelu", out, "tanh"
+        )
+    return impl.activation.relu(ctx, target, SourceIR.ATEN, f"{name}_relu", out)
+
+
 @dynamo_tensorrt_converter(
     torch.ops.aten.constant_pad_nd.default, supports_dynamic_shapes=True
 )
