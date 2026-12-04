@@ -205,7 +205,7 @@ export CU_VERSION=cu132
 export CHANNEL=nightly
 export BUILD_VERSION=0.3.0.dev0
 export TORCH_INSTALL_PATH="$(python -c 'import torch; print(torch.__path__[0])')"
-export TENSORRT_CUDA_VERSION_UPPER_BOUND=13.4
+export TENSORRT_CUDA_VERSION_UPPER_BOUND=13.5
 export TENSORRT_RTX_CUDA_VERSION_UPPER_BOUND=13.4
 envsubst < toolchains/ci_workspaces/MODULE.bazel.tmpl > MODULE.bazel
 ```
