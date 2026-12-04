@@ -380,6 +380,17 @@ def test_the_file_is_deleted_once_the_model_is():
 
 
 @needs_file_deletion
+def test_a_model_without_weights_maps_nothing_and_leaves_no_file():
+    """Such as the last part of a chain, which only rescales its input."""
+    files = set((_cache_root() / "offloaded_weights").glob("*"))
+    with low_memory() as low_mem:
+        report = low_mem.map_weights(torch.nn.ReLU())
+    assert report.mapped_bytes == 0
+    assert low_mem.weights_file is None
+    assert set((_cache_root() / "offloaded_weights").glob("*")) == files
+
+
+@needs_file_deletion
 def test_weights_held_outside_the_model_are_reported(caplog):
     model = torch.nn.Sequential(
         torch.nn.Linear(512, 512), torch.nn.ReLU(), torch.nn.Linear(512, 512)
