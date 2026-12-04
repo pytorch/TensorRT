@@ -180,7 +180,7 @@ class MutableTorchTensorRTModule(object):
 
                 device=torch_tensorrt.Device("dla:1", allow_gpu_fallback=True)
 
-            disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas
+            disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas. TF32 rounding can grow in FP32 computations that feed results back into themselves, such as recurrences or triangular solves; set this when such a model fails validation. Eager PyTorch results with ``torch.backends.cuda.matmul.allow_tf32`` do not predict the TF32 kernels TensorRT selects. Default is False (TF32 enabled).
             assume_dynamic_shape_support (bool): Setting this to true enables the converters work for both dynamic and static shapes. Default: False
             sparse_weights (bool): Enable sparsity for convolution and fully connected layers.
             immutable_weights (bool): Build non-refittable engines. This is useful for some layers that are not refittable.
@@ -193,7 +193,7 @@ class MutableTorchTensorRTModule(object):
             truncate_double (bool): Truncate weights provided in double (float64) to float32
             require_full_compilation (bool): Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch
             min_block_size (int): The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT
-            torch_executed_ops (Collection[Target]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True
+            torch_executed_ops (Collection[Target]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True. Entries must be ``OpOverload`` objects (``torch.ops.aten.relu.default``) or their fully qualified names (``"torch.ops.aten.relu.default"``) naming operators as they appear after lowering. Short names (``"aten.relu.default"``), overload packets (``torch.ops.aten.relu``) and operators removed by decompositions match nothing and are ignored without a warning.
             torch_executed_modules (List[str]): List of modules that must be run in PyTorch. An error will be thrown if this list is not empty but ``require_full_compilation`` is True
             pass_through_build_failures (bool): Error out if there are issues during compilation (only applicable to torch.compile workflows)
             max_aux_stream (Optional[int]): Maximum streams in the engine

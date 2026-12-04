@@ -706,6 +706,14 @@ def analyze(
     operations on this private copy. CUDA/TensorRT are still required for compiler
     checks; a failed check returns a categorized AnalysisReport. Autocast calibration
     is outside the current ownership contract. Report APIs serialize compiler access.
+
+    ``settings`` follow :func:`compile_with_report`. Invalid settings and other
+    failures are returned as an AnalysisReport with a failed ``status`` and a
+    ``failure``, not raised. Each node decision records its operator,
+    assignment and ``reason_codes`` (for example ``excluded by
+    torch_executed_ops`` or ``below_min_block_size``); check them to confirm a
+    setting or rewrite changed what TensorRT executes. Engine-build checks are
+    skipped, so a successful analysis does not guarantee a successful build.
     """
     return cast(
         AnalysisReport,
@@ -734,7 +742,22 @@ def compile_with_report(
     diagnostics_dir: str | Path | None = None,
     **settings: Any,
 ) -> CompilationResult:
-    """Compile an isolated ExportedProgram; failures carry a CompilationReport."""
+    """Compile an isolated ExportedProgram; failures carry a CompilationReport.
+
+    ``settings`` are keyword arguments of :func:`torch_tensorrt.dynamo.compile`;
+    any other name fails the compilation. ``dryrun`` (use :func:`analyze`),
+    ``enable_autocast`` and ``autocast_calibration_dataloader`` are rejected.
+    The program is deep-copied first, so the caller's graph and weights are
+    never modified. Report API calls in one process run one at a time.
+
+    Returns a ``CompilationResult`` with the compiled ``module`` and a
+    ``report`` whose ``settings`` are the resolved compilation settings
+    (defaults and compiler adjustments included, not only the arguments
+    passed), whose ``analysis`` lists per-node TensorRT/PyTorch assignments and
+    partitions, and whose ``engines`` record each engine build. Any failure,
+    including invalid settings, raises ``CompilationFailed`` with the partial
+    report in ``.report``.
+    """
     return cast(
         CompilationResult,
         _run(
