@@ -9,12 +9,12 @@ import logging
 import operator
 import re
 from collections.abc import Mapping
-from typing import Any, Callable, Dict, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, NamedTuple, Optional, Tuple, cast
 
 import torch
+from torch_tensorrt.kernels import _common
 
 from packaging.version import InvalidVersion, Version
-from torch_tensorrt.kernels import _common
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -241,7 +241,10 @@ def make_symint32_args(
 
 
 def validate_launch_grid(op_name: str, value: Any) -> Tuple[Any, ...]:
-    return _common.validate_launch_grid(op_name, value, frontend="triton_op")
+    return cast(
+        Tuple[Any, ...],
+        _common.validate_launch_grid(op_name, value, frontend="triton_op"),
+    )
 
 
 def make_dtype_capability_validator(
@@ -252,16 +255,19 @@ def make_dtype_capability_validator(
     artifact: Optional[CompiledTritonArtifact] = None,
 ) -> Callable[..., bool]:
     """Check tensor dtypes before enforcing Triton's compiled device target."""
-    return _common.make_dtype_capability_validator(
-        op_name,
-        "Triton",
-        [param.dtype for param in layout.inputs],
-        [param.dtype for param in layout.outputs],
-        user_validator,
-        target_validator=(
-            None
-            if artifact is None
-            else lambda device: validate_target(artifact, device)
+    return cast(
+        Callable[..., bool],
+        _common.make_dtype_capability_validator(
+            op_name,
+            "Triton",
+            [param.dtype for param in layout.inputs],
+            [param.dtype for param in layout.outputs],
+            user_validator,
+            target_validator=(
+                None
+                if artifact is None
+                else lambda device: validate_target(artifact, device)
+            ),
         ),
     )
 
@@ -481,6 +487,10 @@ def _launch_metadata_bool(metadata: Any, field: str, kernel_name: str) -> bool:
     return value
 
 
+# CUDA's per-block dynamic shared memory limit without an explicit opt-in.
+_AOT_MAX_DYNAMIC_SHARED_MEM = 48 * 1024
+
+
 def _validate_launch_metadata(compiled: Any) -> Tuple[str, int, int]:
     """Refuse Triton launch features the QDP AOT path cannot reproduce.
 
@@ -586,6 +596,14 @@ def _validate_launch_metadata(compiled: Any) -> Tuple[str, int, int]:
         raise RuntimeError(
             f"Triton kernel '{kernel_name}' reports invalid shared memory size "
             f"{shared_mem}."
+        )
+    if shared_mem > _AOT_MAX_DYNAMIC_SHARED_MEM:
+        raise RuntimeError(
+            f"Triton kernel '{kernel_name}' needs {shared_mem} bytes of shared "
+            f"memory, more than the {_AOT_MAX_DYNAMIC_SHARED_MEM} bytes a kernel "
+            "may use without opting in (cudaFuncAttributeMaxDynamicSharedMemorySize). "
+            "TensorRT's AOT plugin launch does not opt in, so the engine would "
+            "fail at enqueue. Reduce num_stages or the block sizes."
         )
     return kernel_name, compiled_warps, shared_mem
 
