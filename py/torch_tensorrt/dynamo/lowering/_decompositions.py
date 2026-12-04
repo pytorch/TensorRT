@@ -354,7 +354,9 @@ def _use_integer_scatter_add(
         # out of decomposition on the compile paths.
         return False
     comparisons = index.numel() * extent
-    return statically_known_true(comparisons <= _MAX_INTEGER_SCATTER_ADD_COMPARISONS)
+    return bool(
+        statically_known_true(comparisons <= _MAX_INTEGER_SCATTER_ADD_COMPARISONS)
+    )
 
 
 def _scatter_add_integer_decomposition(
@@ -454,7 +456,29 @@ def scatter_reduce_decomposition(
     src_shape = list(src_tensor.shape)
     src_dim = src_shape[dim]
     if not include_self:
-        raise AssertionError("include_self False for scatter reduce not yet supported")
+        # Positions that receive values reduce over src only: start them from the
+        # reduction's identity instead of self, here and in every scatter below
+        identity: Union[float, int] = 1 if reduce == "prod" else 0
+        if reduce in ("amax", "amin"):
+            if input_tensor.is_floating_point():
+                identity = float("-inf") if reduce == "amax" else float("inf")
+            elif input_tensor.dtype == torch.bool:
+                identity = reduce == "amin"
+            else:
+                limits = torch.iinfo(input_tensor.dtype)
+                identity = limits.min if reduce == "amax" else limits.max
+        if input_tensor.dtype == torch.bool:
+            identity = bool(identity)
+        scattered = torch.zeros_like(input_tensor, dtype=torch.bool)
+        if statically_known_true(index.shape[dim] <= input_tensor.shape[dim]):
+            scattered = scattered.scatter(dim, index, True)
+        else:
+            # TensorRT requires the indices to fit within the destination shape,
+            # even when repeated indices make a longer update valid in PyTorch.
+            for i in range(index.shape[dim]):
+                scattered = scattered.scatter(dim, index.narrow(dim, i, 1), True)
+        input_tensor = torch.where(scattered, identity, input_tensor)
+        scatter_loop_tensor = input_tensor
     for i in range(0, src_dim):
         src_slice = torch.select(src_tensor, dim, i)
         index_slice = torch.select(index, dim, i)
@@ -489,8 +513,13 @@ def scatter_reduce_decomposition(
     if reduce == "mean":
         scatter_loop_tensor = torch.div(
             scatter_loop_tensor,
-            torch.add(scatter_count_tensor, torch.ones_like(scatter_count_tensor)),
-            rounding_mode="trunc",
+            (
+                torch.add(scatter_count_tensor, torch.ones_like(scatter_count_tensor))
+                if include_self
+                else torch.clamp(scatter_count_tensor, min=1)
+            ),
+            # as PyTorch: true division for floats, floor for integers
+            rounding_mode=None if scatter_loop_tensor.is_floating_point() else "floor",
         )
     return scatter_loop_tensor
 
