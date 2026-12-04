@@ -28,6 +28,7 @@ from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch.fx.node import Argument, Node, Target
 from torch_tensorrt import ENABLED_FEATURES, _enums
 from torch_tensorrt._utils import (
+    attention_layer_unavailable,
     is_tensorrt_rtx_version_supported,
     is_tensorrt_version_supported,
     trt_rtx_targets_turing,
@@ -6015,6 +6016,9 @@ def attention_capability_validator(
     """
     if _has_constant_key(node):
         return False
+    if attention_layer_unavailable(settings) and _has_no_keys(node):
+        # Before SM 8.0 neither the attention layer nor the empty matmuls of its decomposition build.
+        return False
 
     if not trt_rtx_targets_turing(settings):
         return True
@@ -6034,6 +6038,21 @@ def attention_capability_validator(
         )
         return False
 
+    return True
+
+
+def attention_layer_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    """Reject attention for TensorRT's attention layer on a target older than SM 8.0, where it
+    does not build. Unlike ``attention_capability_validator``, a rejection here leaves the
+    attention to be decomposed, which TensorRT builds on any GPU."""
+    if attention_layer_unavailable(settings):
+        _LOGGER.debug(
+            "Attention '%s' is decomposed: TensorRT's attention layer needs SM 8.0 or newer.",
+            node.name,
+        )
+        return False
     return True
 
 
@@ -6106,6 +6125,15 @@ def _inputs_quantized_to_fp8(node: Node) -> bool:
     )
 
 
+def _has_no_keys(node: Node) -> bool:
+    key = node.args[1].meta.get("val") if hasattr(node.args[1], "meta") else None
+    return (
+        key is not None
+        and key.dim() >= 2
+        and bool(statically_known_true(key.size(-2) == 0))
+    )
+
+
 def _has_constant_key(node: Node) -> bool:
     # TensorRT 11.2 to 11.4 give wrong FP16 and BF16 results for an attention layer whose key is a
     # constant: they fold the transpose of the key into the constant, and the fused kernel output is then
@@ -6146,6 +6174,8 @@ def scaled_dot_product_attention_validator(
     node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:
     if not attention_capability_validator(node, settings):
+        return False
+    if not attention_layer_validator(node, settings):
         return False
 
     # TensorRT 11.3 and 11.4 crash or fail while building two attention layers that read the same
@@ -6269,6 +6299,8 @@ def scaled_dot_product_flash_attention_validator(
 ) -> bool:
     if not attention_capability_validator(node, settings):
         return False
+    if not attention_layer_validator(node, settings):
+        return False
 
     if args_bounds_check(node.args, 5, False):
         _LOGGER.debug("return_debug_mask is not yet supported.")
@@ -6365,6 +6397,8 @@ def scaled_dot_product_efficient_attention_validator(
     node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:
     if not attention_capability_validator(node, settings):
+        return False
+    if not attention_layer_validator(node, settings):
         return False
 
     if args_bounds_check(node.args, 4, False):

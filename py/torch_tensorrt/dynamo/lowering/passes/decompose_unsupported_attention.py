@@ -4,6 +4,7 @@ from typing import Any, Callable, Dict, Optional, Tuple
 import torch
 from torch.fx.experimental.proxy_tensor import make_fx
 from torch.fx.experimental.symbolic_shapes import statically_known_true
+from torch_tensorrt._utils import attention_layer_unavailable
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import ConverterRegistry
 from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
@@ -85,6 +86,15 @@ def _cast_back_to(node: torch.fx.Node, dtype: torch.dtype) -> bool:
     return True
 
 
+def _efficient_decomposition_applies(node: torch.fx.Node) -> bool:
+    # The decomposition computes only the attention output, and it refuses a bias with is_causal.
+    mask = node.args[3] if len(node.args) > 3 else None
+    is_causal = len(node.args) > 6 and node.args[6]
+    return not (is_causal and mask is not None) and all(
+        item.args[1] == 0 for item in node.users if item.users
+    )
+
+
 def _fp32_attention_layer_fails(node: torch.fx.Node) -> bool:
     # TensorRT 11.4 folds a cast from FP16 or BF16 to FP32 into its attention layer when the cast reaches the key
     # or value, or the query through a given scale (a scale computed from the query's shape stops it). It then
@@ -121,11 +131,7 @@ def _fp32_attention_layer_fails(node: torch.fx.Node) -> bool:
     ):
         return False
     if node.target == _EFFICIENT:
-        # The decomposition computes only the attention output, and it refuses a bias with is_causal.
-        is_causal = len(node.args) > 6 and node.args[6]
-        return not (is_causal and mask is not None) and all(
-            item.args[1] == 0 for item in node.users if item.users
-        )
+        return _efficient_decomposition_applies(node)
     return True
 
 
@@ -271,8 +277,13 @@ def decompose_unsupported_attention(
             if not validator(node, settings):
                 declined.append((node, decomp))
                 continue
-        # The converter leaves the efficient attention it declines to PyTorch.
+        # The converter leaves the efficient attention it declines to PyTorch, unless the attention layer
+        # does not build on the target GPU and the decomposition can compute the attention.
         elif not scaled_dot_product_efficient_attention_validator(node, settings):
+            if attention_layer_unavailable(
+                settings
+            ) and _efficient_decomposition_applies(node):
+                declined.append((node, _FP32_ATTENTION[_EFFICIENT]))
             continue
         if node.target in _FP32_ATTENTION and _fp32_attention_layer_fails(node):
             declined.append((node, _FP32_ATTENTION[node.target]))
