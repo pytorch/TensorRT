@@ -449,13 +449,13 @@ class TorchTensorRTOperatorSupport(OperatorSupport):  # type: ignore[misc]
             return False
 
         if node in self.split_sorts:
-            # Partitioning put it in an engine without the op that makes its keys, so its range
+            # Partitioning put it in an engine without the ops that make its keys, so its range
             # cannot be trusted there (see sorts_split_from_keys).
             self.unsupported_operators[node_name] = (
                 self.unsupported_operators.get(node_name, 0) + 1
             )
             self._record_fallback(
-                node, node_name, "stable sort split from the op that makes its keys"
+                node, node_name, "stable sort split from the ops that make its keys"
             )
             return False
 

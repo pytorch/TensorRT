@@ -1278,7 +1278,7 @@ class TestSortStableCompile(TestCase):
                     "use_fast_partitioner": False,
                     "torch_executed_ops": {"torch.ops.aten.mul.Tensor"},
                 },
-                "stable sort split from the op that makes its keys",
+                "stable sort split from the ops that make its keys",
             ),
             # TensorRT takes at most 8 dims, so the fast partitioner runs topk in PyTorch, and
             # refuses the sort before it partitions.

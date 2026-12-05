@@ -24,16 +24,18 @@ TensorRT?* A node is considered TensorRT-capable when **all** of the following h
 
 Nodes that fail any of these checks fall back to PyTorch execution.
 
-A stable sort that the counting sort converter takes must run in the engine of the topk,
-argmax or argmin that makes its keys, because the converter trusts the range of the keys only
-there. The fast partitioner refuses such a sort when one of those ops runs in PyTorch, and the
-hierarchical partitioner when one of them is placed on a backend other than TensorRT. Both give
-the splitter the sort and those ops as one fusion group, and refuse the sort when that group
-would read its own output through other nodes. The global partitioner has no fusion groups, so
-it checks after partitioning, and partitions again without a sort that it split from its keys.
-The resource partitioner keeps the group in one subgraph when it splits an engine, and
-``recompute_input_only_nodes`` does not copy such a sort. A new partitioner has to do the same:
-in an engine without those ops, the sort's validator refuses it and that engine fails to build.
+A stable sort that the counting sort converter takes must run in the engine of the ops that
+make its keys, from the topk, argmax or argmin up to the sort, because the converter checks the
+range of the keys against them. The fast partitioner refuses such a sort when one of those ops runs
+in PyTorch, and the hierarchical partitioner when one of them is placed on a backend other than
+TensorRT. Both give the splitter the sort and those ops as one fusion group. An op on a path that
+leaves that group and comes back to it joins the group too, as in the splitter's own fusion groups,
+and the sort is refused when the group would hold an op outside TensorRT. The global partitioner
+has no fusion groups, so it checks after partitioning, and partitions again without a sort that it
+split from its keys. The resource partitioner keeps the group in one subgraph when it splits an
+engine, and ``recompute_input_only_nodes`` does not copy such a sort. A new partitioner has to do
+the same: in an engine without those ops, the sort's validator refuses it and that engine fails to
+build.
 
 The Validator System
 ^^^^^^^^^^^^^^^^^^^^^
@@ -233,8 +235,9 @@ How the split is computed:
 
 The splitter keeps **atomic subgraphs** (operator fusions) intact. It will not split a
 fused ``conv → bn → relu`` pattern across a boundary: it moves the whole fusion, and the
-producers it needs, into the earlier engine. It keeps a converted stable sort with the topk,
-argmax or argmin that makes its keys the same way, as the sort converter needs.
+producers it needs, into the earlier engine. It keeps a converted stable sort with the ops that
+make its keys, from the topk, argmax or argmin up to the sort, the same way, as the sort converter
+needs.
 
 Empirically, resource partitioning has negligible runtime cost — TRT can optimise
 within each piece nearly as well as across the full subgraph.
@@ -316,8 +319,8 @@ What is recomputed:
   graph input keeps a single reader, as GPU-resident ExecuTorch programs require.
 * A chain never contains an operator that is impure (random, in place, an assert), a collective,
   an operator that runs in PyTorch, or a weight. It also never contains a stable sort that is
-  converted: its copy could be cut off from the topk, argmax or argmin that makes its keys, so a
-  later engine takes the order as an input.
+  converted: its copy could be cut off from the ops that make its keys, so a later engine takes
+  the order as an input.
 * A weight is identified by where it comes from, not by its size: an ``nn.Parameter``, or a
   constant that constant folding built from one (``w.T``, ``w.to(dtype)``). Any other constant
   is copied into each engine that recomputes from it, whatever its size: a buffer (rotary's

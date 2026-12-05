@@ -12,8 +12,8 @@ from torch.fx.node import Argument, Node
 
 # The number of key values of a stable sort, in its node.meta. Only the annotate_sort_num_keys
 # pass writes it, at the end of post_lowering, when it proves that every key lies in [0, N). The
-# partitioners keep a sort out of TensorRT when they cannot put it in the engine of the op that
-# makes its keys. The sort converter checks it against the TopK layer that makes the keys in the
+# partitioners keep a sort out of TensorRT when they cannot put it in the engine of the ops that
+# make its keys. The sort converter checks it against the TopK layer that makes the keys in the
 # engine. The engine cache does not hash it: it is the size of a dim of the input of a topk,
 # argmax or argmin in the same engine, so the hashed graph, input shapes and weight shapes
 # already fix it.
