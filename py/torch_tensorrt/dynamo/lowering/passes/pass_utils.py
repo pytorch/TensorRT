@@ -94,22 +94,29 @@ def clean_up_graph_after_modifications(
     return _run_graph_cleanup(gm)
 
 
-def iter_cond_subgraphs(gm: torch.fx.GraphModule) -> List[torch.fx.GraphModule]:
-    """Return GraphModules used as torch.cond true/false branches.
+def iter_control_flow_subgraphs(
+    gm: torch.fx.GraphModule,
+) -> List[torch.fx.GraphModule]:
+    """Return GraphModules used as torch.cond true/false branches and as scan bodies.
 
-    Nested cond subgraphs are not flattened here; callers that recurse (e.g.
+    Nested subgraphs are not flattened here; callers that recurse (e.g.
     post_lowering) will visit them when processing each returned module.
     """
-    cond_op = getattr(getattr(torch.ops, "higher_order", None), "cond", None)
-    if cond_op is None:
-        return []
+    higher_order = getattr(torch.ops, "higher_order", None)
+    # The positions of each op's subgraph arguments.
+    subgraph_args = {
+        op: positions
+        for op, positions in (
+            (getattr(higher_order, "cond", None), slice(1, 3)),
+            (getattr(higher_order, "scan", None), slice(0, 1)),
+        )
+        if op is not None
+    }
     subgraphs: List[torch.fx.GraphModule] = []
     for node in gm.graph.nodes:
-        if node.op != "call_function" or node.target is not cond_op:
+        if node.op != "call_function" or node.target not in subgraph_args:
             continue
-        if len(node.args) < 3:
-            continue
-        for arg in node.args[1:3]:
+        for arg in node.args[subgraph_args[node.target]]:
             if not isinstance(arg, torch.fx.Node) or arg.op != "get_attr":
                 continue
             attr: Any = gm

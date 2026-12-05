@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 import torch
 import torch.utils._pytree as pytree
+from torch.export.graph_signature import InputKind, InputSpec, TensorArgument
 from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch_tensorrt._enums import dtype
 from torch_tensorrt._utils import is_tegra_platform
@@ -18,7 +19,7 @@ from torch_tensorrt.dynamo.lowering.passes.mark_constant_fold_exclusions import 
 from torch_tensorrt.dynamo.lowering.passes.pass_utils import (
     changes_dtype,
     flush_deferred_graph_cleanup,
-    iter_cond_subgraphs,
+    iter_control_flow_subgraphs,
     keep_copy,
     set_defer_graph_cleanup,
     trace_intermediate_node_outputs,
@@ -214,7 +215,7 @@ def post_lowering(
         fake_tensor_updater.incremental_update(fake_mode)
 
     # A branch shared by several cond nodes is lowered once.
-    for branch in dict.fromkeys(iter_cond_subgraphs(gm)):
+    for branch in dict.fromkeys(iter_control_flow_subgraphs(gm)):
         lowered = post_lowering(branch, settings)
         # A pass can return a new module instead of editing the branch in place.
         # The cond node was traced against the old one, so take the new module only
@@ -367,10 +368,10 @@ def pre_export_lowering(
         if settings.autocast_low_precision_type is not None:
             record_weight_magnitudes(ep)
             settings._autocast_refit = refit
-        if iter_cond_subgraphs(ep.graph_module):
+        if iter_control_flow_subgraphs(ep.graph_module):
             raise RuntimeError(
-                "Autocast does not support models with torch.cond yet: it would cast every "
-                "operand of torch.cond, integers included, to the low precision type, and "
+                "Autocast does not support models with torch.cond or scan yet: it would cast every "
+                "operand of the op, integers included, to the low precision type, and "
                 "calibration records values only in the main graph."
             )
         settings.autocast_calibration_trace = trace_intermediate_node_outputs(
@@ -384,9 +385,105 @@ def pre_export_lowering(
         ep = _copy_program(ep)
     gm = ep.graph_module
     gm = ATEN_PRE_LOWERING_PASSES(gm, settings)
-    for sub in iter_cond_subgraphs(gm):
+    for sub in iter_control_flow_subgraphs(gm):
         ATEN_PRE_LOWERING_PASSES(sub, settings)
+        _construct_empty_constants(sub)
+        # run_decompositions retraces the subgraph's code, not its graph.
+        sub.recompile()
+    _lift_scan_constants(ep)
     return ep
+
+
+def _lift_scan_constants(ep: torch.export.ExportedProgram) -> None:
+    """Pass each tensor constant of a scan body to the scan as an input, from a constant of the program.
+
+    run_decompositions can't functionalize a tensor constant in a scan body, but it lifts the program's own.
+    """
+    scan_op = getattr(getattr(torch.ops, "higher_order", None), "scan", None)
+    gm = ep.graph_module
+    specs = ep.graph_signature.input_specs
+    if scan_op is None:
+        return
+    for node in [n for n in gm.graph.nodes if n.target is scan_op]:
+        body = gm.get_submodule(str(node.args[0].target))
+        constants = [
+            n
+            for n in body.graph.nodes
+            if n.op == "get_attr"
+            and isinstance(getattr(body, str(n.target), None), torch.Tensor)
+        ]
+        if not constants:
+            continue
+        last_input = [n for n in body.graph.nodes if n.op == "placeholder"][-1]
+        lifted = []
+        for constant in constants:
+            value = getattr(body, str(constant.target))
+            target = f"{node.name}_{constant.target}"
+            # The program's constants come before its user inputs, in the graph as in the signature.
+            index = next(
+                (i for i, s in enumerate(specs) if s.kind == InputKind.USER_INPUT),
+                len(specs),
+            )
+            placeholders = [n for n in gm.graph.nodes if n.op == "placeholder"]
+            if index < len(placeholders):
+                inserting = gm.graph.inserting_before(placeholders[index])
+            else:
+                inserting = gm.graph.inserting_after(placeholders[-1])
+            with inserting:
+                outer = gm.graph.placeholder(target)
+            outer.meta = dict(constant.meta)
+            specs.insert(
+                index,
+                InputSpec(
+                    InputKind.CONSTANT_TENSOR, TensorArgument(outer.name), target
+                ),
+            )
+            ep.constants[target] = value
+            with body.graph.inserting_after(last_input):
+                inner = body.graph.placeholder(f"lifted_{constant.target}")
+            inner.meta = dict(constant.meta)
+            last_input = inner
+            constant.replace_all_uses_with(inner)
+            body.graph.erase_node(constant)
+            _delete_unread_attr(body, str(constant.target))
+            lifted.append(outer)
+        node.args = (*node.args[:3], (*node.args[3], *lifted))
+        body.recompile()
+    gm.recompile()
+
+
+def _construct_empty_constants(gm: torch.fx.GraphModule) -> None:
+    """Make each empty tensor constant of a control-flow subgraph with aten.empty instead.
+
+    run_decompositions can't functionalize a tensor constant in a scan body. An empty one, such as the
+    start of a Hugging Face cache, holds no values, so constructing it in place gives the same graph.
+    """
+    for node in list(gm.graph.nodes):
+        if node.op != "get_attr":
+            continue
+        value = getattr(gm, str(node.target), None)
+        if not isinstance(value, torch.Tensor) or value.numel() != 0:
+            continue
+        with gm.graph.inserting_before(node):
+            empty = gm.graph.call_function(
+                torch.ops.aten.empty.memory_format,
+                (list(value.shape),),
+                {"dtype": value.dtype, "device": value.device},
+            )
+        empty.meta = dict(node.meta)
+        node.replace_all_uses_with(empty)
+        gm.graph.erase_node(node)
+        _delete_unread_attr(gm, str(node.target))
+
+
+def _delete_unread_attr(gm: torch.fx.GraphModule, target: str) -> None:
+    """Delete the module attribute ``target`` once no get_attr node reads it, which the export verifier wants."""
+    if any(n.op == "get_attr" and n.target == target for n in gm.graph.nodes):
+        return
+    owner_name, _, attr = target.rpartition(".")
+    owner = gm.get_submodule(owner_name) if owner_name else gm
+    if hasattr(owner, attr):
+        delattr(owner, attr)
 
 
 def dump_lowering_passes() -> str:
