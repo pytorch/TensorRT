@@ -268,6 +268,17 @@ def map_weights(
     ``prefix`` is prepended to each name to find it in the file, as for ``load_state_dict``, so a submodule
     maps straight from a checkpoint of the whole model.
     """
+    return _map_weights(module, path, strict=strict, prefix=prefix)
+
+
+def _map_weights(
+    module: torch.nn.Module,
+    path: Union[str, "os.PathLike[str]"],
+    *,
+    strict: bool = True,
+    prefix: str = "",
+    require_materialized: bool = False,
+) -> MappedWeights:
     path = os.fspath(path)
     entries, data_start = _read_safetensors_header(path)
     groups = _group_tensor_slots_by_memory(module, "map_weights")
@@ -287,7 +298,9 @@ def map_weights(
             mm, data_start, entries[name], stored[0].tensor, name
         )
         views.append((slots, view))
-    _report_missing_tensors(module, path, entries, missing, strict, bool(views))
+    _report_missing_tensors(
+        module, path, entries, missing, strict, bool(views), require_materialized
+    )
 
     with torch.no_grad():
         for slots, view in views:
@@ -356,12 +369,17 @@ def _report_missing_tensors(
     missing: List[_TensorSlot],
     strict: bool,
     mapped_any: bool,
+    require_materialized: bool,
 ) -> None:
-    """Raise, with ``strict``, if a parameter or persistent buffer is missing from the file. Warn about
-    missing tensors left on ``meta``, and, without ``strict``, about missing ones that keep their values.
+    """Reject missing required tensors in strict mode. Treat meta buffers as required when the caller
+    needs a fully materialized model. Warn about missing tensors allowed to keep their values.
     """
     persistent = set(module.state_dict())
-    required = [slot.name for slot in missing if slot.name in persistent]
+    required = [
+        slot.name
+        for slot in missing
+        if slot.name in persistent or (require_materialized and slot.tensor.is_meta)
+    ]
     if required and strict:
         hint = (
             f" The module's names look like {required[0]!r} and the file's like "

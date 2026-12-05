@@ -38,6 +38,7 @@ from torch_tensorrt._utils import _cache_root
 from torch_tensorrt.dynamo._weight_release import parameter_storages
 from torch_tensorrt.dynamo.tools.weight_mapping import (
     MappedWeights,
+    _map_weights,
     checkpoint_source,
     delete_file_when_unmapped,
     map_weights,
@@ -129,8 +130,9 @@ class low_memory:
     and **construct the model from its config** (e.g. ``AutoModelForCausalLM.from_config(config)`` or
     ``MyModel(config)`` — **do not** use ``from_pretrained``, which loads the full checkpoint into memory
     first). Entering the block places newly registered ``nn.Parameter`` tensors on ``meta`` while keeping
-    buffers real (such as rotary frequencies computed in ``__init__``), and :meth:`map_weights` streams
-    the checkpoint in 64 MiB chunks into a memory-mapped cache file::
+    buffers real (such as rotary frequencies computed in ``__init__``). When
+    ``existing_weights_file_for_mapping`` is omitted, :meth:`map_weights` streams the checkpoint in 64 MiB
+    chunks into a temporary memory-mapped cache file::
 
         config = AutoConfig.from_pretrained("meta-llama/Llama-3.2-1B")
         with torch_tensorrt.dynamo.low_memory(stream_weights_from_disk=True) as low_mem:
@@ -160,22 +162,28 @@ class low_memory:
                 exported, inputs=[example.cuda()], **low_mem.compile_settings
             )
 
-    :meth:`map_weights` can also offload an already-allocated model to disk when ``checkpoint`` is omitted,
-    freeing its tensors before compilation — though loading via ``from_pretrained`` still pays full model
-    memory during initialization (and logs a warning recommending ``from_config`` + ``stream_weights_from_disk=True``).
+    :meth:`map_weights` can also offload an already-allocated model to a temporary file when neither
+    ``checkpoint`` nor ``existing_weights_file_for_mapping`` is passed, freeing its tensors before
+    compilation. Loading via ``from_pretrained`` still pays full model memory during initialization and
+    logs a warning recommending ``from_config`` with ``stream_weights_from_disk=True``.
     Anything outside a loaded model that still holds its tensors (an autograd graph, ``state_dict`` copy,
     or optimizer) keeps them in memory, and a warning says how much, from 1 MiB.
 
-    The file is deleted once the model's weights no longer use it, or when Python exits. Its directory must
+    Pass ``existing_weights_file_for_mapping`` to reuse an existing memory-mappable safetensors weights
+    file and save disk space by avoiding a temporary copy. Keep the supplied file in place and unchanged
+    while any tensor uses it; Torch-TensorRT never deletes it.
+
+    A temporary file is deleted once the model's weights no longer use it, or when Python exits. Its directory must
     be on a disk, not a RAM-backed tmpfs, where the file would take the memory this frees: set ``TMPDIR``
-    to choose it. A file a killed process left behind is deleted on the next mapping. :meth:`map_weights`
-    is not supported on Windows, which can't delete a memory-mapped file.
+    to choose it. Files left by killed processes are deleted the next time a temporary file is created.
+    On Windows, :meth:`map_weights` requires ``existing_weights_file_for_mapping`` because Windows can't
+    delete a memory-mapped file.
 
     Args:
         stream_weights_from_disk: build the model without allocating its weights, so that they come only
-            from the file :meth:`map_weights` streams the checkpoint into. Parameters created inside the
-            block go on ``meta`` (buffers stay real) until :meth:`map_weights` or compilation runs. ``False``
-            by default; pass ``True`` when constructing the model from its config.
+            from the file :meth:`map_weights` maps. Parameters created inside the block go on ``meta``
+            (buffers stay real) until :meth:`map_weights` or compilation runs. ``False`` by default;
+            pass ``True`` when constructing the model from its config.
         offload_module_to_cpu: move the model's weights to the CPU before the engines are built, and move
             the weights of PyTorch fallback partitions to the GPU afterwards. On by default, and always on
             with ``stream_weights_from_disk=True``, which ignores ``False`` with a warning: mapped weights are
@@ -194,8 +202,8 @@ class low_memory:
 
     Attributes:
         model: the last model passed to :meth:`map_weights`; ``None`` until :meth:`map_weights` runs.
-        weights_file: the file holding ``model``'s weights; ``None`` until :meth:`map_weights` runs, or when
-            ``model`` has none.
+        weights_file: the supplied or temporary file holding ``model``'s mapped weights; ``None`` until
+            :meth:`map_weights` runs, or when nothing was mapped.
         compile_settings: the settings to pass to ``torch_tensorrt.dynamo.compile``.
         report: what :meth:`map_weights` did (bytes mapped); ``None`` until :meth:`map_weights` runs.
     """
@@ -254,9 +262,15 @@ class low_memory:
         checkpoint: Optional[Union[str, "os.PathLike[str]"]] = None,
         *,
         checkpoint_key: Optional[Callable[[str], str]] = None,
+        existing_weights_file_for_mapping: Optional[
+            Union[str, "os.PathLike[str]"]
+        ] = None,
     ) -> MappedWeights:
-        """Write ``model``'s weights to a cache file (from ``checkpoint`` or from ``model`` itself), point
-        ``model``'s tensors at views of that file, and turn ``meta`` parameter creation off for compilation.
+        """Map ``model``'s weights from a file and turn ``meta`` parameter creation off for compilation.
+
+        If ``existing_weights_file_for_mapping`` is omitted, save the weights from ``checkpoint`` or from
+        ``model`` itself to a temporary file in Torch-TensorRT's cache directory, then map it.
+        Torch-TensorRT deletes that file when it is no longer mapped or Python exits.
 
         Args:
             model: the ``nn.Module`` whose parameters and buffers should be mapped.
@@ -265,64 +279,82 @@ class low_memory:
                 ``model.config._name_or_path`` when present.
             checkpoint_key: maps a model tensor's name to the checkpoint's name when they differ; the name
                 itself by default.
+            existing_weights_file_for_mapping: reuse a memory-mappable safetensors weights file to
+                save disk space. An invalid layout, missing parameter, missing persistent or ``meta``
+                buffer, or mismatched shape or dtype raises before any tensors are rebound. This checks
+                the header, not the tensor values. Mutually exclusive with ``checkpoint`` and
+                ``checkpoint_key``. The caller must keep the file in place and unchanged while any
+                tensor uses it.
         """
         if not isinstance(model, torch.nn.Module):
             raise TypeError(
                 f"map_weights takes an nn.Module, not {type(model).__name__}"
             )
         stop_placing_parameters_on_meta()
-        if platform.system() == "Windows":
+        if existing_weights_file_for_mapping is not None and (
+            checkpoint is not None or checkpoint_key is not None
+        ):
+            raise ValueError(
+                "existing_weights_file_for_mapping cannot be combined with checkpoint or checkpoint_key"
+            )
+        if existing_weights_file_for_mapping is None and platform.system() == "Windows":
             raise NotImplementedError(
-                "low_memory.map_weights keeps the model's weights in a memory-mapped file, which Windows "
-                "can't delete; map a weights file you keep with torch_tensorrt.dynamo.tools.map_weights "
-                "instead, or use low_memory(stream_weights_from_disk=False) for compile_settings only."
+                "low_memory.map_weights requires existing_weights_file_for_mapping on Windows because "
+                "Windows can't delete a memory-mapped temporary file."
             )
 
-        tensors = list(itertools.chain(model.named_parameters(), model.named_buffers()))
-        on_meta = [name for name, tensor in tensors if tensor.is_meta]
-        if not on_meta:
-            _warn_if_loaded_via_from_pretrained(model)
-        effective_checkpoint = checkpoint
-        if effective_checkpoint is None and on_meta:
-            effective_checkpoint = _get_checkpoint_from_model_config(model)
-        if checkpoint_key is not None and effective_checkpoint is None:
-            raise ValueError(
-                "checkpoint_key names the checkpoint's tensors; pass checkpoint= too"
+        if existing_weights_file_for_mapping is not None:
+            path = Path(existing_weights_file_for_mapping).absolute()
+            report = _map_weights(model, path, require_materialized=True)
+            loaded: Dict[int, Tuple[StorageWeakRef, int]] = {}
+        else:
+            tensors = list(
+                itertools.chain(model.named_parameters(), model.named_buffers())
             )
+            on_meta = [name for name, tensor in tensors if tensor.is_meta]
+            if not on_meta:
+                _warn_if_loaded_via_from_pretrained(model)
+            effective_checkpoint = checkpoint
+            if effective_checkpoint is None and on_meta:
+                effective_checkpoint = _get_checkpoint_from_model_config(model)
+            if checkpoint_key is not None and effective_checkpoint is None:
+                raise ValueError(
+                    "checkpoint_key names the checkpoint's tensors; pass checkpoint= too"
+                )
 
-        source = None
-        if effective_checkpoint is not None:
-            source = checkpoint_source(effective_checkpoint, checkpoint_key)
-        elif on_meta:
-            raise ValueError(
-                f"{len(on_meta)} of the model's tensors are on the meta device, with no values: "
-                f"{on_meta[:8]}. Pass the checkpoint path or Hub repo id (checkpoint=) to "
-                "low_mem.map_weights(...), or build from a Hugging Face config loaded with "
-                "AutoConfig.from_pretrained(...) via AutoModel.from_config(config)."
-            )
-        loaded = _weak_refs_to_storages(tensor for _, tensor in tensors)
+            source = None
+            if effective_checkpoint is not None:
+                source = checkpoint_source(effective_checkpoint, checkpoint_key)
+            elif on_meta:
+                raise ValueError(
+                    f"{len(on_meta)} of the model's tensors are on the meta device, with no values: "
+                    f"{on_meta[:8]}. Pass the checkpoint path or Hub repo id (checkpoint=) to "
+                    "low_mem.map_weights(...), pass existing_weights_file_for_mapping, or build from a "
+                    "Hugging Face config loaded with AutoConfig.from_pretrained(...) via AutoModel.from_config(config)."
+                )
 
-        path = _new_weights_file_path()
-        try:
-            save_weights_for_mapping(model, path, source=source)
-        except OSError as e:
-            # Reading the checkpoint can fail too; only a full disk is TMPDIR's.
-            if e.errno not in (errno.ENOSPC, errno.EDQUOT, errno.EFBIG):
+            loaded = _weak_refs_to_storages(tensor for _, tensor in tensors)
+            path = _new_weights_file_path()
+            try:
+                save_weights_for_mapping(model, path, source=source)
+            except OSError as e:
+                # Reading the checkpoint can fail too; only a full disk is TMPDIR's.
+                if e.errno not in (errno.ENOSPC, errno.EDQUOT, errno.EFBIG):
+                    raise
+                raise OSError(
+                    e.errno,
+                    f"Could not write the model's weights to {path} ({e.strerror}). low_memory keeps them in a "
+                    "file while the model uses them; set TMPDIR to a disk with room for them.",
+                ) from e
+            try:
+                report = map_weights(model, path)
+            except BaseException:
+                path.unlink(missing_ok=True)
                 raise
-            raise OSError(
-                e.errno,
-                f"Could not write the model's weights to {path} ({e.strerror}). low_memory keeps them in a "
-                "file while the model uses them; set TMPDIR to a disk with room for them.",
-            ) from e
-        try:
-            report = map_weights(model, path)
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
-        if report.mapped_bytes:
-            delete_file_when_unmapped(path)
-        else:  # nothing views a file with no weights, so its mapping is already gone
-            path.unlink(missing_ok=True)
+            if report.mapped_bytes:
+                delete_file_when_unmapped(path)
+            else:  # nothing views a file with no weights, so its mapping is already gone
+                path.unlink(missing_ok=True)
         release_host_and_device_memory()
         held = sum(nbytes for ref, nbytes in loaded.values() if not ref.expired())
         # A view keeps the tensor it views, so an expanded buffer, such as SigLIP's position ids, keeps a

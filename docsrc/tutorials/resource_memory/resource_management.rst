@@ -212,14 +212,24 @@ zero-copy views of a safetensors file:
 ``torch_tensorrt.dynamo.low_memory`` sets this up in one ``with`` block. With
 ``stream_weights_from_disk=True``, parameters of a model built inside the block are created on ``meta`` device,
 so building it allocates no memory for its weights. Buffers are created as usual.
-After that, ``low_mem.map_weights(model)`` copies the checkpoint into a file in Torch-TensorRT's cache
-directory, 64 MiB at a time and cast to the model's dtype, and points the model's weights at that file.
+When ``existing_weights_file_for_mapping`` is omitted, ``low_mem.map_weights(model)`` saves the weights
+to a temporary file in Torch-TensorRT's cache directory and maps that file. Checkpoint weights are
+read 64 MiB at a time and cast to the model's dtypes as they are written.
 
 For a Hugging Face model built with ``from_config``, ``map_weights`` finds the checkpoint from
 ``model.config._name_or_path``. For other models, pass ``checkpoint``: a safetensors file, a sharded
 checkpoint's ``model.safetensors.index.json``, a folder holding either, or a Hugging Face Hub repo id. If
 the checkpoint names its tensors differently from the model, also pass ``checkpoint_key``, a function
 from a model tensor's name to the checkpoint's.
+
+To reuse an existing memory-mappable safetensors weights file and save disk space, pass
+``low_mem.map_weights(model, existing_weights_file_for_mapping=path)``. This maps the file directly
+without making a temporary copy. The file must be structurally valid and contain the model's
+parameters, persistent buffers, and any uninitialized (``meta``) buffers, with matching names,
+shapes, and dtypes. An incomplete or incompatible file raises an error without changing the model's
+tensors or writing a replacement. The check reads the header, not the tensor values.
+Do not pass ``checkpoint`` or ``checkpoint_key`` with this option. Torch-TensorRT never deletes the
+supplied file; keep it in place and unchanged for as long as any tensor uses it.
 
 .. code-block:: python
 
@@ -297,11 +307,12 @@ the memory spent loading the model, so ``map_weights`` logs a warning if the mod
 autograd graph, a ``state_dict`` copy or an optimizer, they stay in memory, and ``map_weights`` warns
 when that adds up to 1 MiB or more.
 
-The file is written to Torch-TensorRT's per-user cache directory,
+When ``existing_weights_file_for_mapping`` is omitted, the temporary file is written to the per-user cache,
 ``<TMPDIR>/torch_tensorrt_<user>/offloaded_weights``. That directory needs to be on disk: on a RAM-backed
-tmpfs, the file uses up the memory it was meant to save. The file is deleted once the model stops using
-it or Python exits, and files left behind by killed processes are deleted the next time ``map_weights``
-runs. ``low_mem.map_weights`` isn't supported on Windows, which can't delete a memory-mapped file.
+tmpfs, the file uses up the memory it was meant to save. The file is deleted once no tensors use it or
+Python exits, and files left behind by killed processes are deleted the next time ``map_weights``
+creates a temporary file. On Windows, pass ``existing_weights_file_for_mapping``; the temporary-file path
+is not supported because Windows can't delete a memory-mapped file.
 
 **What to know:**
 
