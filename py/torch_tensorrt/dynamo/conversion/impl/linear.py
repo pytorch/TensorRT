@@ -15,7 +15,9 @@ from torch_tensorrt.dynamo.conversion.converter_utils import (
     broadcast,
     get_transposed_trt_tensor,
     get_trt_tensor,
+    prepend_ones,
 )
+from torch_tensorrt.dynamo.utils import DYNAMIC_DIM
 
 
 def linear(
@@ -29,18 +31,51 @@ def linear(
 ) -> TRTTensor:
     # Process weight terms
     weight_matrix_op = trt.MatrixOperation.TRANSPOSE
+    output_shape = None
     if not isinstance(weight, (TRTTensor, torch.Tensor, np.ndarray)):
         raise RuntimeError(
             f"Linear layer {name} has weight of type {type(weight)}, Expect Union[TRTTensor, torch.Tensor, np.ndarray],"
         )
-    elif isinstance(weight, (torch.Tensor, np.ndarray)) and _transpose_once(ctx):
+    elif (
+        isinstance(weight, (torch.Tensor, np.ndarray))
+        and weight.ndim == 2
+        and _transpose_once(ctx)
+    ):
         # TensorRT can keep a host copy of a weight for every layer that reads it
         # transposed, so a weight that several linear layers read is transposed
         # once for all of them.
-        weight = get_transposed_trt_tensor(
-            ctx, weight, f"{name}_weight", len(input.shape)
-        )
         weight_matrix_op = trt.MatrixOperation.NONE
+        if (
+            ctx.compilation_settings.immutable_weights
+            or ctx.compilation_settings.refit_identical_engine_weights
+        ):
+            # Each reader reshapes the shared 2-D copy for itself, which keeps
+            # TensorRT from merging identical attention on one input and crashing
+            # its builder (https://github.com/NVIDIA/TensorRT/issues/4963). Refit
+            # with identical weights is built like immutable weights.
+            input = get_trt_tensor(ctx, input, f"{name}_input_constant")
+            weight = get_transposed_trt_tensor(ctx, weight, f"{name}_weight")
+            if len(input.shape) < 3:
+                # A dynamic size is read from the input, since TensorRT cannot
+                # infer a -1 when the layer has no outputs.
+                output_shape = [
+                    (
+                        size
+                        if size != DYNAMIC_DIM
+                        else impl.shape.shape(
+                            ctx, target, source_ir, f"{name}_size_{i}", input, i
+                        )
+                    )
+                    for i, size in enumerate(input.shape[:-1])
+                ] + [weight.shape[-1]]
+                input = prepend_ones(ctx, input, f"{name}_input", 3 - len(input.shape))
+            weight = prepend_ones(
+                ctx, weight, f"{name}_weight_reshape", len(input.shape) - 2
+            )
+        else:
+            weight = get_transposed_trt_tensor(
+                ctx, weight, f"{name}_weight", len(input.shape)
+            )
     elif isinstance(weight, (torch.Tensor, np.ndarray)):
         weight = get_trt_tensor(ctx, weight, f"{name}_weight")
 
@@ -80,6 +115,18 @@ def linear(
         # add bias
         out = impl.elementwise.add(
             ctx, target, source_ir, f"{name}_add_bias", out, bias
+        )
+
+    # Reshaping after the bias add keeps this as fast as a 2-D matrix multiply.
+    if output_shape is not None:
+        out = impl.shuffle.reshape(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_output",
+            out,
+            output_shape,
+            zero_is_placeholder=False,
         )
 
     return out
