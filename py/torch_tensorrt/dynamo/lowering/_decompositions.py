@@ -543,21 +543,17 @@ def view_decomposition(x: torch.Tensor, size: List[torch.SymInt]) -> torch.Tenso
     return aten._reshape_copy.default(x, size)
 
 
-@register_torch_trt_decomposition(
-    aten.scaled_dot_product_attention, registry=TORCH_TRT_DECOMPOSITIONS
-)
-def scaled_dot_product_attention_decomposition(
+def _scaled_dot_product_attention(
     query: torch.Tensor,
     key: torch.Tensor,
     value: torch.Tensor,
-    attn_mask: Optional[torch.Tensor] = None,
-    dropout_p: float = 0.0,
-    is_causal: bool = False,
+    attn_mask: Optional[torch.Tensor],
+    is_causal: bool,
     *,
-    scale: Optional[float] = None,
-    enable_gqa: bool = False,
-    use_fp32_acc: bool = False,
-    safe_softmax: bool = False,
+    scale: Optional[float],
+    enable_gqa: bool,
+    use_fp32_acc: bool,
+    safe_softmax: bool,
 ) -> torch.Tensor:
     output_dtype = query.dtype
     promote_intermediates = use_fp32_acc and query.dtype == torch.float16
@@ -635,6 +631,59 @@ def scaled_dot_product_attention_decomposition(
 
 
 @register_torch_trt_decomposition(
+    aten.scaled_dot_product_attention, registry=TORCH_TRT_DECOMPOSITIONS
+)
+def scaled_dot_product_attention_decomposition(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: Optional[torch.Tensor] = None,
+    dropout_p: float = 0.0,
+    is_causal: bool = False,
+    *,
+    scale: Optional[float] = None,
+    enable_gqa: bool = False,
+    use_fp32_acc: bool = False,
+) -> torch.Tensor:
+    return _scaled_dot_product_attention(
+        query,
+        key,
+        value,
+        attn_mask,
+        is_causal,
+        scale=scale,
+        enable_gqa=enable_gqa,
+        use_fp32_acc=use_fp32_acc,
+        safe_softmax=False,
+    )
+
+
+def scaled_dot_product_attention_safe_softmax_decomposition(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_mask: Optional[torch.Tensor] = None,
+    dropout_p: float = 0.0,
+    is_causal: bool = False,
+    *,
+    scale: Optional[float] = None,
+    enable_gqa: bool = False,
+    use_fp32_acc: bool = False,
+) -> torch.Tensor:
+    return _scaled_dot_product_attention(
+        query,
+        key,
+        value,
+        attn_mask,
+        is_causal,
+        scale=scale,
+        enable_gqa=enable_gqa,
+        use_fp32_acc=use_fp32_acc,
+        safe_softmax=True,
+    )
+
+
+@register_torch_trt_decomposition(
     aten._scaled_dot_product_flash_attention, registry=TORCH_TRT_DECOMPOSITIONS
 )
 def scaled_dot_product_flash_attention_decomposition(
@@ -685,7 +734,6 @@ def scaled_dot_product_efficient_attention_decomposition(
     *,
     scale: Optional[float] = None,
     use_fp32_acc: bool = False,
-    safe_softmax: bool = False,
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     attn = scaled_dot_product_attention_decomposition(
         query,
@@ -696,7 +744,31 @@ def scaled_dot_product_efficient_attention_decomposition(
         is_causal,
         scale=scale,
         use_fp32_acc=use_fp32_acc,
-        safe_softmax=safe_softmax,
+    )
+    return attn, None, None, None
+
+
+def scaled_dot_product_efficient_attention_safe_softmax_decomposition(
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    attn_bias: Optional[torch.Tensor],
+    compute_log_sumexp: bool,
+    dropout_p: float = 0.0,
+    is_causal: bool = False,
+    *,
+    scale: Optional[float] = None,
+    use_fp32_acc: bool = False,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    attn = scaled_dot_product_attention_safe_softmax_decomposition(
+        query,
+        key,
+        value,
+        attn_bias,
+        dropout_p,
+        is_causal,
+        scale=scale,
+        use_fp32_acc=use_fp32_acc,
     )
     return attn, None, None, None
 
@@ -848,6 +920,14 @@ FP32_ACC_ATTENTION_DECOMPOSITIONS = {
     aten._scaled_dot_product_cudnn_attention.default: _enable_fp32_accumulation(
         scaled_dot_product_cudnn_attention_decomposition
     ),
+}
+
+# Before SM 8.0 TensorRT's attention layer does not build, so every masked 16-bit attention is decomposed, and the
+# decomposition may run in PyTorch. These variants give zeros, as PyTorch's attention does, and not NaN, for a
+# 16-bit query that the mask hides all keys from.
+SAFE_SOFTMAX_ATTENTION_DECOMPOSITIONS = {
+    aten.scaled_dot_product_attention.default: scaled_dot_product_attention_safe_softmax_decomposition,
+    aten._scaled_dot_product_efficient_attention.default: scaled_dot_product_efficient_attention_safe_softmax_decomposition,
 }
 
 

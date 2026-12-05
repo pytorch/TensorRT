@@ -15,6 +15,7 @@ from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
     scaled_dot_product_efficient_attention_validator,
 )
 from torch_tensorrt.dynamo.lowering._decompositions import (
+    SAFE_SOFTMAX_ATTENTION_DECOMPOSITIONS,
     get_decompositions,
     scaled_dot_product_attention_decomposition,
     scaled_dot_product_efficient_attention_decomposition,
@@ -167,9 +168,6 @@ def _inline_traced_decomp(
     example_args = tuple(_example_val(a) for a in node.args)
     example_kwargs = {k: _example_val(v) for k, v in node.kwargs.items()}
     example_kwargs["use_fp32_acc"] = settings.use_fp32_acc
-    # Before SM 8.0 every masked 16-bit attention is decomposed, and the decomposition may run in PyTorch,
-    # where a 16-bit softmax gives NaN for a query that the mask hides all keys from.
-    example_kwargs["safe_softmax"] = attention_layer_unavailable(settings)
 
     def wrapped(*args: Any) -> Any:
         return decomp_fn(*args, **example_kwargs)
@@ -295,7 +293,10 @@ def decompose_unsupported_attention(
         if node.target in _FP32_ATTENTION and _fp32_attention_layer_fails(node):
             declined.append((node, _FP32_ATTENTION[node.target]))
 
+    safe_softmax = attention_layer_unavailable(settings)
     for node, decomp in declined:
+        if safe_softmax:
+            decomp = SAFE_SOFTMAX_ATTENTION_DECOMPOSITIONS[node.target]
         logger.info("Decomposing attention %s in place", node.name)
         _inline_traced_decomp(gm, node, decomp, settings)
     changed = bool(declined)
