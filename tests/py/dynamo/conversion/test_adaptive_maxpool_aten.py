@@ -184,25 +184,31 @@ class TestAdaptiveMaxPoolEndToEnd(TestCase):
             x = torch.randn(1, 2, size, size).cuda()
             torch.testing.assert_close(trt_mod(x), model(x))
 
-    def test_input_size_differs_from_graph(self):
+    @parameterized.expand([("static_batch", 1), ("dynamic_batch", 4)])
+    def test_input_size_differs_from_graph(self, _, max_batch):
         # The input spec allows 4x4 to 16x16, but the graph has its 8x8 sample's sizes.
-        # A 4x16 input has as many pixels as 8x8 and must fail, not be pooled as 8x8.
-        # The conversion warns about the spec, which compile() refuses.
+        # A 4x16 input has as many pixels as 8x8 and must fail, not be pooled as 8x8,
+        # also when the batch is dynamic. The conversion warns about the spec, which
+        # compile() refuses.
         class Model(torch.nn.Module):
             def forward(self, x):
                 return torch.ops.aten.adaptive_max_pool2d.default(x, [3, 3])[0]
 
         model = Model().eval().cuda()
-        x = torch.randn(1, 1, 8, 8).cuda()
+        batch = min(max_batch, 2)
+        x = torch.randn(batch, 1, 8, 8).cuda()
+        dynamic_shapes = None
+        if max_batch > 1:
+            dynamic_shapes = ({0: torch.export.Dim("batch", min=2, max=max_batch)},)
         with self.assertLogs("torch_tensorrt.dynamo._compiler", "WARNING") as logs:
             engine = (
                 torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine(
-                    torch.export.export(model, (x,)),
+                    torch.export.export(model, (x,), dynamic_shapes=dynamic_shapes),
                     inputs=[
                         Input(
-                            min_shape=(1, 1, 4, 4),
-                            opt_shape=(1, 1, 8, 8),
-                            max_shape=(1, 1, 16, 16),
+                            min_shape=(batch, 1, 4, 4),
+                            opt_shape=(batch, 1, 8, 8),
+                            max_shape=(max_batch, 1, 16, 16),
                         )
                     ],
                     min_block_size=1,
@@ -215,8 +221,9 @@ class TestAdaptiveMaxPoolEndToEnd(TestCase):
             engine, ["x"], ["output0"]
         )
         torch.testing.assert_close(trt_mod(x), model(x))
-        with self.assertRaises(RuntimeError):
-            trt_mod(torch.randn(1, 1, 4, 16).cuda())
+        for shape in ((batch, 1, 4, 16), (batch, 1, 12, 12)):
+            with self.assertRaises(RuntimeError):
+                trt_mod(torch.randn(shape).cuda())
 
 
 if __name__ == "__main__":

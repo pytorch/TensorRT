@@ -66,19 +66,24 @@ def check_static_size_and_reshape(
     input: TRTTensor,
     sizes: Sequence[int],
 ) -> TRTTensor:
-    """Require the trailing axes of ``input`` to have ``sizes``, their static sizes in
-    the graph, and reshape them to these sizes, if TensorRT sees any of them as -1.
+    """Reshape the trailing axes of ``input`` to ``sizes``, their static sizes in the
+    graph, if TensorRT sees any of them as -1, and make other sizes fail at run time.
 
     TensorRT sees -1 when an input spec allows other sizes than the graph's, or when it
-    cannot infer a size, such as a crop whose start depends on the input size. TensorRT
-    can turn the check into a fixed input size, so a wrong size fails when it is set on
-    the engine instead of when the engine runs.
+    cannot infer a size, such as a crop whose start depends on the input size.
     """
     if all(size != -1 for size in input.shape[-len(sizes) :]):
         return input
     first = len(input.shape) - len(sizes)
-    # The graph holds the sample input's sizes, and the reshape alone would accept any
-    # sizes with the same product.
+    # The graph holds the sample input's sizes, and a plain reshape would accept any
+    # sizes with the same product. TensorRT checks an assertion that a size equals a
+    # constant only when it can make the whole input shape fixed, so a wrong size
+    # instead turns its axis in the reshape target into 0, and the reshape fails
+    # because the element counts differ.
+    target_shape = [
+        impl.shape.shape(ctx, target, source_ir, f"{name}_size_{dim}", input, dim)
+        for dim in range(first)
+    ]
     for dim, size in enumerate(sizes, start=first):
         same_size = impl.elementwise.eq(
             ctx,
@@ -88,17 +93,34 @@ def check_static_size_and_reshape(
             impl.shape.shape(ctx, target, source_ir, f"{name}_size_{dim}", input, dim),
             size,
         )
-        check = ctx.net.add_assertion(
-            same_size,
-            f"{name}: input dim {dim} must be {size}, its size in the graph",
+        target_shape.append(
+            impl.condition.where(
+                ctx,
+                target,
+                source_ir,
+                f"{name}_checked_size_{dim}",
+                np.array([size], dtype=np.int32),
+                np.array([0], dtype=np.int32),
+                same_size,
+            )
         )
-        set_layer_name(check, target, f"{name}_check_size_{dim}", source_ir)
+    # TensorRT's error names only the layer, so the name carries the sizes it expects.
+    checked = reshape(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_checked_spatial_size_{'x'.join(map(str, sizes))}",
+        input,
+        target_shape,
+        zero_is_placeholder=False,
+    )
+    # The checked target is only known at run time, and converters need the sizes now.
     return reshape(
         ctx,
         target,
         source_ir,
         f"{name}_static_spatial_size",
-        input,
+        checked,
         [0] * first + list(sizes),
     )
 

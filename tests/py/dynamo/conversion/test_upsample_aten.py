@@ -1218,9 +1218,11 @@ class TestUpsampleConverter(DispatchTestCase):
         self.assertEqual(decisions, [i % 3 == 0 for i in range(24)])
         self.assertLessEqual(decide.call_count, len(nodes) ** 2)
 
-    def test_antialias2d_input_size_differs_from_graph(self):
+    @parameterized.expand([("static_batch", 1), ("dynamic_batch", 4)])
+    def test_antialias2d_input_size_differs_from_graph(self, _, max_batch):
         # The input spec allows 4x4 to 16x16, but the graph has its 8x8 sample's sizes.
-        # A 4x16 input has as many pixels as 8x8 and must fail, not be resized as 8x8.
+        # A 4x16 input has as many pixels as 8x8 and must fail, not be resized as 8x8,
+        # also when the batch is dynamic.
         class TestModule(torch.nn.Module):
             def forward(self, x):
                 return torch.ops.aten._upsample_bilinear2d_aa.default(
@@ -1228,15 +1230,19 @@ class TestUpsampleConverter(DispatchTestCase):
                 )
 
         module = TestModule()
-        x = torch.randint(0, 256, (1, 1, 8, 8), device="cuda").float()
+        batch = min(max_batch, 2)
+        x = torch.randint(0, 256, (batch, 1, 8, 8), device="cuda").float()
+        dynamic_shapes = None
+        if max_batch > 1:
+            dynamic_shapes = ({0: torch.export.Dim("batch", min=2, max=max_batch)},)
         engine = (
             torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine(
-                torch.export.export(module, (x,)),
+                torch.export.export(module, (x,), dynamic_shapes=dynamic_shapes),
                 inputs=[
                     Input(
-                        min_shape=(1, 1, 4, 4),
-                        opt_shape=(1, 1, 8, 8),
-                        max_shape=(1, 1, 16, 16),
+                        min_shape=(batch, 1, 4, 4),
+                        opt_shape=(batch, 1, 8, 8),
+                        max_shape=(max_batch, 1, 16, 16),
                     )
                 ],
                 min_block_size=1,
@@ -1247,8 +1253,9 @@ class TestUpsampleConverter(DispatchTestCase):
             engine, ["x"], ["output0"]
         )
         torch.testing.assert_close(trt_mod(x), module(x), rtol=0, atol=5e-4)
-        with self.assertRaises(RuntimeError):
-            trt_mod(torch.randint(0, 256, (1, 1, 4, 16), device="cuda").float())
+        for shape in ((batch, 1, 4, 16), (batch, 1, 12, 12)):
+            with self.assertRaises(RuntimeError):
+                trt_mod(torch.randint(0, 256, shape, device="cuda").float())
 
 
 if __name__ == "__main__":
