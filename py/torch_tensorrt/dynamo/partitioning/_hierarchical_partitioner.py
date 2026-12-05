@@ -82,6 +82,13 @@ class BackendOpSupportTester(ops.OperatorSupportBase):  # type: ignore
         # Ordered list of backend names, from highest to lowest priority
         self.backend_priority = backend_priority
 
+    def refuse(self, node: torch.fx.Node) -> None:
+        """Records a node that partitioning keeps out of TensorRT after all."""
+        node_name = ConverterRegistry.qualified_name_or_str(node.target)
+        self.unsupported_operators[node_name] = (
+            self.unsupported_operators.get(node_name, 0) + 1
+        )
+
     def is_node_supported(
         self, submodules: Dict[str, torch.nn.Module], node: torch.fx.Node
     ) -> Tuple[bool, str]:
@@ -223,15 +230,31 @@ class HierarchicalAdjacencyPartitioner(_SplitterBase):  # type: ignore
             self.module, self.operator_support, self.settings.allow_non_tensor
         )()
 
-        if self.settings.skip_fusion:
-            self.fusions = {}
-        else:
-            self.fusions = FxNetAccFusionsFinder(module, set(self.acc_nodes))()
-        # A converted stable sort stays in the TensorRT block of the ops that make its keys.
-        add_sort_key_fusions(
-            self.fusions,
-            (n for n in self.acc_nodes if n.backend == TRT_BACKEND_NAME),
-        )
+        # A converted stable sort stays in the TensorRT block of the ops that make its keys. A
+        # sort refused for that leaves TensorRT like any op on no backend, so the fusion groups
+        # are found again without it.
+        while True:
+            if self.settings.skip_fusion:
+                self.fusions = {}
+            else:
+                self.fusions = FxNetAccFusionsFinder(module, set(self.acc_nodes))()
+            # A getitem takes the backend of the node before it, which can be another one.
+            refused = {
+                n
+                for n in add_sort_key_fusions(
+                    self.fusions,
+                    (n for n in self.acc_nodes if n.backend == TRT_BACKEND_NAME),
+                )
+                if n.backend == TRT_BACKEND_NAME
+            }
+            if not refused:
+                break
+            for node in refused:
+                self.acc_nodes.remove(node)
+                node.backend = NON_ACC_BACKEND_NAME
+                # Any OperatorSupportBase may be passed; only this one keeps the counts.
+                if isinstance(self.operator_support, BackendOpSupportTester):
+                    self.operator_support.refuse(node)
 
         # Modify deps to add more deps for fused nodes
         self.deps = self.find_deps()

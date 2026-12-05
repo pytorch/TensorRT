@@ -12,6 +12,7 @@ import torch
 import torch.nn as nn
 import torch_tensorrt
 from parameterized import parameterized
+from torch.fx.passes.operator_support import OperatorSupportBase
 from torch.testing._internal.common_utils import TestCase, run_tests
 from torch_tensorrt import ENABLED_FEATURES, Input
 from torch_tensorrt._utils import is_tensorrt_version_supported
@@ -926,6 +927,184 @@ class TestSortStableValidator(unittest.TestCase):
             skip_fusion=True,
         )
         self.assertLessEqual(group, hierarchical.fusions[node])
+
+    def test_own_operator_support_refuses_a_sort(self):
+        # The partitioners take any OperatorSupportBase. One that runs topk in PyTorch and lets
+        # the sort through has the sort refused by its fusion group, with no counts to update.
+        class NoTopk(OperatorSupportBase):
+            def is_node_supported(self, submodules, node):
+                return node.target is not torch.ops.aten.topk.default
+
+        class NoTopkBackends(NoTopk):
+            def is_node_supported(self, submodules, node):
+                supported = super().is_node_supported(submodules, node)
+                return supported, "tensorrt" if supported else "None"
+
+        node = _stable_sort_node(
+            lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
+        )
+        gm = node.graph.owning_module
+        fast = TRTPartitioner(gm, NoTopk(), min_block_size=1)
+        self.assertNotIn(node, fast.acc_nodes)
+        tensorrt = {"tensorrt": DYNAMO_CONVERTERS.keys()}
+        hierarchical = HierarchicalAdjacencyPartitioner(
+            gm,
+            NoTopkBackends(),
+            backend_support_map=tensorrt,
+            backend_priority=["tensorrt"],
+            min_block_size=1,
+        )
+        self.assertNotIn(node, hierarchical.acc_nodes)
+
+    def _partition_with_fusions(self, mod, args, dynamic_shapes, excluded):
+        """Whether each of the fast and hierarchical partitioners converts each stable sort, and
+        whether it records a sort as refused, with ``excluded`` ops outside TensorRT."""
+        results = []
+        for fast in (True, False):
+            ep = torch.export.export(mod, args, dynamic_shapes=dynamic_shapes)
+            gm = post_lowering(
+                ep.run_decompositions(get_decompositions(False)).module(),
+                CompilationSettings(),
+            )
+            if fast:
+                partitioned, support = partitioning.fast_partition(
+                    gm, min_block_size=1, torch_executed_ops=excluded
+                )
+            else:
+                partitioned, support = partitioning.hierarchical_adjacency_partition(
+                    gm,
+                    min_block_size=1,
+                    backend_support_map={
+                        "inductor": excluded,
+                        "tensorrt": DYNAMO_CONVERTERS.keys(),
+                    },
+                    backend_priority=["inductor", "tensorrt"],
+                )
+            converted = [
+                "_run_on_acc_" in name
+                for name, sub in partitioned.named_children()
+                for n in sub.graph.nodes
+                if n.target is torch.ops.aten.sort.stable
+            ]
+            refused = "torch.ops.aten.sort.stable" in support.unsupported_operators
+            results.append((converted, refused))
+        return results
+
+    @parameterized.expand(
+        [
+            # The softmax outside TensorRT reads the topk and feeds a reshape of the group, so
+            # the group would wait for itself. The sort runs in PyTorch, and is recorded so.
+            ("softmax_in_pytorch", {torch.ops.aten._softmax.default}, False),
+            # In TensorRT the softmax joins the group, as in the splitter's own fusion groups.
+            ("all_in_tensorrt", set(), True),
+        ]
+    )
+    def test_sort_whose_group_reads_itself(self, _, excluded, converted):
+        # The size tokens * 2 puts both reshapes in one fusion group of the splitter, with the
+        # sort's group.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                weights, experts = torch.topk(scores, 2)
+                tokens = scores.shape[0]
+                weights = torch.softmax(weights, -1).reshape(tokens * 2)
+                return experts.reshape(tokens * 2).argsort(stable=True), weights
+
+        results = self._partition_with_fusions(
+            Routing(),
+            (torch.randn(4, 8),),
+            {"scores": {0: torch.export.Dim("tokens", min=2, max=64)}},
+            excluded,
+        )
+        self.assertEqual(results, [([converted], not converted)] * 2)
+
+    @parameterized.expand(
+        [
+            ("softmax_in_pytorch", {torch.ops.aten._softmax.default}, False),
+            ("all_in_tensorrt", set(), True),
+        ]
+    )
+    def test_sort_whose_group_reads_itself_through_another_group(
+        self, _, excluded, converted
+    ):
+        # The sort's group reads the reshape of other, in the splitter's group of rows * 2. The
+        # slice of the softmax in that group reads the topk, so the sort's group would wait for
+        # itself through the whole group, with no path through its reshape.
+        class Routing(nn.Module):
+            def forward(self, scores, other):
+                weights, experts = torch.topk(scores, 2)
+                tokens, rows = scores.shape[0], other.shape[0]
+                padded = other.reshape(rows * 2)[:tokens]
+                weights = torch.softmax(weights, -1)[:rows]
+                return experts.reshape(tokens * 2).argsort(stable=True), padded, weights
+
+        results = self._partition_with_fusions(
+            Routing(),
+            (torch.randn(4, 8), torch.randn(3, 2)),
+            {
+                "scores": {0: torch.export.Dim("tokens", min=2, max=64)},
+                "other": {0: torch.export.Dim("rows", min=2, max=64)},
+            },
+            excluded,
+        )
+        self.assertEqual(results, [([converted], not converted)] * 2)
+
+    @parameterized.expand(
+        [
+            ("sigmoid_in_pytorch", {torch.ops.aten.sigmoid.default}, [True, False]),
+            ("all_in_tensorrt", set(), [True, True]),
+        ]
+    )
+    def test_refused_sort_in_a_fusion_group(self, _, excluded, converted):
+        # Both sorts share the splitter's group of tokens * 2. The sigmoid outside TensorRT reads
+        # the argmax and feeds a reshape of that group, so the second sort is refused. The
+        # groups are then found again without it, so the splitter does not place it twice.
+        class Routing(nn.Module):
+            def forward(self, scores, z):
+                ids = z.argmax(-1)
+                tokens = scores.shape[0]
+                experts = torch.topk(scores, 2)[1].reshape(tokens * 2)
+                return (
+                    experts.argsort(stable=True),
+                    ids.reshape(tokens * 2).argsort(stable=True).reshape(tokens, 2),
+                    torch.sigmoid(ids.float()).reshape(tokens * 2),
+                )
+
+        tokens = torch.export.Dim("tokens", min=2, max=64)
+        results = self._partition_with_fusions(
+            Routing(),
+            (torch.randn(4, 8), torch.randn(4, 2, 8)),
+            {"scores": {0: tokens}, "z": {0: tokens}},
+            excluded,
+        )
+        self.assertEqual(results, [(converted, not all(converted))] * 2)
+
+    def test_sort_waits_for_a_refused_sort_of_its_group(self):
+        # Both layers share the splitter's group of tokens * 2, so the joined group of the second
+        # sort holds the first one, which the softmax on another backend refuses. The second sort
+        # is checked again once the groups are found without the first, and fits. The fast
+        # partitioner, with the softmax in PyTorch, converts both.
+        class MoE(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.router = nn.Parameter(torch.randn(2, 16, 8))
+
+            def forward(self, h):
+                tokens = h.shape[0]
+                for router in self.router:
+                    weights, experts = torch.topk(h @ router, 2)
+                    weights = torch.softmax(weights, -1).reshape(tokens * 2)
+                    order = experts.reshape(tokens * 2).argsort(stable=True)
+                    picked = h[order // 2] * weights[order].unsqueeze(-1)
+                    h = h + torch.zeros_like(h).index_add(0, order // 2, picked)
+                return h
+
+        results = self._partition_with_fusions(
+            MoE(),
+            (torch.randn(4, 16),),
+            {"h": {0: torch.export.Dim("tokens", min=2, max=64)}},
+            {torch.ops.aten._softmax.default},
+        )
+        self.assertEqual(results, [([True, True], False), ([False, True], True)])
 
     def test_two_sorts_of_the_same_keys(self):
         # Both groups hold the topk, so they are joined into one.

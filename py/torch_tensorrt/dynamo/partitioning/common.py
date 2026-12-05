@@ -187,18 +187,85 @@ def sort_keys_supported(
 def add_sort_key_fusions(
     fusions: Dict[torch.fx.Node, Set[torch.fx.Node]],
     nodes: Iterable[torch.fx.Node],
-) -> None:
+) -> Set[torch.fx.Node]:
     """Makes the sort_key_group of each of ``nodes`` a fusion group of the splitter, joined with
     the groups it shares a node with, so that the splitter puts it in one subgraph.
 
-    sort_keys_supported leaves a sort in ``nodes`` only with all its key ops.
+    sort_keys_supported leaves a sort in ``nodes`` only with all its key ops. A node on a path
+    that leaves the group and comes back to it joins the group too, as the splitter's own fusion
+    groups take such nodes. Returns the sorts, with the getitems that read them, whose joined
+    group holds a node that is not in ``nodes``. The caller keeps them out of TensorRT, finds the
+    splitter's fusion groups again without them, and calls this again, until it returns nothing.
     """
-    for node in nodes:
-        group = sort_key_group(node)
-        if group is not None:
-            group = group.union(*(fusions[n] for n in group if n in fusions))
-            for n in group:
-                fusions[n] = group
+    nodes = set(nodes)
+    refused: Set[torch.fx.Node] = set()
+    groups = {n: g for n in nodes if (g := sort_key_group(n)) is not None}
+    if not groups:
+        return refused
+    order = {n: i for i, n in enumerate(next(iter(groups)).graph.nodes)}
+    # When two groups only read themselves once joined, the later one is refused, so the order
+    # must not depend on how a set of nodes iterates.
+    for node in sorted(groups, key=order.__getitem__):
+        group = _with_fusions(groups[node], fusions)
+        while path := _read_back(group, fusions, order):
+            group = _with_fusions(group | path, fusions)
+        # A group that holds a sort refused in this call may fit once the fusion groups are
+        # found without that sort, so the next call decides.
+        if group & refused:
+            continue
+        if not group <= nodes:
+            logger.debug(
+                f"The fusion group of {node.name} and the ops that make its keys would hold "
+                "nodes that run outside TensorRT, so aten.sort.stable will not be converted."
+            )
+            refused.add(node)
+            refused.update(u for u in node.users if u.target is operator.getitem)
+            continue
+        for n in group:
+            fusions[n] = group
+    return refused
+
+
+def _with_fusions(
+    group: Set[torch.fx.Node], fusions: Dict[torch.fx.Node, Set[torch.fx.Node]]
+) -> Set[torch.fx.Node]:
+    return group.union(*(fusions[n] for n in group if n in fusions))
+
+
+def _read_back(
+    group: Set[torch.fx.Node],
+    fusions: Dict[torch.fx.Node, Set[torch.fx.Node]],
+    order: Dict[torch.fx.Node, int],
+) -> Set[torch.fx.Node]:
+    """The nodes outside ``group`` on a path that leaves it and comes back to it.
+
+    The splitter cannot place the group apart from them, since it would wait for itself. As in
+    the splitter's dependencies, a node of a fusion group reads what any node of its group reads,
+    and a node that reads one node of a fusion group reads all of it.
+    """
+    first = min(order[n] for n in group)
+    read = set()
+    stack = [i for n in group for i in n.all_input_nodes if i not in group]
+    while stack:
+        node = stack.pop()
+        if node in group or node in read:
+            continue
+        unit = fusions.get(node, {node})
+        read |= unit
+        # Nodes come in graph order, so a unit before the whole group reads none of it.
+        if max(order[n] for n in unit) > first:
+            stack.extend(i for n in unit for i in n.all_input_nodes)
+    back: Set[torch.fx.Node] = set()
+    candidates = sorted(read, key=order.__getitem__)
+    while True:
+        found = len(back)
+        for node in candidates:
+            if node not in back and any(
+                i in group or i in back for i in node.all_input_nodes
+            ):
+                back |= fusions.get(node, {node})
+        if len(back) == found:
+            return back
 
 
 def sorts_split_from_keys(
