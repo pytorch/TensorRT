@@ -5373,8 +5373,9 @@ def addmm_activation_validator(
     if input_val.dtype == torch.float64 and not (settings and settings.truncate_double):
         return False
     # The addmm helper cannot build an empty product, and with an empty inner dimension
-    # PyTorch's CUDA op returns the bias without the activation.
-    if any(
+    # PyTorch's CUDA op returns the bias without the activation. A symbolic inner
+    # dimension, such as one from a boolean mask, can be 0 at run time.
+    if not isinstance(mat1_val.shape[1], int) or any(
         isinstance(size, int) and size == 0
         for size in (*mat1_val.shape, *mat2_val.shape)
     ):

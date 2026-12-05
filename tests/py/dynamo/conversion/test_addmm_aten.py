@@ -19,8 +19,8 @@ class AddmmActivation(nn.Module):
         super().__init__()
         self.use_gelu, self.beta, self.alpha = use_gelu, beta, alpha
 
-    # Named bias, not input: with input, torch_tensorrt.compile gives the Input specs
-    # to the wrong arguments.
+    # Named bias, not input: export names an input argument input_1, and then
+    # torch_tensorrt.compile gives the Input specs to the wrong arguments.
     def forward(self, bias, mat1, mat2):
         return torch.ops.aten._addmm_activation.default(
             bias, mat1, mat2, beta=self.beta, alpha=self.alpha, use_gelu=self.use_gelu
@@ -260,6 +260,31 @@ class TestAddmmConverter(DispatchTestCase):
         )
         self.assertEqual(sum(node.target == op for node in compiled.graph.nodes), 1)
         torch.testing.assert_close(compiled(*inputs), model(*inputs))
+
+    def test_addmm_activation_symbolic_inner_dimension(self):
+        # A mask makes the inner dimension symbolic. With an empty mask it is 0, and
+        # PyTorch's CUDA op returns the bias without the ReLU, so the op stays in PyTorch.
+        class Masked(nn.Module):
+            def forward(self, bias, x, mask):
+                selected = x[mask]
+                return torch.ops.aten._addmm_activation.default(
+                    bias, selected.T, selected
+                )
+
+        model = Masked()
+        inputs = [
+            torch.full((16,), -3.0).cuda(),
+            torch.ones(32, 16).cuda(),
+            torch.ones(32, dtype=torch.bool).cuda(),
+        ]
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, tuple(inputs)),
+            arg_inputs=inputs,
+            min_block_size=1,
+        )
+        for present in (True, False):
+            inputs[2].fill_(present)
+            torch.testing.assert_close(compiled(*inputs), model(*inputs))
 
 
 if __name__ == "__main__":
