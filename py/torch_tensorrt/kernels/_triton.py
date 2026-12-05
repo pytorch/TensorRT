@@ -237,7 +237,7 @@ def validate_triton_config(
             f"({names}) but no extra_args_fn was given, so TensorRT would launch "
             "the kernel with no extra arguments and those scalars would read as "
             "zero. Pass extra_args_fn=lambda inputs, outputs: [...] returning "
-            "one trtp.SymInt32 per scalar."
+            "one int or shape expression per scalar."
         )
     if not layout.scalars and extra_args_fn is not None:
         raise ValueError(
@@ -268,8 +268,13 @@ def make_dtype_capability_validator(
     user_validator: Optional[Callable[..., bool]] = None,
     *,
     artifact: Optional[CompiledTritonArtifact] = None,
+    aot: bool = True,
 ) -> Callable[..., bool]:
-    """Check tensor dtypes, shared memory and Triton's compiled device target."""
+    """Check tensor dtypes, shared memory and Triton's compiled device target.
+
+    ``aot=False`` is for a kernel the ``CompiledKernel`` plugin launches, which
+    opts in to the GPU's limit for a block instead of TensorRT's AOT limit.
+    """
     return _common.make_dtype_capability_validator(
         op_name,
         "Triton",
@@ -282,18 +287,28 @@ def make_dtype_capability_validator(
             else lambda device: validate_target(artifact, device)
         ),
         shared_mem=0 if artifact is None else artifact.shared_mem,
-        read_limit=None if artifact is None else lambda: _max_shared_mem(artifact),
+        read_limit=(
+            None if artifact is None else lambda: _max_shared_mem(artifact, not aot)
+        ),
+        opt_in=not aot,
     )
 
 
-def _max_shared_mem(artifact: CompiledTritonArtifact) -> int:
+def _max_shared_mem(artifact: CompiledTritonArtifact, opt_in: bool = False) -> int:
     """The kernel's dynamic shared memory limit in TensorRT, read at conversion.
 
-    Static shared arrays from inline assembly change it from 48 KiB. When it
-    cannot be read it is 48 KiB, the limit triton_op checks at registration.
+    Static shared arrays from inline assembly change it from 48 KiB, or with
+    ``opt_in`` from the GPU's limit for a block. When it cannot be read it is
+    48 KiB, the limit triton_op checks at registration, or with ``opt_in`` the
+    kernel's own size, because registration already checked it against the
+    GPU's limit.
     """
-    limit = _common.read_max_shared_mem(artifact.ptx.decode(), artifact.kernel_name)
-    return _common.AOT_MAX_SHARED_MEM if limit is None else limit
+    limit = _common.read_max_shared_mem(
+        artifact.ptx.decode(), artifact.kernel_name, opt_in
+    )
+    if limit is not None:
+        return limit
+    return artifact.shared_mem if opt_in else _common.AOT_MAX_SHARED_MEM
 
 
 @functools.lru_cache(maxsize=1)

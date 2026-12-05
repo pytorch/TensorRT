@@ -432,11 +432,20 @@ def test_aot_launch_shared_memory_limit_at_engine_build(
         assert message in caplog.text
 
 
-def _no_cuda_python(ptx, kernel_name):
+@skip_no_cuda
+@skip_no_cuda_python
+def test_opt_in_shared_memory_limit_leaves_out_static_shared_memory():
+    error, limit = _common.load_ptx(_shared_mem_ptx(16 * 1024), "add_one", opt_in=True)
+    assert int(error) == 0
+    block = torch.cuda.get_device_properties(torch.cuda.current_device())
+    assert limit == block.shared_memory_per_block_optin - 16 * 1024
+
+
+def _no_cuda_python(ptx, kernel_name, opt_in=False):
     raise ImportError("no cuda-python")
 
 
-def _cuda_python_fails(ptx, kernel_name):
+def _cuda_python_fails(ptx, kernel_name, opt_in=False):
     raise RuntimeError("Function cuModuleLoadData not found")
 
 
@@ -445,7 +454,7 @@ def _cuda_python_fails(ptx, kernel_name):
     [
         (_no_cuda_python, 64 * 1024, "cuda-python is not installed"),
         (_cuda_python_fails, 64 * 1024, "cuModuleLoadData not found"),
-        (lambda ptx, kernel_name: (1, 0), 64 * 1024, "could not load its PTX"),
+        (lambda ptx, kernel_name, opt_in: (1, 0), 64 * 1024, "could not load its PTX"),
         (_no_cuda_python, object(), "depends on input shapes"),
     ],
     ids=["no_cuda_python", "cuda_python_error", "driver_error", "shape_dependent"],
@@ -470,7 +479,7 @@ def test_unchecked_shared_memory_warns_once_per_kernel(
 def test_unread_shared_memory_limit_is_read_again(fresh_shared_mem_limits, monkeypatch):
     monkeypatch.setattr(_common, "load_ptx", _no_cuda_python)
     assert _common.read_max_shared_mem("ptx", "add_one") is None
-    monkeypatch.setattr(_common, "load_ptx", lambda ptx, kernel_name: (0, 1000))
+    monkeypatch.setattr(_common, "load_ptx", lambda ptx, kernel_name, opt_in: (0, 1000))
     assert _common.read_max_shared_mem("ptx", "add_one") == 1000
 
 
@@ -478,7 +487,9 @@ def test_shared_memory_limit_is_read_per_gpu(fresh_shared_mem_limits, monkeypatc
     device = 0
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(torch.cuda, "current_device", lambda: device)
-    monkeypatch.setattr(_common, "load_ptx", lambda ptx, name: (0, 1000 + device))
+    monkeypatch.setattr(
+        _common, "load_ptx", lambda ptx, name, opt_in: (0, 1000 + device)
+    )
     assert _common.read_max_shared_mem("ptx", "add_one") == 1000
     device = 1
     assert _common.read_max_shared_mem("ptx", "add_one") == 1001
