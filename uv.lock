@@ -778,7 +778,7 @@ wheels = [
 
 [[package]]
 name = "executorch"
-version = "1.6.0.dev20261202+cu132"
+version = "1.6.0.dev20261204+cu132"
 source = { registry = "https://download.pytorch.org/whl/nightly/cu132" }
 dependencies = [
     { name = "coremltools", marker = "(python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform != 'win32') or (python_full_version >= '3.14' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext') or (platform_machine != 'x86_64' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext') or (sys_platform == 'win32' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
@@ -804,18 +804,18 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp311-cp311-manylinux_2_28_aarch64.whl", upload-time = "2026-12-02T12:15:37Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp311-cp311-manylinux_2_28_x86_64.whl", upload-time = "2026-12-02T12:31:51Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp311-cp311-win_amd64.whl", upload-time = "2026-12-02T12:57:41Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp312-cp312-manylinux_2_28_aarch64.whl", upload-time = "2026-12-02T12:15:42Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp312-cp312-manylinux_2_28_x86_64.whl", upload-time = "2026-12-02T12:31:45Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp312-cp312-win_amd64.whl", upload-time = "2026-12-02T12:57:41Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp313-cp313-manylinux_2_28_aarch64.whl", upload-time = "2026-12-02T12:15:43Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp313-cp313-manylinux_2_28_x86_64.whl", upload-time = "2026-12-02T12:31:46Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp313-cp313-win_amd64.whl", upload-time = "2026-12-02T12:57:50Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp314-cp314-manylinux_2_28_aarch64.whl", upload-time = "2026-12-02T12:15:35Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp314-cp314-manylinux_2_28_x86_64.whl", upload-time = "2026-12-02T12:31:43Z" },
-    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261202%2Bcu132-cp314-cp314-win_amd64.whl", upload-time = "2026-12-02T12:57:38Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp311-cp311-manylinux_2_28_aarch64.whl", upload-time = "2026-12-04T12:07:10Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp311-cp311-manylinux_2_28_x86_64.whl", upload-time = "2026-12-04T12:24:21Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp311-cp311-win_amd64.whl", upload-time = "2026-12-04T13:02:35Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp312-cp312-manylinux_2_28_aarch64.whl", upload-time = "2026-12-04T12:07:01Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp312-cp312-manylinux_2_28_x86_64.whl", upload-time = "2026-12-04T12:24:11Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp312-cp312-win_amd64.whl", upload-time = "2026-12-04T13:02:33Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp313-cp313-manylinux_2_28_aarch64.whl", upload-time = "2026-12-04T12:07:21Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp313-cp313-manylinux_2_28_x86_64.whl", upload-time = "2026-12-04T12:24:13Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp313-cp313-win_amd64.whl", upload-time = "2026-12-04T13:02:34Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp314-cp314-manylinux_2_28_aarch64.whl", upload-time = "2026-12-04T12:07:13Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp314-cp314-manylinux_2_28_x86_64.whl", upload-time = "2026-12-04T12:24:14Z" },
+    { url = "https://download.pytorch.org/whl/nightly/cu132/executorch-1.6.0.dev20261204%2Bcu132-cp314-cp314-win_amd64.whl", upload-time = "2026-12-04T13:02:34Z" },
 ]
 
 [[package]]
@@ -3785,8 +3785,8 @@ torchao-quantization = [
 [package.metadata]
 requires-dist = [
     { name = "dllist" },
-    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'all') or (sys_platform == 'linux' and extra == 'all')", specifier = ">=1.6.0.dev20261202,<1.7" },
-    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'executorch') or (sys_platform == 'linux' and extra == 'executorch')", specifier = ">=1.6.0.dev20261202,<1.7" },
+    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'all') or (sys_platform == 'linux' and extra == 'all')", specifier = ">=1.6.0.dev20261204,<1.7" },
+    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'executorch') or (sys_platform == 'linux' and extra == 'executorch')", specifier = ">=1.6.0.dev20261204,<1.7" },
     { name = "filelock", specifier = ">=4.2.1" },
     { name = "numpy" },
     { name = "packaging", specifier = ">=23" },
@@ -4011,12 +4011,12 @@ name = "triton"
 version = "3.9.0+gitb7ddcf86"
 source = { registry = "https://download.pytorch.org/whl/nightly/cu132" }
 wheels = [
-    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp311-cp311-linux_aarch64.whl", upload-time = "2026-11-27T07:06:03Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", upload-time = "2026-11-27T07:06:05Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp312-abi3-linux_aarch64.whl", upload-time = "2026-11-27T07:06:07Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", upload-time = "2026-11-27T07:06:09Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp314-cp314t-linux_aarch64.whl", upload-time = "2026-11-27T07:06:11Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", upload-time = "2026-11-27T07:06:13Z" },
+    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp311-cp311-linux_aarch64.whl", upload-time = "2026-12-04T17:41:59Z" },
+    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp311-cp311-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", upload-time = "2026-12-04T17:42:01Z" },
+    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp312-abi3-linux_aarch64.whl", upload-time = "2026-12-04T17:42:04Z" },
+    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", upload-time = "2026-12-04T17:42:06Z" },
+    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp314-cp314t-linux_aarch64.whl", upload-time = "2026-12-04T17:42:08Z" },
+    { url = "https://download-r2.pytorch.org/whl/nightly/triton-3.9.0%2Bgitb7ddcf86-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", upload-time = "2026-12-04T17:42:11Z" },
 ]
 
 [[package]]
