@@ -154,9 +154,9 @@ def node_in_torch_executed_module(
 def sort_key_group(node: torch.fx.Node) -> Optional[Set[torch.fx.Node]]:
     """A stable sort with a recorded key range, with the ops that make its keys, else None.
 
-    The converter trusts the range of the keys only when those ops run in the same engine (see
-    sort_stable_validator), so every partitioner keeps these nodes in one engine or the sort
-    in PyTorch.
+    The converter checks the range of the keys against those ops, so they must run in the same
+    engine (see sort_stable_validator), and every partitioner keeps these nodes in one engine or
+    the sort in PyTorch.
     """
     if (
         node.target != torch.ops.aten.sort.stable

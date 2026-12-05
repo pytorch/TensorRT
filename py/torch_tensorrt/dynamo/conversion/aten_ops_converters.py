@@ -6025,9 +6025,9 @@ def sort_stable_validator(
     annotate_sort_num_keys lowering pass records when it can prove it. It holds one count per
     key value for every element of the sorted dim, padded to whole tiles. A dynamic length needs
     an upper bound: for an nn.Module the max_shape of its Input gives one, and an
-    ExportedProgram needs a bounded dim such as torch.export.Dim(max=...). An Input longer than
-    that bound, which only convert_exported_program_to_serialized_trt_engine accepts, is not
-    supported once the length times the number of key values reaches 2**31.
+    ExportedProgram needs a bounded dim such as torch.export.Dim(max=...). The converter checks
+    the length again at the longest the Input shapes give it, which can exceed that bound with
+    convert_exported_program_to_serialized_trt_engine.
     """
     unavailable = sort_converter_unavailable()
     if unavailable is not None:
@@ -6131,17 +6131,44 @@ def aten_ops_sort_stable(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    # Keys past the range would be clamped into it, which gives an order that is not sorted. So
-    # check the range against the TopK layer that makes the keys in this engine. The validator
-    # found the op that makes them in this engine, so the recorded range holds when that layer
-    # cannot be found or its size is dynamic.
+    # Keys past the range would make the counting sort return indices that are not a
+    # permutation. So the range must match the TopK layer that makes the keys in this engine. Its
+    # size is dynamic when the engine's inputs are wider than the graph the range was found in.
     num_key_values = ctx.current_node.meta[NUM_SORT_KEY_VALUES]
     built = impl.topk.index_source_size(ctx, args[0])
-    if built is not None and built != num_key_values:
+    if built != num_key_values:
+        found = (
+            "cannot be found with a static size. If the Input shapes are wider than the "
+            "exported program, export it with matching dynamic dims"
+            if built is None
+            else f"gives positions in [0, {built})"
+        )
         raise RuntimeError(
             f"The keys of {name} were recorded to lie in [0, {num_key_values}), but the TopK "
-            f"layer that makes them gives positions in [0, {built}). To run the sort in "
-            'PyTorch, pass torch_executed_ops={"torch.ops.aten.sort.stable"}.'
+            f"layer that makes them {found}. To run the sort in PyTorch, pass "
+            'torch_executed_ops={"torch.ops.aten.sort.stable"} to torch_tensorrt.compile. '
+            "A serialized engine cannot run it in PyTorch."
+        )
+    # The validator checked the single row and the count cap on the shapes of the exported
+    # program. An Input wider than those gives the engine more rows or a longer row.
+    checked = ctx.current_node.args[0].meta["val"].shape
+    if any(isinstance(m, int) and m != e for m, e in zip(checked, args[0].shape)):
+        raise RuntimeError(
+            f"{name} was checked for the shape {tuple(checked)}, but the engine gives it "
+            f"{tuple(args[0].shape)}. If the Input shapes are wider than the exported program, "
+            "export it with matching dynamic dims."
+        )
+    length = checked[get_positive_dim(kwargs.get("dim", -1), len(checked))]
+    if not isinstance(length, int):
+        longest = length.node.expr.subs(ctx.input_dim_max)
+        length = (
+            int(longest) if longest.is_number else extract_var_range_info(length)["max"]
+        )
+    if _sort_counts(length, num_key_values) > _MAX_SORT_COUNTS:
+        raise RuntimeError(
+            f"{name} would need more than {_MAX_SORT_COUNTS} counts for a row of up to "
+            f"{length} keys, which the Input shapes allow. Lower their max_shape to the bounds "
+            "of the exported program."
         )
     values, indices = impl.topk.counting_sort(
         ctx,

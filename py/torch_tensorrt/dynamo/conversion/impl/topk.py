@@ -302,8 +302,8 @@ def counting_sort(
     3840 elements and does not promise to keep equal keys in input order. A counting sort keeps
     equal keys in order: an element goes to the position given by the number of smaller keys
     plus the number of equal keys before it. It builds tensors of ``num_key_values`` elements per
-    input element, padded to whole tiles, so its time and memory grow with ``num_key_values``. Keys
-    outside the range are clamped into it, so the indices are always a permutation.
+    input element, padded to whole tiles, so its time and memory grow with ``num_key_values``. The
+    caller must make sure every key lies in the range, or the indices are not a permutation.
     """
     rank = len(input.shape)
     dim = get_positive_dim(dim, rank)
@@ -312,11 +312,6 @@ def counting_sort(
         length = get_shape(ctx, target, source_ir, f"{name}_length", input, dim)
     row = impl.shuffle.reshape(ctx, target, source_ir, f"{name}_row", input, [-1])
     keys = cast_trt_tensor(ctx, row, trt.int32, f"{name}_keys", target, source_ir)
-    # A key outside the range would make two elements share a position, so the scatter below
-    # would not write a permutation.
-    keys = impl.elementwise.clamp(
-        ctx, target, source_ir, f"{name}_clamp", keys, 0, num_key_values - 1
-    )
     if descending:
         keys = impl.elementwise.sub(
             ctx, target, source_ir, f"{name}_descending", num_key_values - 1, keys

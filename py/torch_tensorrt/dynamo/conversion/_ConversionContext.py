@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Hashable, NamedTuple, Optional
 
+import sympy
 import torch
 import torch.fx
 from torch_tensorrt.dynamo._settings import CompilationSettings
@@ -90,6 +91,10 @@ class ConversionContext:
     # isn't already a user output is added to the network outputs, and for
     # carrying the alias mapping forward into ``TRTInterpreterResult``.
     aliased_outputs: list[AliasedOutput] = field(default_factory=list)
+    # The largest size the Input shapes give each input dim that is symbolic in the graph, keyed
+    # by that size in the graph. It can exceed the range of that size in the graph, as the
+    # serialized-engine API does not check the Input shapes against it.
+    input_dim_max: dict[sympy.Expr, int] = field(default_factory=dict)
 
     def record_weight(self, name: str, weight: torch.Tensor) -> None:
         """

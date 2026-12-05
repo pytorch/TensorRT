@@ -288,7 +288,7 @@ def annotate_sort_num_keys(
                         "the shape in the meta of the sorted tensor is out of date"
                     )
         if num_key_values is None:
-            # The converter trusts this key, so one left by an earlier lowering must go.
+            # The validator accepts a sort by this key, so one left by an earlier lowering must go.
             node.meta.pop(NUM_SORT_KEY_VALUES, None)
             logger.debug(
                 f"No range recorded for the keys of {node.name}: {reasons[node]}"

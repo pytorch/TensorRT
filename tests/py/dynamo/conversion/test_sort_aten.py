@@ -1315,8 +1315,8 @@ class TestSortStableCompile(TestCase):
         torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
 
     def test_range_that_disagrees_with_the_engine(self):
-        # Clamping keys into a range smaller than the engine's argmax gives would sort them
-        # wrongly, so the build fails instead.
+        # Keys past a range smaller than the engine's argmax gives would make the counting sort
+        # return indices that are not a permutation, so the build fails instead.
         class Routing(nn.Module):
             def forward(self, scores):
                 return scores.argmax(-1).argsort(stable=True)
@@ -1332,20 +1332,90 @@ class TestSortStableCompile(TestCase):
                 self._compile(Routing().eval().cuda(), [scores])
 
     def test_range_the_engine_cannot_confirm(self):
-        # The TopK layer that makes the keys may not be found, or may have a dynamic size.
+        # An Input wider than the export makes the size of the TopK layer dynamic, so the keys
+        # can pass the range recorded from the export.
         class Routing(nn.Module):
             def forward(self, scores):
                 return scores.argmax(-1).argsort(stable=True)
 
-        mod = Routing().eval().cuda()
-        scores = torch.randn(64, 8).cuda()
-        with mock.patch(
-            "torch_tensorrt.dynamo.conversion.impl.topk.index_source_size",
-            return_value=None,
+        scores = torch.randn(4, 8).cuda()
+        program = torch.export.export(Routing().eval().cuda(), (scores,))
+        with self.assertRaisesRegex(
+            Exception,
+            r"\[0, 8\).*cannot be found with a static size.*matching dynamic dims.*"
+            r"torch\.ops\.aten\.sort\.stable",
         ):
-            trt_mod, in_pytorch = self._compile(mod, [scores])
-        self.assertEqual(in_pytorch, [])
-        torch.testing.assert_close(trt_mod(scores), mod(scores), rtol=0, atol=0)
+            torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine(
+                program,
+                arg_inputs=[
+                    Input(min_shape=(4, 8), opt_shape=(4, 8), max_shape=(4, 16))
+                ],
+                min_block_size=1,
+            )
+
+    @parameterized.expand(
+        [
+            # The converter sorts one row, and the Input gives the engine up to 4.
+            (
+                "more_rows",
+                lambda s: torch.topk(s, 8)[1].sort(stable=True)[1],
+                (1, 64),
+                (4, 64),
+            ),
+            # The count cap was checked for 4 keys, and the Input gives the engine up to 64.
+            (
+                "longer_row",
+                lambda s: s.argmax(-1).argsort(stable=True),
+                (4, 8),
+                (64, 8),
+            ),
+        ]
+    )
+    def test_shape_the_engine_cannot_confirm(self, _, keys, shape, max_shape):
+        class Routing(nn.Module):
+            def forward(self, scores):
+                return keys(scores)
+
+        program = torch.export.export(
+            Routing().eval().cuda(), (torch.randn(*shape).cuda(),)
+        )
+        with self.assertRaisesRegex(
+            Exception,
+            r"checked for the shape.*export it with matching dynamic dims\.",
+        ):
+            torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine(
+                program,
+                arg_inputs=[
+                    Input(min_shape=shape, opt_shape=shape, max_shape=max_shape)
+                ],
+                min_block_size=1,
+            )
+
+    @parameterized.expand(
+        [
+            (
+                "wider_max_shape",
+                Input(min_shape=(2, 8192), opt_shape=(4, 8192), max_shape=(2176, 8192)),
+            ),
+            ("wider_static_shape", Input(shape=(2176, 8192))),
+        ]
+    )
+    def test_row_past_the_count_cap(self, _, spec):
+        # The count cap was checked for the exported program's 2048 rows of 8192 key values.
+        # The Input gives the engine 2176, past the cap.
+        class Routing(nn.Module):
+            def forward(self, scores):
+                return scores.argmax(-1).argsort(stable=True)
+
+        program = torch.export.export(
+            Routing().eval().cuda(),
+            (torch.randn(4, 8192).cuda(),),
+            dynamic_shapes={"scores": {0: torch.export.Dim("tokens", min=2, max=2048)}},
+        )
+        with self.assertRaisesRegex(Exception, r"more than 16777216 counts.*max_shape"):
+            torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine(
+                program, arg_inputs=[spec], min_block_size=1
+            )
 
     @parameterized.expand(
         [
