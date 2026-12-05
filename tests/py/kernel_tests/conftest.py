@@ -9,7 +9,6 @@ from typing import Callable
 
 import pytest
 import torch
-
 import torch_tensorrt
 
 skip_no_cuda = pytest.mark.skipif(
@@ -45,7 +44,6 @@ def _cutile_skip_reason() -> str | None:
         return "cuda-tile >=1.3 and CUDA Toolkit 13.2+ are required"
     try:
         from cuda.tile.compilation import export_kernel  # noqa: F401
-
         from torch_tensorrt.kernels._cutile import validate_cutile_toolchain
 
         validate_cutile_toolchain("cuTile integration tests")
