@@ -1139,7 +1139,7 @@ def _build_user_symbol_bounds(
     sample_kwarg_inputs: dict[Any, Any],
     graph_signature: torch.export.graph_signature.ExportGraphSignature,
     *,
-    engine_min_follows_export: bool = True,
+    engine_follows_export: bool = True,
 ) -> Dict[sympy.Symbol, Tuple[int, int]]:
     """Map ``sympy.Symbol -> (min, max)`` from dynamic ``Input``s, used to
     fill ``Dim.DYNAMIC`` upper bounds without mutating ``ShapeEnv``.
@@ -1148,9 +1148,11 @@ def _build_user_symbol_bounds(
     ``user_min < exp_min`` raise (TRT would reject those shapes at runtime);
     a strict subset narrows the engine profile to the user's bounds (info
     log only); the ``user_min=1, exp_min=2`` case warns -- it's PyTorch's
-    0/1 specialization artifact, not a user error. It does not warn when
-    ``engine_min_follows_export`` is False, for callers whose engine takes the
-    ``Input`` range as given.
+    0/1 specialization artifact, not a user error. When
+    ``engine_follows_export`` is False, for callers whose engine takes the
+    ``Input`` range as given, nothing raises: a wrong number of dimensions, a range
+    past the exported one or a range on a static dimension only warns, and the
+    1->2 case is silent.
     """
     # ep.module() strips lifted params/buffers from the graph, so all_placeholders
     # only contains USER_INPUT nodes, but graph_signature.input_specs still lists
@@ -1198,22 +1200,35 @@ def _build_user_symbol_bounds(
         max_shape = inp.shape["max_shape"]
 
         if len(fake_val.size()) != len(min_shape):
-            raise ValueError(
+            rank_mismatch = (
                 f"Input '{node.target}' has {len(fake_val.size())} dimensions in "
                 f"the exported program, but the provided Input specifies "
                 f"{len(min_shape)} dimensions. Ensure Input.min_shape, "
                 f"Input.opt_shape, and Input.max_shape each have "
                 f"{len(fake_val.size())} entries."
             )
+            if not engine_follows_export:
+                logger.warning(rank_mismatch)
+                continue
+            raise ValueError(rank_mismatch)
 
         for d, dim in enumerate(fake_val.size()):
             if not isinstance(dim, torch.SymInt):
                 if min_shape[d] != dim or max_shape[d] != dim:
-                    raise ValueError(
+                    static_mismatch = (
                         f"Input '{node.target}' dim {d} is static (size={int(dim)}) "
                         f"in the exported program, but the provided Input has "
-                        f"min_shape[{d}]={min_shape[d]}, max_shape[{d}]={max_shape[d]}. "
-                        f"Static dimensions must be fixed."
+                        f"min_shape[{d}]={min_shape[d]}, max_shape[{d}]={max_shape[d]}."
+                    )
+                    if not engine_follows_export:
+                        logger.warning(
+                            "%s The program was exported for this size only, so the "
+                            "engine may reject other sizes or give wrong results.",
+                            static_mismatch,
+                        )
+                        continue
+                    raise ValueError(
+                        f"{static_mismatch} Static dimensions must be fixed."
                     )
                 continue
             expr = dim.node.expr
@@ -1229,17 +1244,21 @@ def _build_user_symbol_bounds(
                     expr,
                 )
                 continue
-            if expr in user_symbol_bounds:
-                continue
             user_min = int(min_shape[d])
             user_max = int(max_shape[d])
-            user_symbol_bounds[expr] = (user_min, user_max)
-            logger.debug(
-                "Recorded user-supplied bounds for %s: [%d, %d]",
-                expr,
-                user_min,
-                user_max,
-            )
+            if expr in user_symbol_bounds:
+                # The engine takes the first range given for a shared size. Without
+                # engine_follows_export it takes each Input's range, so check each one.
+                if engine_follows_export:
+                    continue
+            else:
+                user_symbol_bounds[expr] = (user_min, user_max)
+                logger.debug(
+                    "Recorded user-supplied bounds for %s: [%d, %d]",
+                    expr,
+                    user_min,
+                    user_max,
+                )
 
             # The exported program may already bound this symbol to a finite
             # range (e.g. Dim("batch", min=10, max=20)). The compiled TRT
@@ -1275,6 +1294,15 @@ def _build_user_symbol_bounds(
                 f"exported program range [{exp_min}, {exp_max}]."
             )
 
+            below_min = user_min < exp_min and not (user_min == 1 and exp_min == 2)
+            if not engine_follows_export and (user_max > exp_max or below_min):
+                logger.warning(
+                    "%s The program was exported for this range only, so the "
+                    "engine may give wrong results outside it.",
+                    mismatch,
+                )
+                continue
+
             if user_max > exp_max:
                 raise ValueError(
                     f"{mismatch} Input.max_shape ({user_max}) exceeds the "
@@ -1289,7 +1317,7 @@ def _build_user_symbol_bounds(
             if user_min < exp_min:
                 # 1->2 is the 0/1 specialization artifact, not a user error.
                 if user_min == 1 and exp_min == 2:
-                    if engine_min_follows_export:
+                    if engine_follows_export:
                         logger.warning(
                             "%s Input.min_shape=1 but the exported program's min "
                             "is 2 (PyTorch 0/1 specialization -- Dim(min=1) is "
@@ -2505,18 +2533,13 @@ def convert_exported_program_to_serialized_trt_engine(
 
     # compile() refuses input specs that do not fit the exported program. They only
     # warn here, since some graphs work with them.
-    try:
-        _build_user_symbol_bounds(
-            gm,
-            trt_arg_inputs,
-            trt_kwarg_inputs or {},
-            exported_program.graph_signature,
-            engine_min_follows_export=False,
-        )
-    except ValueError as error:
-        logger.warning(
-            f"{error} The engine may reject other sizes or give wrong results."
-        )
+    _build_user_symbol_bounds(
+        gm,
+        trt_arg_inputs,
+        trt_kwarg_inputs or {},
+        exported_program.graph_signature,
+        engine_follows_export=False,
+    )
 
     # Optional: lift mutated module buffers from get_attr to placeholder so the
     # engine treats them as input bindings (enabling KV-cache aliasing for

@@ -215,8 +215,9 @@ class TestAdaptiveMaxPoolEndToEnd(TestCase):
                 )
             )
         self.assertTrue(
-            any("Static dimensions must be fixed" in line for line in logs.output)
+            any("exported for this size only" in line for line in logs.output)
         )
+        self.assertFalse(any("must be fixed" in line for line in logs.output))
         trt_mod = torch_tensorrt.dynamo.runtime.TorchTensorRTModule(
             engine, ["x"], ["output0"]
         )
