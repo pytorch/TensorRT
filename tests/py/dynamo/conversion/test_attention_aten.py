@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
+import unittest
+
 import tensorrt as trt
 import torch
 import torch.nn as nn
@@ -415,6 +417,10 @@ class TestScaledDotProductAttention(DispatchTestCase):
         self.run_test_with_dynamic_shape(SDPA(), input_specs, output_dtypes=[dtype])
 
     @parameterized.expand(["sdpa", "efficient"])
+    @unittest.skipIf(
+        torch.cuda.is_available() and torch.cuda.get_device_capability() < (8, 0),
+        "bfloat16 needs SM 8.0",
+    )
     def test_sdpa_default_scale_bf16(self, op):
         skip_if_trt_rtx_turing(self, "bfloat16")
 
