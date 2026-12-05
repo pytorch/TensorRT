@@ -34,6 +34,9 @@ from torch_tensorrt.dynamo.lowering import (
     pre_export_lowering,
     remove_alias_from_exported_program,
 )
+from torch_tensorrt.dynamo.lowering.passes.use_fp32_pointwise import (
+    use_fp32_pointwise,
+)
 from torch_tensorrt.dynamo.runtime._serialized_engine_layout import (
     ENGINE_IDX,
     SERIALIZED_METADATA_IDX,
@@ -66,6 +69,8 @@ def construct_refit_mapping(
     Returns:
         Mapping from weight name in TensorRT to actual weight value in np.ndarray
     """
+    # The engine was built from the rewritten graph, so map weights from that graph.
+    module = use_fp32_pointwise(module, settings)
 
     output_dtypes = infer_module_output_dtypes(
         module,
