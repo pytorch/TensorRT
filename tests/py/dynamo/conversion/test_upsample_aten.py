@@ -505,11 +505,11 @@ class TestUpsampleConverter(DispatchTestCase):
     )
     def test_antialias2d_float64_engine_cache(self):
         # In float32 the widest window of this resize has 3 taps, and 2 with float64
-        # weights, so float32 and float64 inputs must not share a cached engine.
+        # weights. A float64 graph that reused the float32 engine would fail to refit.
         class TestModule(torch.nn.Module):
             def forward(self, x):
                 return torch.ops.aten._upsample_bilinear2d_aa.default(
-                    x, [19, 19], False, None, None
+                    x, [31, 31], False, None, None
                 )
 
         module = TestModule()
