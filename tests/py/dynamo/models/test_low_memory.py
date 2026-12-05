@@ -18,7 +18,11 @@ from torch.multiprocessing.reductions import StorageWeakRef
 from torch_tensorrt._utils import _cache_root
 from torch_tensorrt.dynamo import _low_memory, low_memory
 from torch_tensorrt.dynamo._settings import CompilationSettings
-from torch_tensorrt.dynamo.tools import map_weights, weight_mapping
+from torch_tensorrt.dynamo.tools import (
+    map_weights,
+    save_weights_for_mapping,
+    weight_mapping,
+)
 from torch_tensorrt.dynamo.tools.weight_mapping import release_mapped_storage
 
 needs_file_deletion = pytest.mark.skipif(
@@ -116,6 +120,99 @@ def test_checkpoint_key_without_checkpoint_raises():
     with pytest.raises(ValueError, match="pass checkpoint= too"):
         with low_memory() as low_mem:
             low_mem.map_weights(model, checkpoint_key=str)
+
+
+def test_map_weights_uses_existing_file_without_saving(tmp_path, monkeypatch):
+    path = tmp_path / "weights.safetensors"
+    reference = _loaded()
+    save_weights_for_mapping(reference, path)
+    original = path.read_bytes()
+
+    def unexpected_write():
+        pytest.fail("mapping an existing weights file should not create a cache file")
+
+    monkeypatch.setattr(_low_memory, "_new_weights_file_path", unexpected_write)
+    with low_memory(stream_weights_from_disk=True) as low_mem:
+        model = _Model().eval()
+        report = low_mem.map_weights(model, existing_weights_file_for_mapping=path)
+        assert low_mem.model is model
+        assert low_mem.weights_file == path
+        assert report is low_mem.report
+        assert report.mapped_bytes == sum(t.nbytes for t in _tensors(model))
+        assert all(
+            release_mapped_storage(t.untyped_storage()) is not None
+            for t in _tensors(model)
+        )
+        assert not torch.nn.Linear(1, 1).weight.is_meta
+
+    x = torch.randn(3, 8)
+    torch.testing.assert_close(model(x), reference(x), rtol=0, atol=0)
+    del model, low_mem
+    gc.collect()
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("dtype", "in_features", "error"),
+    [(torch.bfloat16, 8, "file dtype"), (torch.float32, 4, "file shape")],
+)
+def test_map_weights_rejects_incompatible_existing_file(
+    tmp_path, dtype, in_features, error
+):
+    path = tmp_path / "weights.safetensors"
+    save_weights_for_mapping(_loaded(), path)
+    with low_memory(stream_weights_from_disk=True) as low_mem:
+        model = _Model()
+        model.proj = torch.nn.Linear(in_features, 8, dtype=dtype)
+        with pytest.raises(ValueError, match=error):
+            low_mem.map_weights(model, existing_weights_file_for_mapping=path)
+        assert model.proj.weight.is_meta
+        assert low_mem.weights_file is None
+    assert path.is_file()
+
+
+@pytest.mark.parametrize("missing", ["proj.bias", "running", "scale"])
+def test_map_weights_rejects_incomplete_existing_file(tmp_path, missing):
+    path = tmp_path / "weights.safetensors"
+    reference = _loaded()
+    reference.register_buffer("running", torch.ones(1))
+    tensors = {**reference.state_dict(), "scale": reference.scale}
+    del tensors[missing]
+    save_file(tensors, str(path))
+    with low_memory(stream_weights_from_disk=True) as low_mem:
+        model = _Model()
+        model.register_buffer("running", torch.ones(1))
+        if missing == "scale":  # A non-persistent buffer without a value is required.
+            model.scale = torch.empty_like(model.scale, device="meta")
+        with pytest.raises(ValueError, match=missing):
+            low_mem.map_weights(model, existing_weights_file_for_mapping=path)
+        assert model.proj.weight.is_meta
+        assert low_mem.weights_file is None
+    assert path.is_file()
+
+
+def test_map_weights_rejects_truncated_existing_file(tmp_path):
+    path = tmp_path / "weights.safetensors"
+    save_weights_for_mapping(_loaded(), path)
+    os.truncate(path, path.stat().st_size - 1)
+    with low_memory(stream_weights_from_disk=True) as low_mem:
+        model = _Model()
+        with pytest.raises(ValueError, match="it is truncated"):
+            low_mem.map_weights(model, existing_weights_file_for_mapping=path)
+        assert model.proj.weight.is_meta
+        assert low_mem.weights_file is None
+
+
+@pytest.mark.parametrize("source_arg", ["checkpoint", "checkpoint_key"])
+def test_map_weights_rejects_weights_file_with_checkpoint_arguments(
+    tmp_path, source_arg
+):
+    path = tmp_path / "weights.safetensors"
+    source = path if source_arg == "checkpoint" else str
+    with low_memory() as low_mem, pytest.raises(ValueError, match=source_arg):
+        low_mem.map_weights(
+            _loaded(), existing_weights_file_for_mapping=path, **{source_arg: source}
+        )
 
 
 def test_map_weights_on_windows_raises_while_settings_only_block_works(monkeypatch):
@@ -379,14 +476,22 @@ def test_the_file_is_deleted_once_the_model_is():
 
 
 @needs_file_deletion
-def test_a_model_without_weights_maps_nothing_and_leaves_no_file():
+@pytest.mark.parametrize("reuse_file", [False, True])
+def test_a_model_without_weights_maps_nothing(tmp_path, reuse_file):
     """Such as the last part of a chain, which only rescales its input."""
     files = set((_cache_root() / "offloaded_weights").glob("*"))
+    model = torch.nn.ReLU()
+    path = tmp_path / "empty.safetensors"
+    if reuse_file:
+        save_weights_for_mapping(model, path)
     with low_memory() as low_mem:
-        report = low_mem.map_weights(torch.nn.ReLU())
+        report = low_mem.map_weights(
+            model, existing_weights_file_for_mapping=path if reuse_file else None
+        )
     assert report.mapped_bytes == 0
     assert low_mem.weights_file is None
     assert set((_cache_root() / "offloaded_weights").glob("*")) == files
+    assert path.exists() == reuse_file
 
 
 @needs_file_deletion
@@ -489,15 +594,19 @@ def test_a_missing_checkpoint_raises(tmp_path):
 @pytest.mark.unit
 @needs_file_deletion
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
-def test_compile_a_model_built_inside_the_block_from_its_checkpoint(tmp_path):
+@pytest.mark.parametrize(
+    "source_arg", ["checkpoint", "existing_weights_file_for_mapping"]
+)
+def test_compile_a_model_built_inside_the_block_from_disk(tmp_path, source_arg):
     reference = _loaded()
-    save_file(reference.state_dict(), str(tmp_path / "model.safetensors"))
+    path = tmp_path / "model.safetensors"
+    save_file(reference.state_dict(), str(path))
     x = torch.randn(3, 8)
     with torch.no_grad():
         expected = reference(x)
     with low_memory(stream_weights_from_disk=True) as low_mem:
         model = _Model().eval()
-        low_mem.map_weights(model, checkpoint=tmp_path / "model.safetensors")
+        low_mem.map_weights(model, **{source_arg: path})
         trt_model = torch_tensorrt.dynamo.compile(
             torch.export.export(model, (x,)),
             inputs=[x.cuda()],
