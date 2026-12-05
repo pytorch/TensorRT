@@ -27,6 +27,7 @@ from torch_tensorrt.dynamo.tuning.routes import (
     expand_routes_fast,
     expand_routes_full,
     expand_routes_mixed,
+    expand_routes_mixed_fast,
 )
 from torch_tensorrt.dynamo.tuning.sweeper import (
     should_run_tuning,
@@ -43,6 +44,7 @@ __all__ = [
     "expand_routes_fast",
     "expand_routes_full",
     "expand_routes_mixed",
+    "expand_routes_mixed_fast",
     "get_all_build_routes",
     "get_all_build_routes_raw",
     "gpt_settings_requested",

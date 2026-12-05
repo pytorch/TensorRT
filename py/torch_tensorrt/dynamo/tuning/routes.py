@@ -7,9 +7,12 @@ import json
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 _BRACKET_VALUES_RE = re.compile(r"\[([^\]]*)\]")
+_MIXED_MAX_KNOBS = 10
+_MIXED_FAST_MAX_KNOBS = 7
+TWO_PHASE_SEARCHES = frozenset({"mixed", "mixed-fast"})
 
 
 @dataclass
@@ -95,12 +98,14 @@ class BuildRouteKnobDatabase:
         knob = self.get_knob(knob_name)
         return knob.default_value if knob is not None else ""
 
+    def is_bounded(self, knob_name: str) -> bool:
+        knob = self.get_knob(knob_name)
+        return knob.is_bounded if knob is not None else False
+
     def validate_values(self, knob_name: str, values: Sequence[str]) -> bool:
         knob = self.get_knob(knob_name)
-        if knob is None:
+        if knob is None or not knob.is_bounded:
             return False
-        if not knob.is_bounded:
-            return True
         allowed = set(knob.values)
         return all(v in allowed for v in values)
 
@@ -121,7 +126,7 @@ class BuildRouteExprParser:
 
     def parse(self, input_str: str) -> Optional[List[BuildRouteParsedExpr]]:
         self.error = ""
-        if not input_str or not input_str.strip():
+        if not input_str:
             self.error = "Empty input"
             return None
         tokens = self.tokenize(input_str)
@@ -163,29 +168,59 @@ class BuildRouteExprParser:
         if eq_pos < 0:
             self.error = f"Invalid expression (no '='): {expr}"
             return None
-        knob_name = expr[:eq_pos].strip()
+        knob_name = expr[:eq_pos].strip(" \t")
         if not self._db.has_knob(knob_name):
             self.error = f"Unknown knob: {knob_name}"
             return None
-        value_str = expr[eq_pos + 1 :].strip()
-        if value_str.startswith("[") and value_str.endswith("]"):
-            inner = value_str[1:-1]
-            values = [v.strip() for v in inner.split("|") if v.strip()]
-            if not values:
-                self.error = f"Empty value list for knob: {knob_name}"
+        raw_value = expr[eq_pos + 1 :]
+        open_bracket = raw_value.find("[")
+        close_bracket = raw_value.find("]")
+        if open_bracket >= 0 and close_bracket > open_bracket:
+            if raw_value[:open_bracket].strip(" \t"):
+                self.error = (
+                    f"Invalid expression format (unexpected content before '['): {expr}"
+                )
                 return None
+            if raw_value[close_bracket + 1 :].strip(" \t"):
+                self.error = (
+                    f"Invalid expression format (unexpected content after ']'): {expr}"
+                )
+                return None
+            inner = raw_value[open_bracket + 1 : close_bracket]
+            if "..." in inner:
+                self.error = f"Unbounded expression not allowed: {expr}"
+                return None
+            values = [v.strip(" \t") for v in inner.split("|")]
+            values = [v for v in values if v]
+            if not values:
+                self.error = f"Empty value list in expression: {expr}"
+                return None
+            seen_values: set[str] = set()
+            for v in values:
+                if v in seen_values:
+                    self.error = f"Duplicate value '{v}' in expression: {expr}"
+                    return None
+                seen_values.add(v)
             if not self._db.validate_values(knob_name, values):
-                self.error = f"Invalid values for knob {knob_name}: {values}"
+                knob = self._db.get_knob(knob_name)
+                if knob is not None and not knob.is_bounded:
+                    self.error = f"Knob has unbounded values ({knob.allowed_values}): {knob_name}"
+                else:
+                    self.error = f"Invalid values for knob {knob_name}: {expr}"
                 return None
             return BuildRouteParsedExpr(
                 knob_name=knob_name, values=values, is_fixed=False
             )
-        if not self._db.validate_values(knob_name, [value_str]):
-            # Fixed values may still be legal defaults; allow if knob unbounded
-            knob = self._db.get_knob(knob_name)
-            if knob is None or (knob.is_bounded and value_str not in knob.values):
-                self.error = f"Invalid fixed value for knob {knob_name}: {value_str}"
-                return None
+
+        value_str = raw_value.strip(" \t")
+        if value_str == "int32_t":
+            self.error = f"Unbounded expression 'int32_t' not allowed: {expr}"
+            return None
+        if self._db.is_bounded(knob_name) and not self._db.validate_values(
+            knob_name, [value_str]
+        ):
+            self.error = f"Invalid value for knob {knob_name}: {value_str}"
+            return None
         return BuildRouteParsedExpr(
             knob_name=knob_name, values=[value_str], is_fixed=True
         )
@@ -197,6 +232,8 @@ def _route_from_assignment(names: Sequence[str], values: Sequence[str]) -> str:
 
 def expand_routes_full(exprs: Sequence[BuildRouteParsedExpr]) -> List[str]:
     """Cartesian product over variable knobs (trtexec ``full``)."""
+    if not exprs:
+        return []
     names = [e.knob_name for e in exprs]
     value_lists = [e.values for e in exprs]
     return [
@@ -205,26 +242,24 @@ def expand_routes_full(exprs: Sequence[BuildRouteParsedExpr]) -> List[str]:
     ]
 
 
-def expand_routes_fast(
+def _baseline_values(
     exprs: Sequence[BuildRouteParsedExpr], db: BuildRouteKnobDatabase
 ) -> List[str]:
-    """Baseline (defaults) + one-knob-at-a-time variants (trtexec ``fast``)."""
-    names = [e.knob_name for e in exprs]
     defaults: List[str] = []
     for e in exprs:
         if e.is_fixed:
             defaults.append(e.values[0])
         else:
-            default = db.get_default_value(e.knob_name)
-            if default in e.values:
-                defaults.append(default)
-            else:
-                defaults.append(e.values[0])
+            defaults.append(db.get_default_value(e.knob_name))
+    return defaults
 
-    routes = [_route_from_assignment(names, defaults)]
-    seen = set(routes)
 
-    for i, e in enumerate(exprs):
+def _iter_fast_variants(
+    exprs: Sequence[BuildRouteParsedExpr], names: Sequence[str], defaults: Sequence[str]
+) -> Iterator[Tuple[int, str, str]]:
+    """Yield one-knob variants in trtexec FastSearch order (right-to-left knobs)."""
+    for i in range(len(exprs) - 1, -1, -1):
+        e = exprs[i]
         if e.is_fixed:
             continue
         for val in e.values:
@@ -232,11 +267,56 @@ def expand_routes_fast(
                 continue
             combo = list(defaults)
             combo[i] = val
-            route = _route_from_assignment(names, combo)
-            if route not in seen:
-                seen.add(route)
-                routes.append(route)
-    return routes
+            yield i, val, _route_from_assignment(names, combo)
+
+
+def expand_routes_fast(
+    exprs: Sequence[BuildRouteParsedExpr], db: BuildRouteKnobDatabase
+) -> List[str]:
+    """Baseline (defaults) + one-knob-at-a-time variants (trtexec ``fast``)."""
+    if not exprs:
+        return []
+    names = [e.knob_name for e in exprs]
+    defaults = _baseline_values(exprs, db)
+    return [
+        _route_from_assignment(names, defaults),
+        *(route for _, _, route in _iter_fast_variants(exprs, names, defaults)),
+    ]
+
+
+def _select_top_positive_knobs(
+    exprs: Sequence[BuildRouteParsedExpr],
+    db: BuildRouteKnobDatabase,
+    gpu_times: Sequence[Optional[float]],
+    max_knobs: int,
+) -> List[Tuple[int, str]]:
+    """Select top improving knobs in trtexec ``selectTopPositiveKnobs`` order."""
+    baseline = gpu_times[0] if gpu_times else None
+    if baseline is None or not math.isfinite(baseline) or baseline <= 0.0:
+        return []
+
+    names = [e.knob_name for e in exprs]
+    defaults = _baseline_values(exprs, db)
+    best_by_knob: Dict[int, Tuple[float, str]] = {}
+    for (i, value, _), latency in zip(
+        _iter_fast_variants(exprs, names, defaults), gpu_times[1:]
+    ):
+        if (
+            latency is None
+            or not math.isfinite(latency)
+            or latency <= 0.0
+            or latency >= baseline
+        ):
+            continue
+        prev = best_by_knob.get(i)
+        if prev is None or (latency, value) < prev:
+            best_by_knob[i] = (latency, value)
+
+    ranked_knobs = sorted(
+        best_by_knob,
+        key=lambda i: (best_by_knob[i][0], i, best_by_knob[i][1]),
+    )
+    return [(i, best_by_knob[i][1]) for i in ranked_knobs[:max_knobs]]
 
 
 def expand_routes_mixed(
@@ -245,19 +325,12 @@ def expand_routes_mixed(
     positive_knob_indices: Sequence[int],
 ) -> List[str]:
     """Exhaustive sweep over knobs that improved latency in the fast phase."""
-    names = [e.knob_name for e in exprs]
-    defaults: List[str] = []
-    for e in exprs:
-        if e.is_fixed:
-            defaults.append(e.values[0])
-        else:
-            default = db.get_default_value(e.knob_name)
-            if default in e.values:
-                defaults.append(default)
-            else:
-                defaults.append(e.values[0])
-
     positive = set(positive_knob_indices)
+    if len(positive) < 2 or not exprs:
+        return []
+
+    names = [e.knob_name for e in exprs]
+    defaults = _baseline_values(exprs, db)
     value_lists: List[List[str]] = []
     for i, e in enumerate(exprs):
         if e.is_fixed or i not in positive:
@@ -265,18 +338,36 @@ def expand_routes_mixed(
         else:
             value_lists.append(list(e.values))
 
-    routes = [
+    return [
         _route_from_assignment(names, combo)
         for combo in itertools.product(*value_lists)
     ]
-    # Prefer stable unique order
-    seen = set()
-    unique: List[str] = []
-    for r in routes:
-        if r not in seen:
-            seen.add(r)
-            unique.append(r)
-    return unique
+
+
+def expand_routes_mixed_fast(
+    exprs: Sequence[BuildRouteParsedExpr],
+    db: BuildRouteKnobDatabase,
+    gpu_times: Sequence[Optional[float]],
+) -> List[str]:
+    """Expand phase-two routes using the best values of up to seven improving knobs."""
+    selected = _select_top_positive_knobs(exprs, db, gpu_times, _MIXED_FAST_MAX_KNOBS)
+    if len(selected) < 2:
+        return []
+
+    names = [e.knob_name for e in exprs]
+    defaults = _baseline_values(exprs, db)
+    routes = []
+    # Start with all selected values, then try subsets, retaining the largest
+    # improvements first. Zero- and one-knob subsets already ran in phase one.
+    for enabled in itertools.product((True, False), repeat=len(selected)):
+        if sum(enabled) < 2:
+            continue
+        combo = list(defaults)
+        for (i, value), use_best in zip(selected, enabled):
+            if use_best:
+                combo[i] = value
+        routes.append(_route_from_assignment(names, combo))
+    return routes
 
 
 def load_tuning_expr_from_file(path: str) -> str:
@@ -308,16 +399,18 @@ def expand_build_routes(
     """Parse and expand a tuning expression.
 
     Returns:
-        (parsed_exprs, route_strings). For ``mixed``, only the fast phase is
-        expanded here; the sweeper runs the second phase after measuring.
+        (parsed_exprs, route_strings). For ``mixed`` and ``mixed-fast``, only the
+        fast phase is expanded here; the second phase requires measurements.
     """
     search = search.lower()
-    if search not in {"fast", "full", "mixed"}:
+    if search not in {"fast", "full"} and search not in TWO_PHASE_SEARCHES:
         raise ValueError(
-            f"Unknown tuning_search={search}; expected 'fast', 'full', or 'mixed'."
+            f"Unknown tuning_search={search}; expected 'fast', 'full', 'mixed', or 'mixed-fast'."
         )
-    if dry_run and search == "mixed":
-        raise ValueError("tuning_dry_run is incompatible with tuning_search='mixed'.")
+    if dry_run and search in TWO_PHASE_SEARCHES:
+        raise ValueError(
+            f"tuning_dry_run is incompatible with tuning_search={search!r}."
+        )
 
     parser = BuildRouteExprParser(db)
     exprs = parser.parse(expression)
@@ -326,7 +419,7 @@ def expand_build_routes(
 
     if search == "full":
         return exprs, expand_routes_full(exprs)
-    # fast and mixed phase-1 use the same expansion
+    # Both two-phase searches start with the same fast expansion.
     return exprs, expand_routes_fast(exprs, db)
 
 
@@ -334,39 +427,9 @@ def identify_positive_knobs(
     exprs: Sequence[BuildRouteParsedExpr],
     gpu_times: Sequence[Optional[float]],
     db: BuildRouteKnobDatabase,
+    *,
+    max_knobs: int = _MIXED_MAX_KNOBS,
 ) -> List[int]:
-    """Return indices of knobs whose one-off variants beat the baseline."""
-    if not gpu_times or gpu_times[0] is None or not math.isfinite(gpu_times[0]):
-        return []
-    baseline = gpu_times[0]
-    defaults: List[str] = []
-    for e in exprs:
-        if e.is_fixed:
-            defaults.append(e.values[0])
-        else:
-            default = db.get_default_value(e.knob_name)
-            if default in e.values:
-                defaults.append(default)
-            else:
-                defaults.append(e.values[0])
-
-    positive: List[int] = []
-    idx = 1
-    for i, e in enumerate(exprs):
-        if e.is_fixed:
-            continue
-        for val in e.values:
-            if val == defaults[i]:
-                continue
-            if idx >= len(gpu_times):
-                return positive
-            t = gpu_times[idx]
-            if (
-                t is not None
-                and math.isfinite(t)
-                and t < baseline
-                and i not in positive
-            ):
-                positive.append(i)
-            idx += 1
-    return positive
+    """Return up to ``max_knobs`` knob indices whose one-off variants beat baseline."""
+    selected = _select_top_positive_knobs(exprs, db, gpu_times, max_knobs)
+    return [i for i, _ in selected]

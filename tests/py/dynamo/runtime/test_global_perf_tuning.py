@@ -24,6 +24,7 @@ from torch_tensorrt.dynamo.tuning.routes import (
     BuildRouteKnobDatabase,
     expand_build_routes,
     expand_routes_mixed,
+    expand_routes_mixed_fast,
     identify_positive_knobs,
     resolve_tuning_expression,
 )
@@ -56,6 +57,18 @@ def _sample_knob_db_json() -> str:
                     "default_value": "1",
                     "help": "cuda tile",
                 },
+                {
+                    "option": "-peep:max",
+                    "allowed_values": "int32_t",
+                    "default_value": "4",
+                    "help": "unbounded int32 knob",
+                },
+                {
+                    "option": "-cask_fusion:num_tactics",
+                    "allowed_values": "-cask_fusion:num_tactics=[1|2|...]",
+                    "default_value": "1",
+                    "help": "open-ended range knob",
+                },
             ],
         }
     )
@@ -71,23 +84,87 @@ class TestBuildRouteParsing(unittest.TestCase):
             "-slice_fusion=[on|off] -copy_ppg=[on|off]", "full", self.db
         )
         self.assertEqual(len(exprs), 2)
-        self.assertEqual(len(routes), 4)
-        self.assertIn("-slice_fusion=on -copy_ppg=on", routes)
-        self.assertIn("-slice_fusion=off -copy_ppg=off", routes)
-
-    def test_fast_expansion_linear(self) -> None:
-        exprs, routes = expand_build_routes(
-            "-slice_fusion=[on|off] -copy_ppg=[on|off]", "fast", self.db
+        self.assertEqual(
+            routes,
+            [
+                "-slice_fusion=on -copy_ppg=on",
+                "-slice_fusion=on -copy_ppg=off",
+                "-slice_fusion=off -copy_ppg=on",
+                "-slice_fusion=off -copy_ppg=off",
+            ],
         )
-        # baseline + one off for each binary knob = 3
-        self.assertEqual(len(routes), 3)
-        self.assertEqual(routes[0], "-slice_fusion=on -copy_ppg=on")
 
-    def test_dry_run_rejects_mixed(self) -> None:
-        with self.assertRaises(ValueError):
-            expand_build_routes(
-                "-slice_fusion=[on|off]", "mixed", self.db, dry_run=True
-            )
+    def test_fast_expansion_linear_right_to_left_and_true_default_baseline(
+        self,
+    ) -> None:
+        exprs, routes = expand_build_routes(
+            "-slice_fusion=[on|off] -copy_ppg=[on|off] "
+            "-kgen:codegen:cuda_tile=[0|2|3]",
+            "fast",
+            self.db,
+        )
+        self.assertEqual(len(exprs), 3)
+        # Matching trtexec FastSearch:
+        # - baseline uses TRT default (cuda_tile=1) even when omitted from [0|2|3]
+        # - variable knobs are scanned right-to-left, values left-to-right
+        self.assertEqual(
+            routes,
+            [
+                "-slice_fusion=on -copy_ppg=on -kgen:codegen:cuda_tile=1",
+                "-slice_fusion=on -copy_ppg=on -kgen:codegen:cuda_tile=0",
+                "-slice_fusion=on -copy_ppg=on -kgen:codegen:cuda_tile=2",
+                "-slice_fusion=on -copy_ppg=on -kgen:codegen:cuda_tile=3",
+                "-slice_fusion=on -copy_ppg=off -kgen:codegen:cuda_tile=1",
+                "-slice_fusion=off -copy_ppg=on -kgen:codegen:cuda_tile=1",
+            ],
+        )
+
+    def test_parser_matches_trtexec_validation_rules(self) -> None:
+        # Unbounded knobs accept fixed values (except literal 'int32_t') and reject brackets.
+        exprs, routes = expand_build_routes(
+            "-peep:max=8 -cask_fusion:num_tactics=10 -slice_fusion=[on|off]",
+            "fast",
+            self.db,
+        )
+        self.assertEqual(len(exprs), 3)
+        self.assertEqual(
+            routes,
+            [
+                "-peep:max=8 -cask_fusion:num_tactics=10 -slice_fusion=on",
+                "-peep:max=8 -cask_fusion:num_tactics=10 -slice_fusion=off",
+            ],
+        )
+        invalid_cases = (
+            ("-peep:max=int32_t", "Unbounded expression 'int32_t' not allowed"),
+            ("-peep:max=[1|2]", "Knob has unbounded values"),
+            ("-cask_fusion:num_tactics=[1|2]", "Knob has unbounded values"),
+            ("-peep:max=[]", "Empty value list"),
+            ("-slice_fusion=[ ]", "Empty value list"),
+            ("-slice_fusion=[on|off|off]", "Duplicate value 'off'"),
+            ("-slice_fusion=[1...3]", "Unbounded expression not allowed"),
+            ("-slice_fusion=prefix[on]", "unexpected content before"),
+            ("-slice_fusion=[on]extra", "unexpected content after"),
+            ("-slice_fusion=[on", "Invalid value for knob"),
+        )
+        for expr, pattern in invalid_cases:
+            with self.subTest(expr=expr):
+                with self.assertRaisesRegex(ValueError, pattern):
+                    expand_build_routes(expr, "fast", self.db)
+
+    def test_dry_run_rejects_two_phase_searches(self) -> None:
+        expression = "-slice_fusion=[on|off]"
+        for search in ("mixed", "mixed-fast"):
+            with self.subTest(search=search):
+                with self.assertRaisesRegex(ValueError, f"tuning_search='{search}'"):
+                    expand_build_routes(expression, search, self.db, dry_run=True)
+                with self.assertRaisesRegex(ValueError, f"tuning_search='{search}'"):
+                    validate_tuning_options(
+                        CompilationSettings(
+                            tune_build_routes=expression,
+                            tuning_search=search,
+                            tuning_dry_run=True,
+                        )
+                    )
 
     def test_unknown_knob(self) -> None:
         with self.assertRaises(ValueError):
@@ -100,30 +177,168 @@ class TestBuildRouteParsing(unittest.TestCase):
         self.assertEqual(len(routes), 2)
         self.assertTrue(all(r.startswith("-slice_fusion=off") for r in routes))
 
-    def test_identify_positive_knobs(self) -> None:
+    def test_identify_positive_knobs_single_positive_skips_mixed_phase2(self) -> None:
         exprs, routes = expand_build_routes(
             "-slice_fusion=[on|off] -copy_ppg=[on|off]", "fast", self.db
         )
-        self.assertEqual(len(routes), 3)
-        # baseline slow, first one-off faster -> positive slice_fusion
-        gpu_times = [10.0, 5.0, 11.0]
+        self.assertEqual(
+            routes,
+            [
+                "-slice_fusion=on -copy_ppg=on",
+                "-slice_fusion=on -copy_ppg=off",
+                "-slice_fusion=off -copy_ppg=on",
+            ],
+        )
+        # iter 1 (copy_ppg=off) slower, iter 2 (slice_fusion=off) faster -> [0]
+        gpu_times = [10.0, 11.0, 5.0]
         positive = identify_positive_knobs(exprs, gpu_times, self.db)
         self.assertEqual(positive, [0])
-        mixed = expand_routes_mixed(exprs, self.db, positive)
-        self.assertTrue(any("slice_fusion=off" in r for r in mixed))
+        # Matching trtexec MixedSearch: < 2 positive knobs produces 0 phase-2 routes.
+        self.assertEqual(expand_routes_mixed(exprs, self.db, positive), [])
 
-    def test_identify_positive_knobs_2(self) -> None:
+    def test_identify_positive_knobs_two_positives_and_top_10_cap(self) -> None:
         exprs, routes = expand_build_routes(
             "-slice_fusion=[on|off] -copy_ppg=[on|off]", "fast", self.db
         )
         self.assertEqual(len(routes), 3)
-        # baseline slow, first one-off faster -> positive slice_fusion
+        # iter 1 is copy_ppg=off (5.0), iter 2 is slice_fusion=off (3.0)
         gpu_times = [10.0, 5.0, 3.0]
         positive = identify_positive_knobs(exprs, gpu_times, self.db)
         self.assertEqual(positive, [0, 1])
-        mixed = expand_routes_mixed(exprs, self.db, positive)
-        self.assertTrue(any("slice_fusion=off" in r for r in mixed))
-        self.assertTrue(any("copy_ppg=off" in r for r in mixed))
+        self.assertEqual(
+            expand_routes_mixed(exprs, self.db, positive),
+            [
+                "-slice_fusion=on -copy_ppg=on",
+                "-slice_fusion=on -copy_ppg=off",
+                "-slice_fusion=off -copy_ppg=on",
+                "-slice_fusion=off -copy_ppg=off",
+            ],
+        )
+
+        # Verify top-10 positive knob cap in MixedSearch:
+        db11 = BuildRouteKnobDatabase()
+        self.assertTrue(
+            db11.load_from_json(
+                json.dumps(
+                    {
+                        "tuner_options": [
+                            {
+                                "option": f"-k{i}",
+                                "allowed_values": "[on|off]",
+                                "default_value": "on",
+                            }
+                            for i in range(11)
+                        ]
+                    }
+                )
+            )
+        )
+        expr11 = " ".join(f"-k{i}=[on|off]" for i in range(11))
+        exprs11, _ = expand_build_routes(expr11, "mixed", db11)
+        # Fast order is right-to-left: k10..k0. Give k0 the smallest speedup (9.9 vs 10.0).
+        times11 = [10.0] + [8.0 + (10 - j) * 0.1 for j in range(10)] + [9.9]
+        pos11 = identify_positive_knobs(exprs11, times11, db11)
+        self.assertEqual(len(pos11), 10)
+        self.assertNotIn(0, pos11)
+        mixed11 = expand_routes_mixed(exprs11, db11, pos11)
+        self.assertEqual(len(mixed11), 1024)
+        self.assertTrue(all(r.startswith("-k0=on ") for r in mixed11))
+
+    def test_mixed_fast_combines_only_each_knobs_best_value_and_tie_breaks(
+        self,
+    ) -> None:
+        expression = (
+            "-slice_fusion=[on|off] -copy_ppg=[on|off] "
+            "-kgen:codegen:cuda_tile=[0|2|3]"
+        )
+        exprs, phase1 = expand_build_routes(expression, "mixed-fast", self.db)
+        _, fast = expand_build_routes(expression, "fast", self.db)
+        self.assertEqual(phase1, fast)
+        # Baseline (cuda_tile=1) + cuda_tile={0,2,3} + copy_ppg=off + slice_fusion=off = 6
+        self.assertEqual(len(phase1), 6)
+        # Phase 1 order: baseline, tile=0 (9.5), tile=2 (9.0), tile=3 (7.0), copy=off (8.0), slice=off (9.0)
+        # Ranked by (best_gpu_time, knob_index, best_value):
+        #   1) knob 2 (cuda_tile=3, 7.0)
+        #   2) knob 1 (copy_ppg=off, 8.0)
+        #   3) knob 0 (slice_fusion=off, 9.0)
+        self.assertEqual(
+            expand_routes_mixed_fast(exprs, self.db, [10.0, 9.5, 9.0, 7.0, 8.0, 9.0]),
+            [
+                "-slice_fusion=off -copy_ppg=off -kgen:codegen:cuda_tile=3",
+                "-slice_fusion=on -copy_ppg=off -kgen:codegen:cuda_tile=3",
+                "-slice_fusion=off -copy_ppg=on -kgen:codegen:cuda_tile=3",
+                "-slice_fusion=off -copy_ppg=off -kgen:codegen:cuda_tile=1",
+            ],
+        )
+        # Exact tie-break check matching trtexec selectTopPositiveKnobs:
+        # all improving variants tied at 8.0 -> within cuda_tile chooses '0' (< '2'),
+        # across knobs chooses knob 0, knob 1, knob 2 (left-to-right knob index!).
+        exprs_tie, _ = expand_build_routes(
+            "-slice_fusion=[on|off] -copy_ppg=[on|off] "
+            "-kgen:codegen:cuda_tile=[0|1|2]",
+            "mixed-fast",
+            self.db,
+        )
+        self.assertEqual(
+            expand_routes_mixed_fast(exprs_tie, self.db, [10.0, 8.0, 8.0, 8.0, 8.0]),
+            [
+                "-slice_fusion=off -copy_ppg=off -kgen:codegen:cuda_tile=0",
+                "-slice_fusion=off -copy_ppg=off -kgen:codegen:cuda_tile=1",
+                "-slice_fusion=off -copy_ppg=on -kgen:codegen:cuda_tile=0",
+                "-slice_fusion=on -copy_ppg=off -kgen:codegen:cuda_tile=0",
+            ],
+        )
+
+    def test_mixed_fast_caps_phase_two_at_120_new_routes(self) -> None:
+        self.assertTrue(
+            self.db.load_from_json(
+                json.dumps(
+                    {
+                        "tuner_options": [
+                            {
+                                "option": f"-knob{i}",
+                                "allowed_values": "[on|off]",
+                                "default_value": "on",
+                            }
+                            for i in range(9)
+                        ]
+                    }
+                )
+            )
+        )
+        expression = " ".join(f"-knob{i}=[on|off]" for i in range(8)) + " -knob8=off"
+        exprs, phase1 = expand_build_routes(expression, "mixed-fast", self.db)
+        # Fast order is knob7, knob6, ..., knob0. Give knob0 (last in fast) worst time 9.0.
+        phase2 = expand_routes_mixed_fast(
+            exprs, self.db, [10.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+        )
+        self.assertEqual(len(phase2), 120)
+        self.assertEqual(len(set(phase2)), 120)
+        self.assertFalse(set(phase1).intersection(phase2))
+        self.assertTrue(all(r.startswith("-knob0=on ") for r in phase2))
+        self.assertTrue(all(r.endswith(" -knob8=off") for r in phase2))
+
+    def test_mixed_fast_ignores_invalid_timings_and_baseline_ties(self) -> None:
+        exprs, _ = expand_build_routes(
+            "-slice_fusion=[on|off] -copy_ppg=[on|off] "
+            "-kgen:codegen:cuda_tile=[0|1|2]",
+            "mixed-fast",
+            self.db,
+        )
+        for baseline in (None, 0.0, -1.0, float("inf"), float("nan")):
+            with self.subTest(baseline=baseline):
+                self.assertEqual(
+                    expand_routes_mixed_fast(
+                        exprs, self.db, [baseline, 5.0, 4.0, 3.0, 2.0]
+                    ),
+                    [],
+                )
+        # Zero/negative/non-finite/non-improving timings are ignored; at most one knob
+        # strictly beats baseline -> no phase-2 combination.
+        self.assertEqual(
+            expand_routes_mixed_fast(exprs, self.db, [10.0, 0.0, -2.0, 10.0, 5.0]),
+            [],
+        )
 
 
 class TestAccuracyMetrics(unittest.TestCase):
@@ -174,6 +389,24 @@ class TestSettingsAndValidation(unittest.TestCase):
                 CompilationSettings(
                     tune_build_routes="-a=[on|off]",
                     tune_build_route_file="/tmp/x.txt",
+                )
+            )
+
+    def test_validate_unknown_tuning_search(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Unknown tuning_search"):
+            validate_tuning_options(
+                CompilationSettings(
+                    tune_build_routes="-a=[on|off]",
+                    tuning_search="beam",
+                )
+            )
+
+    def test_validate_unknown_accuracy_algorithm(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Unknown accuracy_algorithm"):
+            validate_tuning_options(
+                CompilationSettings(
+                    tune_build_routes="-a=[on|off]",
+                    accuracy_algorithm="foo",
                 )
             )
 
@@ -1303,10 +1536,7 @@ class TestSweepReliability(unittest.TestCase):
                 gpu_time_ms=gpu_time,
             )
         positive = identify_positive_knobs(exprs, phase1_times, db)
-        all_phase2 = expand_routes_mixed(exprs, db, positive)
-        phase2_routes = [
-            route for route in all_phase2 if route not in set(phase1_routes)
-        ]
+        phase2_routes = expand_routes_mixed(exprs, db, positive)
         for index, gpu_time in enumerate(phase2_times):
             cache.append_iteration(
                 path,
@@ -1318,9 +1548,18 @@ class TestSweepReliability(unittest.TestCase):
         return phase1_routes, phase2_routes
 
     def test_mixed_resume_finishes_phase1_then_phase2(self) -> None:
+        from torch_tensorrt.dynamo.tuning.routes import (
+            BuildRouteKnobDatabase,
+            expand_routes_mixed,
+        )
         from torch_tensorrt.dynamo.tuning.sweeper import tune_subgraph
 
         expression = "-slice_fusion=[on|off] -copy_ppg=[on|off]"
+        db = BuildRouteKnobDatabase()
+        self.assertTrue(db.load_from_json(self.knobs))
+        exprs, _ = expand_build_routes(expression, "mixed", db)
+        expected_phase2 = expand_routes_mixed(exprs, db, [0, 1])
+
         with tempfile.TemporaryDirectory() as directory:
             base = os.path.join(directory, "tune.jsonl")
             initial = CompilationSettings(
@@ -1343,9 +1582,8 @@ class TestSweepReliability(unittest.TestCase):
                     CompilationSettings(tuning_continue=True, tuning_cache_file=base),
                 )
             called_routes = [call["route"] for call in calls]
-            self.assertEqual(called_routes[:2], phase1[1:])
-            self.assertEqual(len(called_routes), 3)
-            self.assertNotIn(called_routes[-1], phase1)
+            # Matching trtexec MixedSearch: remaining 2 phase-1 routes + all 4 phase-2 Cartesian routes.
+            self.assertEqual(called_routes, phase1[1:] + expected_phase2)
             self.assertEqual(result.serialized_engine, bytes([len(calls)]))
             sample_ids = {id(call["sample_tensors"]) for call in calls}
             self.assertEqual(len(sample_ids), 1)
@@ -1381,6 +1619,90 @@ class TestSweepReliability(unittest.TestCase):
                 )
             self.assertEqual([call["route"] for call in calls], phase2[1:])
             self.assertEqual(len(phase1), 4)
+            self.assertEqual(len(phase2), 8)
+
+    def test_mixed_fast_resume_reconstructs_both_phases(self) -> None:
+        from torch_tensorrt.dynamo.tuning import cache, sweeper
+
+        expression = (
+            "-slice_fusion=[on|off] -copy_ppg=[on|off] "
+            "-kgen:codegen:cuda_tile=[0|1|2]"
+        )
+        # Right-to-left FastSearch phase 1 + MixedFastSearch phase 2:
+        routes = [
+            "-slice_fusion=on -copy_ppg=on -kgen:codegen:cuda_tile=1",
+            "-slice_fusion=on -copy_ppg=on -kgen:codegen:cuda_tile=0",
+            "-slice_fusion=on -copy_ppg=on -kgen:codegen:cuda_tile=2",
+            "-slice_fusion=on -copy_ppg=off -kgen:codegen:cuda_tile=1",
+            "-slice_fusion=off -copy_ppg=on -kgen:codegen:cuda_tile=1",
+            "-slice_fusion=off -copy_ppg=off -kgen:codegen:cuda_tile=2",
+            "-slice_fusion=on -copy_ppg=off -kgen:codegen:cuda_tile=2",
+            "-slice_fusion=off -copy_ppg=on -kgen:codegen:cuda_tile=2",
+            "-slice_fusion=off -copy_ppg=off -kgen:codegen:cuda_tile=1",
+        ]
+        # iter 1 (cuda_tile=0) is fast (0.1) but fails accuracy, so cuda_tile=2 (6.0),
+        # copy_ppg=off (8.0), slice_fusion=off (9.0) are selected in that order.
+        latencies = [10.0, 0.1, 6.0, 8.0, 9.0, 5.0, 4.0, 3.0, 2.0]
+
+        def complete_trial(*, iter_idx, **kwargs):
+            trial = _successful_trial(latencies[iter_idx], bytes([iter_idx]))
+            if iter_idx == 1:
+                # A fast but inaccurate value must not enter phase two.
+                trial["error_message"] = "accuracy threshold exceeded"
+            return trial
+
+        for stop_at in (2, 6):
+            with self.subTest(stop_at=stop_at), tempfile.TemporaryDirectory() as tmp:
+                base = os.path.join(tmp, "tune.jsonl")
+                path = cache.resolve_partition_tuning_cache_path(base, self.module)
+                assert path is not None
+
+                def interrupt_trial(*, iter_idx, stop_at=stop_at, **kwargs):
+                    if iter_idx == stop_at:
+                        raise RuntimeError("interrupted sweep")
+                    return complete_trial(iter_idx=iter_idx, **kwargs)
+
+                patches = self._patch_sweep(interrupt_trial)
+                with patches[0], patches[1], patches[2], patches[3] as spawn:
+                    with self.assertRaisesRegex(RuntimeError, "interrupted sweep"):
+                        sweeper.tune_subgraph(
+                            self.module,
+                            self.inputs,
+                            CompilationSettings(
+                                tune_build_routes=expression,
+                                tuning_search="mixed-fast",
+                                tuning_cache_file=base,
+                            ),
+                        )
+                    self.assertEqual(
+                        cache.read_cache(path).searching_algorithm, "mixed-fast"
+                    )
+                    prior_rows = cache.read_iterations(path)
+                    self.assertEqual(
+                        [row["build_route"] for row in prior_rows], routes[:stop_at]
+                    )
+                    spawn.reset_mock()
+                    spawn.side_effect = complete_trial
+                    settings = CompilationSettings(
+                        tuning_continue=True, tuning_cache_file=base
+                    )
+                    result = sweeper.tune_subgraph(self.module, self.inputs, settings)
+
+                self.assertEqual(
+                    [
+                        (c.kwargs["iter_idx"], c.kwargs["route"])
+                        for c in spawn.call_args_list
+                    ],
+                    list(enumerate(routes[stop_at:], start=stop_at)),
+                )
+                rows = cache.read_iterations(path)
+                self.assertEqual(rows[:stop_at], prior_rows)
+                self.assertEqual(
+                    [(row["iter"], row["build_route"]) for row in rows],
+                    list(enumerate(routes)),
+                )
+                self.assertEqual(settings.build_route, routes[-1])
+                self.assertEqual(result.serialized_engine, bytes([len(routes) - 1]))
 
     def test_only_final_winner_is_inserted_into_engine_cache(self) -> None:
         from torch_tensorrt.dynamo.tuning import sweeper
@@ -1470,23 +1792,25 @@ class TestSweepReliability(unittest.TestCase):
     def test_nonfinite_gpu_time_cannot_win(self) -> None:
         from torch_tensorrt.dynamo.tuning import sweeper
 
-        trials = iter(
-            [
-                _successful_trial(float("nan"), b"bad"),
-                _successful_trial(1.0, b"good"),
-            ]
-        )
-        patches = self._patch_sweep(lambda **kwargs: next(trials))
-        with patches[0], patches[1], patches[2], patches[3]:
-            result = sweeper.tune_subgraph(
-                self.module,
-                self.inputs,
-                CompilationSettings(
-                    tune_build_routes="-slice_fusion=[on|off]",
-                    tuning_search="full",
-                ),
-            )
-        self.assertEqual(result.serialized_engine, b"good")
+        for invalid_time in (float("nan"), float("inf"), 0.0, -1.0):
+            with self.subTest(invalid_time=invalid_time):
+                trials = iter(
+                    [
+                        _successful_trial(invalid_time, b"bad"),
+                        _successful_trial(1.0, b"good"),
+                    ]
+                )
+                patches = self._patch_sweep(lambda **kwargs: next(trials))
+                with patches[0], patches[1], patches[2], patches[3]:
+                    result = sweeper.tune_subgraph(
+                        self.module,
+                        self.inputs,
+                        CompilationSettings(
+                            tune_build_routes="-slice_fusion=[on|off]",
+                            tuning_search="full",
+                        ),
+                    )
+                self.assertEqual(result.serialized_engine, b"good")
 
     def test_reference_outputs_are_computed_once_and_reused(self) -> None:
         from torch_tensorrt.dynamo.tuning import sweeper

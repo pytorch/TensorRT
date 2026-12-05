@@ -36,9 +36,11 @@ from torch_tensorrt.dynamo.tuning.accuracy import (
     compute_output_losses,
 )
 from torch_tensorrt.dynamo.tuning.routes import (
+    TWO_PHASE_SEARCHES,
     BuildRouteKnobDatabase,
     expand_build_routes,
     expand_routes_mixed,
+    expand_routes_mixed_fast,
     identify_positive_knobs,
     resolve_tuning_expression,
 )
@@ -506,11 +508,11 @@ def _trial_result_validation_error(
         valid_omitted = (
             engine_omitted
             and not require_engine
-            and best_time_so_far is not None
             and (
                 gpu_time is None
                 or not math.isfinite(gpu_time)
-                or gpu_time >= best_time_so_far
+                or gpu_time <= 0.0
+                or (best_time_so_far is not None and gpu_time >= best_time_so_far)
             )
         )
         if not (engine_staged or valid_omitted):
@@ -628,6 +630,7 @@ def _execute_route_trial(payload: Dict[str, Any]) -> Dict[str, Any]:
         not error_message
         and gpu_time is not None
         and math.isfinite(gpu_time)
+        and gpu_time > 0.0
         and (require_engine or best_time_so_far is None or gpu_time < best_time_so_far)
     )
     serialized_engine: Any = None
@@ -918,14 +921,21 @@ def validate_tuning_options(settings: CompilationSettings) -> None:
                 "tune_build_route_file, or tuning_dry_run; recover the sweep "
                 "from tuning_cache_file."
             )
-    if settings.tuning_dry_run and settings.tuning_search == "mixed":
-        raise ValueError("tuning_dry_run is incompatible with tuning_search='mixed'.")
-    if settings.tuning_dry_run and not (
-        settings.tune_build_routes or settings.tune_build_route_file
-    ):
+    search: str = settings.tuning_search.lower()
+    if search not in {"fast", "full"} and search not in TWO_PHASE_SEARCHES:
         raise ValueError(
-            "tuning_dry_run requires tune_build_routes or tune_build_route_file."
+            f"Unknown tuning_search={settings.tuning_search!r}; "
+            "expected 'fast', 'full', 'mixed', or 'mixed-fast'."
         )
+    if settings.tuning_dry_run:
+        if search in TWO_PHASE_SEARCHES:
+            raise ValueError(
+                f"tuning_dry_run is incompatible with tuning_search={search!r}."
+            )
+        if not (settings.tune_build_routes or settings.tune_build_route_file):
+            raise ValueError(
+                "tuning_dry_run requires tune_build_routes or tune_build_route_file."
+            )
     if settings.accuracy_threshold is not None and (
         not math.isfinite(settings.accuracy_threshold)
         or settings.accuracy_threshold < 0
@@ -940,8 +950,14 @@ def validate_tuning_options(settings: CompilationSettings) -> None:
         raise ValueError(
             "accuracy_atol and accuracy_rtol must be finite and non-negative."
         )
+    algo: str = settings.accuracy_algorithm.lower()
+    if algo not in {"l0", "l1", "l2", "linf", "linfinity", "cos", "cosine"}:
+        raise ValueError(
+            f"Unknown accuracy_algorithm={settings.accuracy_algorithm!r}; "
+            "expected one of 'l0', 'l1', 'l2', 'linf', 'cos'."
+        )
     if settings.accuracy_atol != 1e-5 or settings.accuracy_rtol != 1e-5:
-        if settings.accuracy_algorithm.lower() != "l0":
+        if algo != "l0":
             raise ValueError(
                 "accuracy_atol/accuracy_rtol are only valid when accuracy_algorithm='l0'."
             )
@@ -1014,9 +1030,10 @@ def tune_subgraph(
         if not expression:
             raise ValueError("tune_build_routes expression is empty.")
 
+    search: str = effective_settings.tuning_search.lower()
     exprs, routes = expand_build_routes(
         expression,
-        effective_settings.tuning_search,
+        search,
         db,
         dry_run=effective_settings.tuning_dry_run,
     )
@@ -1040,7 +1057,7 @@ def tune_subgraph(
                     "rtol": effective_settings.accuracy_rtol,
                     "epsilon": effective_settings.accuracy_threshold,
                 },
-                "searching_algorithm": effective_settings.tuning_search,
+                "searching_algorithm": search,
                 "tuning_expr": expression,
                 "default_build_route": db.build_default_path(),
                 "partition_key": tuning_cache.subgraph_partition_key(module),
@@ -1122,8 +1139,12 @@ def tune_subgraph(
             error_message = trial.get("error_message") or ""
             accuracy_loss = trial.get("accuracy_loss")
             gpu_time = trial.get("gpu_time")
-            if gpu_time is not None and not math.isfinite(gpu_time):
-                error_message = f"non-finite gpu_time: {gpu_time}"
+            # Matching trtexec selectTopPositiveKnobs: only positive finite latencies
+            # can be valid trial measurements.
+            if gpu_time is not None and (
+                not math.isfinite(gpu_time) or gpu_time <= 0.0
+            ):
+                error_message = f"non-positive or non-finite gpu_time: {gpu_time}"
                 gpu_time = None
             result = _serialized_result_from_trial(
                 trial, allow_placeholder_engine=staged_in_workspace
@@ -1185,7 +1206,7 @@ def tune_subgraph(
             if gpu_time is not None and not crashed and not error_message:
                 candidates[(phase, phase_iter)] = (gpu_time, route, iter_idx)
             del trial
-            return gpu_time, result
+            return (gpu_time if not crashed and not error_message else None), result
 
         def _timeout_reached() -> bool:
             return timeout_s >= 0 and time.monotonic() - sweep_start >= timeout_s
@@ -1214,7 +1235,9 @@ def tune_subgraph(
                 not row.get("crash")
                 and not row.get("error_message")
                 and isinstance(gpu_time, (int, float))
+                and not isinstance(gpu_time, bool)
                 and math.isfinite(gpu_time)
+                and gpu_time > 0.0
             ):
                 candidates[key] = (float(gpu_time), row["build_route"], row["iter"])
                 if best_time is None or gpu_time < best_time:
@@ -1224,7 +1247,7 @@ def tune_subgraph(
         for (phase, phase_iter), row in phase_rows.items():
             if phase == "phase1":
                 expected_routes = routes
-            elif effective_settings.tuning_search == "mixed":
+            elif search in TWO_PHASE_SEARCHES:
                 continue
             else:
                 raise ValueError("Non-mixed tuning cache contains phase2 records")
@@ -1248,7 +1271,9 @@ def tune_subgraph(
                     not existing.get("crash")
                     and not existing.get("error_message")
                     and isinstance(value, (int, float))
+                    and not isinstance(value, bool)
                     and math.isfinite(value)
+                    and value > 0.0
                 ):
                     phase1_times[i] = float(value)
                 continue
@@ -1268,30 +1293,31 @@ def tune_subgraph(
             raise ValueError(
                 "Tuning cache contains phase2 records before phase1 completed"
             )
-        if effective_settings.tuning_search == "mixed" and phase1_complete:
-            positive = identify_positive_knobs(exprs, phase1_times, db)
-            phase2 = expand_routes_mixed(exprs, db, positive)
-            phase1_set = set(routes)
-            phase2_new = [route for route in phase2 if route not in phase1_set]
+        if search in TWO_PHASE_SEARCHES and phase1_complete:
+            if search == "mixed-fast":
+                phase2 = expand_routes_mixed_fast(exprs, db, phase1_times)
+            else:
+                positive = identify_positive_knobs(exprs, phase1_times, db)
+                phase2 = expand_routes_mixed(exprs, db, positive)
             for (phase, phase_iter), row in phase_rows.items():
                 if phase != "phase2":
                     continue
-                if phase_iter < 0 or phase_iter >= len(phase2_new):
+                if phase_iter < 0 or phase_iter >= len(phase2):
                     raise ValueError(f"Invalid phase2 iteration index {phase_iter}")
                 if row["iter"] != len(routes) + phase_iter:
                     raise ValueError(
                         f"Invalid global iteration for phase2 iteration {phase_iter}"
                     )
-                if row["build_route"] != phase2_new[phase_iter]:
+                if row["build_route"] != phase2[phase_iter]:
                     raise ValueError(
                         f"Tuning cache route mismatch for phase2 iteration {phase_iter}"
                     )
-            for j, route in enumerate(phase2_new):
+            for j, route in enumerate(phase2):
                 if ("phase2", j) in phase_rows:
                     continue
                 if _timeout_reached():
                     _LOGGER.info(
-                        f"Tuning timeout reached during mixed phase2 iter {j}",
+                        f"Tuning timeout reached during {search} phase2 iter {j}",
                     )
                     break
                 _trial(
