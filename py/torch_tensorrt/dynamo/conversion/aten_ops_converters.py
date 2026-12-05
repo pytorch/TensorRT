@@ -4773,26 +4773,20 @@ def aten_ops_adaptive_max_poolNd(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    input, output_size = args[0], args[1]
-    spatial_rank = len(output_size)
-    # The bins come from the static spatial sizes the validator checked. TensorRT can
-    # still see -1 for a size it cannot infer, such as a crop with a dynamic start.
-    if any(size == -1 for size in input.shape[-spatial_rank:]):
-        spatial_size = ctx.current_node.args[0].meta["val"].shape[-spatial_rank:]
-        input = impl.shuffle.reshape(
-            ctx,
-            target,
-            SourceIR.ATEN,
-            f"{name}_static_spatial_size",
-            input,
-            [0] * (len(input.shape) - spatial_rank) + list(spatial_size),
-        )
+    output_size = args[1]
     output = impl.pool.adaptive_max_poolNd(
         ctx,
         target,
         source_ir=SourceIR.ATEN,
         name=name,
-        input=input,
+        input=impl.shuffle.check_static_size_and_reshape(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            name,
+            args[0],
+            ctx.current_node.args[0].meta["val"].shape[-len(output_size) :],
+        ),
         output_size=output_size,
     )
     return output, None
@@ -5077,6 +5071,65 @@ def aten_ops_addmm(
         beta=kwargs.get("beta", 1),
         alpha=kwargs.get("alpha", 1),
     )
+
+
+def addmm_activation_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    input_val, mat1_val, mat2_val = (
+        arg.meta.get("val", arg.meta.get("tensor_meta")) for arg in node.args[:3]
+    )
+    if input_val is None or mat1_val is None or mat2_val is None:
+        return False
+    # Without truncate_double, a float64 engine input does not match the graph.
+    if input_val.dtype == torch.float64 and not (settings and settings.truncate_double):
+        return False
+    # The addmm helper cannot build an empty product, and with an empty inner dimension
+    # PyTorch's CUDA op returns the bias without the activation.
+    if any(
+        isinstance(size, int) and size == 0
+        for size in (*mat1_val.shape, *mat2_val.shape)
+    ):
+        return False
+    return gemm_capability_validator(node, settings)
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten._addmm_activation.default,
+    capability_validator=addmm_activation_validator,
+    supports_dynamic_shapes=True,
+)
+@enforce_tensor_types(
+    {
+        0: (TRTTensor,),
+        1: (np.ndarray, torch.Tensor, TRTTensor),
+        2: (np.ndarray, torch.Tensor, TRTTensor),
+    }
+)
+def aten_ops_addmm_activation(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    out = impl.addmm.addmm(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        f"{name}_addmm",
+        args[0],
+        args[1],
+        args[2],
+        beta=kwargs.get("beta", 1),
+        alpha=kwargs.get("alpha", 1),
+    )
+    if kwargs.get("use_gelu", False):
+        # PyTorch's CUDA op applies the tanh approximation of GELU at every beta.
+        return impl.activation.gelu(
+            ctx, target, SourceIR.ATEN, f"{name}_gelu", out, "tanh"
+        )
+    return impl.activation.relu(ctx, target, SourceIR.ATEN, f"{name}_relu", out)
 
 
 @dynamo_tensorrt_converter(
@@ -5371,12 +5424,16 @@ def aten_ops_upsample_antialias(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    meta = ctx.current_node.args[0].meta
+    input_val = meta.get("val", meta.get("tensor_meta"))
     return impl.upsample.upsample_antialias(
         ctx,
         target,
         SourceIR.ATEN,
         name,
-        args[0],
+        impl.shuffle.check_static_size_and_reshape(
+            ctx, target, SourceIR.ATEN, name, args[0], input_val.shape[-2:]
+        ),
         size=args[1],
         align_corners=args[2],
         scales=(args_bounds_check(args, 3), args_bounds_check(args, 4)),
@@ -5385,6 +5442,9 @@ def aten_ops_upsample_antialias(
             if target == torch.ops.aten._upsample_bilinear2d_aa.default
             else "bicubic"
         ),
+        # A float64 input arrives here truncated to float32, but ATen computes its
+        # weights in float64.
+        float64_weights=input_val.dtype == torch.float64,
     )
 
 

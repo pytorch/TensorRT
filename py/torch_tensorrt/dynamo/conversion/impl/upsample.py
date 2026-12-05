@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
-from typing import Literal, Optional, Sequence, Tuple
+import math
+from typing import Any, Literal, Optional, Sequence, Tuple
 
 import numpy as np
 import numpy.typing as npt
@@ -80,43 +81,81 @@ def upsample(
     return layer.get_output(0)
 
 
+def _split(x: npt.NDArray[np.float64]) -> Tuple[Any, Any]:
+    # Veltkamp's split: hi has 26 significant bits, so products of halves are exact.
+    t = x * 134217729.0  # 2**27 + 1
+    hi = t - (t - x)
+    return hi, x - hi
+
+
 def _antialias_taps(
     input_size: int,
     output_size: int,
     align_corners: bool,
     scale: Optional[float],
     mode: Literal["bilinear", "bicubic"],
-) -> Tuple[npt.NDArray[np.int64], npt.NDArray[np.float64], npt.NDArray[np.bool_]]:
+    float64: bool = False,
+) -> Tuple[npt.NDArray[np.int64], npt.NDArray[np.floating], npt.NDArray[np.bool_]]:
     """Returns ATen's antialiased resize on one axis as (output_size, taps) arrays: the
     input index of each tap, its weight, and whether it is inside the output's window.
+    The weights are computed in float64 if ``float64``, as ATen does for float64 inputs.
     """
+    # For float32 every step rounds like upsample_antialias::_compute_weights_span and
+    # _compute_weights in ATen's cuda/UpSample.cuh, including the multiply-adds nvcc fuses
+    # there (checked against PyTorch 2.16.0.dev20261111 with CUDA 13.2 and 13.4).
+    ft: Any = np.float64 if float64 else np.float32
+
+    def fma(a: Any, b: Any, c: Any) -> Any:
+        # Rounds a * b + c once, like an FMA. A float32 product is exact in float64, so
+        # float32 rounds once unless the exact sum needs more than float64 holds.
+        if not float64:
+            return (np.multiply(a, b, dtype=np.float64) + c).astype(np.float32)
+        # NumPy has no FMA. Dekker's product gives a * b exactly as p + e, and fsum
+        # rounds p + e + c once.
+        a, b, c = np.broadcast_arrays(a, b, c)
+        p = a * b
+        (a_hi, a_lo), (b_hi, b_lo) = _split(a), _split(b)
+        e = ((a_hi * b_hi - p) + a_hi * b_lo + a_lo * b_hi) + a_lo * b_lo
+        return np.array([math.fsum(t) for t in zip(p.flat, e.flat, c.flat)]).reshape(
+            p.shape
+        )
+
     if align_corners:
-        scale = (input_size - 1) / (output_size - 1) if output_size > 1 else 0.0
+        ratio = ft(input_size - 1) / ft(output_size - 1) if output_size > 1 else ft(0)
     elif scale is not None and scale > 0:
-        scale = 1.0 / scale
+        ratio = ft(1.0 / scale)
     else:
-        scale = input_size / output_size
+        ratio = ft(input_size) / ft(output_size)
     # A downscale stretches the filter over every input pixel it covers.
-    stretch = max(scale, 1.0)
-    support = (1.0 if mode == "bilinear" else 2.0) * stretch
-    center = scale * (np.arange(output_size) + 0.5)
-    start = np.maximum((center - support + 0.5).astype(np.int64), 0)
-    count = np.minimum((center + support + 0.5).astype(np.int64), input_size) - start
+    stretch = ratio >= 1.0
+    support = ft(1.0 if mode == "bilinear" else 2.0) * (ratio if stretch else ft(1))
+    invscale = ft(1.0 / float(ratio)) if stretch else ft(1)
+    half = np.arange(output_size, dtype=ft) + ft(0.5)
+    start = np.maximum((fma(ratio, half, -support) + ft(0.5)).astype(np.int64), 0)
+    end = np.minimum((fma(ratio, half, support) + ft(0.5)).astype(np.int64), input_size)
+    count = end - start
     taps = np.arange(count.max())
     in_window = taps < count[:, None]
     indices = np.minimum(start[:, None] + taps, input_size - 1)
-    x = np.abs(indices + 0.5 - center[:, None]) / stretch
+    start_minus_center = fma(-ratio, half, start)[:, None]
+    x = np.abs((taps.astype(ft) + start_minus_center + ft(0.5)) * invscale)
     if mode == "bilinear":
-        weights = np.maximum(1.0 - x, 0.0)
+        weights = np.maximum(ft(1) - x, ft(0))
     else:
-        a = -0.5
+        a = ft(-0.5)
         weights = np.where(
-            x < 1.0,
-            ((a + 2.0) * x - (a + 3.0)) * x * x + 1.0,
-            np.where(x < 2.0, (((x - 5.0) * x + 8.0) * x - 4.0) * a, 0.0),
+            x < 1,
+            fma(fma(a + 2, x, -(a + 3)) * x, x, ft(1)),
+            np.where(x < 2, fma(fma(x - 5, x, ft(8)), x, ft(-4)) * a, ft(0)),
         )
     weights *= in_window
-    return indices, weights / weights.sum(axis=1, keepdims=True), in_window
+    # Summed tap by tap, in order, like the kernel (numpy's sum is pairwise).
+    total = weights[:, 0].copy()
+    for tap in range(1, weights.shape[1]):
+        total += weights[:, tap]
+    # A window whose weights sum to 0 keeps them undivided, as in the kernel.
+    np.divide(weights, total[:, None], out=weights, where=total[:, None] != 0)
+    return indices, weights, in_window
 
 
 def upsample_antialias(
@@ -129,6 +168,7 @@ def upsample_antialias(
     align_corners: bool,
     scales: Sequence[Optional[float]],
     mode: Literal["bilinear", "bicubic"],
+    float64_weights: bool = False,
 ) -> TRTTensor:
     # TensorRT's resize has no antialiasing. As in ATen, each output pixel is a weighted
     # sum of the input pixels in its window, along the width and then the height. The
@@ -143,6 +183,7 @@ def upsample_antialias(
             align_corners,
             scales[axis - 2],
             mode,
+            float64_weights,
         )
         # All taps in one gather and one reduce: per-tap gathers and adds get fused
         # across chained resizes, and the engine build can then take minutes.
@@ -154,25 +195,28 @@ def upsample_antialias(
         set_layer_name(gather, target, f"{name}_gather_{axis}", source_ir)
         # The gather swaps the resized axis for the (output, taps) axes of the indices.
         shape = (1,) * axis + weights.shape + (1,) * (3 - axis)
+        taps = gather.get_output(0)
+        if not in_window.all():
+            # A tap past a window's end must add nothing, even for an infinite pixel.
+            # Masking the pixel rather than the product lets each multiply fuse with its
+            # add, as in PyTorch's kernel.
+            taps = impl.condition.where(
+                ctx,
+                target,
+                source_ir,
+                f"{name}_in_window_{axis}",
+                taps,
+                np.zeros((1,) * 5, dtype=np.float32),
+                in_window.reshape(shape),
+            )
         weighted = impl.elementwise.mul(
             ctx,
             target,
             source_ir,
             f"{name}_weighted_{axis}",
-            gather.get_output(0),
+            taps,
             weights.reshape(shape).astype(np.float32),
         )
-        if not in_window.all():
-            # A tap past a window's end must add nothing, even for an infinite pixel.
-            weighted = impl.condition.where(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_in_window_{axis}",
-                weighted,
-                np.zeros((1,) * 5, dtype=np.float32),
-                in_window.reshape(shape),
-            )
         output = impl.reduce.sum(
             ctx, target, source_ir, f"{name}_sum_{axis}", weighted, axis + 1, False
         )

@@ -1110,6 +1110,8 @@ def _build_user_symbol_bounds(
     sample_arg_inputs: Sequence[Input],
     sample_kwarg_inputs: dict[Any, Any],
     graph_signature: torch.export.graph_signature.ExportGraphSignature,
+    *,
+    engine_min_follows_export: bool = True,
 ) -> Dict[sympy.Symbol, Tuple[int, int]]:
     """Map ``sympy.Symbol -> (min, max)`` from dynamic ``Input``s, used to
     fill ``Dim.DYNAMIC`` upper bounds without mutating ``ShapeEnv``.
@@ -1118,7 +1120,9 @@ def _build_user_symbol_bounds(
     ``user_min < exp_min`` raise (TRT would reject those shapes at runtime);
     a strict subset narrows the engine profile to the user's bounds (info
     log only); the ``user_min=1, exp_min=2`` case warns -- it's PyTorch's
-    0/1 specialization artifact, not a user error.
+    0/1 specialization artifact, not a user error. It does not warn when
+    ``engine_min_follows_export`` is False, for callers whose engine takes the
+    ``Input`` range as given.
     """
     # ep.module() strips lifted params/buffers from the graph, so all_placeholders
     # only contains USER_INPUT nodes, but graph_signature.input_specs still lists
@@ -1257,13 +1261,14 @@ def _build_user_symbol_bounds(
             if user_min < exp_min:
                 # 1->2 is the 0/1 specialization artifact, not a user error.
                 if user_min == 1 and exp_min == 2:
-                    logger.warning(
-                        "%s Input.min_shape=1 but the exported program's min "
-                        "is 2 (PyTorch 0/1 specialization -- Dim(min=1) is "
-                        "recorded as min=2). The compiled engine's min will "
-                        "be 2.",
-                        mismatch,
-                    )
+                    if engine_min_follows_export:
+                        logger.warning(
+                            "%s Input.min_shape=1 but the exported program's min "
+                            "is 2 (PyTorch 0/1 specialization -- Dim(min=1) is "
+                            "recorded as min=2). The compiled engine's min will "
+                            "be 2.",
+                            mismatch,
+                        )
                     continue
                 raise ValueError(
                     f"{mismatch} Input.min_shape ({user_min}) is below the "
@@ -2408,6 +2413,21 @@ def convert_exported_program_to_serialized_trt_engine(
     gm = exported_program.module()
     # Move the weights in the state_dict to CPU
     logger.debug("Input graph: " + str(gm.graph))
+
+    # compile() refuses input specs that do not fit the exported program. They only
+    # warn here, since some graphs work with them.
+    try:
+        _build_user_symbol_bounds(
+            gm,
+            trt_arg_inputs,
+            trt_kwarg_inputs or {},
+            exported_program.graph_signature,
+            engine_min_follows_export=False,
+        )
+    except ValueError as error:
+        logger.warning(
+            f"{error} The engine may reject other sizes or give wrong results."
+        )
 
     # Optional: lift mutated module buffers from get_attr to placeholder so the
     # engine treats them as input bindings (enabling KV-cache aliasing for

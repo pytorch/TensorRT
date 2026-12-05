@@ -735,6 +735,44 @@ class TestEngineCache(TestCase):
                 }
                 self.assertEqual(len(hashes), 2)
 
+    def test_graphs_that_differ_in_static_sizes_or_inner_dtypes_are_not_equal(self):
+        # A converter can build the graph's static sizes or the dtype of a node inside
+        # the graph into the engine, and neither shows in a dynamic input spec.
+        class Halve(torch.nn.Module):
+            def forward(self, x):
+                return x / 2
+
+        spec = (
+            torch_trt.Input(
+                min_shape=(1, 1, 4, 4),
+                opt_shape=(1, 1, 8, 8),
+                max_shape=(1, 1, 16, 16),
+                dtype=torch.uint8,
+            ),
+        )
+
+        def get_hash(size, default_dtype):
+            previous = torch.get_default_dtype()
+            torch.set_default_dtype(default_dtype)
+            try:
+                exported = torch.export.export(
+                    Halve(), (torch.zeros(1, 1, size, size, dtype=torch.uint8),)
+                )
+            finally:
+                torch.set_default_dtype(previous)
+            return BaseEngineCache.get_hash(
+                exported.module(), spec, CompilationSettings()
+            )
+
+        expected = get_hash(8, torch.float32)
+        others = {
+            "static size": get_hash(12, torch.float32),
+            "inner dtype": get_hash(8, torch.float64),
+        }
+        for name, other in others.items():
+            with self.subTest(name):
+                self.assertNotEqual(other, expected)
+
     # @unittest.skip("benchmark on small models")
     @unittest.skipIf(
         torch_trt.ENABLED_FEATURES.tensorrt_rtx,

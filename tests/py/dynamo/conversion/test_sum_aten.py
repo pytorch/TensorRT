@@ -3,11 +3,12 @@
 
 import torch
 import torch.nn as nn
+import torch_tensorrt
 from parameterized import parameterized
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt import Input
 
-from .harness import DispatchTestCase
+from .harness import DispatchTestCase, skip_if_trt_rtx_turing
 
 
 class TestSumConverter(DispatchTestCase):
@@ -113,6 +114,79 @@ class TestSumConverter(DispatchTestCase):
             Sum(),
             inputs,
         )
+
+    @parameterized.expand(
+        [
+            ((3, 0), -1, False, torch.bool),
+            ((3, 0), -1, True, torch.bool),
+            ((0, 4), [0, 1], False, torch.bool),
+            ((3, 0), None, False, torch.bool),
+            ((3, 0), -1, False, torch.int32),
+            ((3, 0), -1, False, torch.int64),
+            ((3, 0), -1, False, torch.bfloat16),
+        ]
+    )
+    def test_sum_empty(self, input_shape, dim, keep_dims, dtype):
+        if dtype == torch.bfloat16:
+            skip_if_trt_rtx_turing(self, "bfloat16")
+
+        class Sum(nn.Module):
+            def forward(self, x):
+                return torch.ops.aten.sum.dim_IntList(x, dim, keep_dims)
+
+        inputs = [torch.zeros(input_shape, dtype=dtype)]
+        self.run_test(
+            Sum(),
+            inputs,
+        )
+
+    @parameterized.expand([(torch.float32,), (torch.float16,)])
+    def test_sum_empty_fused(self, dtype):
+        if dtype == torch.float32:
+            skip_if_trt_rtx_turing(self, "aten.mm (an FP32 GEMM)")
+
+        # TensorRT fails to build this float reduce when it fuses it with the matmul.
+        class MmOfSum(nn.Module):
+            def forward(self, e, w):
+                return torch.ops.aten.mm.default(
+                    torch.ops.aten.sum.dim_IntList(e, [2], False), w
+                )
+
+        inputs = [torch.zeros((2, 4, 0), dtype=dtype), torch.randn(4, 3, dtype=dtype)]
+        self.run_test(
+            MmOfSum(),
+            inputs,
+        )
+
+    @parameterized.expand(
+        [
+            ((1, 0), (3, 0), (8, 0), 1),
+            ((0, 1), (0, 3), (0, 8), 0),
+        ]
+    )
+    def test_sum_empty_dynamic_shape(self, min_shape, opt_shape, max_shape, dim):
+        class Sum(nn.Module):
+            def forward(self, x):
+                return torch.ops.aten.sum.dim_IntList(x, [dim], False)
+
+        model = Sum()
+        input_spec = Input(
+            dtype=torch.bool,
+            min_shape=min_shape,
+            opt_shape=opt_shape,
+            max_shape=max_shape,
+        )
+        trt_model = torch_tensorrt.compile(
+            model,
+            ir="dynamo",
+            inputs=[input_spec],
+            min_block_size=1,
+            require_full_compilation=True,
+        )
+        # The harness runs only the max shape, so check every profile shape here.
+        for shape in (min_shape, opt_shape, max_shape):
+            x = torch.zeros(shape, dtype=torch.bool).cuda()
+            torch.testing.assert_close(trt_model(x), model(x))
 
 
 class TestPrimsSumConverter(DispatchTestCase):
