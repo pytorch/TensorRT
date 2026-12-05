@@ -49,7 +49,8 @@ def key_chain(node: Argument) -> Optional[List[Node]]:
     anything else.
     """
     chain = []
-    while isinstance(node, Node):
+    # Every node is read at args[0], and a pass can pass that input by keyword instead.
+    while isinstance(node, Node) and node.args:
         chain.append(node)
         if node.target in _VALUE_PRESERVING_OPS or (
             node.target == torch.ops.aten._to_copy.default
@@ -66,6 +67,7 @@ def key_chain(node: Argument) -> Optional[List[Node]]:
             and node.args[1] == 1
             and isinstance(node.args[0], Node)
             and node.args[0].target == torch.ops.aten.topk.default
+            and node.args[0].args
         ):
             return chain + [node.args[0]]
         else:

@@ -521,12 +521,16 @@ class TestSortStableAnyTensorRT(unittest.TestCase):
         annotate_sort_num_keys(gm, CompilationSettings())
         self.assertEqual([s.meta.get(NUM_SORT_KEY_VALUES) for s in sorts], [None, None])
 
-    def test_sorted_tensor_by_keyword(self):
+    # The sort, its reshape and its topk; the getitem between them takes no keywords.
+    @parameterized.expand([("sort", 0), ("reshape", 1), ("topk", 3)])
+    def test_tensor_by_keyword(self, _, index):
         node = _stable_sort_node(
             lambda x: torch.sort(_topk_ids(x), stable=True), torch.randn(4, 8)
         )
-        node.kwargs = {**node.kwargs, "self": node.args[0]}
-        node.args = ()
+        by_keyword = [node, *key_chain(node.args[0])][index]
+        names = [a.name for a in by_keyword.target._schema.arguments]
+        by_keyword.kwargs = {**dict(zip(names, by_keyword.args)), **by_keyword.kwargs}
+        by_keyword.args = ()
         annotate_sort_num_keys(node.graph.owning_module, CompilationSettings())
         self.assertNotIn(NUM_SORT_KEY_VALUES, node.meta)
         self.assertFalse(sort_stable_validator(node))
