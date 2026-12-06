@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 # can be required for TRT legality (int64 indices never reach the converter).
 _MAX_CONSTANT_FOLD_BYTES = 1 << 20  # 1 MiB
 
+_SAME_SIZE_INTEGER = {1: torch.int8, 2: torch.int16, 4: torch.int32, 8: torch.int64}
+
 # Only skip installing aliased folds whose converters are verified to accept
 # constant inputs. Unknown operations retain the established install behavior.
 _SAFE_ALIASED_FOLD_SKIP_OPS: Set[torch._ops.OpOverload] = {
@@ -117,7 +119,7 @@ def constant_fold(
     # For TRT INetwork construction the constants are moved to CPU in get_attr call.
     skipped_alias = 0
     # Repeats of an op share the tensor folded first, so install it only once.
-    installed: Dict[int, torch.fx.Node] = {}
+    installed: Dict[Tuple[int, bool], torch.fx.Node] = {}
     # Whether each value reads a parameter, in one pass in graph order, which puts a node's inputs
     # before it. The constant installed for a value that reads none inherits the mark from its meta.
     parameters = {name for name, _ in gm.named_parameters(remove_duplicate=False)}
@@ -157,20 +159,41 @@ def constant_fold(
                 )
                 continue
 
-        shared = installed.get(id(constant))
+        source = None
+        # Comparing values reads the whole constant, so the cheap reader check goes first.
+        # Refitted weights may not repeat, so a refittable engine stores them whole.
+        if (
+            settings.store_repeated_constants_once
+            and settings.immutable_weights
+            and not _storage_escapes(node)
+            and all(
+                torch.Tag.pointwise in getattr(user.target, "tags", ())
+                for user in node.users
+            )
+        ):
+            source = _repeated_source(constant)
+            if source is not None and not all(
+                _broadcasts_from(user, node, source) for user in node.users
+            ):
+                source = None
+        key = (id(constant), source is not None)
+        shared = installed.get(key)
         if shared is not None:
             node.replace_all_uses_with(shared)
             gm.graph.erase_node(node)
-        elif settings.offload_module_to_cpu:
-            installed[id(constant)] = replace_node_with_constant(
-                gm,
-                node,
-                torch.nn.Parameter(constant.cpu().contiguous(), requires_grad=False),
-            )
-        else:
-            installed[id(constant)] = replace_node_with_constant(
-                gm, node, torch.nn.Parameter(constant, requires_grad=False)
-            )
+            continue
+        value = constant if source is None else source
+        if settings.offload_module_to_cpu:
+            value = value.cpu().contiguous()
+        attr = installed[key] = replace_node_with_constant(
+            gm, node, torch.nn.Parameter(value, requires_grad=False)
+        )
+        if source is not None:
+            attr.meta.pop("tensor_meta", None)
+            if isinstance(full := attr.meta.get("val"), torch.Tensor):
+                # Laid out like the installed slice, which later checks read.
+                sliced = full[tuple(slice(0, n) for n in source.shape)]
+                attr.meta["val"] = sliced.clone(memory_format=torch.contiguous_format)
 
     if skipped_alias:
         logger.info(
@@ -243,6 +266,84 @@ def _ieee_float32() -> Iterator[None]:
             finally:
                 cudnn.allow_tf32 = saved_conv
                 torch.set_float32_matmul_precision(saved_matmul)
+
+
+def _repeated_source(constant: Any) -> Optional[torch.Tensor]:
+    """One slice along each dimension whose slices all hold the same bits, or None when
+    that saves 1 MiB or less."""
+    # Viewing the bits as integers is not allowed with a conjugate or negative bit set.
+    if (
+        not isinstance(constant, torch.Tensor)
+        or constant.is_quantized
+        or constant.is_conj()
+        or constant.is_neg()
+        or constant.numel() * constant.element_size() <= _MAX_CONSTANT_FOLD_BYTES
+    ):
+        return None
+    integer = _SAME_SIZE_INTEGER.get(constant.element_size())
+    source = constant
+    for dim, size in enumerate(constant.shape):
+        if size > 1 and (
+            source.stride(dim) == 0
+            or (integer is not None and _repeats(source.view(integer), dim))
+        ):
+            source = source.narrow(dim, 0, 1)
+    saved = (constant.numel() - source.numel()) * constant.element_size()
+    # A contiguous copy, so the installed slice does not keep the full storage alive
+    # and its strides do not change when it is offloaded.
+    return (
+        source.clone(memory_format=torch.contiguous_format)
+        if saved > _MAX_CONSTANT_FOLD_BYTES
+        else None
+    )
+
+
+def _repeats(bits: torch.Tensor, dim: int) -> bool:
+    """Whether every slice along dim holds the bits of the first. Comparing bits tells
+    -0.0 from 0.0 and matches equal NaNs. A corner rules out most tensors cheaply."""
+    corner = bits[
+        tuple(slice(0, 2) if d == dim else slice(0, 8) for d in range(bits.dim()))
+    ]
+    return torch.equal(
+        corner, corner.narrow(dim, 0, 1).expand_as(corner)
+    ) and torch.equal(bits, bits.narrow(dim, 0, 1).expand_as(bits))
+
+
+def _broadcasts_from(
+    user: torch.fx.Node, folded: torch.fx.Node, source: torch.Tensor
+) -> bool:
+    """Whether a pointwise user gives an output of the same shape and strides when it
+    reads the slice instead, as an op that runs in PyTorch can read strides."""
+    output = user.meta.get("val")
+    if not isinstance(output, torch.Tensor):
+        return False
+    inputs = {inp: inp.meta.get("val") for inp in user.all_input_nodes}
+    inputs[folded] = source
+    if not all(
+        isinstance(value, torch.Tensor)
+        and all(isinstance(n, int) for n in (*value.shape, *value.stride()))
+        for value in inputs.values()
+    ):
+        return False
+    args, kwargs = torch.fx.node.map_arg(
+        (user.args, user.kwargs),
+        lambda inp: torch.empty_strided(
+            inputs[inp].shape,
+            inputs[inp].stride(),
+            dtype=inputs[inp].dtype,
+            device="meta",
+        ),
+    )
+    try:
+        result = user.target(*args, **kwargs)
+    except Exception:
+        # Without a meta kernel the strides cannot be checked, so the copies stay.
+        return False
+    return (
+        isinstance(result, torch.Tensor)
+        and result.shape == output.shape
+        and result.stride() == output.stride()
+    )
 
 
 def replace_node_with_constant(

@@ -21,7 +21,10 @@ from torch_tensorrt.dynamo.lowering.constant_fold_exclusions._core import (
     LARGE_BROADCAST_META_KEY,
 )
 from torch_tensorrt.dynamo.lowering.constant_fold_exclusions.broadcast import logger
-from torch_tensorrt.dynamo.lowering.passes.constant_folding import constant_fold
+from torch_tensorrt.dynamo.lowering.passes.constant_folding import (
+    _repeated_source,
+    constant_fold,
+)
 from torch_tensorrt.dynamo.lowering.passes.mark_constant_fold_exclusions import (
     mark_constant_fold_exclusions,
 )
@@ -109,6 +112,9 @@ class AttentionBias(torch.nn.Module):
             return scores[:, 0].softmax(-1) @ value
         if self.reader == "cast_scores_bias":
             return (scores.half() + bias.half()).float().softmax(-1) @ value
+        if self.reader == "cast_scores_bias_and_matmul":
+            scores = (scores.half() + bias.half()).float().softmax(-1) @ value
+            return scores + (bias.half() @ value.half()).float()
         if self.reader == "float64_scores_bias":
             return (scores.double() + bias).float().softmax(-1) @ value
         if self.reader == "complex128_scores_bias":
@@ -122,6 +128,44 @@ class AttentionBias(torch.nn.Module):
         if self.reader in ("mask", "plus_table", "plus_quantized_table"):
             return F.scaled_dot_product_attention(query, key, value, attn_mask=bias)
         raise ValueError(f"unknown reader {self.reader!r}")
+
+
+class RepeatedQueries(torch.nn.Module):
+    # Queries repeated for 8 prompts, then an attention bias built from them by math.
+    def __init__(self, case=None):
+        super().__init__()
+        self.case = case
+        self.register_buffer("queries", torch.randn(1, 15, 32))
+        self.register_buffer("keys", torch.randn(1024, 32))
+        self.register_buffer("head_scale", torch.randn(8, 1, 1))
+        self.register_buffer(
+            "sign", torch.tensor([1.0] * 7 + [-1.0])[:, None, None, None]
+        )
+
+    def forward(self, scores):
+        queries = self.queries.repeat(8, 1, 1).sigmoid()
+        bias = (queries[:, None, :, None] * self.keys[None, None, None]).sum(-1)
+        bias = bias * self.head_scale
+        if self.case == "negative_zero":
+            bias = bias * 0 * self.sign
+        if self.case == "transposed_bias":
+            bias = bias.transpose(-1, -2).contiguous().transpose(-1, -2)
+        if self.case == "reader_without_the_copies":
+            scores = scores[:1]
+        if self.case == "strides_read":
+            # The add takes its layout from the bias, and as_strided reads it.
+            return (bias + scores.transpose(0, 1)).as_strided((2,), (15 * 1024,))
+        return (scores + bias).softmax(-1)
+
+
+class SlicedWeight(torch.nn.Module):
+    # The weight may repeat one row, but a refit can bring one whose rows differ.
+    def __init__(self, weight):
+        super().__init__()
+        self.weight = torch.nn.Parameter(weight, requires_grad=False)
+
+    def forward(self, x):
+        return self.weight[:, :512] + x
 
 
 def _inputs(batch=8, heads=4, length=256, device="cpu"):
@@ -202,7 +246,6 @@ class TestLargeBroadcastConstantFoldExclusion(TestCase):
             ("value",),
             ("transposed_key",),
             ("plus_table",),
-            ("cast_scores_bias",),
             ("reshaped_scores_bias",),
         ]
     )
@@ -292,13 +335,107 @@ class TestLargeBroadcastConstantFoldExclusion(TestCase):
         self.assertEqual(self._constant_sizes(gm), [2048 * 1024])
         torch.testing.assert_close(gm(*inputs), model(*inputs))
 
-    def test_mask_of_decomposed_attention_is_still_folded(self):
-        # The decomposition adds zeros to the mask first, so the add has no input that
-        # changes at run time, as the docs say.
-        model, inputs = AttentionBias(8), _inputs()
-        gm = self._fold(model, inputs, decompose_attention=True)
-        self.assertIn(8 * 4 * 256 * 256, self._constant_sizes(gm))
+    @parameterized.expand(
+        [
+            ("cast_reader",),
+            # The decomposition adds zeros to the mask first, so the mask folds.
+            ("decomposed_attention_mask", "expand"),
+            ("decomposed_attention_mask", "repeat"),
+            ("bias_from_repeated_queries",),
+            # The folded bias is laid out transposed, the stored slice is not.
+            ("transposed_bias",),
+        ]
+    )
+    def test_folded_constant_whose_values_repeat_is_stored_once(
+        self, case, broadcast="expand"
+    ):
+        if case in ("bias_from_repeated_queries", "transposed_bias"):
+            model = RepeatedQueries(case if case == "transposed_bias" else None)
+            inputs, stored = (torch.randn(8, 8, 15, 1024),), 8 * 15 * 1024
+        else:
+            reader = "cast_scores_bias" if case == "cast_reader" else "mask"
+            model = AttentionBias(8, broadcast=broadcast, reader=reader)
+            inputs, stored = _inputs(), 4 * 256 * 256
+        decompose_attention = case == "decomposed_attention_mask"
+        gm = self._fold(model, inputs, decompose_attention=decompose_attention)
+        # Every reader is elementwise, so one slice is stored instead of 8 copies.
+        self.assertEqual(max(self._constant_sizes(gm)), stored)
+        # The stride check of a later reader reads the metadata of the stored slice.
+        for node in gm.graph.nodes:
+            if node.op == "get_attr":
+                value = operator.attrgetter(node.target)(gm)
+                self.assertEqual(node.meta["val"].stride(), value.stride())
         torch.testing.assert_close(gm(*inputs), model(*inputs))
+
+    def test_repeated_cast_read_by_a_matmul_keeps_every_copy(self):
+        # Both casts fold to one tensor; the add reads one slice and the matmul every copy.
+        model = AttentionBias(8, reader="cast_scores_bias_and_matmul")
+        inputs = _inputs()
+        gm = self._fold(model, inputs)
+        self.assertEqual(self._constant_sizes(gm), [4 * 256 * 256, 8 * 4 * 256 * 256])
+        torch.testing.assert_close(gm(*inputs), model(*inputs))
+
+    def test_conjugate_constant_is_stored_whole(self):
+        # PyTorch does not view a conjugate as integers to compare its bits.
+        table = torch.randn(1, 512, dtype=torch.complex64).expand(512, -1)
+        table = table.contiguous()
+        self.assertEqual(_repeated_source(table).shape, (1, 512))
+        self.assertIsNone(_repeated_source(table.conj()))
+
+    @parameterized.expand(
+        [
+            # Only the bias has the 8 prompts, so the add needs all of them.
+            ("reader_without_the_copies",),
+            # The last copy differs from the others only by the sign of its zeros.
+            ("negative_zero",),
+            # With one slice, the add would lay out its output differently.
+            ("strides_read",),
+        ]
+    )
+    def test_folded_constant_that_needs_every_copy_keeps_them(self, case):
+        model, inputs = RepeatedQueries(case), (torch.randn(8, 8, 15, 1024),)
+        gm = self._fold(model, inputs)
+        self.assertEqual(max(self._constant_sizes(gm)), 8 * 8 * 15 * 1024)
+        torch.testing.assert_close(gm(*inputs), model(*inputs))
+
+    def test_folded_constant_read_with_a_dynamic_size_keeps_every_copy(self):
+        # Strides are compared only for static sizes, so the copies stay.
+        model, inputs = RepeatedQueries(), (torch.randn(2, 8, 8, 15, 1024),)
+        dynamic_shapes = ({0: torch.export.Dim("runs", min=2, max=4)},)
+        gm = self._fold(model, inputs, dynamic_shapes=dynamic_shapes)
+        self.assertEqual(max(self._constant_sizes(gm)), 8 * 8 * 15 * 1024)
+        torch.testing.assert_close(gm(*inputs), model(*inputs))
+
+    @parameterized.expand([("refittable", False), ("immutable", True)])
+    def test_refittable_engine_keeps_every_copy(self, _, immutable_weights):
+        model = SlicedWeight(torch.randn(1, 1024).expand(1024, 1024))
+        inputs = (torch.randn(1024, 512),)
+        settings = CompilationSettings(
+            store_repeated_constants_once=True, immutable_weights=immutable_weights
+        )
+        gm = self._fold(model, inputs, settings)
+        self.assertEqual(
+            self._constant_sizes(gm), [512 if immutable_weights else 1024 * 512]
+        )
+        torch.testing.assert_close(gm(*inputs), model(*inputs))
+
+    @unittest.skipIf(not torch.cuda.is_available(), "CUDA required")
+    def test_refittable_engine_takes_a_weight_whose_rows_differ(self):
+        inputs = (torch.randn(1024, 512, device="cuda"),)
+        row = torch.randn(1, 1024, device="cuda")
+        program = torch.export.export(SlicedWeight(row.expand(1024, 1024)), inputs)
+        trt_model = torch_tensorrt.dynamo.compile(
+            program,
+            inputs,
+            min_block_size=1,
+            immutable_weights=False,
+            store_repeated_constants_once=True,
+        )
+        model = SlicedWeight(torch.randn(1024, 1024, device="cuda"))
+        refitted = torch_tensorrt.dynamo.refit_module_weights(
+            trt_model, torch.export.export(model, inputs), arg_inputs=inputs
+        )
+        torch.testing.assert_close(refitted(*inputs), model(*inputs))
 
     @parameterized.expand([("fold",), ("compile",)])
     def test_broadcast_read_as_a_pt2e_scale_is_still_folded(self, stage):
@@ -461,6 +598,8 @@ class TestLargeBroadcastConstantFoldExclusion(TestCase):
             ("repeat", "mask"),
             ("expand", "transposed_scores_bias"),
             ("repeat", "transposed_scores_bias"),
+            # The cast folds the broadcast, and one slice of the result is stored.
+            ("expand", "cast_scores_bias"),
         ]
     )
     @unittest.skipIf(not torch.cuda.is_available(), "CUDA required")
@@ -490,8 +629,9 @@ class TestLargeBroadcastConstantFoldExclusion(TestCase):
                 for module in trt_model.modules()
                 if isinstance(module, TorchTensorRTModule)
             )
-        # The folded bias holds 8 MiB, its kept source 1 MiB.
-        self.assertLess(engine_bytes[True] + 4 * 2**20, engine_bytes[False])
+        # The folded bias holds 8 MiB, or 4 MiB in half, and what is stored instead is
+        # an eighth of that.
+        self.assertLess(engine_bytes[True] + 3 * 2**20, engine_bytes[False])
 
 
 if __name__ == "__main__":

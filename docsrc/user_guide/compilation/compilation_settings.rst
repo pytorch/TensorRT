@@ -499,9 +499,15 @@ Graph Partitioning
        attention mask usually folds for that reason, since the decomposition
        often inverts it or adds zeros to it first. A complex broadcast also
        folds when ``use_complex_decomposition`` is on, which is its default
-       with PyTorch 2.14 or newer. Under ``torch.compile``, weights and buffers
-       are engine inputs, not constants, so this setting does not change their
-       broadcasts. It can change speed either way, so measure it.
+       with PyTorch 2.14 or newer. A folded constant whose values repeat along
+       a dimension, such as one of these broadcasts, is also stored as one
+       slice along that dimension when that saves over 1 MiB, every reader is
+       elementwise and gives an output of the same shape and strides from the
+       slice, and the other inputs of those readers have static shapes. A
+       refittable engine keeps the whole constant, since refitted weights may
+       not repeat. Under ``torch.compile``, weights and buffers are engine
+       inputs, not constants, so this setting does not change their broadcasts.
+       It can change speed either way, so measure it.
    * - ``fallback_pytorch_plugin_ops``
      - ``False``
      - Run operators whose converters insert a TensorRT plugin that runs PyTorch,
