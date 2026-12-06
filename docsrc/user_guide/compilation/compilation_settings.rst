@@ -550,6 +550,25 @@ Graph Partitioning
        With ``assume_dynamic_shape_support=True``, earlier releases converted an op
        with a dynamic row count by pinning it to the example size. A program saved
        that way cannot be refitted; compile it again.
+   * - ``decode_attention_kernel``
+     - ``False``
+     - Run ``aten.scaled_dot_product_attention`` with a single query row, the
+       attention of a decoding step, with a split attention kernel. It reads the key
+       and value cache once, in parallel chunks, and skips cache rows that the mask
+       sets to ``-inf`` for every query head, such as the empty end of a static cache.
+       The cost: the kernel is a pair of TensorRT plugins compiled with Triton when the
+       engine is built, and their PTX is stored in the engine, so the engine needs a
+       CUDA driver at least as new as the build machine's. It takes ops with a static
+       query length of 1, bfloat16 or float16 query, key and value, static head counts
+       and head size, no dropout, ``is_causal=False``, and no mask, a bool mask
+       (``True`` keeps a key, as in PyTorch) or a float32, float16 or bfloat16
+       additive mask, broadcast at most over the batch and the query heads. The
+       batch and the cache length may be dynamic. It needs a GPU
+       with compute capability 8.0 or newer, TensorRT plugins, Triton 3.5 or newer
+       (3.7 or newer at compute capability 11.0, Jetson Thor) and cuda-python. It is
+       not used for hardware-compatible engines or when cross-compiling for Windows.
+       When the GPU, the installed packages or these settings rule it out, a warning
+       says why. Other attention ops are converted as before.
    * - ``replace_interleave_stack_with_cat``
      - ``False``
      - Write a stack whose only user is a reshape that merges the new axis into a
@@ -667,7 +686,7 @@ rebuilt from scratch:
 ``fold_shared_kv_attention``, ``deduplicate_weights``, ``build_route``,
 ``fallback_pytorch_plugin_ops``, ``collapse_high_rank_permutes``,
 ``convert_antialiased_resize``, ``grouped_mm_kernel``, ``grouped_mm_dense_max_macs``,
-``replace_interleave_stack_with_cat``.
+``decode_attention_kernel``, ``replace_interleave_stack_with_cat``.
 On TensorRT older than 10.14, ``strip_engine_weights`` also invalidates cached engines.
 
 Settings not in this list (e.g., ``dryrun`` and ``pass_through_build_failures``)
