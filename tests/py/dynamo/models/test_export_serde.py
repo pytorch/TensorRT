@@ -799,6 +799,21 @@ def test_save_load_extra_files(ir, tmpdir):
     )
 
 
+def _assert_user_inputs_match_export(loaded, ep):
+    """The saved program declares its user inputs as torch.export does: the
+    same argument types, names and folded values, and the same in_spec."""
+
+    def user_inputs(program):
+        return [
+            (type(s.arg).__name__, s.arg.name, getattr(s.arg, "value", None))
+            for s in program.graph_signature.input_specs
+            if s.kind == torch.export.graph_signature.InputKind.USER_INPUT
+        ]
+
+    assertions.assertEqual(user_inputs(loaded), user_inputs(ep))
+    assertions.assertEqual(loaded.call_spec.in_spec, ep.call_spec.in_spec)
+
+
 class _FoldedArgsModule(torch.nn.Module):
     def __init__(self):
         super().__init__()
@@ -849,12 +864,7 @@ def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir):
     torchtrt.save(trt_gm, trt_ep_path, retrace=False)
     loaded = torchtrt.load(trt_ep_path)
 
-    folded = {
-        s.arg.name: s.arg.value
-        for s in loaded.graph_signature.input_specs
-        if isinstance(s.arg, torch.export.graph_signature.ConstantArgument)
-    }
-    assertions.assertEqual(folded, kwargs)
+    _assert_user_inputs_match_export(loaded, ep)
 
     test_x = torch.randn(2 if dynamic else 4, 8, device="cuda")
     out = loaded.module()(test_x, **kwargs)
@@ -900,6 +910,7 @@ def test_save_load_folded_input_before_tensor_input(tmpdir):
     torchtrt.save(trt_gm, trt_ep_path, retrace=False)
     loaded = torchtrt.load(trt_ep_path)
 
+    _assert_user_inputs_match_export(loaded, ep)
     placeholders = [n for n in loaded.graph.nodes if n.op == "placeholder"]
     user_input_names = {
         s.arg.name
