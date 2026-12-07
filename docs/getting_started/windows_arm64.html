@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=0866734c"></script>
+    <script src="../_static/documentation_options.js?v=c42a3a7b"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -188,6 +188,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -334,6 +334,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -556,10 +556,10 @@ environment:</p>
 </li>
 <li><p>Build the ARM64 TensorRT-RTX wheel:</p>
 <div class="highlight-bat notranslate"><div class="highlight"><pre><span></span>python -m pip install --upgrade pip
-python -m pip install numpy packaging pyyaml setuptools==72.1.0 wheel fmt build
+python -m pip install numpy packaging pyyaml setuptools==77.0.3 wheel fmt build
 
-# Install the Windows ARM64 PyTorch 2.15 nightly.
-python -m pip install --pre <span class="s2">"torch&gt;=2.15.0.dev,&lt;2.16.0"</span> --index-url https://pypi.nvidia.com/nvtorch_oot_nightly/torch/
+# Install the Windows ARM64 PyTorch 2.16 nightly.
+python -m pip install --pre <span class="s2">"torch&gt;=2.16.0.dev,&lt;2.17.0"</span> --index-url https://pypi.nvidia.com/nvtorch_oot_nightly/torch/
 
 # build the native windows on arm TensorRT-RTX wheel
 python setup.py bdist_wheel --use-rtx
@@ -575,6 +575,12 @@ python -m pip install C:\path\to\the\generated-win_arm64.whl
 python -c <span class="s2">"import torch_tensorrt; print(torch_tensorrt.__version__)"</span>
 </pre></div>
 </div>
+<p>For FP16 Flux and SDXL examples, see the repository’s
+<a class="reference external" href="https://github.com/pytorch/TensorRT/tree/main/examples/apps">application examples</a>.
+Install their pipeline dependencies in this native ARM64 environment without
+the optional <code class="docutils literal notranslate"><span class="pre">modelopt</span></code> extra. The reduced
+<a class="reference external" href="https://github.com/pytorch/TensorRT/tree/main/tools/perf/Flux">Flux smoke test</a>
+checks transformer compilation without downloading pretrained weights.</p>
 </li>
 </ol>
 </section>

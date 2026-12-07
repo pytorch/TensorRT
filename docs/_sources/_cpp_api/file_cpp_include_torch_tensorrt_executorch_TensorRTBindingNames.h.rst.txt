@@ -30,7 +30,7 @@ Includes
 --------
 
 
-- ``core/runtime/TensorRTBindingNames.h``
+- ``core/runtime/TensorRTBindingNames.h`` (:ref:`file_core_runtime_TensorRTBindingNames.h`)
 
 
 

@@ -15,7 +15,14 @@ find_package(CUDAToolkit REQUIRED)
 # targets: their code arrives through the runtime target and its headers, so asking for them by name
 # fails the configure step.
 find_package(executorch REQUIRED COMPONENTS backend_cuda kernels_optimized)
-find_package(executorch_backend_tensorrt REQUIRED)
+option(TORCH_TENSORRT_EXECUTORCH_USE_RTX "Use the TensorRT-RTX companion" OFF)
+if(TORCH_TENSORRT_EXECUTORCH_USE_RTX)
+  find_package(executorch_backend_tensorrt_rtx REQUIRED)
+  set(_tensorrt_delegate executorch::backend_tensorrt_rtx)
+else()
+  find_package(executorch_backend_tensorrt REQUIRED)
+  set(_tensorrt_delegate executorch::backend_tensorrt)
+endif()
 
 add_executable(executorch_module_consumer main.cpp)
 # The runtime headers reach for a generated macro header that only exists in a source tree, so a
@@ -25,7 +32,7 @@ target_compile_definitions(executorch_module_consumer PRIVATE ${EXECUTORCH_COMPI
 target_link_libraries(executorch_module_consumer PRIVATE
   executorch::runtime
   executorch::backend_cuda
-  executorch::backend_tensorrt
+  ${_tensorrt_delegate}
   executorch::kernels_optimized
   CUDA::cudart
 )

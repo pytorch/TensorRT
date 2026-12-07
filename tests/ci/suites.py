@@ -50,7 +50,7 @@ ALL_PLATFORMS: tuple[Platform, ...] = ("linux-x86_64", "windows")
 # worker builds its own TensorRT engine, so N workers ≈ N× peak GPU memory.
 # `-n auto` (= CPU count, up to ~48 on big runners) is a footgun here — it OOMs
 # the model/runtime suites on real 24 GB runners, and an OOM'd engine build fails
-# `assert cuda_engine` and then *reruns*, doubling wall-clock. So workers are
+# ("TensorRT could not build the engine") and then *reruns*, doubling wall-clock. So workers are
 # tiered by worst-case engine size, not by core count:
 _LIGHT = "8"  # small single-op / graph tests (conversion, partitioning, hlo)
 _HEAVY = "4"  # full compile+execute suites (lowering, runtime) — OOM'd at -n 8
@@ -203,10 +203,13 @@ _L0: list[Suite] = [
             "dynamo/conversion/",
             "dynamo/runtime/",
             "dynamo/automatic_plugin/",
+            "dynamo/models/test_cuda_graph_strategy_models.py",
+            "dynamo/models/test_dynamic_shapes_kernel_strategy_models.py",
+            "dynamo/models/test_runtime_cache_models.py",
             "dynamo/models/test_model_refit.py",
             "dynamo/models/test_models_export.py",
             "dynamo/models/test_weight_stripped_engine.py",
-            "kernels/test_cuda_kernel_op.py",
+            "kernel_tests/test_cuda_kernel_op.py",
         ),
         markers="trt_api",
         jobs=_HEAVY,
@@ -214,20 +217,6 @@ _L0: list[Suite] = [
         overrides={
             "standard": {"markers": "trt_api and not trt_rtx_only"},
         },
-    ),
-    Suite(
-        "ts-api",
-        tier="l0",
-        lanes=("fast", "full", "nightly"),
-        cwd="tests/py/ts",
-        paths=("api/",),
-        setup=("hub",),
-        variants=("standard",),
-        # g5.8xlarge rather than the default g5.4xlarge validation runner:
-        # this suite was dying on the smaller pod without surfacing a test
-        # failure -- in one run the container hook reported the RPC server
-        # process dying mid-step. Same single A10G, more CPU and RAM.
-        runner="mt-l-x86aavx2-29-113-a10g",
     ),
 ]
 
@@ -291,15 +280,6 @@ _L1: list[Suite] = [
         # the same larger RAM runner as torch-compile-backend, with one A10G.
         runner="mt-l-x86aavx2-29-113-a10g",
     ),
-    Suite(
-        "ts-models",
-        tier="l1",
-        lanes=("full", "nightly"),
-        cwd="tests/py/ts",
-        paths=("models/",),
-        setup=("hub",),
-        variants=("standard",),
-    ),
 ]
 
 # ── L2 — exhaustive / full + nightly ──────────────────────────────────────────
@@ -359,9 +339,27 @@ _L2: list[Suite] = [
             " and not test_update_executorch_pin"
         ),
         setup=("executorch",),
-        jobs="auto",
+        jobs="8",
         variants=("standard",),
         platforms=("linux-x86_64",),
+    ),
+    Suite(
+        "executorch-rtx",
+        tier="l2",
+        lanes=("fast", "full", "nightly"),
+        paths=("executorch/test_rtx_runtime.py",),
+        jobs="1",
+        variants=("rtx",),
+        platforms=("linux-x86_64",),
+    ),
+    Suite(
+        "executorch-windows",
+        tier="l2",
+        lanes=("full", "nightly"),
+        paths=("executorch/test_windows_runtime.py",),
+        jobs="1",
+        variants=("standard",),
+        platforms=("windows",),
     ),
     Suite(
         # Standard: automatic plugins and the in-place regression tests.
@@ -400,7 +398,7 @@ _L2: list[Suite] = [
         "kernels-triton",
         tier="l0",
         lanes=("fast", "full"),
-        cwd="tests/py/kernels",
+        cwd="tests/py/kernel_tests",
         paths=("test_triton_op.py",),
         setup=("cuda-core",),
         jobs="2",
@@ -411,7 +409,7 @@ _L2: list[Suite] = [
         "kernels-cutile",
         tier="l0",
         lanes=("fast", "full"),
-        cwd="tests/py/kernels",
+        cwd="tests/py/kernel_tests",
         paths=(
             "test_cutile_op.py",
             "test_common.py",
@@ -426,26 +424,27 @@ _L2: list[Suite] = [
         platforms=("linux-x86_64",),
     ),
     Suite(
-        "kernels",
-        tier="l2",
-        lanes=("nightly",),
-        cwd="tests/py/kernels",
-        paths=(".",),
-        setup=("cuda-core", "cuda-tile"),
-        follow=(("../../ci/triton_compat.py", "3.5.0"),),
-        jobs="auto",
+        "kernels-cutedsl",
+        tier="l0",
+        lanes=("fast", "full"),
+        cwd="tests/py/kernel_tests",
+        paths=("test_cutedsl_op.py",),
+        setup=("cuda-core", "cutedsl"),
+        jobs="2",
         variants=("standard",),
         platforms=("linux-x86_64",),
     ),
     Suite(
-        "ts-integrations",
+        "kernels",
         tier="l2",
         lanes=("nightly",),
-        cwd="tests/py/ts",
-        paths=("integrations/",),
-        setup=("hub",),
+        cwd="tests/py/kernel_tests",
+        paths=(".",),
+        setup=("cuda-core", "cuda-tile", "cutedsl"),
+        follow=(("../../ci/triton_compat.py", "3.5.0"),),
         jobs="auto",
         variants=("standard",),
+        platforms=("linux-x86_64",),
     ),
     Suite(
         "distributed",
@@ -465,7 +464,7 @@ _L2: list[Suite] = [
         env={"USE_HOST_DEPS": "1", "CI_BUILD": "1", "USE_TRTLLM_PLUGINS": "1"},
         # The --multirank follow-ups need 2 GPUs, so this suite cannot run on
         # the default single-GPU validation_runner.
-        runner="linux.g4dn.12xlarge.nvidia.gpu",
+        runner="mt-l-x86iavx512-45-172-t4-4",
         # TensorRT-RTX has no TensorRT-LLM plugin path, so multi-device runs
         # entirely on the native TRT DistCollective API. Drop test_nccl_ops.py
         # (every test in it is gated on ENABLED_FEATURES.trtllm_for_nccl and
@@ -480,7 +479,7 @@ _L2: list[Suite] = [
                 # Multi-GPU box: the --multirank follow-ups need 2 devices.
                 # g5 is A10G (SM 8.6) rather than g4dn's T4 (SM 7.5), since the
                 # TensorRT docs describe DistCollective as needing Ampere+.
-                "runner": "linux.g5.12xlarge.nvidia.gpu",
+                "runner": "mt-l-x86aavx2-45-167-a10g-4",
             }
         },
         follow=(

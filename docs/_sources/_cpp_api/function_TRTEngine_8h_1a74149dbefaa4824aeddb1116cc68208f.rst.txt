@@ -1,0 +1,14 @@
+.. _exhale_function_TRTEngine_8h_1a74149dbefaa4824aeddb1116cc68208f:
+
+Function torch_tensorrt::core::runtime::alias_kind_from_string
+==============================================================
+
+- Defined in :ref:`file_core_runtime_TRTEngine.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::alias_kind_from_string(const std::string&)
+   :project: Torch-TensorRT

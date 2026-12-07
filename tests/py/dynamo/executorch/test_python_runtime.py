@@ -26,8 +26,9 @@ PACKAGE = "torch_tensorrt_executorch_runtime"
 
 @pytest.mark.parametrize("device_resident", [False, True])
 @pytest.mark.parametrize("has_forward", [False, True])
+@pytest.mark.parametrize("rtx", [False, True])
 def test_examples_use_the_module_loader(
-    monkeypatch, tmp_path, device_resident, has_forward
+    monkeypatch, tmp_path, device_resident, has_forward, rtx
 ):
     """Execute the examples without CUDA and verify the Module API receives the original inputs."""
     import runpy
@@ -92,22 +93,52 @@ def test_examples_use_the_module_loader(
     # "import x" a no-op with nothing to observe, so deleting that import from the example left every
     # case green even though the delegate would never register.
     imported: list[str] = []
+    companion = (
+        "torch_tensorrt_executorch_rtx_runtime"
+        if rtx and not device_resident
+        else "torch_tensorrt_executorch_runtime"
+    )
 
     class _Loader:
         def create_module(self, spec):
-            return types.ModuleType(spec.name)
+            module = types.ModuleType(spec.name)
+            # Recorded, so teardown removes this stand-in rather than leaving it for a later test
+            # in the same process to import in place of the real package.
+            monkeypatch.setitem(sys.modules, spec.name, module)
+            return module
 
         def exec_module(self, module):
-            return None
+            imported.append(module.__name__)
 
     class _Recorder:
         def find_spec(self, name, path=None, target=None):
-            if name == "torch_tensorrt_executorch_runtime":
-                imported.append(name)
+            if name == companion:
                 return importlib.util.spec_from_loader(name, loader=_Loader())
             return None
 
-    monkeypatch.delitem(sys.modules, "torch_tensorrt_executorch_runtime", raising=False)
+    for package in (
+        "torch_tensorrt_executorch_runtime",
+        "torch_tensorrt_executorch_rtx_runtime",
+    ):
+        monkeypatch.delitem(sys.modules, package, raising=False)
+    original_find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *args: (
+            (
+                importlib.util.spec_from_loader(name, loader=_Loader())
+                if name == companion
+                else None
+            )
+            if name
+            in {
+                "torch_tensorrt_executorch_runtime",
+                "torch_tensorrt_executorch_rtx_runtime",
+            }
+            else original_find_spec(name, *args)
+        ),
+    )
     monkeypatch.setattr(sys, "meta_path", [_Recorder(), *sys.meta_path])
     filename = "load_model_device_resident.py" if device_resident else "load_model.py"
     source = (
@@ -125,7 +156,103 @@ def test_examples_use_the_module_loader(
         assert calls == ["load", "run", "run", (tensor, expected)]
     # The example has to import the delegate package, because that import is what registers the
     # backend. Nothing here can run without it in a real process.
-    assert imported == ["torch_tensorrt_executorch_runtime"], imported
+    assert imported == [companion], imported
+
+
+@pytest.mark.parametrize(
+    "installed,backend,error",
+    [
+        ([], "auto", "Install"),
+        (["tensorrt", "rtx"], "auto", "Both"),
+        (["tensorrt", "rtx"], "rtx", None),
+        (["tensorrt", "rtx"], "tensorrt", None),
+    ],
+)
+def test_example_delegate_selection(monkeypatch, installed, backend, error):
+    source = (
+        Path(__file__).parents[4] / "examples/executorch_reference_runner/load_model.py"
+    )
+    tree = ast.parse(source.read_text())
+    definition = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "register_delegate"
+    )
+    namespace = {"importlib": importlib}
+    exec(
+        compile(ast.Module(body=[definition], type_ignores=[]), str(source), "exec"),
+        namespace,
+    )
+    packages = {
+        "tensorrt": "torch_tensorrt_executorch_runtime",
+        "rtx": "torch_tensorrt_executorch_rtx_runtime",
+    }
+    imports = []
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name: object() if name in {packages[key] for key in installed} else None,
+    )
+    monkeypatch.setattr(importlib, "import_module", lambda name: imports.append(name))
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            namespace["register_delegate"](backend)
+        assert imports == []
+    else:
+        namespace["register_delegate"](backend)
+        assert imports == [packages[backend]]
+
+
+def test_example_does_not_hide_companion_dependency_errors(monkeypatch):
+    source = (
+        Path(__file__).parents[4] / "examples/executorch_reference_runner/load_model.py"
+    )
+    definition = next(
+        node
+        for node in ast.parse(source.read_text()).body
+        if isinstance(node, ast.FunctionDef) and node.name == "register_delegate"
+    )
+    namespace = {"importlib": importlib}
+    exec(
+        compile(ast.Module(body=[definition], type_ignores=[]), str(source), "exec"),
+        namespace,
+    )
+    calls = []
+
+    def broken_import(name):
+        calls.append(name)
+        raise ModuleNotFoundError("missing native dependency", name="dependency")
+
+    monkeypatch.setattr(importlib, "import_module", broken_import)
+    with pytest.raises(ModuleNotFoundError, match="missing native dependency"):
+        namespace["register_delegate"]("rtx")
+    assert calls == ["torch_tensorrt_executorch_rtx_runtime"]
+
+
+def test_the_example_loader_test_leaves_no_stand_in_behind():
+    # A stand-in left in sys.modules is what a later test in the same process would import in
+    # place of the real package, so run the test above in its own pytest process and check after.
+    script = (
+        "import sys, pytest\n"
+        "sys.modules.pop('torch_tensorrt_executorch_runtime', None)\n"
+        "rc = pytest.main(['-q', '-p', 'no:cacheprovider', '--noconftest', '-o', 'addopts=', "
+        f"{__file__!r} + '::test_examples_use_the_module_loader'])\n"
+        "if rc != 0:\n"
+        "    sys.exit(f'the test failed with exit code {rc}')\n"
+        "if 'torch_tensorrt_executorch_runtime' in sys.modules:\n"
+        "    sys.exit('the test left torch_tensorrt_executorch_runtime in sys.modules')\n"
+    )
+    # PYTEST_ADDOPTS reaches pytest.main too, and with -n the test runs in a worker process,
+    # so this process would never see the module and the check would pass with the leak back.
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_ADDOPTS"}
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def load_delegate_module(*, register_on_import: bool = False):
@@ -429,7 +556,7 @@ def test_the_opt_out_env_var_suppresses_the_import_side_effect(monkeypatch):
         (" true ", False),
         ("1", True),
         ("true", True),
-        ("TrUe", True),
+        ("tRUE", True),
         ("yes", True),
         ("YES", True),
         ("on", True),
@@ -469,7 +596,13 @@ def test_registration_opt_out_rejects_missing_on_control(monkeypatch, tmp_path):
     checks = [
         node
         for node in tree.body
-        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare)
+        if isinstance(node, ast.If)
+        and isinstance(node.test, ast.Compare)
+        and any(
+            isinstance(child, ast.Constant)
+            and child.value == "TORCH_TENSORRT_SKIP_DELEGATE_REGISTRATION"
+            for child in ast.walk(node.test)
+        )
     ]
     assert len(checks) == 1
     values = checks[0].test.comparators[0].elts
@@ -938,3 +1071,20 @@ def test_the_documented_path_recipes_run_without_a_loadable_delegate(tmp_path):
         )
         assert plain.returncode != 0, plain.stdout
         assert "DelegateCompatibilityError" in plain.stderr, plain.stderr
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_rtx_package_has_distinct_registration_and_library(monkeypatch, platform):
+    monkeypatch.setenv(SKIP_ENV, "1")
+    monkeypatch.setattr(sys, "platform", platform)
+    spec = importlib.util.spec_from_file_location(
+        "torch_tensorrt_executorch_rtx_runtime", DELEGATE_PATH
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.BACKEND_NAME == "TensorRTRTXBackend"
+    assert module._DELEGATE_LIBRARY == (
+        "executorch_backend_tensorrt_rtx.dll"
+        if platform == "win32"
+        else "libexecutorch_backend_tensorrt_rtx.so"
+    )

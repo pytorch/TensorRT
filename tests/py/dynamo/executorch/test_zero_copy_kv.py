@@ -10,7 +10,7 @@ Two halves have to agree for a zero-copy ``.pte`` to be correct:
 
 The interesting failures are all silent -- a rewired mutation whose buffer is
 still staged simply never updates -- so most of what is asserted here is which
-mutations are left alone, which mis-shapes raise, and that a marked buffer that
+mutations are left alone, which invalid shapes raise, and that a marked buffer that
 is never un-staged is caught rather than dropped.
 """
 
@@ -37,6 +37,7 @@ from torch.export.exported_program import (  # noqa: E402
 from torch_tensorrt.executorch import _zero_copy as Z  # noqa: E402
 from torch_tensorrt.executorch.backend import (  # noqa: E402
     ZERO_COPY_KV_COMPILE_SPEC_KEY,
+    get_backend_id,
 )
 
 # The graphs below are built around torch.ops.tensorrt.execute_engine, which only
@@ -2234,6 +2235,7 @@ def test_a_mixed_alias_engine_derives_the_narrower_set_and_is_then_refused():
     from torch_tensorrt.executorch._zero_copy import _aliased_inputs_by_output_index
     from torch_tensorrt.executorch.backend import (
         TensorRTBackend,
+        TensorRTRTXBackend,
         _serialize_elided_output_names,
     )
     from torch_tensorrt.executorch.partitioner import TensorRTPartitioner
@@ -2277,7 +2279,12 @@ def test_a_mixed_alias_engine_derives_the_narrower_set_and_is_then_refused():
     assert elided == {"out_k"}
 
     with pytest.raises(ValueError, match="Partial elision is not expressible"):
-        TensorRTBackend.preprocess(
+        backend = (
+            TensorRTRTXBackend
+            if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx
+            else TensorRTBackend
+        )
+        backend.preprocess(
             program,
             [
                 CompileSpec(
@@ -2606,7 +2613,7 @@ def _assert_marked_buffers_reach_the_engine_unstaged(program):
     reached = {
         arg
         for node in _real_delegates(graph_module)
-        if _lowered_module(graph_module, node).backend_id == "TensorRTBackend"
+        if _lowered_module(graph_module, node).backend_id == get_backend_id()
         for arg in node.args[1:]
         if isinstance(arg, torch.fx.Node)
     }
@@ -3153,8 +3160,8 @@ def test_zero_copy_kv_beside_an_executorch_cuda_delegate(retrace):
     }
     assert sorted(backends.values()) == [
         "CudaBackend",
-        "TensorRTBackend",
-        "TensorRTBackend",
+        get_backend_id(),
+        get_backend_id(),
     ], (
         f"the method no longer lowers to TensorRT/CudaBackend/TensorRT "
         f"({sorted(backends.values())}), so it does not cover the sandwiched "
@@ -3170,7 +3177,7 @@ def test_zero_copy_kv_beside_an_executorch_cuda_delegate(retrace):
         ]
 
     kv_delegates = [node for node in delegates if _marked_args(node)]
-    assert len(kv_delegates) == 1 and backends[kv_delegates[0]] == "TensorRTBackend", (
+    assert len(kv_delegates) == 1 and backends[kv_delegates[0]] == get_backend_id(), (
         "the aliased buffers must reach exactly one TensorRT delegate; "
         f"got {[(backends[n], _marked_args(n)) for n in kv_delegates]}"
     )
@@ -3293,8 +3300,10 @@ def _install_save_stubs(monkeypatch, *, wrap_config=True):
 def test_save_zero_copy_kv_true_threads_flag_and_installs_config(monkeypatch, tmp_path):
     """save(zero_copy_kv=True, backend_config=cfg) opts export() in and wraps the
     caller's config exactly once, forwarding the wrapped one to to_executorch()."""
+    from executorch.exir import ExecutorchBackendConfig
+
     calls = _install_save_stubs(monkeypatch)
-    user_cfg = object()
+    user_cfg = ExecutorchBackendConfig(run_reinplace_pass=True)
 
     torch_tensorrt.save(
         _trivial_exported_program(),
@@ -3306,15 +3315,18 @@ def test_save_zero_copy_kv_true_threads_flag_and_installs_config(monkeypatch, tm
 
     assert calls.export_kwargs["zero_copy_kv"] is True
     # The user's config is wrapped once (preserving their fields), not double-wrapped.
-    assert calls.wrap_args == [user_cfg]
+    # save() moves its memory planning to TensorRT's 256-byte boundary first.
+    [wrapped] = calls.wrap_args
+    assert wrapped.run_reinplace_pass is True
+    assert wrapped.memory_planning_pass.alignment == 256
     assert calls.to_executorch_config is calls.wrapped_sentinel
     assert calls.checked == [calls.program]
 
 
 @pytest.mark.unit
 def test_save_zero_copy_kv_true_wraps_defaults_without_a_config(monkeypatch, tmp_path):
-    """With no backend_config, zero_copy_backend_config(None) starts from ET
-    defaults; the finalization config is still installed."""
+    """With no backend_config, zero_copy_backend_config starts from ET defaults,
+    aligned for TensorRT; the finalization config is still installed."""
     calls = _install_save_stubs(monkeypatch)
 
     torch_tensorrt.save(
@@ -3325,7 +3337,8 @@ def test_save_zero_copy_kv_true_wraps_defaults_without_a_config(monkeypatch, tmp
     )
 
     assert calls.export_kwargs["zero_copy_kv"] is True
-    assert calls.wrap_args == [None]
+    [wrapped] = calls.wrap_args
+    assert wrapped.memory_planning_pass.alignment == 256
     assert calls.to_executorch_config is calls.wrapped_sentinel
 
 
@@ -3342,7 +3355,7 @@ def test_save_zero_copy_kv_true_installs_the_real_unstaging_pass(monkeypatch, tm
         zero_copy_kv=True,
     )
 
-    assert calls.wrap_args == [None]
+    assert len(calls.wrap_args) == 1
     assert (
         type(calls.to_executorch_config.to_out_var_pass).__name__
         == "_UnstageThenToOutVar"
@@ -3385,10 +3398,12 @@ def test_save_refuses_skip_h2d_before_it_compiles_anything(monkeypatch, tmp_path
 @pytest.mark.unit
 def test_save_defaults_leave_kv_staged(monkeypatch, tmp_path):
     """Default save() (zero_copy_kv omitted) never wraps the config, so the KV
-    buffer keeps its staging and its copy-back: the caller's config reaches
-    to_executorch() untouched and export() is told zero_copy_kv=False."""
+    buffer keeps its staging and its copy-back: the caller's to_out_var_pass
+    reaches to_executorch() unwrapped and export() is told zero_copy_kv=False."""
+    from executorch.exir import ExecutorchBackendConfig
+
     calls = _install_save_stubs(monkeypatch)
-    user_cfg = object()
+    user_cfg = ExecutorchBackendConfig(run_reinplace_pass=True)
 
     torch_tensorrt.save(
         _trivial_exported_program(),
@@ -3399,7 +3414,8 @@ def test_save_defaults_leave_kv_staged(monkeypatch, tmp_path):
 
     assert calls.export_kwargs["zero_copy_kv"] is False
     assert calls.wrap_args == []
-    assert calls.to_executorch_config is user_cfg
+    assert calls.to_executorch_config.run_reinplace_pass is True
+    assert calls.to_executorch_config.to_out_var_pass is user_cfg.to_out_var_pass
     assert calls.checked == []
 
 

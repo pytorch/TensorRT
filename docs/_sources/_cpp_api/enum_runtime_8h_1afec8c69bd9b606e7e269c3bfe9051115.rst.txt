@@ -1,0 +1,14 @@
+.. _exhale_enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115:
+
+Enum SerializedInfoIndex
+========================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Enum Documentation
+------------------
+
+
+.. doxygenenum:: torch_tensorrt::core::runtime::SerializedInfoIndex
+   :project: Torch-TensorRT

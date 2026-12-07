@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1ae2d3db97374f9d79cc1f6dd627dcd1cc:
+
+Function torch_tensorrt::core::runtime::set_rt_device
+=====================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::set_rt_device(RTDevice&)
+   :project: Torch-TensorRT

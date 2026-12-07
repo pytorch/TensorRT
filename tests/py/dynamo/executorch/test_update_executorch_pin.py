@@ -207,7 +207,17 @@ def test_main_uses_selected_channel(monkeypatch, channel):
         f"https://download.pytorch.org/whl/nightly/{channel}",
     ]
     queried = [args[-1].rsplit("/", 1)[-1] for args in calls]
-    assert sorted(queried) == updater.delegate_channels()
+    assert sorted(set(queried)) == updater.delegate_channels()
+    targets = {
+        (args[args.index("--platform") + 1], args[args.index("--python-version") + 1])
+        for args in calls
+        if "--platform" in args
+    }
+    assert targets == {
+        (platform, python)
+        for platform in updater.delegate_platforms()
+        for python in ("3.11", "3.12", "3.13")
+    }
 
 
 @pytest.mark.unit
@@ -475,11 +485,10 @@ def test_the_updater_does_not_pin_the_root_project():
 
 @pytest.mark.unit
 def test_write_pins_requires_a_separate_lock_refresh(tmp_path, monkeypatch):
-    """A history-free pin bump must pass every guard, lock included.
+    """A pin bump updates source sites; the workflow refreshes the lock separately.
 
-    It used to fail the lock check, because the lock mirrored the pin and a bump made it
-    stale at once. The companion carries the version now, so the lock stays valid across
-    a bump and the whole suite passes. That is the point of the change.
+    The project's direct ExecuTorch range is recorded in lock metadata, so a bump
+    leaves that metadata stale until uv lock runs. Every other pin guard must pass.
     """
     import xml.etree.ElementTree as ET
 
@@ -525,12 +534,12 @@ def test_write_pins_requires_a_separate_lock_refresh(tmp_path, monkeypatch):
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == 1, result.stdout + result.stderr
     cases = ET.parse(report).findall(".//testcase")
     assert not [case for case in cases if case.find("error") is not None], result.stdout
-    assert not [
-        case for case in cases if case.find("failure") is not None
-    ], result.stdout
+    assert [
+        case.attrib["name"] for case in cases if case.find("failure") is not None
+    ] == ["test_the_lockfile_executorch_matches_the_pin"], result.stdout
 
 
 @pytest.mark.unit
@@ -692,23 +701,6 @@ def test_an_unrelated_package_at_the_target_version_is_not_a_pin_site(pin_repo):
     )
     with pytest.raises(SystemExit, match="no ExecuTorch version requirement"):
         updater.write_pins("9.9.9", "c" * 40)
-
-
-@pytest.mark.unit
-def test_the_stable_track_warns_that_its_pin_will_not_build(monkeypatch, capsys):
-    """A stable pin cannot build, and that used to be discovered from a failed pull request.
-
-    The delegate links the ExecuTorch runtime, so its build takes only a CUDA-labelled one. The
-    release index publishes processor-only wheels and the CUDA channels publish no stable ExecuTorch
-    at all, so a stable pin names something the build rejects. Warned rather than refused, because it
-    becomes correct as soon as a stable CUDA build exists.
-    """
-    monkeypatch.setattr(updater, "read_pin", lambda field: "1.0.dev0")
-    monkeypatch.setattr(updater, "available_versions", lambda args: ["1.5.0"])
-    monkeypatch.setattr(updater, "wheel_git_version", lambda version, args: _COMMIT)
-    monkeypatch.setattr(updater, "write_pins", lambda version, commit: True)
-    updater.main(["--track", "stable"])
-    assert "no CUDA build of ExecuTorch" in capsys.readouterr().err
 
 
 @pytest.mark.unit

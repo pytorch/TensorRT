@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=0866734c"></script>
+    <script src="../_static/documentation_options.js?v=c42a3a7b"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -188,6 +188,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -334,6 +334,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -496,7 +496,7 @@ document.write(`
 <p>Torch-TensorRT 2.x is centered primarily around Python. As such, precompiled releases can be found on <a class="reference external" href="https://pypi.org/project/torch-tensorrt/">pypi.org</a></p>
 <section id="dependencies">
 <h3>Dependencies<a class="headerlink" href="#dependencies" title="Link to this heading">#</a></h3>
-<p>You need to have CUDA, PyTorch, and TensorRT (python package is sufficient) installed to use Torch-TensorRT</p>
+<p>Torch-TensorRT requires Python 3.11–3.14, CUDA, PyTorch, and TensorRT (the Python package is sufficient).</p>
 <blockquote>
 <div><ul class="simple">
 <li><p><a class="reference external" href="https://developer.nvidia.com/cuda">https://developer.nvidia.com/cuda</a></p></li>
@@ -512,6 +512,29 @@ document.write(`
 </div>
 <p>Packages are uploaded for Linux on x86 and Windows</p>
 </section>
+<section id="optional-modelopt-quantization">
+<h3>Optional ModelOpt quantization<a class="headerlink" href="#optional-modelopt-quantization" title="Link to this heading">#</a></h3>
+<p>ModelOpt is not a package dependency. The default installation does not install
+or import it for unquantized models. To use ModelOpt quantization on a supported
+platform, install ModelOpt separately:</p>
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"nvidia-modelopt[hf]&gt;=0.44.0"</span>
+</pre></div>
+</div>
+<p>This also applies to TensorRT-RTX and source installations. ModelOpt remains
+in the <code class="docutils literal notranslate"><span class="pre">modelopt_quantization</span></code> dependency group for tests and development
+environments using <code class="docutils literal notranslate"><span class="pre">uv</span> <span class="pre">sync</span> <span class="pre">--group</span> <span class="pre">modelopt_quantization</span></code>. TorchAO and MSLK
+are in the separate <code class="docutils literal notranslate"><span class="pre">torchao_quantization</span></code> group.</p>
+<p>CI skips installing ModelOpt by default while it catches up with the PyTorch
+nightly API. Set <code class="docutils literal notranslate"><span class="pre">INSTALL_MODELOPT_QUANTIZATION=1</span></code> before running
+<code class="docutils literal notranslate"><span class="pre">.github/scripts/install-torch-tensorrt.sh</span></code> to enable it. TorchAO and MSLK
+remain enabled by default to preserve TorchAO suite coverage; set
+<code class="docutils literal notranslate"><span class="pre">INSTALL_TORCHAO_QUANTIZATION=0</span></code> to disable them. Setting either flag to <code class="docutils literal notranslate"><span class="pre">0</span></code>
+also skips tests requiring its packages, including when those packages are
+already present in the runner image.</p>
+<p>Windows ARM64 users should use the default installation without ModelOpt,
+because ModelOpt does not support that platform. FP16, BF16, and FP32 models
+do not require ModelOpt. Quantized models that use ModelOpt still require it.</p>
+</section>
 <section id="installing-torch-tensorrt-for-a-specific-cuda-version">
 <h3>Installing Torch-TensorRT for a specific CUDA version<a class="headerlink" href="#installing-torch-tensorrt-for-a-specific-cuda-version" title="Link to this heading">#</a></h3>
 <p>Similar to PyTorch, Torch-TensorRT has builds compiled for different versions of CUDA. These are distributed on PyTorch’s package index</p>
@@ -523,12 +546,12 @@ document.write(`
 <section id="installing-nightly-builds">
 <h3>Installing Nightly Builds<a class="headerlink" href="#installing-nightly-builds" title="Link to this heading">#</a></h3>
 <p>Torch-TensorRT distributed nightlies targeting the PyTorch nightly. These can be installed from the PyTorch nightly package index (separated by CUDA version)</p>
-<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--pre<span class="w"> </span>torch<span class="w"> </span>torch-tensorrt<span class="w"> </span>tensorrt<span class="w"> </span>--extra-index-url<span class="w"> </span>https://download.pytorch.org/whl/nightly/cu130
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--pre<span class="w"> </span>torch<span class="w"> </span>torch-tensorrt<span class="w"> </span>tensorrt<span class="w"> </span>--extra-index-url<span class="w"> </span>https://download.pytorch.org/whl/nightly/cu132
 </pre></div>
 </div>
 </section>
-<section id="c-precompiled-binaries-torchscript-only">
-<span id="bin-dist"></span><h3>C++ Precompiled Binaries (TorchScript Only)<a class="headerlink" href="#c-precompiled-binaries-torchscript-only" title="Link to this heading">#</a></h3>
+<section id="c-runtime-precompiled-binaries">
+<span id="bin-dist"></span><h3>C++ Runtime Precompiled Binaries<a class="headerlink" href="#c-runtime-precompiled-binaries" title="Link to this heading">#</a></h3>
 <p>Precompiled tarballs for releases are provided here: <a class="github reference external" href="https://github.com/pytorch/TensorRT/releases">pytorch/TensorRT</a></p>
 </section>
 </section>
@@ -619,7 +642,7 @@ point the WORKSPACE file to the URL of the tarball or download the tarball for T
 <h4>Building the Package<a class="headerlink" href="#building-the-package" title="Link to this heading">#</a></h4>
 <p>Once the WORKSPACE has been configured properly, all that is required to build torch-tensorrt is the following command</p>
 <blockquote>
-<div><div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--pre<span class="w"> </span>.<span class="w"> </span>--extra-index-url<span class="w"> </span>https://download.pytorch.org/whl/nightly/cu130
+<div><div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--pre<span class="w"> </span>.<span class="w"> </span>--extra-index-url<span class="w"> </span>https://download.pytorch.org/whl/nightly/cu132
 </pre></div>
 </div>
 </div></blockquote>
@@ -631,7 +654,7 @@ point the WORKSPACE file to the URL of the tarball or download the tarball for T
 </div></blockquote>
 <p>To build the wheel file</p>
 <blockquote>
-<div><div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>wheel<span class="w"> </span>--no-deps<span class="w"> </span>--pre<span class="w"> </span>.<span class="w"> </span>--extra-index-url<span class="w"> </span>https://download.pytorch.org/whl/nightly/cu130<span class="w"> </span>-w<span class="w"> </span>dist
+<div><div class="highlight-sh notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>wheel<span class="w"> </span>--no-deps<span class="w"> </span>--pre<span class="w"> </span>.<span class="w"> </span>--extra-index-url<span class="w"> </span>https://download.pytorch.org/whl/nightly/cu132<span class="w"> </span>-w<span class="w"> </span>dist
 </pre></div>
 </div>
 </div></blockquote>
@@ -641,25 +664,17 @@ point the WORKSPACE file to the URL of the tarball or download the tarball for T
 <p>Some features in the library are optional and allow builds to be lighter or more portable.</p>
 <section id="python-only-distribution">
 <h5>Python Only Distribution<a class="headerlink" href="#python-only-distribution" title="Link to this heading">#</a></h5>
-<p>There are multiple features of the library which require C++ components to be enabled. This includes both the TorchScript frontend which accepts TorchScript modules for compilation
-and the Torch-TensorRT runtime, the default executor for modules compiled with Torch-TensorRT, be it with the TorchScript or Dynamo frontend.</p>
+<p>The Torch-TensorRT C++ runtime is the default executor for modules compiled with the Dynamo frontend.
+TorchScript compilation and serialization have been removed.</p>
 <p>In the case you may want a build which does not require C++ you can disable these features and avoid building these components. As a result, the only available runtime will be the Python based on
 which has implications for features like serialization.</p>
-<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">PYTHON_ONLY</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--pre<span class="w"> </span>.<span class="w"> </span>--extra-index-url<span class="w"> </span>https://download.pytorch.org/whl/nightly/cu130
-</pre></div>
-</div>
-</section>
-<section id="no-torchscript-frontend">
-<h5>No TorchScript Frontend<a class="headerlink" href="#no-torchscript-frontend" title="Link to this heading">#</a></h5>
-<p>The TorchScript frontend is a legacy feature of Torch-TensorRT which is now in maintenance as TorchDynamo has become the preferred compiler technology for this project. It contains quite a bit
-of C++ code that is no longer necessary for most users. Therefore you can exclude this component from your build to speed up build times. The C++ based runtime will still be available to use.</p>
-<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">NO_TORCHSCRIPT</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--pre<span class="w"> </span>.<span class="w"> </span>--extra-index-url<span class="w"> </span>https://download.pytorch.org/whl/nightly/cu130
+<div class="highlight-sh notranslate"><div class="highlight"><pre><span></span><span class="nv">PYTHON_ONLY</span><span class="o">=</span><span class="m">1</span><span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--pre<span class="w"> </span>.<span class="w"> </span>--extra-index-url<span class="w"> </span>https://download.pytorch.org/whl/nightly/cu132
 </pre></div>
 </div>
 </section>
 </section>
-<section id="building-the-c-library-standalone-torchscript-only">
-<h4>Building the C++ Library Standalone (TorchScript Only)<a class="headerlink" href="#building-the-c-library-standalone-torchscript-only" title="Link to this heading">#</a></h4>
+<section id="building-the-c-runtime-library-standalone">
+<h4>Building the C++ Runtime Library Standalone<a class="headerlink" href="#building-the-c-runtime-library-standalone" title="Link to this heading">#</a></h4>
 <section id="release-build">
 <h5>Release Build<a class="headerlink" href="#release-build" title="Link to this heading">#</a></h5>
 <div class="highlight-shell notranslate"><div class="highlight"><pre><span></span>bazel<span class="w"> </span>build<span class="w"> </span>//:libtorchtrt<span class="w"> </span>-c<span class="w"> </span>opt
@@ -740,7 +755,7 @@ sources and the recommended commands:</p>
 <ul class="simple">
 <li><p>Open the app “x64 Native Tools Command Prompt for VS 2022” - note that Admin privileges may be necessary</p></li>
 <li><p>Ensure Bazelisk (Bazel launcher) is installed on your machine and available from the command line. Package installers such as Chocolatey can be used to install Bazelisk</p></li>
-<li><p>Install latest version of Torch (i.e. with <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">--pre</span> <span class="pre">torch</span> <span class="pre">--index-url</span> <span class="pre">https://download.pytorch.org/whl/nightly/cu130</span></code>)</p></li>
+<li><p>Install latest version of Torch (i.e. with <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">--pre</span> <span class="pre">torch</span> <span class="pre">--index-url</span> <span class="pre">https://download.pytorch.org/whl/nightly/cu132</span></code>)</p></li>
 <li><p>Clone the Torch-TensorRT repository and navigate to its root directory</p></li>
 <li><p>Run <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">ninja</span> <span class="pre">wheel</span> <span class="pre">setuptools</span></code></p></li>
 <li><p>Run <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">--pre</span> <span class="pre">-r</span> <span class="pre">py/requirements.txt</span></code></p></li>
@@ -758,9 +773,9 @@ sources and the recommended commands:</p>
 </section>
 <section id="alternative-build-systems">
 <h3>Alternative Build Systems<a class="headerlink" href="#alternative-build-systems" title="Link to this heading">#</a></h3>
-<section id="building-with-cmake-torchscript-only">
-<h4>Building with CMake (TorchScript Only)<a class="headerlink" href="#building-with-cmake-torchscript-only" title="Link to this heading">#</a></h4>
-<p>It is possible to build the API libraries (in cpp/) and the torchtrtc executable using CMake instead of Bazel.
+<section id="building-the-c-runtime-with-cmake">
+<h4>Building the C++ Runtime with CMake<a class="headerlink" href="#building-the-c-runtime-with-cmake" title="Link to this heading">#</a></h4>
+<p>It is possible to build the runtime libraries using CMake instead of Bazel.
 Currently, the python API and the tests cannot be built with CMake.
 Begin by installing CMake.</p>
 <blockquote>
@@ -808,21 +823,21 @@ cmake<span class="w"> </span>--build<span class="w"> </span>&lt;build<span class
 <li><p>Configure the correct paths to directory roots containing local dependencies in the <code class="docutils literal notranslate"><span class="pre">new_local_repository</span></code> rules:</p>
 <blockquote>
 <div><p>NOTE: If you installed PyTorch using a pip package, the correct path is the path to the root of the python torch package.
-In the case that you installed with <code class="docutils literal notranslate"><span class="pre">sudo</span> <span class="pre">pip</span> <span class="pre">install</span></code> this will be <code class="docutils literal notranslate"><span class="pre">/usr/local/lib/python3.8/dist-packages/torch</span></code>.
-In the case you installed with <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">--user</span></code> this will be <code class="docutils literal notranslate"><span class="pre">$HOME/.local/lib/python3.8/site-packages/torch</span></code>.</p>
+In the case that you installed with <code class="docutils literal notranslate"><span class="pre">sudo</span> <span class="pre">pip</span> <span class="pre">install</span></code> this will be <code class="docutils literal notranslate"><span class="pre">/usr/local/lib/python3.11/dist-packages/torch</span></code>.
+In the case you installed with <code class="docutils literal notranslate"><span class="pre">pip</span> <span class="pre">install</span> <span class="pre">--user</span></code> this will be <code class="docutils literal notranslate"><span class="pre">$HOME/.local/lib/python3.11/site-packages/torch</span></code>.</p>
 </div></blockquote>
 </li>
 </ol>
 <div class="highlight-shell notranslate"><div class="highlight"><pre><span></span>new_local_repository<span class="o">(</span>
 <span class="w">    </span><span class="nv">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"libtorch"</span>,
-<span class="w">    </span><span class="nv">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/usr/local/lib/python3.8/dist-packages/torch"</span>,
+<span class="w">    </span><span class="nv">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/usr/local/lib/python3.11/dist-packages/torch"</span>,
 <span class="w">    </span><span class="nv">build_file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"third_party/libtorch/BUILD"</span>
 <span class="o">)</span>
 </pre></div>
 </div>
 </section>
-<section id="compile-c-library-and-compiler-cli">
-<h5>Compile C++ Library and Compiler CLI<a class="headerlink" href="#compile-c-library-and-compiler-cli" title="Link to this heading">#</a></h5>
+<section id="compile-c-runtime-library">
+<h5>Compile C++ Runtime Library<a class="headerlink" href="#compile-c-runtime-library" title="Link to this heading">#</a></h5>
 <blockquote>
 <div><p>NOTE: Due to shifting dependency locations between Jetpack 4.5 and 4.6 there is a now a flag to inform bazel of the Jetpack version</p>
 <div class="highlight-shell notranslate"><div class="highlight"><pre><span></span>--platforms<span class="w"> </span>//toolchains:jetpack_x.x
@@ -899,9 +914,10 @@ In the case you installed with <code class="docutils literal notranslate"><span 
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#precompiled-binaries">Precompiled Binaries</a><ul class="visible nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#dependencies">Dependencies</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#installing-torch-tensorrt">Installing Torch-TensorRT</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#optional-modelopt-quantization">Optional ModelOpt quantization</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#installing-torch-tensorrt-for-a-specific-cuda-version">Installing Torch-TensorRT for a specific CUDA version</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#installing-nightly-builds">Installing Nightly Builds</a></li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#c-precompiled-binaries-torchscript-only">C++ Precompiled Binaries (TorchScript Only)</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#c-runtime-precompiled-binaries">C++ Runtime Precompiled Binaries</a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#compiling-from-source">Compiling From Source</a><ul class="visible nav section-nav flex-column">
@@ -910,10 +926,9 @@ In the case you installed with <code class="docutils literal notranslate"><span 
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#building-the-package">Building the Package</a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#additional-build-options">Additional Build Options</a><ul class="nav section-nav flex-column">
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#python-only-distribution">Python Only Distribution</a></li>
-<li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#no-torchscript-frontend">No TorchScript Frontend</a></li>
 </ul>
 </li>
-<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#building-the-c-library-standalone-torchscript-only">Building the C++ Library Standalone (TorchScript Only)</a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#building-the-c-runtime-library-standalone">Building the C++ Runtime Library Standalone</a><ul class="nav section-nav flex-column">
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#release-build">Release Build</a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#debug-build">Debug Build</a></li>
 </ul>
@@ -930,11 +945,11 @@ In the case you installed with <code class="docutils literal notranslate"><span 
 </ul>
 </li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#alternative-build-systems">Alternative Build Systems</a><ul class="nav section-nav flex-column">
-<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#building-with-cmake-torchscript-only">Building with CMake (TorchScript Only)</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#building-the-c-runtime-with-cmake">Building the C++ Runtime with CMake</a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#building-natively-on-aarch64-jetson">Building Natively on aarch64 (Jetson)</a><ul class="nav section-nav flex-column">
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#prerequisites">Prerequisites</a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#environment-setup">Environment Setup</a></li>
-<li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#compile-c-library-and-compiler-cli">Compile C++ Library and Compiler CLI</a></li>
+<li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#compile-c-runtime-library">Compile C++ Runtime Library</a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#compile-python-api">Compile Python API</a></li>
 </ul>
 </li>

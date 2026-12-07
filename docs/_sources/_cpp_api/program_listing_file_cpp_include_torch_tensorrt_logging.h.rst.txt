@@ -38,7 +38,6 @@ Program Listing for File logging.h
      kGRAPH,
    };
    
-   // Are these ones necessary for the user?
    TORCHTRT_API std::string get_logging_prefix();
    TORCHTRT_API void set_logging_prefix(std::string prefix);
    
@@ -50,7 +49,6 @@ Program Listing for File logging.h
    
    TORCHTRT_API bool get_is_colored_output_on();
    
-   // Dont know if we want this?
    TORCHTRT_API void log(Level lvl, std::string msg);
    } // namespace logging
    } // namespace torch_tensorrt

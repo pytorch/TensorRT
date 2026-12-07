@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=0866734c"></script>
+    <script src="../../_static/documentation_options.js?v=c42a3a7b"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -188,6 +188,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -334,6 +334,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -470,6 +470,7 @@ document.write(`
 <li class="toctree-l2"><a class="reference internal" href="../runtime_performance/saving_models.html">Saving models compiled with Torch-TensorRT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../runtime_performance/serialized_engine.html">Extracting a Raw TensorRT Engine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../runtime_performance/aot_inductor.html">AOTInductor Deployment</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../runtime_performance/executorch.html">ExecuTorch Deployment</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../runtime_performance/mutable_module.html">MutableTorchTensorRTModule</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../tutorials/_rendered_examples/dynamo/save_dynamic_shapes_example.html">Example: Saving and Loading Models with Dynamic Shapes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../tutorials/_rendered_examples/dynamo/save_dynamic_shapes_both_methods.html">Example: Saving Models with Dynamic Shapes - Both Methods</a></li>
@@ -738,6 +739,35 @@ engine build:</p>
 </div>
 </section>
 <hr class="docutils" />
+<section id="packed-variable-length-attention">
+<h2>Packed variable-length attention<a class="headerlink" href="#packed-variable-length-attention" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">torch.nn.attention.varlen.varlen_attn</span></code> can be lowered to supported SDPA
+operations when the packed sequence boundaries are constant module buffers.
+The lowering constructs a boolean block-diagonal mask so that a query cannot
+read keys from another packed sequence. It supports FP16 and BF16 inputs,
+different query/key sequence lengths, a custom scale, and grouped-query
+attention. <code class="docutils literal notranslate"><span class="pre">decompose_attention=True</span></code> also applies to the generated SDPA.</p>
+<p>This initial lowering requires static, positive Q/K/V shapes, int32 cumulative
+lengths, non-causal full attention, and <code class="docutils literal notranslate"><span class="pre">immutable_weights=True</span></code>. Runtime
+boundaries, causal/sliding-window attention, paged KV caches, <code class="docutils literal notranslate"><span class="pre">seqused_k</span></code>,
+explicit <code class="docutils literal notranslate"><span class="pre">num_splits</span></code>, and auxiliary LSE/RNG outputs remain in PyTorch.
+Explicit <code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code> and <code class="docutils literal notranslate"><span class="pre">torch_executed_modules</span></code> exclusions are
+respected. Refit is declined because changing a boundary buffer would otherwise
+leave a stale mask in the engine.</p>
+<p>The mask has <code class="docutils literal notranslate"><span class="pre">total_q</span> <span class="pre">*</span> <span class="pre">total_k</span></code> elements. This dense implementation is meant
+for short packed windows; removing a PyTorch partition does not guarantee a
+speedup over PyTorch’s dedicated variable-length kernel. Measure both correctness
+and end-to-end execution time for the intended workload.</p>
+<p>The following example exports the three-window model from issue #5039, requires
+full TensorRT compilation, checks against both PyTorch varlen attention and
+an independent per-window FP32 reference, and reports compilation time separately
+from warmed CUDA-event latency. It does not download a pretrained model:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>examples/dynamo/packed_varlen_attention.py<span class="w"> </span>--dtype<span class="w"> </span>fp16
+python<span class="w"> </span>examples/dynamo/packed_varlen_attention.py<span class="w"> </span>--dtype<span class="w"> </span>bf16<span class="w"> </span>--output<span class="w"> </span>/tmp/varlen-bf16.json
+</pre></div>
+</div>
+</section>
+<hr class="docutils" />
 <section id="faq">
 <h2>FAQ<a class="headerlink" href="#faq" title="Link to this heading">#</a></h2>
 <p><strong>“My model has a custom C++/CUDA extension. Will it work?”</strong></p>
@@ -760,9 +790,16 @@ functions that can’t be traced. Use the <code class="docutils literal notransl
 </div></blockquote>
 <p><strong>“I have a Triton kernel. Can I use it in a serialized TRT engine?”</strong></p>
 <blockquote>
-<div><p>Triton kernels can be wrapped as TRT plugins via the AOT plugin path. See
-<span class="xref std std-ref">aot_plugin</span> for an end-to-end example of compiling a Triton kernel as a
-TRT plugin for use in a serialized engine.</p>
+<div><p>Triton kernels can be wrapped as TRT plugins via the AOT plugin path. The
+shortest route is <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.kernels.triton_op</span></code>, which compiles the
+kernel and registers the op, plugin, and converter in one call — see
+<span class="xref std std-ref">triton_op</span>. <span class="xref std std-ref">aot_plugin</span> shows the same thing built by hand.</p>
+</div></blockquote>
+<p><strong>“I have a cuTile kernel. Can I use it in a serialized TRT engine?”</strong></p>
+<blockquote>
+<div><p>Yes — <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.kernels.cutile_op</span></code> compiles a <code class="docutils literal notranslate"><span class="pre">&#64;ct.kernel</span></code> program
+ahead of time and registers the op, plugin, and converter in one call, with
+the PTX embedded in the engine. See <span class="xref std std-ref">cutile_op</span>.</p>
 </div></blockquote>
 <p><strong>“Operator X is listed as supported but my model still falls back”</strong></p>
 <blockquote>
@@ -832,6 +869,7 @@ and model snippet.</p>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#option-3-use-a-custom-tensorrt-plugin">Option 3: Use a Custom TensorRT Plugin</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#option-4-restructure-the-model">Option 4: Restructure the Model</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#checking-coverage-before-compilation">Checking Coverage Before Compilation</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#packed-variable-length-attention">Packed variable-length attention</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#faq">FAQ</a></li>
 </ul>
   </nav></div>

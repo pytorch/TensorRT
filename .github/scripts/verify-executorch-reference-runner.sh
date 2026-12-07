@@ -45,6 +45,11 @@ set +x
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${repo_root}"
+use_rtx="${TORCH_TENSORRT_EXECUTORCH_USE_RTX:-0}"
+if [[ "${use_rtx}" == 1 ]]; then
+  # Do not accidentally reuse a standard SDK supplied by the compiler environment.
+  TensorRT_ROOT="${TensorRTRTX_ROOT:-}"
+fi
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: $0 PATH_TO_MODEL.pte [--coalesced=PATH_TO_COALESCED.pte]" \
@@ -140,10 +145,10 @@ find_bazel_tensorrt_root() {
 select_tensorrt_archive_repo() {
   case "$(uname -m)" in
     aarch64|arm64)
-      echo "tensorrt_sbsa"
+      if [[ "${use_rtx}" == 1 ]]; then echo "tensorrt_rtx_sbsa"; else echo "tensorrt_sbsa"; fi
       ;;
     x86_64|amd64)
-      echo "tensorrt"
+      if [[ "${use_rtx}" == 1 ]]; then echo "tensorrt_rtx"; else echo "tensorrt"; fi
       ;;
     *)
       return 1
@@ -317,6 +322,12 @@ require_tar_entry "torch_tensorrt/bin/example_executorch_runner"
 require_tar_entry "torch_tensorrt/lib/libextension_cuda.so"
 require_tar_entry "torch_tensorrt/examples/executorch_reference_runner/kv_cache_decode_check.cpp"
 require_tar_entry "torch_tensorrt/BUILD"
+# Every source the packaged CMakeLists.txt names must ship. A missing one aborts
+# the configure step below for all targets, not just the one that needs it, so
+# check them here to fail at packaging with a clear message instead.
+require_tar_entry "torch_tensorrt/examples/executorch_reference_runner/main.cpp"
+require_tar_entry "torch_tensorrt/examples/executorch_reference_runner/multi_profile_main.cpp"
+require_tar_entry "torch_tensorrt/examples/executorch_reference_runner/multi_profile_benchmark.cpp"
 
 export TORCH_TENSORRT_ROOT="${verify_root}/torch_tensorrt"
 export EXECUTORCH_BACKEND_TENSORRT_SOURCE_DIR="${TORCH_TENSORRT_ROOT}/src/torch_tensorrt/executorch"
@@ -332,12 +343,23 @@ cmake_args=(
 )
 
 if [[ -n "${TensorRT_ROOT:-}" ]]; then
-  cmake_args+=(-DTensorRT_ROOT="${TensorRT_ROOT}")
+  if [[ "${use_rtx}" == 1 ]]; then
+    cmake_args+=(-DTORCH_TENSORRT_EXECUTORCH_USE_RTX=ON -DTensorRTRTX_ROOT="${TensorRT_ROOT}")
+  else
+    cmake_args+=(-DTensorRT_ROOT="${TensorRT_ROOT}")
+  fi
 fi
 
 cmake "${cmake_args[@]}"
 
-build_targets=(example_executorch_runner)
+# The multi-profile targets are built but not run: they need a Gemma-3 .pte and a
+# GPU. Compiling them here is what keeps the packaged sources from rotting, since
+# nothing else in CI touches them.
+build_targets=(
+  example_executorch_runner
+  example_executorch_multi_profile_runner
+  example_executorch_multi_profile_benchmark
+)
 if [[ ${#kv_model_paths[@]} -gt 0 ]]; then
   build_targets+=(kv_cache_decode_check)
 fi

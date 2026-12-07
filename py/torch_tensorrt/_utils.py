@@ -38,7 +38,7 @@ def sanitized_torch_version() -> Any:
 
 
 def executorch_install_channel() -> str | None:
-    """Return the nightly channel matching the active PyTorch CUDA build, if supported.
+    """Return the CUDA channel, such as cu132, matching the active PyTorch CUDA build, if supported.
 
     Names the channel matching the installed torch. It does not promise that channel exists,
     because PyTorch publishes a new CUDA minor before ExecuTorch fills it.
@@ -50,24 +50,123 @@ def executorch_install_channel() -> str | None:
     return f"cu{major}{minor}"
 
 
+def is_platform_supported_for_executorch() -> bool:
+    return platform.system() == "Linux" or (
+        platform.system() == "Windows"
+        and platform.machine().lower() in {"amd64", "x86_64"}
+    )
+
+
+def _build_record(name: str) -> str:
+    """Return a value the build wrote into _version.py, or an empty string if it wrote none."""
+    from torch_tensorrt import _version
+
+    return getattr(_version, name, "")
+
+
+def _executorch_index_options(cuda: str) -> str:
+    """Return the pip options naming the indexes with this wheel's delegate and pinned ExecuTorch.
+
+    A development ExecuTorch build is only on the nightly index, a release candidate on the test
+    index, and a release on the stable index.
+    """
+    # A version file older than this record was written by a source build pinning a development
+    # ExecuTorch.
+    executorch = _build_record("__executorch_channel__") or "nightly"
+    delegate = executorch
+    if _build_record("__executorch_runtime_version__"):
+        # A PyPI wheel records pypi, or no channel on Windows or before that record existed. PyPI has
+        # one delegate per platform at most, while the stable index keeps the release's delegate, and
+        # the ExecuTorch release it pins, for every CUDA version.
+        delegate = _build_record("__executorch_runtime_channel__")
+        if delegate in ("", "pypi"):
+            delegate = ""
+            if executorch == "test":
+                executorch = ""
+    indexes = [
+        f"{channel}/{cuda}" if channel else cuda
+        for channel in dict.fromkeys((delegate, executorch))
+    ]
+    return " ".join(
+        f"--extra-index-url https://download.pytorch.org/whl/{index}"
+        for index in indexes
+    )
+
+
+def _executorch_uses_rtx() -> bool:
+    features = getattr(
+        sys.modules.get("torch_tensorrt._features"), "ENABLED_FEATURES", None
+    )
+    return bool(getattr(features, "tensorrt_rtx", False))
+
+
+def _executorch_companion_distribution() -> str:
+    return (
+        "torch-tensorrt-executorch-rtx-runtime"
+        if _executorch_uses_rtx()
+        else "torch-tensorrt-executorch-runtime"
+    )
+
+
 def executorch_install_command() -> str:
     """Return an install command, or guidance for an unsupported CUDA build.
 
-    Adding this package's missing extra does not need a blanket --upgrade, but pip
-    may still change dependencies to satisfy it. --pre permits prerelease candidates.
+    Adding this package's missing extra does not need a blanket --upgrade. Naming the installed
+    version keeps pip from swapping in a different torch_tensorrt release to satisfy the extra.
+    Naming the recorded delegate keeps the ExecuTorch build it pins where the extra leaves the
+    delegate out. --pre permits prerelease candidates.
     """
+    if _executorch_uses_rtx():
+        return executorch_runtime_install_command()
     channel = executorch_install_channel()
-    # The extra carries a Linux marker, so off Linux that pip command resolves to nothing,
-    # installs nothing and still succeeds, sending the user back to the same error.
-    if channel is None or not sys.platform.startswith("linux"):
+    if channel is None or not is_platform_supported_for_executorch():
         return (
-            f"This ExecuTorch integration requires Linux with a PyTorch CUDA "
+            f"This ExecuTorch integration requires Linux or Windows x86-64 with a PyTorch CUDA "
             f"{EXECUTORCH_CUDA_MAJOR} build. Use matching PyTorch, ExecuTorch and "
             "Torch-TensorRT wheels in a fresh environment."
         )
+    delegate = _build_record("__executorch_runtime_version__")
+    # The extra may require the delegate built for this wheel's CUDA channel, not torch's.
+    cuda = delegate.partition("+")[2] or channel
+    project = "torch_tensorrt_rtx" if _executorch_uses_rtx() else "torch_tensorrt"
+    requirements = f'"{project}[executorch]=={_build_record("__version__")}" '
+    if delegate:
+        requirements += f'"{_executorch_companion_distribution()}=={delegate}" '
+    return f"pip install --pre {requirements}" + _executorch_index_options(cuda)
+
+
+def executorch_runtime_install_command() -> str:
+    """Return the install command for the delegate built with this wheel, or why there is none.
+
+    The build records the companion built beside this wheel. Where the executorch extra can find
+    it, the extra requires exactly that version; otherwise a hand install has to name it.
+    """
+    if _executorch_uses_rtx():
+        # The RTX project name is not reserved on PyPI yet. A recorded build version
+        # does not make that name a trusted install source, including for release wheels.
+        # TODO: Once torch-tensorrt-executorch-rtx-runtime is reserved and published on
+        # PyPI, remove this fallback so the install command below names that distribution.
+        return (
+            "torch-tensorrt-executorch-rtx-runtime is not published for installation. "
+            "Build it from source with TORCH_TENSORRT_EXECUTORCH_USE_RTX=1; see "
+            "py/torch-tensorrt-executorch-runtime/README.md in the Torch-TensorRT repository."
+        )
+    version = _build_record("__executorch_runtime_version__")
+    if not version:
+        return (
+            "This Torch-TensorRT build has no matching delegate. The standard CUDA "
+            f"{EXECUTORCH_CUDA_MAJOR} wheels for Linux (x86-64 and aarch64) and Windows x86-64 "
+            "have one; other builds require a source-built delegate. For TensorRT-RTX, set "
+            "TORCH_TENSORRT_EXECUTORCH_USE_RTX=1 when building the companion. To build it from "
+            "source, see py/torch-tensorrt-executorch-runtime/README.md in the Torch-TensorRT "
+            "repository."
+        )
+    cuda = version.partition("+")[2] or executorch_install_channel()
+    if cuda is None:
+        return executorch_install_command()
     return (
-        'pip install --pre "torch_tensorrt[executorch]" '
-        f"--extra-index-url https://download.pytorch.org/whl/nightly/{channel}"
+        f'pip install "{_executorch_companion_distribution()}=={version}" '
+        + _executorch_index_options(cuda)
     )
 
 
@@ -218,7 +317,12 @@ def is_platform_supported_for_trtllm() -> bool:
 
 
 def _cache_root() -> Path:
-    username = getpass.getuser()
+    try:
+        username = getpass.getuser()
+    except (KeyError, OSError):
+        # A container can run under a uid that has no passwd entry. Python
+        # 3.13 and newer raise OSError here instead of KeyError.
+        username = str(os.getuid())
     return Path(tempfile.gettempdir()) / f"torch_tensorrt_{username}"
 
 

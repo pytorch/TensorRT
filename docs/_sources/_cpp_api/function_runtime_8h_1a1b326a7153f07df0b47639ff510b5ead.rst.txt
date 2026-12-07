@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1a1b326a7153f07df0b47639ff510b5ead:
+
+Function torch_tensorrt::core::runtime::set_profile_path_prefix
+===============================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::set_profile_path_prefix(const std::string&)
+   :project: Torch-TensorRT

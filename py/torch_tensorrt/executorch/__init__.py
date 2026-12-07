@@ -29,13 +29,14 @@ if not _has_executorch_exir():
         raise ImportError(
             f"Cannot access torch_tensorrt.executorch.{name}: "
             "ExecuTorch with executorch.exir is required. This CUDA integration "
-            "supports Linux. Setup: " + executorch_install_command()
+            "supports Linux and Windows x86-64. Setup: " + executorch_install_command()
         )
 
     __all__ = [
         "get_edge_compile_config",
         "TensorRTPartitioner",
         "TensorRTBackend",
+        "TensorRTRTXBackend",
         "export",
         "zero_copy_backend_config",
         "check_zero_copy_kv",
@@ -46,7 +47,7 @@ else:
         check_zero_copy_kv,
         zero_copy_backend_config,
     )
-    from torch_tensorrt.executorch.backend import TensorRTBackend
+    from torch_tensorrt.executorch.backend import TensorRTBackend, TensorRTRTXBackend
     from torch_tensorrt.executorch.partitioner import TensorRTPartitioner
 
     def get_edge_compile_config() -> "EdgeCompileConfig":
@@ -59,6 +60,7 @@ else:
         "get_edge_compile_config",
         "TensorRTPartitioner",
         "TensorRTBackend",
+        "TensorRTRTXBackend",
         "export",
         "zero_copy_backend_config",
         "check_zero_copy_kv",

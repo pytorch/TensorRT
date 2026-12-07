@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=0866734c"></script>
+    <script src="../_static/documentation_options.js?v=c42a3a7b"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -58,7 +58,7 @@
         </script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
-    <link rel="next" title="torchtrtc" href="../cli/torchtrtc.html" />
+    <link rel="next" title="C++ API" href="../cpp_api.html" />
     <link rel="prev" title="torch_tensorrt.kernels" href="kernels.html" />
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
@@ -188,6 +188,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item current active">
-  <a class="nav-link nav-internal" href="../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" current active">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -334,6 +334,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -439,52 +439,117 @@ document.write(`
 <li class="toctree-l2"><a class="reference internal" href="runtime.html">torch_tensorrt.runtime</a></li>
 <li class="toctree-l2"><a class="reference internal" href="kernels.html">torch_tensorrt.kernels</a></li>
 <li class="toctree-l2 current active"><a class="current reference internal" href="#">torch_tensorrt.executorch</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../cli/torchtrtc.html">torchtrtc</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../indices/supported_ops.html">Operators Supported</a></li>
-<li class="toctree-l2"><a class="reference internal" href="ts.html">torch_tensorrt.ts</a></li>
-<li class="toctree-l2"><a class="reference internal" href="ptq.html">torch_tensorrt.ts.ptq</a></li>
-<li class="toctree-l2"><a class="reference internal" href="fx.html">torch_tensorrt.fx</a></li>
 </ul>
 </details></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../cpp_api.html">C++ API</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l2 has-children"><a class="reference internal" href="../_cpp_api/torch_tensort_cpp.html">Torch-TensorRT C++ API</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt.html">Namespace torch_tensorrt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__core.html">Namespace torch_tensorrt::core</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__core__runtime.html">Namespace torch_tensorrt::core::runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__executorch_backend.html">Namespace torch_tensorrt::executorch_backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__executorch_backend__detail.html">Namespace torch_tensorrt::executorch_backend::detail</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__logging.html">Namespace torch_tensorrt::logging</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__torchscript.html">Namespace torch_tensorrt::torchscript</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1Device.html">Struct Device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1AliasedIOSpec.html">Struct AliasedIOSpec</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1GlobalProfilingConfig.html">Struct GlobalProfilingConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html">Struct Platform</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html">Struct RTDevice</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings.html">Struct RuntimeSettings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TensorRTBindingNames.html">Struct TensorRTBindingNames</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TorchTRTRuntimeStates.html">Struct TorchTRTRuntimeStates</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html">Struct TRTEngine</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1DynamicProfileDim.html">Struct TRTEngine::DynamicProfileDim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo.html">Struct TRTEngine::InputBindingInfo</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html">Struct TRTEngineProfiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler_1_1Record.html">Struct TRTEngineProfiler::Record</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html">Struct TRTRuntimeConfig</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1AliasedBinding.html">Struct AliasedBinding</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1EngineHandle.html">Struct EngineHandle</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1InputProfileBounds.html">Struct InputProfileBounds</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1OptimizationProfileGuard_1_1AutoTag.html">Struct OptimizationProfileGuard::AutoTag</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1ProfileTable.html">Struct ProfileTable</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1TensorRTBlobHeader.html">Struct TensorRTBlobHeader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1TRTDeleter.html">Struct TRTDeleter</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1WsBudget.html">Struct WsBudget</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1GraphInputs.html">Struct GraphInputs</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1Input.html">Struct Input</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html">Struct CompileSpec</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1DataType.html">Class DataType</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1Device_1_1DeviceType.html">Class Device::DeviceType</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html">Class CudaGraphStrategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList.html">Class DeviceList</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator.html">Class DynamicOutputAllocator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html">Class DynamicShapesKernelSpecializationStrategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle.html">Class RuntimeCacheHandle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1executorch__backend_1_1OptimizationProfileGuard.html">Class OptimizationProfileGuard</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1executorch__backend_1_1TensorRTBackend.html">Class TensorRTBackend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1executorch__backend_1_1TRTLogger.html">Class TRTLogger</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1TensorFormat.html">Class TensorFormat</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_torch__tensorrt_8h_1a3fbe5d72e4fc624dbd038853079620eb.html">Enum EngineCapability</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_TRTEngine_8h_1a2c338f8fb4af573ff8161ee9ea027059.html">Enum AliasKind</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_runtime_8h_1ac49bd96b997911a31a2d5820ba00d801.html">Enum CudaGraphsMode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html">Enum SerializedInfoIndex</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_TRTEngineProfiler_8h_1af8df8116fa1704c408334cae1a511fd0.html">Enum TraceFormat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_OptimizationProfileSelection_8h_1a5e828f9e4f3fea51423b5c701d803840.html">Enum ProfileRequest</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_OptimizationProfileSelection_8h_1a327ad4db9a647e041f8c082b069975d8.html">Enum ProfileSelection</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_logging_8h_1a130f65408ad8cbaee060f05e8db69558.html">Enum Level</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1ad6a4ee8ca6c8f6e5519eb1128ec7f4a1.html">Function torch_tensorrt::dump_build_info</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_TRTEngine_8h_1a74149dbefaa4824aeddb1116cc68208f.html">Function torch_tensorrt::core::runtime::alias_kind_from_string</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_TRTEngine_8h_1a3367eec1db85e25ba803639214041ef7.html">Function torch_tensorrt::core::runtime::alias_kind_to_string</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1afdc7ed8a56b21411e73d23931982b5a5.html">Function torch_tensorrt::core::runtime::all_binding_names_present</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1a137a19c7db73080ae23f759151363621.html">Function torch_tensorrt::core::runtime::append_binding_name</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a5256b54efb87fcfed49e0610e8e89e6e.html">Function torch_tensorrt::core::runtime::base64_decode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a2ae4191c9b1a9b0d46de3c25554f82c3.html">Function torch_tensorrt::core::runtime::base64_encode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_CUDAGraphUtils_8h_1a9050047326e5a94f790057c399ab4491.html">Template Function torch_tensorrt::core::runtime::capture_cudagraph_safely</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1ac7368439320b9cf5931c9772055960bd.html">Function torch_tensorrt::core::runtime::deserialize_aliased_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a09109991bda0c69d69a52031f3bde76d.html">Function torch_tensorrt::core::runtime::execute_engine</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1aec77b832e84d2e08f8dfb5cac205139d.html">Function torch_tensorrt::core::runtime::find_compatible_devices</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a00d956755e490c96ae12d03b3dd53b62.html">Function torch_tensorrt::core::runtime::get_available_device_list</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a9cd5ed085f1bbdf23de39065f56cf830.html">Function torch_tensorrt::core::runtime::get_cudagraphs_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a69ff48e1e54cb1ef162c7aa6d1e56614.html">Function torch_tensorrt::core::runtime::get_current_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_Platform_8h_1a7699ee49939561a9525a45fe8265e884.html">Function torch_tensorrt::core::runtime::get_current_platform</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a2f122f23ebdd225bde4cae48bdbb26eb.html">Function torch_tensorrt::core::runtime::get_dla_supported_SMs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a6c2e4142559ce1695e0c3dee55c76cb3.html">Function torch_tensorrt::core::runtime::get_global_profiling_config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a443edb93af6f35d4b89eeceaf151addd.html">Function torch_tensorrt::core::runtime::get_global_profiling_generation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1afb26cc2194cd50214ec643dd6077833c.html">Function torch_tensorrt::core::runtime::get_most_compatible_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1aeec9e3dd08308e463e922968fe48891d.html">Function torch_tensorrt::core::runtime::get_multi_device_safe_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_Platform_8h_1a2fb27dd055f5b61853952304070cb66a.html">Function torch_tensorrt::core::runtime::get_platform_name_map</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a708e8b2df3ed2535f9ae66c4dc05317c.html">Function torch_tensorrt::core::runtime::get_profile_execution</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1ac6ea8da223ca02e35466d72aae3a8cce.html">Function torch_tensorrt::core::runtime::get_profile_format</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a09399fdd07a022679641a318a8fe1760.html">Function torch_tensorrt::core::runtime::get_profile_path_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1a2095dbb5d82ae7cd61fea50b277207fc.html">Function torch_tensorrt::core::runtime::infer_engine_binding_names</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_Platform_8h_1a3577bf59d73f9af14d24c00f6b0e8219.html">Function torch_tensorrt::core::runtime::is_supported_on_current_platform</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a57b4510edfc0b879626f9b93ec5cdde7.html">Function torch_tensorrt::core::runtime::multi_gpu_device_check</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_RuntimeSettings_8h_1ab01c7d2f7107e5e11a86c1b7cdfa1718.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, DynamicShapesKernelSpecializationStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_RuntimeSettings_8h_1a55b64157300052885fb8ac60245112a1.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, CudaGraphStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_RuntimeSettings_8h_1aaa9c76c1c9c1fcae925899ad7909943a.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, RuntimeSettings const&amp;)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_TRTRuntimeConfig_8h_1aac5c9dd1b64b80daa11cb63313ebb7bf.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, const TRTRuntimeConfig&amp;)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1aec47a18cf53f0acf0d344ed60ba43edc.html">Function torch_tensorrt::core::runtime::parse_binding_index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1abe41b0bfd59cbbc6d1bd85f2254f2417.html">Function torch_tensorrt::core::runtime::serialize_aliased_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1af321aea3d1463e3a45b8e96a13375100.html">Function torch_tensorrt::core::runtime::serialize_binding_names</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1ada1a55de2e74677bfa0d2e94665b02d5.html">Function torch_tensorrt::core::runtime::serialize_bindings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a6f073a4225696273c0ed6470dbecb770.html">Function torch_tensorrt::core::runtime::set_cudagraphs_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a116a33d44e8e09622ac318a46ce66901.html">Function torch_tensorrt::core::runtime::set_multi_device_safe_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a843b40099bba255daa1f746fe3202b24.html">Function torch_tensorrt::core::runtime::set_profile_execution</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1abdf065ff9354ba8f932fe1d1cb72661e.html">Function torch_tensorrt::core::runtime::set_profile_format</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a1b326a7153f07df0b47639ff510b5ead.html">Function torch_tensorrt::core::runtime::set_profile_path_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1ae2d3db97374f9d79cc1f6dd627dcd1cc.html">Function torch_tensorrt::core::runtime::set_rt_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1a4ac28a7de9598a9b662c7039ac921187.html">Function torch_tensorrt::core::runtime::split_serialized_binding_names</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1ae0ca99c9f23e4f9184f1bcd2740308ba.html">Function torch_tensorrt::dump_build_info</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_OptimizationProfileSelection_8h_1a415ea7d183f608f93a9447eac6393135.html">Function torch_tensorrt::executorch_backend::dims_fit</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_WeightStreamingBudget_8h_1ad04b467472f3cbcb8d5d02a35ec73b40.html">Function torch_tensorrt::executorch_backend::parse_weight_streaming_budget</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1ac4ab8313ae72c2c899ea31548b528528.html">Function torch_tensorrt::get_build_info</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a56e110feaaba2c3fd44bd201fd21a76a.html">Function torch_tensorrt::logging::get_is_colored_output_on</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a0593f776f469c20469e2f729fc7861a3.html">Function torch_tensorrt::logging::get_logging_prefix</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a0c012cb374addd90eb1f42eaec570650.html">Function torch_tensorrt::logging::get_reportable_log_level</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1ac46ac0901cb97e3ae6e93b45f24e90b8.html">Function torch_tensorrt::logging::log</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1ad2efd47b6c3689e58ccc595680579ae5.html">Function torch_tensorrt::logging::set_is_colored_output_on</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1af8f3443813315af7901903d25dd495cc.html">Function torch_tensorrt::logging::set_logging_prefix</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a7cb50492421ea9de4e3db895819df6f2.html">Function torch_tensorrt::logging::set_reportable_log_level</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1ad1acd06eaeaffbbcf6e7ebf426891384.html">Function torch_tensorrt::set_device</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1a5b405fd3bf3c8fc2e2a54cbbab979797.html">Function torch_tensorrt::torchscript::check_method_operator_support</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1a6e19490a08fb1553c9dd347a5ae79db9.html">Function torch_tensorrt::torchscript::compile</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1ae8d56472106eeef37fbe51ff7f40c9b2.html">Function torch_tensorrt::torchscript::convert_method_to_trt_engine</a></li>
-<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1a81f9783517335dda877d8cfcf38987c9.html">Function torch_tensorrt::torchscript::embed_engine_in_new_module</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_OptimizationProfileSelection_8h_1ab53602e32219b5bee50f56c8ac09d47e.html">Function torch_tensorrt::executorch_backend::profile_fits</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_OptimizationProfileSelection_8h_1a611c9746189bfa9db2efa54e2718cb92.html">Function torch_tensorrt::executorch_backend::select_profile</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_OptimizationProfileSelection_8h_1a4f6ab33f9a46a8df5d8e205ebe6cbf3c.html">Template Function torch_tensorrt::executorch_backend::to_profile_index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1a35b113afbad28f19f2e7ed826cf0384b.html">Function torch_tensorrt::get_build_info</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1aeb93445e09adb61f555ce216604f7801.html">Function torch_tensorrt::logging::get_is_colored_output_on</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a8bc52ec4f6241943bc4aae86e824c7b3.html">Function torch_tensorrt::logging::get_logging_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a8d1bf4b1bca2a745764ad3991b5e9719.html">Function torch_tensorrt::logging::get_reportable_log_level</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a454927623b1ed12934c4bcc3122f2b71.html">Function torch_tensorrt::logging::log</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a7bd49a73472520b526d2c17038691560.html">Function torch_tensorrt::logging::set_is_colored_output_on</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a056f1e908007198b58fac21e695ce69d.html">Function torch_tensorrt::logging::set_logging_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1af32f6d4ee79ba3ab12837488370677c6.html">Function torch_tensorrt::logging::set_reportable_log_level</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1a796049b2f9f98beb39dbc13ef1f6cadb.html">Function torch_tensorrt::set_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_runtime_8h_1a5b061c0da687a4f674d128d5be41be29.html">Variable torch_tensorrt::core::runtime::ABI_VERSION</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_runtime_8h_1aac34e9336606ec11570fa7c636b9025a.html">Variable torch_tensorrt::core::runtime::CUDAGRAPHS_MODE</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_RTDevice_8h_1aabe91743ee6de77b73d2311c6de73a13.html">Variable torch_tensorrt::core::runtime::DEVICE_INFO_DELIM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_core_2runtime_2TensorRTBindingNames_8h_1a79822c95e00210a54278b66a1832a305.html">Variable torch_tensorrt::core::runtime::kBindingNameDelimiter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_runtime_8h_1a4ac284d95c0ad5edaf812acf613a5fdf.html">Variable torch_tensorrt::core::runtime::kSerializedInfoIndexNames</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_runtime_8h_1af9215f1209fd0f10c9bb837d2cb47536.html">Variable torch_tensorrt::core::runtime::MULTI_DEVICE_SAFE_MODE</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_TensorRTBackend_8h_1a27092406344aaf7c875381e8b55088b0.html">Variable torch_tensorrt::executorch_backend::kCudaGraphsKey</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_TensorRTBackend_8h_1aaa620d42a4544b852fdf716ec5f90954.html">Variable torch_tensorrt::executorch_backend::kSharedActivationScratchKey</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_TensorRTBackend_8h_1a76e2f00695cc5f8173af78f35180e3e9.html">Variable torch_tensorrt::executorch_backend::kSharedEnginesKey</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_WeightStreamingBudget_8h_1ad1ed7a6ead3130000477ab49482906ff.html">Variable torch_tensorrt::executorch_backend::kWeightStreamingBudgetKey</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1a18d295a837ac71add5578860b55e5502.html">Define STR</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1a31398a6d4d27e28817afb0f0139e909e.html">Define TORCH_TENSORRT_MAJOR_VERSION</a></li>
@@ -494,6 +559,8 @@ document.write(`
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1abd1465eb38256d3f22cc1426b23d516b.html">Define TORCHTRT_API</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1ad19939408f7be171a74a89928b36eb59.html">Define TORCHTRT_HIDDEN</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1abe87b341f562fd1cf40b7672e4d759da.html">Define XSTR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/typedef_runtime_8h_1aa04e53ccffbdbc7f8b43452abbe93a65.html">Typedef torch_tensorrt::core::runtime::EngineID</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/typedef_TRTEngine_8h_1ac56f90618580c498449682b0a02b6ab8.html">Typedef torch_tensorrt::core::runtime::FlattenedState</a></li>
 <li class="toctree-l3"><a class="reference internal" href="../_cpp_api/typedef_TensorRTBackend_8h_1acdb398aaccae05cc399de3a885797c13.html">Typedef torch_tensorrt::executorch_backend::TRTUniquePtr</a></li>
 </ul>
 </details></li>
@@ -566,7 +633,8 @@ document.write(`
 then load and run programs through ExecuTorch’s Module API.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p>This module requires ExecuTorch and is only supported on Linux.</p>
+<p>This module needs the <code class="docutils literal notranslate"><span class="pre">executorch</span></code> extra. It runs on Linux and on Windows x86-64. See
+<a class="reference internal" href="../user_guide/runtime_performance/executorch.html#executorch-deployment"><span class="std std-ref">ExecuTorch Deployment</span></a>.</p>
 </div>
 <section id="overview">
 <h2>Overview<a class="headerlink" href="#overview" title="Link to this heading">#</a></h2>
@@ -590,7 +658,7 @@ single <code class="docutils literal notranslate"><span class="pre">.pte</span><
 <h2>Functions<a class="headerlink" href="#functions" title="Link to this heading">#</a></h2>
 <dl class="py function">
 <dt class="sig sig-object py" id="torch_tensorrt.executorch.export">
-<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.executorch.</span></span><span class="sig-name descname"><span class="pre">export</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">source</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ExportedProgram</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">torch.fx.GraphModule</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">ExportedProgram</span><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">arg_inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">kwarg_inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dynamic_shapes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">retrace</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">transform_passes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">partitioners</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'Partitioner'</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'Partitioner'</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">compile_specs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'CompileSpec'</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'CompileSpec'</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">compile_config</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">EdgeCompileConfig</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">constant_methods</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">generate_etrecord</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">weight_streaming_budget_per_engine</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">EdgeProgramManager</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/executorch/_export.html#export"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.executorch.export" title="Link to this definition">#</a></dt>
+<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.executorch.</span></span><span class="sig-name descname"><span class="pre">export</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">source</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ExportedProgram</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">torch.fx.GraphModule</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">ExportedProgram</span><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">arg_inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">kwarg_inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dynamic_shapes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">retrace</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">transform_passes</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">partitioners</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'Partitioner'</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'Partitioner'</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">compile_specs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'CompileSpec'</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'CompileSpec'</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">compile_config</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">EdgeCompileConfig</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">constant_methods</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Mapping</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">zero_copy_kv</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">generate_etrecord</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">weight_streaming_budget_per_engine</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">use_cuda_graphs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">external_engine_data</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">EdgeProgramManager</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/executorch/_export.html#export"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.executorch.export" title="Link to this definition">#</a></dt>
 <dd><p>Prepare TensorRT-compiled programs for composable ExecuTorch lowering.</p>
 <p>TensorRT claims engine nodes first. Additional partitioners run afterward in
 caller-provided order. The returned EdgeProgramManager is the standard
@@ -611,6 +679,31 @@ Sharing one instance across methods is rejected when its specs name a method, be
 every method sharing it would be tagged with the same name. Sharing an instance whose
 specs name no method is not rejected here, but a backend that reads its own method
 name from its specs, such as the CUDA backend, then raises during lowering.</p>
+<p><code class="docutils literal notranslate"><span class="pre">zero_copy_kv=True</span></code> lets a TensorRT engine update an aliased mutable buffer
+– a KV cache – in place, instead of ExecuTorch handing the delegate a
+staging copy and copying the engine’s result back afterwards. It is opt-in
+rather than automatic for two reasons: the resulting <code class="docutils literal notranslate"><span class="pre">.pte</span></code> needs a
+runtime that understands a delegate with its aliased outputs elided, so
+producing one silently would break an older runner; and it is only half the
+change. Finalize such a program with
+<code class="docutils literal notranslate"><span class="pre">to_executorch(torch_tensorrt.executorch.zero_copy_backend_config(config))</span></code>
+– without it the buffer is still staged and its updates would be discarded.</p>
+<p><strong>Nothing here enforces that pairing.</strong> The manager returned is ExecuTorch’s
+own, and its <code class="docutils literal notranslate"><span class="pre">to_executorch</span></code> finalizes whatever config it is given: with
+an ordinary one it succeeds and writes a <code class="docutils literal notranslate"><span class="pre">.pte</span></code> whose caches never update
+– for a KV cache, wrong output rather than a crash. Finalizing a
+<code class="docutils literal notranslate"><span class="pre">zero_copy_kv=True</span></code> export yourself therefore owes two calls that nothing
+checks: pass
+<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">torch_tensorrt.executorch.zero_copy_backend_config()</span></code> as the config,
+and hand the program it returns to
+<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">torch_tensorrt.executorch.check_zero_copy_kv()</span></code>, which reads back what
+the config alone cannot say. <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.save(output_format=&quot;executorch&quot;,</span>
+<span class="pre">zero_copy_kv=True)</span></code> owns both ends and does both for you.</p>
+<p>Only a buffer the engine declares aliased is affected. A method may hold both
+kinds at once: a mutable buffer with no aliasing available – a convolution
+state, say – keeps its staging copy and the copy-back that writes it, while
+the aliased caches beside it go zero-copy. The two are told apart by the
+engine’s own <code class="docutils literal notranslate"><span class="pre">aliased_io</span></code>, not by the graph, in which they look identical.</p>
 <p><code class="docutils literal notranslate"><span class="pre">generate_etrecord=True</span></code> is outside the payload sharing described above. It makes
 ExecuTorch deep copy the whole program, so peak memory grows by roughly the size of
 the program including engines.</p>
@@ -653,8 +746,18 @@ Defaults to <code class="xref cpp cpp-func docutils literal notranslate"><span c
 <li><p><strong>constant_methods</strong> (<em>Dict</em><em>[</em><em>str</em><em>, </em><em>Any</em><em>]</em>) – Methods returning a constant, such as a vocab
 size. Keys must be valid Python identifiers and must not name a method of
 <code class="docutils literal notranslate"><span class="pre">source</span></code>.</p></li>
+<li><p><strong>zero_copy_kv</strong> (<em>bool</em>) – Let a TensorRT engine write its aliased mutable buffer –
+a KV cache – in place, instead of receiving a staging copy that ExecuTorch
+copies back. Requires finalizing the returned program with
+<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">torch_tensorrt.executorch.zero_copy_backend_config()</span></code>, and checking
+the result with
+<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">torch_tensorrt.executorch.check_zero_copy_kv()</span></code>; neither is enforced,
+and finalizing without the config leaves the buffer staged and every
+update discarded. <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.save(output_format=&quot;executorch&quot;,</span>
+<span class="pre">zero_copy_kv=True)</span></code> owns both steps and needs only the one flag.</p></li>
 <li><p><strong>generate_etrecord</strong> (<em>bool</em>) – Ask ExecuTorch for an ETRecord for later debugging.
-This copies the whole program, engines included.</p></li>
+This copies the whole program, engines included. Saving the record does not
+work for a program with TensorRT engines: it raises a <code class="docutils literal notranslate"><span class="pre">SerializeError</span></code>.</p></li>
 <li><p><strong>weight_streaming_budget_per_engine</strong> (<em>Optional</em><em>[</em><em>python:int</em><em>]</em>) – Bytes of engine weights that
 may stay resident in GPU memory, with the rest streamed from host memory.
 It applies to <strong>each</strong> TensorRT engine separately, not as a total for the
@@ -667,6 +770,25 @@ TensorRT’s own automatic budget, sized against free memory on the device it
 actually loads on. This is a different unit from
 <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.runtime.weight_streaming(...).device_budget</span></code>, which is a
 program total split proportionally across engines.</p></li>
+<li><p><strong>use_cuda_graphs</strong> (<em>Optional</em><em>[</em><em>bool</em><em>]</em>) – Bake CUDA graph replay on (True) or off
+(False) into every method’s TensorRT compile specs. None leaves the choice
+unset so the runtime default applies. A load option, or a process option
+set to False, overrides this value. Non-booleans and raw
+<code class="docutils literal notranslate"><span class="pre">CompileSpec(&quot;use_cuda_graphs&quot;,</span> <span class="pre">...)</span></code> entries are rejected; use this
+keyword instead.</p></li>
+<li><p><strong>external_engine_data</strong> (<em>Optional</em><em>[</em><em>str</em><em>]</em>) – Write every TensorRT engine to an
+ExecuTorch data file named <code class="docutils literal notranslate"><span class="pre">&lt;external_engine_data&gt;.ptd</span></code> instead of into
+the <code class="docutils literal notranslate"><span class="pre">.pte</span></code>, which then holds only a key per engine. Pass the name without
+the <code class="docutils literal notranslate"><span class="pre">.ptd</span></code> extension. Use only ASCII letters, digits, <code class="docutils literal notranslate"><span class="pre">.</span></code>, <code class="docutils literal notranslate"><span class="pre">-</span></code> and
+<code class="docutils literal notranslate"><span class="pre">_</span></code>, and start with a letter, a digit or <code class="docutils literal notranslate"><span class="pre">_</span></code>. The engine is the same
+bytes either way. Load the program with that file as its data file,
+for example <code class="docutils literal notranslate"><span class="pre">Runtime.get().load_program(pte,</span> <span class="pre">data_path=ptd)</span></code>; without it
+the method fails to load. That loader takes one data file. If another
+backend in the program writes its own <code class="docutils literal notranslate"><span class="pre">.ptd</span></code>, pass that backend’s name
+here so both share one file. For the CUDA backend that name is
+<code class="docutils literal notranslate"><span class="pre">aoti_cuda_blob</span></code>. After <code class="docutils literal notranslate"><span class="pre">to_executorch()</span></code>, write the <code class="docutils literal notranslate"><span class="pre">.ptd</span></code> with
+<code class="docutils literal notranslate"><span class="pre">write_tensor_data_to_file(directory)</span></code>; <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.save</span></code> does this
+next to the <code class="docutils literal notranslate"><span class="pre">.pte</span></code>. None, the default, keeps every engine in the <code class="docutils literal notranslate"><span class="pre">.pte</span></code>.</p></li>
 </ul>
 </dd>
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
@@ -685,6 +807,226 @@ further transformation, or <code class="docutils literal notranslate"><span clas
 <dd><p>Return the EdgeCompileConfig used for Torch-TensorRT ExecuTorch export.</p>
 </dd></dl>
 
+<dl class="py function">
+<dt class="sig sig-object py" id="torch_tensorrt.executorch.zero_copy_backend_config">
+<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.executorch.</span></span><span class="sig-name descname"><span class="pre">zero_copy_backend_config</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">config</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ExecutorchBackendConfig</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">ExecutorchBackendConfig</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/executorch/_zero_copy.html#zero_copy_backend_config"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.executorch.zero_copy_backend_config" title="Link to this definition">#</a></dt>
+<dd><p>Build the <code class="docutils literal notranslate"><span class="pre">ExecutorchBackendConfig</span></code> a zero-copy KV program needs.</p>
+<p>This is the second half of <code class="docutils literal notranslate"><span class="pre">export(...,</span> <span class="pre">zero_copy_kv=True)</span></code>. Export has
+already removed ExecuTorch’s copy-back of the aliased buffers; this installs
+the pass that removes their staging, so the engine writes the caller’s
+buffer instead of a scratch copy that is thrown away.</p>
+<p>The feature is split across two calls because <code class="docutils literal notranslate"><span class="pre">to_executorch()</span></code> belongs to
+ExecuTorch, not to Torch-TensorRT: <code class="docutils literal notranslate"><span class="pre">export()</span></code> hands back an
+<code class="docutils literal notranslate"><span class="pre">EdgeProgramManager</span></code> at the Edge boundary and never sees the config the
+program is finalized with.</p>
+<p><code class="docutils literal notranslate"><span class="pre">config</span></code> is your own configuration – every field is preserved, and a
+<code class="docutils literal notranslate"><span class="pre">to_out_var_pass</span></code> you already set runs after the un-staging. Omit it to
+start from ExecuTorch’s defaults. Two fields are not merely carried:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">enable_non_cpu_memory_planning</span></code> is <em>read</em>. Zero-copy needs the caches
+planned in device memory, so <code class="docutils literal notranslate"><span class="pre">False</span></code> – which plans every tensor into
+the one host arena – has the pass refuse each cache it finds rather than
+write a <code class="docutils literal notranslate"><span class="pre">.pte</span></code> whose every <code class="docutils literal notranslate"><span class="pre">execute()</span></code> fails. It is read off the
+config returned here, at the moment the pass runs, so setting the field
+<em>on that object</em> afterwards is honoured: the pass and the finalizer then
+cannot disagree about it. There are two cases the field decides nothing
+in, and that the pass therefore refuses nothing on. One is building a
+<em>new</em> config out of this one with <code class="docutils literal notranslate"><span class="pre">dataclasses.replace</span></code>: the field is a
+bool, copied by value, while the pass is copied by reference and goes on
+reading the config returned here, so call this function again on the
+derived config and the pass it builds reads that one. The other is a
+<code class="docutils literal notranslate"><span class="pre">memory_planning_pass</span></code> of your own that does not already carry an
+attribute of that name – <code class="docutils literal notranslate"><span class="pre">to_executorch</span></code> assigns the flag onto the
+planner rather than passing it, and only onto a planner that has it, so
+for any other the field reaches nothing and where the caches land is that
+planner’s own business. Neither is left to the runtime to discover:
+<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">check_zero_copy_kv()</span></code> reads the arena memory planning actually chose
+and refuses the program either mistake produces – but only where
+something runs it, which on the two-step path is you. The one placement it
+cannot settle is a method holding no host tensor to give the
+shared arena away and a program that records its arena devices; a planner
+that records nothing is refused rather than passed over, as
+<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">check_zero_copy_kv()</span></code> describes.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">propagate_device_config.skip_h2d_for_method_inputs</span></code> is <em>refused</em>,
+wherever it is written – in the single <code class="docutils literal notranslate"><span class="pre">PropagateDeviceConfig</span></code> or in a
+per-method dict of them – and on every value <code class="docutils literal notranslate"><span class="pre">PropagateDevicePass</span></code>
+reads as on rather than only on <code class="docutils literal notranslate"><span class="pre">True</span></code>: it tests the field for truth
+without ever resolving it per method, so any non-empty dict is on for
+every method, one of <code class="docutils literal notranslate"><span class="pre">False</span></code> included. It is ExecuTorch’s own un-staging
+of method inputs, and it requires each placeholder it un-stages to have
+exactly one user. A rewired cache always has two – the delegate, and the
+graph output it is its own mutation result for – so
+<code class="docutils literal notranslate"><span class="pre">PropagateDevicePass</span></code> raises on every zero-copy graph. Returning the
+option unchanged would hand back a config that cannot finalize at all;
+this says so here instead, where the caller can act on it.</p></li>
+</ul>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>Finalizing a <code class="docutils literal notranslate"><span class="pre">zero_copy_kv=True</span></code> program <em>without</em> this config leaves
+the engine writing a per-call staging copy that is then discarded, so
+the buffer never updates – for a KV cache, wrong output rather than a
+crash. <strong>Nothing stops that on the two-step path.</strong> <code class="docutils literal notranslate"><span class="pre">to_executorch</span></code>
+belongs to ExecuTorch and finalizes whatever config it is handed, so
+pairing the two calls is yours to get right, and so is handing the
+finalized program to <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">check_zero_copy_kv()</span></code> afterwards – which is
+what catches the placements this config cannot settle.
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.save(...,</span> <span class="pre">zero_copy_kv=True)</span></code> owns both ends and does
+both for you.</p>
+<p><code class="docutils literal notranslate"><span class="pre">save(...,</span> <span class="pre">zero_copy_kv=True)</span></code> installs this pass itself, so handing
+it the result of this function as <code class="docutils literal notranslate"><span class="pre">backend_config</span></code> applies the pass
+twice. That is redundant rather than an error – the second run finds
+the buffers already wired straight to their delegates and changes
+nothing – but the two entry points are alternatives: use one or the
+other.</p>
+</div>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>config</strong> (<em>Optional</em><em>[</em><em>executorch.exir.ExecutorchBackendConfig</em><em>]</em>) – The
+configuration to compose onto. Omit it to start from ExecuTorch’s
+defaults.</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>A new config, every field of
+the given one preserved, whose <code class="docutils literal notranslate"><span class="pre">to_out_var_pass</span></code> un-stages the aliased
+buffers before running the <code class="docutils literal notranslate"><span class="pre">to_out_var_pass</span></code> that was there.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>executorch.exir.ExecutorchBackendConfig</p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>ValueError</strong> – If the configuration sets
+    <code class="docutils literal notranslate"><span class="pre">propagate_device_config.skip_h2d_for_method_inputs</span></code>, which cannot
+    be combined with zero-copy KV.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="torch_tensorrt.executorch.check_zero_copy_kv">
+<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.executorch.</span></span><span class="sig-name descname"><span class="pre">check_zero_copy_kv</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">program</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/executorch/_zero_copy.html#check_zero_copy_kv"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.executorch.check_zero_copy_kv" title="Link to this definition">#</a></dt>
+<dd><p>Raise unless a finalized program really updates its KV buffers in place.</p>
+<p><code class="docutils literal notranslate"><span class="pre">program</span></code> is what <code class="docutils literal notranslate"><span class="pre">to_executorch()</span></code> returns. Both halves of zero-copy do
+nothing quietly when they find nothing to do: <code class="docutils literal notranslate"><span class="pre">zero_copy_kv=True</span></code> warns and
+carries on when the model holds no aliased buffer mutation, and the pass
+<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">unstage_aliased_buffers_pass()</span></code> builds, handed a program with nothing
+marked, un-stages nothing and returns. Neither of those is wrong output – nothing
+removed a copy-back, so the <code class="docutils literal notranslate"><span class="pre">.pte</span></code> stages its cache and updates it like any
+other – but the optimization the caller asked for is silently not there, and
+a caller who reads the successful <code class="docutils literal notranslate"><span class="pre">save</span></code> as proof it is gets neither an
+error nor the speedup. The wrong-output case is the one below: a rewiring
+that did happen and then lost its mark.</p>
+<p>Six shapes are refused: a marked buffer that is not a direct argument of a
+TensorRT delegate carrying the zero-copy compile spec, a stamped delegate
+that takes fewer marked buffers than its own spec says it elided aliased
+outputs – including one in a method with no marked buffer at all, which is
+the lost-mark case – a marked buffer that reaches such a delegate directly
+but is planned in a host arena, one whose placement the program records
+nowhere, one planned in a device arena the program records for another GPU,
+and a program carrying neither a marked buffer nor a stamped delegate in any
+of its methods. The first three are
+what finalizing without <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">zero_copy_backend_config()</span></code> leaves behind –
+all but the lost-mark case folded into the second, which no finalization
+choice produces. That config’s pass gets to all three earlier, off the
+configuration and the graph: it removes the staging copy the first two come
+from, and refuses outright when there is none to remove or when the
+configuration plans nothing onto a device. What it cannot see is the arena
+planning then chose, which is what this reads.</p>
+<p>The spec is what narrows the delegates that count. The mark is put on a
+buffer because one TensorRT engine writes it in place, and only a delegate
+whose own engine elided an aliased output is stamped, so another backend’s
+delegate taking the buffer says nothing about whether the engine did, and
+neither does an unrelated TensorRT engine that happens to read it. Either
+would stand in for the delegate whose write was elided while that one still
+reads a staging copy whose contents are discarded. Being stamped is not
+enough on its own either: in a method that lowers to two of them, one
+stamped delegate holding both caches leaves every marked buffer reaching
+<em>some</em> stamped delegate while the other’s write is still thrown away. So
+each stamped delegate is also counted against its own spec, the same
+cross-check <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">_unstage_aliased_buffers()</span></code> makes, against the same spec and
+with the same fallback: a spec that names none – listing none, or not
+decoding – cannot say how many to expect, so it demands at least one. What
+that count cannot separate is an exact swap – two stamped delegates each
+taking one marked buffer, each the other’s. The mark records only that some
+engine writes the buffer in place, never which one, and the spec lists
+engine output binding names rather than buffers, so there is nothing left to
+match on; that pass has the same blind spot for the same reason.</p>
+<p>Placement is read from where memory planning actually put the buffer – the
+<code class="docutils literal notranslate"><span class="pre">mem_id</span></code> on its <code class="docutils literal notranslate"><span class="pre">TensorSpec</span></code> – rather than from the spec’s own device,
+which does not settle it: <code class="docutils literal notranslate"><span class="pre">PropagateDevicePass</span></code> writes CUDA onto the spec
+of a buffer that reaches a CUDA delegate directly, and
+<code class="docutils literal notranslate"><span class="pre">enable_non_cpu_memory_planning=False</span></code> then plans that same buffer into the
+one host arena, which is the shape whose every <code class="docutils literal notranslate"><span class="pre">execute()</span></code> fails on the
+runtime’s alias-target guard. Two independent grounds answer whether that
+<code class="docutils literal notranslate"><span class="pre">mem_id</span></code> names a host arena. An arena that also holds one of the program’s
+host tensors is one whatever the program records (see
+<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">_host_planned_arenas()</span></code>); failing that, an arena missing from the CUDA
+ones the program <em>does</em> record in <code class="docutils literal notranslate"><span class="pre">non_const_buffer_device</span></code> is one too.</p>
+<p>A placement the program does not record at all is a refusal of its own
+rather than either of those, because it is not an accusation about the
+planner’s choice – a buffer with no <code class="docutils literal notranslate"><span class="pre">mem_id</span></code> was not planned, and a
+program with no <code class="docutils literal notranslate"><span class="pre">non_const_buffer_device</span></code> entries says nothing about any
+of its arenas. It is refused because of what the runtime makes of it:
+<code class="docutils literal notranslate"><span class="pre">MethodMeta::memory_planned_buffer_device</span></code> answers <code class="docutils literal notranslate"><span class="pre">CPU</span></code> for an arena
+the <code class="docutils literal notranslate"><span class="pre">.pte</span></code> records nothing for, so a runner that honours it –
+<code class="docutils literal notranslate"><span class="pre">examples/executorch_reference_runner</span></code> does – backs that arena with host
+memory and the engine then fails the alias-target guard on every call. Only
+<code class="docutils literal notranslate"><span class="pre">apply_algo</span></code> writes that record, so a caller-supplied
+<code class="docutils literal notranslate"><span class="pre">memory_planning_pass</span></code> that does not go through it leaves a <code class="docutils literal notranslate"><span class="pre">.pte</span></code> in
+exactly that state whatever it planned; a planner for a zero-copy cache has
+to leave the record behind, which means going through <code class="docutils literal notranslate"><span class="pre">apply_algo</span></code> with
+<code class="docutils literal notranslate"><span class="pre">enable_non_cpu_memory_planning=True</span></code>. That parameter defaults to
+<code class="docutils literal notranslate"><span class="pre">False</span></code>, and with it off <code class="docutils literal notranslate"><span class="pre">apply_algo</span></code> plans every spec into one CPU
+bucket and writes no record either.</p>
+<p>Where the record does name a GPU it is read as one: an arena recorded for
+<code class="docutils literal notranslate"><span class="pre">cuda:1</span></code> holding a cache whose own spec asks for <code class="docutils literal notranslate"><span class="pre">cuda:0</span></code> is an address
+on the wrong device, which fails the same way a host one does, so the index
+is compared and not only the type. An unrecorded index on either side says
+nothing and is accepted, since the arena’s device type is already settled by
+then.</p>
+<p>Every method is read, not only <code class="docutils literal notranslate"><span class="pre">forward</span></code>. <code class="docutils literal notranslate"><span class="pre">export()</span></code> rewires each method
+on its own, so a check that stopped at <code class="docutils literal notranslate"><span class="pre">forward</span></code> would pass a program whose
+decode had degenerated to staged – and on the prefill/decode pair the user
+guide’s zero-copy example exports it would not get that far, since a
+multi-method program need not have a <code class="docutils literal notranslate"><span class="pre">forward</span></code> at all. Within a method the
+marks and the stamped delegates are enumerated independently and a method is
+passed over only when it carries neither, because the disagreement between
+those two records is the whole subject: starting from the marks and looking
+the delegates up leaves anything recorded only on the delegate side outside
+the walk. The last refusal is about the program rather than about one method,
+matching the warning <code class="docutils literal notranslate"><span class="pre">export()</span></code> emits: a method with no aliased buffer
+mutation of its own is not an error, so a model that rewires only its decode
+step is accepted.</p>
+<p>This reads the graph and the finalized specs, so it says what the program
+does rather than what the passes recorded. It still says nothing about
+whether the engine’s write itself is correct.</p>
+<p><code class="docutils literal notranslate"><span class="pre">save(...,</span> <span class="pre">zero_copy_kv=True)</span></code> runs this for you, before it writes the
+file. The two-step path does not, and this is the limitation of that path:
+<code class="docutils literal notranslate"><span class="pre">export(...,</span> <span class="pre">zero_copy_kv=True)</span></code> hands back an ExecuTorch
+<code class="docutils literal notranslate"><span class="pre">EdgeProgramManager</span></code>, whose <code class="docutils literal notranslate"><span class="pre">to_executorch</span></code> is ExecuTorch’s own and
+finalizes whatever config it is given. So finalizing a zero-copy export
+yourself owes two calls, and nothing enforces either – pass
+<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">zero_copy_backend_config()</span></code> as the config, and hand the program that
+comes back to this before writing the <code class="docutils literal notranslate"><span class="pre">.pte</span></code>. Skipping the config is the
+consequential one: it writes a <code class="docutils literal notranslate"><span class="pre">.pte</span></code> whose caches never update, which is
+what the first three refusals above are.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>program</strong> (<em>executorch.exir.ExecutorchProgramManager</em>) – The finalized program
+<code class="docutils literal notranslate"><span class="pre">to_executorch()</span></code> returned. Every method it holds is read.</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>a program that passes is left exactly as it was.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><em>None</em></p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>RuntimeError</strong> – If the program does not update its KV buffers in place,
+    naming the buffers or delegates and the method each is in.</p>
+</dd>
+</dl>
+</dd></dl>
+
 </section>
 <section id="classes">
 <h2>Classes<a class="headerlink" href="#classes" title="Link to this heading">#</a></h2>
@@ -695,11 +1037,10 @@ further transformation, or <code class="docutils literal notranslate"><span clas
 <p>Only nodes that are torch.ops.tensorrt.execute_engine are supported;
 each such node becomes its own partition so the backend can serialize
 the engine to the same format as the TRT runtime.</p>
-<p>If <cite>compile_specs</cite> does not already contain a <code class="docutils literal notranslate"><span class="pre">target_device</span></code> entry,
-one defaulting to <code class="docutils literal notranslate"><span class="pre">cuda:0</span></code> is auto-appended (mirroring CudaPartitioner).
-Callers targeting a non-default GPU should pre-populate
-<code class="docutils literal notranslate"><span class="pre">compile_specs</span></code> with the desired <code class="docutils literal notranslate"><span class="pre">CompileSpec(&quot;target_device&quot;,</span>
-<span class="pre">b&quot;cuda:&lt;index&gt;&quot;)</span></code> to override the default.</p>
+<p>If <cite>compile_specs</cite> has no <code class="docutils literal notranslate"><span class="pre">target_device</span></code> entry, each partition gets one
+naming the GPU its own engine was built on, or <code class="docutils literal notranslate"><span class="pre">cuda:0</span></code> if that cannot be
+read. A <code class="docutils literal notranslate"><span class="pre">CompileSpec(&quot;target_device&quot;,</span> <span class="pre">b&quot;cuda:&lt;index&gt;&quot;)</span></code> in
+<code class="docutils literal notranslate"><span class="pre">compile_specs</span></code> sets it for every partition instead.</p>
 <p>Note: <code class="docutils literal notranslate"><span class="pre">target_device</span></code> is AOT metadata only – it drives ExecuTorch’s
 PropagateDevicePass tagging at export time. At runtime the C++ backend
 selects the GPU from the device baked into the serialized engine blob,
@@ -709,10 +1050,7 @@ not from this value.</p>
 <dl class="py class">
 <dt class="sig sig-object py" id="torch_tensorrt.executorch.TensorRTBackend">
 <em class="property"><span class="pre">final</span><span class="w"> </span><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">torch_tensorrt.executorch.</span></span><span class="sig-name descname"><span class="pre">TensorRTBackend</span></span><a class="reference internal" href="../_modules/torch_tensorrt/executorch/backend.html#TensorRTBackend"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.executorch.TensorRTBackend" title="Link to this definition">#</a></dt>
-<dd><p>Backend that serializes TensorRT engines for the native ExecuTorch runtime.</p>
-<p>The partition contains a single execute_engine node; we extract the engine
-and metadata and encode them as a standalone blob. The C++ runtime
-backend parses that blob directly without the legacy Torch-TensorRT C++ runtime.</p>
+<dd><p>Serialize standard TensorRT engines for the native TensorRT delegate.</p>
 </dd></dl>
 
 </section>
@@ -738,11 +1076,11 @@ backend parses that blob directly without the legacy Torch-TensorRT C++ runtime.
       </div>
     </a>
     <a class="right-next"
-       href="../cli/torchtrtc.html"
+       href="../cpp_api.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">torchtrtc</p>
+        <p class="prev-next-title">C++ API</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>
@@ -768,6 +1106,8 @@ backend parses that blob directly without the legacy Torch-TensorRT C++ runtime.
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#functions">Functions</a><ul class="visible nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.executorch.export"><code class="docutils literal notranslate"><span class="pre">export()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.executorch.get_edge_compile_config"><code class="docutils literal notranslate"><span class="pre">get_edge_compile_config()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.executorch.zero_copy_backend_config"><code class="docutils literal notranslate"><span class="pre">zero_copy_backend_config()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.executorch.check_zero_copy_kv"><code class="docutils literal notranslate"><span class="pre">check_zero_copy_kv()</span></code></a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#classes">Classes</a><ul class="visible nav section-nav flex-column">

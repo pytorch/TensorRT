@@ -18,7 +18,6 @@ from torch_tensorrt._utils import is_tegra_platform
 from torch_tensorrt.dynamo import CompilationSettings
 from torch_tensorrt.dynamo._compiler import compile_module
 from torch_tensorrt.dynamo.lowering import (
-    filter_decomposition_table,
     get_decompositions,
     post_lowering,
     remove_detach,
@@ -85,26 +84,12 @@ def aot_torch_tensorrt_aten_backend(
             _pretraced_backend, settings=settings, engine_cache=engine_cache
         )
         settings_aot_autograd = {}
-        settings_aot_autograd["decompositions"] = filter_decomposition_table(
-            get_decompositions(
-                settings.enable_experimental_decompositions,
-                settings.decompose_attention,
-                settings.use_distributed_mode_trace,
-                use_fp32_acc=settings.use_fp32_acc,
-            ),
-            gm,
+        settings_aot_autograd["decompositions"] = get_decompositions(
+            settings.enable_experimental_decompositions,
+            settings.decompose_attention,
+            settings.use_distributed_mode_trace,
+            settings.use_fp32_acc,
         )
-        # This is added since detach lowering leads to alias nodes
-        # Error - View operation returned a tensor that is the same as the input base tensor
-        # torch nop_decompositions in torch/_decomp/decompositions.py
-        # transpose key deleted since not desirable to lower it to permute
-        to_delete = {
-            key
-            for key in settings_aot_autograd["decompositions"]
-            if "detach" in key._name
-        }
-        for key in to_delete:
-            del settings_aot_autograd["decompositions"][key]
 
         return aot_autograd(
             fw_compiler=_pretraced_backend_autograd,
@@ -139,18 +124,11 @@ def aot_torch_tensorrt_aten_backend(
         _pretraced_backend_autograd = functools.partial(
             _pretraced_backend, settings=aot_settings, engine_cache=engine_cache
         )
-        aot_decomps = filter_decomposition_table(
-            get_decompositions(
-                settings.enable_experimental_decompositions,
-                settings.decompose_attention,
-                use_fp32_acc=settings.use_fp32_acc,
-            ),
-            gm,
+        aot_decomps = get_decompositions(
+            settings.enable_experimental_decompositions,
+            settings.decompose_attention,
+            use_fp32_acc=settings.use_fp32_acc,
         )
-        # Remove detach decompositions to avoid alias node errors.
-        to_delete = {k for k in aot_decomps if "detach" in k._name}
-        for k in to_delete:
-            del aot_decomps[k]
         return aot_autograd(
             fw_compiler=_pretraced_backend_autograd,
             decompositions=aot_decomps,
@@ -339,20 +317,22 @@ def _pretraced_backend(
             # can handle dynamic shapes natively (mirroring how torch
             # inductor lets aot_autograd resolve them).
             if not settings.use_distributed_mode_trace:
-                gm = aot_export_joint_simple(
-                    gm,
-                    sample_inputs,
-                    trace_joint=False,
-                    decompositions=filter_decomposition_table(
-                        get_decompositions(
+                # Executing the generated forward loses node provenance during
+                # retracing. The interpreter preserves each source node's
+                # module stack on its decomposed ATen operations, so explicit
+                # module exclusions still apply after AOTAutograd.
+                with torch.fx.traceback.preserve_node_meta():
+                    gm = aot_export_joint_simple(
+                        torch.fx.Interpreter(gm).run,
+                        sample_inputs,
+                        trace_joint=False,
+                        decompositions=get_decompositions(
                             settings.enable_experimental_decompositions,
                             settings.decompose_attention,
                             settings.use_distributed_mode_trace,
-                            use_fp32_acc=settings.use_fp32_acc,
+                            settings.use_fp32_acc,
                         ),
-                        gm,
-                    ),
-                )
+                    )
 
             # Remove sym_int placeholders and inputs *after* AOT tracing
             # so we don't inject sym_size nodes that confuse the tracer.
@@ -380,6 +360,12 @@ def _pretraced_backend(
                     "strip_engine_weights=True is not supported for torch.compile(). It will be set to False automatically."
                 )
                 settings.strip_engine_weights = False
+            if settings.release_weights_after_build:
+                logger.warning(
+                    "release_weights_after_build=True is not supported for torch.compile(), which runs the "
+                    "graph in PyTorch if a build fails. It will be set to False automatically."
+                )
+                settings.release_weights_after_build = False
 
             trt_compiled = compile_module(
                 gm,

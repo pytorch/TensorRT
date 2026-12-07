@@ -7,7 +7,7 @@ Torch-TensorRT
 [![Documentation](https://img.shields.io/badge/docs-master-brightgreen)](https://nvidia.github.io/Torch-TensorRT/)
 [![pytorch](https://img.shields.io/badge/PyTorch-2.14-green)](https://download.pytorch.org/whl/nightly/cu134)
 [![cuda](https://img.shields.io/badge/CUDA-13.4-green)](https://developer.nvidia.com/cuda-downloads)
-[![trt](https://img.shields.io/badge/TensorRT-11.3.0-green)](https://github.com/nvidia/tensorrt)
+[![trt](https://img.shields.io/badge/TensorRT-11.5.0-green)](https://github.com/nvidia/tensorrt)
 [![license](https://img.shields.io/badge/license-BSD--3--Clause-blue)](./LICENSE)
 [![Linux x86-64 Nightly Wheels](https://github.com/pytorch/TensorRT/actions/workflows/build-test-linux-x86_64.yml/badge.svg?branch=nightly)](https://github.com/pytorch/TensorRT/actions/workflows/build-test-linux-x86_64.yml)
 [![Linux SBSA Nightly Wheels](https://github.com/pytorch/TensorRT/actions/workflows/build-test-linux-aarch64.yml/badge.svg?branch=nightly)](https://github.com/pytorch/TensorRT/actions/workflows/build-test-linux-aarch64.yml)
@@ -64,8 +64,8 @@ model = MyModel().eval().cuda() # define your model here
 inputs = [torch.randn((1, 3, 224, 224)).cuda()] # define a list of representative inputs here
 
 trt_gm = torch_tensorrt.compile(model, ir="dynamo", inputs=inputs)
-torch_tensorrt.save(trt_gm, "trt.ep", inputs=inputs) # PyTorch only supports Python runtime for an ExportedProgram. For C++ deployment, use a TorchScript file
-torch_tensorrt.save(trt_gm, "trt.ts", output_format="torchscript", inputs=inputs)
+torch_tensorrt.save(trt_gm, "trt.ep", inputs=inputs)
+# For C++ deployment, export with torch_tensorrt.executorch.export.
 ```
 
 #### Step 2: Deploy
@@ -123,7 +123,7 @@ These are the following dependencies used to verify the testcases. Torch-TensorR
 - Bazel 8.1.1
 - Libtorch 2.16.0.dev (latest nightly)
 - CUDA 13.4
-- TensorRT 11.3.0.99
+- TensorRT 11.5.0.63
 
 ## Deprecation Policy
 

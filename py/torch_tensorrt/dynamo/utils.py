@@ -4,20 +4,20 @@
 from __future__ import annotations
 
 import ctypes
+import difflib
 import functools
 import gc
-import importlib.util
 import logging
 import os
 import platform
 import sys
-import warnings
 from dataclasses import fields, replace
 from enum import Enum
 from typing import (
     TYPE_CHECKING,
     Any,
     Callable,
+    Collection,
     Dict,
     List,
     Optional,
@@ -31,6 +31,7 @@ import psutil
 import sympy
 import tensorrt as trt
 import torch
+from packaging import version
 from torch._subclasses.fake_tensor import FakeScriptObject, FakeTensor
 from torch.fx.experimental.proxy_tensor import unset_fake_temporarily
 from torch.utils._sympy.numbers import int_oo
@@ -43,14 +44,72 @@ from torch_tensorrt.dynamo import _defaults
 from torch_tensorrt.dynamo._defaults import default_device
 from torch_tensorrt.dynamo._settings import CompilationSettings
 
-from packaging import version
-
 from .types import TRTDataType
 
 if TYPE_CHECKING:
     from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
 
 logger = logging.getLogger(__name__)
+
+# When a compiler setting is removed, add a tuple to this dict with the removed option as the key and the reason as the value.
+_REMOVED_COMPILER_KWARGS = {
+    "debug": (
+        "Use `with torch_tensorrt.dynamo.Debugger(...)` to wrap the compilation "
+        "call instead."
+    ),
+    "enable_cross_compile_for_windows": (
+        "Use `torch_tensorrt.dynamo.cross_compile_for_windows()` instead."
+    ),
+    "enabled_precisions": (
+        "Dynamo compilation is strongly typed and uses the precisions in the "
+        "model. Use the autocast options to change model precision."
+    ),
+    "make_refittable": ("Use `immutable_weights=False` to build a refittable engine."),
+    "refit": "Use `immutable_weights=False` to build a refittable engine.",
+    "truncate_long_and_double": (
+        "Use `truncate_double` instead; int64 is now natively supported."
+    ),
+    "use_explicit_typing": (
+        "Dynamo compilation is now always strongly typed, so this option is "
+        "no longer necessary."
+    ),
+    "use_python_runtime": (
+        "The Python and C++ runtimes have been merged; the runtime is selected "
+        "automatically based on whether the C++ Torch-TensorRT runtime is available."
+    ),
+}
+
+
+def validate_compiler_options(
+    kwargs: Dict[str, Any],
+    valid_options: Collection[str],
+    api_name: str,
+) -> None:
+    """Reject removed, misspelled, or unsupported compiler options."""
+    removed_options = _REMOVED_COMPILER_KWARGS.keys() & kwargs.keys()
+    if removed_options:
+        raise TypeError(
+            "The following compiler options have been removed:\n- "
+            + "\n- ".join(
+                f"`{option}` has been removed. {_REMOVED_COMPILER_KWARGS[option]}"
+                for option in sorted(removed_options)
+            )
+        )
+
+    unexpected_options = kwargs.keys() - set(valid_options)
+    if not unexpected_options:
+        return
+
+    option = sorted(unexpected_options)[0]
+    suggestion = difflib.get_close_matches(
+        option, sorted(valid_options), n=1, cutoff=0.6
+    )
+    suggestion_text = f" Did you mean '{suggestion[0]}'?" if suggestion else ""
+    raise TypeError(
+        f"{api_name}() got an unexpected keyword argument "
+        f"'{option}'.{suggestion_text}"
+    )
+
 
 COSINE_THRESHOLD = 0.99
 DYNAMIC_DIM = -1
@@ -152,10 +211,24 @@ def unified_dtype_converter(
         raise TypeError("%s is not a supported dtype" % dtype)
 
 
+def _module_occupies_cuda(module: torch.nn.Module) -> bool:
+    """True if any parameter or buffer still lives on CUDA."""
+    for tensor in module.parameters():
+        if tensor.is_cuda:
+            return True
+    for tensor in module.buffers():
+        if tensor.is_cuda:
+            return True
+    return False
+
+
 def deallocate_module(
     module: torch.nn.Module, release_every_bytes: int = 1 << 30
 ) -> None:
     """Move ``module``'s parameters and buffers to the CPU and release their GPU memory.
+
+    No-op when nothing is on CUDA, so a second call after compile() already
+    offloaded (and CPU-only compiles) skip the move, ``empty_cache``, and ``gc``.
 
     ``module.to("cpu")`` leaves every freed block in PyTorch's CUDA cache until it
     returns, so for the length of the move the process holds both the GPU and the CPU
@@ -163,6 +236,9 @@ def deallocate_module(
     Instead the cache is emptied each time ``release_every_bytes`` have moved, so the
     GPU copy shrinks as the CPU copy grows.
     """
+    if not torch.cuda.is_available() or not _module_occupies_cuda(module):
+        return
+
     moved_since_release = 0
 
     def to_cpu(t: torch.Tensor) -> torch.Tensor:
@@ -205,8 +281,7 @@ def pin_torch_executed_state(module: torch.nn.Module, device: torch.device) -> N
 def _move_attr(module: torch.nn.Module, target: str, device: torch.device) -> None:
     prefix, _, name = target.rpartition(".")
     owner = module.get_submodule(prefix)
-    # A target can be missing: compile_module deletes the root _frozen_param attributes.
-    value = getattr(owner, name, None)
+    value = getattr(owner, name)
     if isinstance(value, torch.nn.Parameter):
         # nn.Module.to() sets .data in the same way. The source model holds this same
         # Parameter, so the source model sees the move too.
@@ -770,39 +845,9 @@ def parse_dynamo_kwargs(
         if "options" in kwargs and len(kwargs) == 1:
             kwargs = kwargs["options"]
 
-        if "use_python_runtime" in kwargs:
-            warnings.warn(
-                'torch.compile option "use_python_runtime" was removed; use '
-                "the Python runtime is now selected automatically when the C++ extension is unavailable.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            kwargs = {k: v for k, v in kwargs.items() if k != "use_python_runtime"}
-
-        if "truncate_long_and_double" in kwargs:
-            if (
-                "truncate_double" in kwargs
-                and kwargs["truncate_double"] is not _defaults.TRUNCATE_DOUBLE
-            ):
-                raise ValueError(
-                    'Provided configuration for "truncate_double" and deprecated API "truncate_long_and_double". '
-                    'Please only use "truncate_double".'
-                )
-            else:
-                kwargs["truncate_double"] = kwargs["truncate_long_and_double"]
-                warnings.warn(
-                    'Compiler option "truncate_long_and_double" is deprecated in favor of "truncate_double" as int64 is now natively supported. '
-                    "This option will be removed in the next version.",
-                    DeprecationWarning,
-                    stacklevel=2,
-                )
-                del kwargs[
-                    "truncate_long_and_double"
-                ]  # Remove deprecated key after handling
-
         valid_attrs = {attr.name for attr in fields(settings)}
-        valid_kwargs = {k: v for k, v in kwargs.items() if k in valid_attrs}
-        settings = replace(settings, **valid_kwargs)
+        validate_compiler_options(kwargs, valid_attrs, "torch.compile")
+        settings = replace(settings, **kwargs)
 
     # Ensure device is a torch_tensorrt Device
     settings.device = to_torch_tensorrt_device(settings.device)
@@ -1065,10 +1110,11 @@ def get_cpu_memory_usage() -> Any:
 def release_host_and_device_memory() -> None:
     gc.collect()
     if torch.cuda.is_available():
+        # One sync so builder work has finished before empty_cache; a second
+        # sync after ipc_collect does not free extra blocks.
         torch.cuda.synchronize()
         torch.cuda.empty_cache()
         torch.cuda.ipc_collect()
-        torch.cuda.synchronize()
 
     trim_host_heap()
 
@@ -1106,19 +1152,13 @@ def trim_host_heap() -> None:
 
 def is_quantized_by_modelopt(model: torch.nn.Module) -> bool:
     """
-    Check if the model has been quantized by NVIDIA ModelOpt library.
-    If ModelOpt is installed, use its function to check if the model is quantized.
-    Otherwise, do name/module-string checks. A caveat is that it can break if ModelOpt renames things.
+    Check for ModelOpt quantizers without importing the optional ModelOpt library.
     """
-    if importlib.util.find_spec("modelopt") is not None:
-        from modelopt.torch.quantization.utils import is_quantized
-
-        return bool(is_quantized(model))
-
     for m in model.modules():
-        cls = type(m)
-        if cls.__name__ == "TensorQuantizer" and cls.__module__.startswith(
-            "modelopt.torch.quantization"
+        if any(
+            cls.__name__ == "TensorQuantizer"
+            and cls.__module__.startswith("modelopt.torch.quantization")
+            for cls in type(m).__mro__
         ):
             return True
     return False

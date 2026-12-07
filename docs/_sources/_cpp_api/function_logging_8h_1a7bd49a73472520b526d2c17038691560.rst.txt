@@ -1,0 +1,14 @@
+.. _exhale_function_logging_8h_1a7bd49a73472520b526d2c17038691560:
+
+Function torch_tensorrt::logging::set_is_colored_output_on
+==========================================================
+
+- Defined in :ref:`file_cpp_include_torch_tensorrt_logging.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::logging::set_is_colored_output_on(bool)
+   :project: Torch-TensorRT

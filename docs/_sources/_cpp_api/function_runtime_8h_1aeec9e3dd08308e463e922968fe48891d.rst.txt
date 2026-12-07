@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1aeec9e3dd08308e463e922968fe48891d:
+
+Function torch_tensorrt::core::runtime::get_multi_device_safe_mode
+==================================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::get_multi_device_safe_mode()
+   :project: Torch-TensorRT

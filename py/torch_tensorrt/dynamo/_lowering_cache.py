@@ -33,7 +33,8 @@ from torch_tensorrt.dynamo.utils import canonicalize_setting_value
 
 logger = logging.getLogger(__name__)
 
-_CACHE_FORMAT_VERSION = 1
+# Version 2 uses main's one-shot decomposition and alias-removal pipeline.
+_CACHE_FORMAT_VERSION = 2
 # Prefix blob keys so graph entries can share a BaseEngineCache with engines
 # without colliding. Underscore (not colon) so DiskEngineCache can use the key
 # as a directory name on Windows.
@@ -603,6 +604,7 @@ class DiskLoweringCache:
             torch.__version__,
             torch_tensorrt_version,
             trt.__version__,
+            exported_program.dialect,
             _canonical_graph(exported_program.graph_module, node_ids),
             _canonical_signature(exported_program, node_ids),
             str(exported_program.range_constraints),

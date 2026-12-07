@@ -93,7 +93,15 @@ keep in FP32 precision to maintain model accuracy while benefiting from reduced 
 Torch-TensorRT Autocast also supports users to specify which nodes to exclude from Autocast, considering some nodes
 might be more sensitive to affecting accuracy. In addition, Torch-TensorRT Autocast can cooperate with PyTorch Autocast,
 allowing users to use both PyTorch Autocast and Torch-TensorRT Autocast in the same model. Torch-TensorRT Autocast
-respects the precision of the nodes within PyTorch Autocast context.
+respects the precision of the nodes within PyTorch Autocast context. To let Torch-TensorRT Autocast choose the
+precision inside those contexts too, set ``autocast_model_regions="reclassify"``.
+``"reclassify_all"`` also lets it choose inside the contexts with ``enabled=False``. Some models use those
+contexts to keep ops in FP32 for correctness, so check the accuracy, and keep such a context in FP32 by adding
+the path of its module, as ``named_modules()`` gives it, to ``autocast_excluded_nodes`` as a full match,
+such as ``^rotary$``. That keeps the ops the module runs directly in FP32, but not those of its submodules.
+Casts to FP32 that the model writes itself, such as ``x.float()``, stay in the graph too. Between two ops that run in
+the low precision type, such a cast adds a round trip through FP32 to the graph. TensorRT removes most of these when it
+builds the engine, and ``autocast_model_casts="reclassify"`` removes them from the graph already.
 
 To enable Torch-TensorRT Autocast, we need to set ``enable_autocast=True``.
 On top of that, we can also specify the precision of the nodes to reduce to by ``autocast_low_precision_type``,

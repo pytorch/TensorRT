@@ -1,10 +1,14 @@
 import unittest
+from dataclasses import dataclass
+from itertools import product
+from typing import Optional
 from unittest import mock
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import torch_tensorrt as torchtrt
+from parameterized import parameterized
 from torch.testing._internal.common_utils import TestCase, run_tests
 from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt.dynamo._settings import CompilationSettings
@@ -12,12 +16,98 @@ from torch_tensorrt.dynamo.conversion._TRTInterpreter import (
     TRTInterpreter,
     set_rtx_compute_capabilities,
 )
+from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
+    convolution_capability_validator,
+)
 
 TURING = (7, 5)
+_CONV3D_TARGETS = (None, (TURING,), ((8, 0), TURING))
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Conv3dCase:
+    dtype: torch.dtype
+    groups: int = 1
+    padded: bool = False
+    targets: Optional[tuple[tuple[int, int], ...]] = None
+    dynamic: bool = False
+    stride: int = 1
+
+    @property
+    def name(self) -> str:
+        precision = {
+            torch.float64: "fp64",
+            torch.float32: "fp32",
+            torch.float16: "fp16",
+        }[self.dtype]
+        if self.targets is None:
+            target = "native"
+        elif self.targets == (TURING,):
+            target = "turing"
+        else:
+            target = "mixed"
+        padding = "padded" if self.padded else "plain"
+        shape = "dynamic" if self.dynamic else "static"
+        return (
+            f"{precision}_groups_{self.groups}_{padding}_{target}_{shape}"
+            f"_stride_{self.stride}"
+        )
+
+
+def _forward_conv3d_cases() -> list[tuple[str, _Conv3dCase]]:
+    dtype_groups = (
+        (torch.float64, 1),
+        (torch.float32, 1),
+        (torch.float32, 2),
+        (torch.float16, 1),
+        (torch.float16, 2),
+        (torch.float16, 4),
+    )
+    cases = []
+    for (dtype, groups), padded, targets, dynamic in product(
+        dtype_groups, (False, True), _CONV3D_TARGETS, (False, True)
+    ):
+        case = _Conv3dCase(
+            dtype=dtype,
+            groups=groups,
+            padded=padded,
+            targets=targets,
+            dynamic=dynamic,
+        )
+        cases.append((case.name, case))
+    return cases
+
+
+def _transposed_conv3d_cases(*, dynamic: bool = False) -> list[tuple[str, _Conv3dCase]]:
+    dtypes = (
+        (torch.float64, torch.float32)
+        if dynamic
+        else (torch.float64, torch.float32, torch.float16)
+    )
+    group_counts = (1,) if dynamic else (1, 2)
+    cases = []
+    for dtype, targets, stride, groups in product(
+        dtypes, _CONV3D_TARGETS, (1, 2), group_counts
+    ):
+        case = _Conv3dCase(
+            dtype=dtype,
+            groups=groups,
+            targets=targets,
+            dynamic=dynamic,
+            stride=stride,
+        )
+        cases.append((case.name, case))
+    return cases
 
 
 def _is_turing() -> bool:
     return torch.cuda.is_available() and torch.cuda.get_device_capability() == TURING
+
+
+def _turing_and_current_targets():
+    # Turing drives the capability guards; the current GPU must also be targeted
+    # because compilation deserializes the engine locally before returning it.
+    return list(dict.fromkeys([TURING, torch.cuda.get_device_capability()]))
 
 
 def _trt_submodule_count(compiled) -> int:
@@ -44,18 +134,18 @@ class Addmm(nn.Module):
 
 
 class Conv3d(nn.Module):
-    def __init__(self):
+    def __init__(self, groups=1):
         super().__init__()
-        self.conv = nn.Conv3d(4, 8, 3, padding=1)
+        self.conv = nn.Conv3d(4, 8, 3, padding=1, groups=groups)
 
     def forward(self, x):
         return self.conv(x)
 
 
 class ConvTranspose3d(nn.Module):
-    def __init__(self):
+    def __init__(self, stride=1, groups=1):
         super().__init__()
-        self.conv = nn.ConvTranspose3d(4, 8, 3, padding=1)
+        self.conv = nn.ConvTranspose3d(4, 8, 3, stride=stride, padding=1, groups=groups)
 
     def forward(self, x):
         return self.conv(x)
@@ -71,16 +161,11 @@ class Conv2d(nn.Module):
 
 
 class PaddedConv3d(nn.Module):
-    """A conv3d the 3D-conv guard never sees as a convolution.
+    """Apply asymmetric padding before a 3D convolution."""
 
-    fuse_pad_into_convolution folds the pad into the conv and rewrites the pair as
-    tensorrt::conv_asym_pad, erasing the aten.convolution node. It fires for any
-    zero-fill, non-negative pad -- asymmetry is not required.
-    """
-
-    def __init__(self):
+    def __init__(self, groups=1):
         super().__init__()
-        self.conv = nn.Conv3d(4, 8, 3, padding=0)
+        self.conv = nn.Conv3d(4, 8, 3, padding=0, groups=groups)
 
     def forward(self, x):
         return self.conv(F.pad(x, (1, 1, 1, 1, 2, 0)))
@@ -155,12 +240,10 @@ def _cdist_inputs(rows1, rows2, dtype=torch.float32):
     "Turing capability guards only apply to TensorRT-RTX",
 )
 class TestTuringCapabilityGuards(TestCase):
-    """TensorRT-RTX cannot serve some ops on Turing (SM 7.5); they must fall back.
+    """Verify PyTorch fallback for operations that TRT-RTX cannot execute on Turing.
 
-    Per the TensorRT-RTX support matrix, Turing does not support FP32 GEMMs or 3D
-    convolutions, and it has no bfloat16 hardware. Without a fallback these produce a
-    null execution context, a segfault, or -- for dynamic-shape FP32 GEMMs -- a
-    silently all-zero result.
+    Turing rejects FP32 GEMMs, FP32 3D convolution, FP32 3D deconvolution, grouped FP16 3D convolution, and bfloat16.
+    Without fallback, these operations can cause compile failures, crashes, or incorrect results.
     """
 
     def _compile(self, mod, inputs, **kwargs):
@@ -171,7 +254,6 @@ class TestTuringCapabilityGuards(TestCase):
             min_block_size=1,
             cache_built_engines=False,
             reuse_cached_engines=False,
-            use_python_runtime=True,
             **kwargs,
         )
 
@@ -190,12 +272,14 @@ class TestTuringCapabilityGuards(TestCase):
 
     # -- declared-target tests: these run on ANY GPU ------------------------------
     # Declaring Turing as a build target must produce Turing's partitioning even on
-    # non-Turing hardware. This is what makes the guards testable without a Turing GPU.
+    # non-Turing hardware. Include the current GPU so engines can also load locally.
 
     def test_declared_turing_target_falls_back_fp32_gemm(self):
         mod = MatMul()
         inputs = (torch.randn(4, 8).cuda(), torch.randn(8, 16).cuda())
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertEqual(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
@@ -207,14 +291,18 @@ class TestTuringCapabilityGuards(TestCase):
             torch.randn(4, 5).cuda(),
             torch.randn(5, 6).cuda(),
         )
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertEqual(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
     def test_declared_turing_target_falls_back_conv3d(self):
         mod = Conv3d()
         inputs = (torch.randn(1, 4, 8, 8, 8).cuda(),)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertEqual(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
@@ -224,14 +312,18 @@ class TestTuringCapabilityGuards(TestCase):
             torch.randn(4, 8, dtype=torch.half).cuda(),
             torch.randn(8, 16, dtype=torch.half).cuda(),
         )
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertGreater(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
     def test_declared_turing_target_keeps_conv2d_on_trt(self):
         mod = Conv2d()
         inputs = (torch.randn(1, 4, 16, 16).cuda(),)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertGreater(_trt_submodule_count(compiled), 0)
 
     def test_declared_turing_target_falls_back_padded_conv3d(self):
@@ -239,7 +331,9 @@ class TestTuringCapabilityGuards(TestCase):
         # node the conv guard keys on no longer exists.
         mod = PaddedConv3d()
         inputs = (torch.randn(1, 4, 8, 8, 8).cuda(),)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertEqual(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
@@ -247,21 +341,139 @@ class TestTuringCapabilityGuards(TestCase):
         # Only rank 3 is rejected; the fused op must keep serving 2D.
         mod = PaddedConv2d()
         inputs = (torch.randn(1, 4, 16, 16).cuda(),)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertGreater(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
-    def test_declared_turing_target_keeps_transposed_conv3d_on_trt(self):
-        # Transposed 3D convolution is a distinct layer and does work on Turing.
+    def test_declared_turing_target_falls_back_fp32_transposed_conv3d(self):
+        # TensorRT-RTX rejects FP32 3D deconvolution when SM75 is any build target.
         mod = ConvTranspose3d()
         inputs = (torch.randn(1, 4, 8, 8, 8).cuda(),)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
-        self.assertGreater(_trt_submodule_count(compiled), 0)
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
+        self.assertEqual(_trt_submodule_count(compiled), 0)
+        self._assert_matches_eager(mod, compiled, inputs)
+
+    @parameterized.expand(_forward_conv3d_cases())
+    def test_forward_conv3d(self, _, case: _Conv3dCase):
+        targets = list(case.targets) if case.targets is not None else None
+        targets_turing = _is_turing() if targets is None else TURING in targets
+        if targets is not None:
+            targets = list(
+                dict.fromkeys([*targets, torch.cuda.get_device_capability()])
+            )
+        mod = (
+            (PaddedConv3d if case.padded else Conv3d)(groups=case.groups)
+            .eval()
+            .cuda()
+            .to(case.dtype)
+        )
+        batch_size = 2 if case.dynamic else 1
+        inputs = (torch.randn(batch_size, 4, 6, 6, 6, dtype=case.dtype).cuda(),)
+        if case.dynamic:
+            batch = torch.export.Dim("batch", min=1, max=4)
+            ep = torch.export.export(mod, inputs, dynamic_shapes=({0: batch},))
+            compiled = torchtrt.dynamo.compile(
+                ep,
+                inputs=[
+                    torchtrt.Input(
+                        min_shape=(1, 4, 6, 6, 6),
+                        opt_shape=(2, 4, 6, 6, 6),
+                        max_shape=(4, 4, 6, 6, 6),
+                        dtype=case.dtype,
+                    )
+                ],
+                min_block_size=1,
+                cache_built_engines=False,
+                reuse_cached_engines=False,
+                target_compute_capabilities=targets,
+                truncate_double=case.dtype == torch.float64,
+            )
+        else:
+            compiled = self._compile(
+                mod,
+                inputs,
+                target_compute_capabilities=targets,
+                truncate_double=case.dtype == torch.float64,
+            )
+        rejected = targets_turing and (
+            case.dtype in (torch.float32, torch.float64) or case.groups > 1
+        )
+        self.assertEqual(_trt_submodule_count(compiled), 0 if rejected else 1)
+        for batch_size in ((1, 2, 4) if case.dynamic else (1,)):
+            with self.subTest(batch_size=batch_size):
+                self._assert_matches_eager(
+                    mod,
+                    compiled,
+                    (torch.randn(batch_size, 4, 6, 6, 6, dtype=case.dtype).cuda(),),
+                )
+
+    @parameterized.expand(_transposed_conv3d_cases())
+    def test_transposed_conv3d(self, _, case: _Conv3dCase):
+        targets = list(case.targets) if case.targets is not None else None
+        if case.dtype == torch.float16 and targets is not None:
+            # Include the current GPU because the test executes the FP16 engine.
+            targets = list(
+                dict.fromkeys([*targets, torch.cuda.get_device_capability()])
+            )
+        mod = ConvTranspose3d(stride=case.stride, groups=case.groups).to(case.dtype)
+        inputs = (torch.randn(1, 4, 8, 8, 8, dtype=case.dtype).cuda(),)
+        compiled = self._compile(
+            mod,
+            inputs,
+            target_compute_capabilities=targets,
+            truncate_double=case.dtype == torch.float64,
+        )
+        targets_turing = _is_turing() if targets is None else TURING in targets
+        rejected = case.dtype in (torch.float32, torch.float64) and targets_turing
+        expected_engines = 0 if rejected else 1
+        self.assertEqual(_trt_submodule_count(compiled), expected_engines)
+        self._assert_matches_eager(mod, compiled, inputs)
+
+    @parameterized.expand(_transposed_conv3d_cases(dynamic=True))
+    def test_transposed_conv3d_dynamic(self, _, case: _Conv3dCase):
+        targets = list(case.targets) if case.targets is not None else None
+        mod = ConvTranspose3d(stride=case.stride).eval().cuda().to(case.dtype)
+        inputs = (torch.randn(2, 4, 4, 4, 4, dtype=case.dtype).cuda(),)
+        batch = torch.export.Dim("batch", min=1, max=4)
+        ep = torch.export.export(mod, inputs, dynamic_shapes=({0: batch},))
+        compiled = torchtrt.dynamo.compile(
+            ep,
+            inputs=[
+                torchtrt.Input(
+                    min_shape=(1, 4, 4, 4, 4),
+                    opt_shape=(2, 4, 4, 4, 4),
+                    max_shape=(4, 4, 4, 4, 4),
+                    dtype=case.dtype,
+                )
+            ],
+            min_block_size=1,
+            cache_built_engines=False,
+            reuse_cached_engines=False,
+            target_compute_capabilities=targets,
+            truncate_double=case.dtype == torch.float64,
+        )
+        targets_turing = (
+            _is_turing() if case.targets is None else TURING in case.targets
+        )
+        self.assertEqual(_trt_submodule_count(compiled), 0 if targets_turing else 1)
+        for batch_size in (1, 2, 4):
+            with self.subTest(batch_size=batch_size):
+                self._assert_matches_eager(
+                    mod,
+                    compiled,
+                    (torch.randn(batch_size, 4, 4, 4, 4, dtype=case.dtype).cuda(),),
+                )
 
     def test_declared_turing_target_falls_back_fp32_linear(self):
         mod = Linear()
         inputs = (torch.randn(8, 16).cuda(),)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertEqual(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
@@ -271,7 +483,7 @@ class TestTuringCapabilityGuards(TestCase):
         compiled = self._compile(
             mod,
             inputs,
-            target_compute_capabilities=[TURING],
+            target_compute_capabilities=_turing_and_current_targets(),
             decompose_attention=False,
         )
         self.assertEqual(_trt_submodule_count(compiled), 0)
@@ -283,7 +495,7 @@ class TestTuringCapabilityGuards(TestCase):
         compiled = self._compile(
             mod,
             inputs,
-            target_compute_capabilities=[TURING],
+            target_compute_capabilities=_turing_and_current_targets(),
             decompose_attention=False,
         )
         self.assertEqual(_trt_submodule_count(compiled), 0)
@@ -293,7 +505,9 @@ class TestTuringCapabilityGuards(TestCase):
         # The GEMM guards key on FP32 only; FP16 GEMMs run fine on Turing.
         mod = Linear(dtype=torch.half)
         inputs = (torch.randn(8, 16, dtype=torch.half).cuda(),)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertGreater(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
@@ -301,7 +515,9 @@ class TestTuringCapabilityGuards(TestCase):
         # compute_mode=1 is "always use the matrix multiply", whatever the row count.
         mod = Cdist(compute_mode=1)
         inputs = _cdist_inputs(6, 8)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertEqual(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
@@ -310,17 +526,21 @@ class TestTuringCapabilityGuards(TestCase):
         # more than 25 rows". The validator has to normalise None to 0 as the converter does.
         mod = Cdist()
         inputs = _cdist_inputs(35, 45)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertEqual(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
     def test_declared_turing_target_falls_back_fp16_cdist_p2(self):
         # Unlike every other guard here, this one is not FP32-only: on a T4 the fused
-        # Matmul_MUL_SUB_SQRT_ pattern fails for FP16 operands too, under every
-        # enabled_precisions setting, even though a bare FP16 GEMM runs there fine.
+        # Matmul_MUL_SUB_SQRT_ pattern fails for FP16 operands too, even though a bare
+        # FP16 GEMM runs there fine.
         mod = Cdist(compute_mode=1)
         inputs = _cdist_inputs(6, 8, dtype=torch.half)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertEqual(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
@@ -328,7 +548,9 @@ class TestTuringCapabilityGuards(TestCase):
         # compute_mode=2 is "never use the matrix multiply", so there is no GEMM to reject.
         mod = Cdist(compute_mode=2)
         inputs = _cdist_inputs(35, 45)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertGreater(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
@@ -338,7 +560,9 @@ class TestTuringCapabilityGuards(TestCase):
         # implementation, so for FP16 the fallback raises where TensorRT-RTX succeeds.
         mod = Cdist(compute_mode=0)
         inputs = _cdist_inputs(6, 8)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertGreater(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
@@ -346,7 +570,9 @@ class TestTuringCapabilityGuards(TestCase):
         # Only p == 2 has a matrix-multiply path at all.
         mod = Cdist(p=1.0, compute_mode=0)
         inputs = _cdist_inputs(35, 45)
-        compiled = self._compile(mod, inputs, target_compute_capabilities=[TURING])
+        compiled = self._compile(
+            mod, inputs, target_compute_capabilities=_turing_and_current_targets()
+        )
         self.assertGreater(_trt_submodule_count(compiled), 0)
         self._assert_matches_eager(mod, compiled, inputs)
 
@@ -370,19 +596,28 @@ class TestTuringCapabilityGuards(TestCase):
     # Asserting on the builder config rather than on compile success is what makes these
     # runnable off Turing, where an unset capability drifts silently instead of failing.
 
-    def _compute_capability_counts(self, mod, inputs, **kwargs):
-        """num_compute_capabilities of every builder config this compile produced."""
+    def _compute_capability_counts(self, mod, inputs, *, build_engine=True, **kwargs):
+        """Inspect builder configs, optionally stopping before the engine build."""
         counts = []
         original = TRTInterpreter._populate_trt_builder_config
+
+        class ConfigInspected(Exception):
+            pass
 
         def spy(interpreter, *args, **kwargs_):
             builder_config = original(interpreter, *args, **kwargs_)
             counts.append(builder_config.num_compute_capabilities)
+            if not build_engine:
+                raise ConfigInspected
             return builder_config
 
         with mock.patch.object(TRTInterpreter, "_populate_trt_builder_config", spy):
-            self._compile(mod, inputs, **kwargs)
-        self.assertTrue(counts, "no engine was built, so nothing was asserted")
+            if build_engine:
+                self._compile(mod, inputs, **kwargs)
+            else:
+                with self.assertRaises(ConfigInspected):
+                    self._compile(mod, inputs, **kwargs)
+        self.assertTrue(counts, "no builder config was inspected")
         return counts
 
     def test_refittable_build_targets_a_compute_capability_by_default(self):
@@ -393,14 +628,61 @@ class TestTuringCapabilityGuards(TestCase):
         self.assertTrue(all(count == 1 for count in counts), counts)
 
     def test_declared_target_sets_a_capability_per_declared_target(self):
-        targets = [TURING]
+        # RTX's refittable convolution builder requires a single SM target. Inspect
+        # the actual config produced by compile without asking it to build that engine.
+        targets = _turing_and_current_targets()
         counts = self._compute_capability_counts(
             Conv2d(),
             (torch.randn(1, 4, 8, 8).cuda(),),
             immutable_weights=False,
             target_compute_capabilities=targets,
+            build_engine=False,
         )
         self.assertTrue(all(count == len(targets) for count in counts), counts)
+
+
+@unittest.skipIf(
+    not ENABLED_FEATURES.tensorrt_rtx,
+    "Turing convolution guards only apply to TensorRT-RTX",
+)
+class TestTuringConvolutionValidator(TestCase):
+    """Check the guard's dtype, spatial rank and target boundaries without a GPU."""
+
+    def test_transposed_convolution_support(self):
+        cases = [
+            (3, torch.float32, [TURING], False),
+            (3, torch.float32, [(8, 9), TURING], False),
+            (3, torch.float32, [(8, 9)], True),
+            (3, torch.float16, [TURING], True),
+            (2, torch.float32, [TURING], True),
+            (1, torch.float32, [TURING], True),
+        ]
+        for rank, dtype, targets, supported in cases:
+            with self.subTest(rank=rank, dtype=dtype, targets=targets):
+                graph = torch.fx.Graph()
+                x = graph.placeholder("x")
+                x.meta["val"] = torch.empty(
+                    (1, 4) + (8,) * rank, dtype=dtype, device="meta"
+                )
+                weight = graph.placeholder("weight")
+                node = graph.call_function(
+                    torch.ops.aten.convolution.default,
+                    (
+                        x,
+                        weight,
+                        None,
+                        [1] * rank,
+                        [1] * rank,
+                        [1] * rank,
+                        True,
+                        [0] * rank,
+                        1,
+                    ),
+                )
+                settings = mock.Mock(target_compute_capabilities=targets)
+                self.assertEqual(
+                    convolution_capability_validator(node, settings), supported
+                )
 
 
 class _FakeBuilderConfig:
@@ -490,7 +772,6 @@ class TestTuringNativeFallback(TestCase):
             min_block_size=1,
             cache_built_engines=False,
             reuse_cached_engines=False,
-            use_python_runtime=True,
             **kwargs,
         )
 
@@ -516,7 +797,6 @@ class TestTuringNativeFallback(TestCase):
             min_block_size=1,
             cache_built_engines=False,
             reuse_cached_engines=False,
-            use_python_runtime=True,
         )
         with torch.no_grad():
             out = compiled(a, b)
@@ -543,7 +823,6 @@ class TestTuringNativeFallback(TestCase):
             min_block_size=1,
             cache_built_engines=False,
             reuse_cached_engines=False,
-            use_python_runtime=True,
         )
         with torch.no_grad():
             out = compiled(x)
@@ -570,7 +849,6 @@ class TestTuringNativeFallback(TestCase):
             min_block_size=1,
             cache_built_engines=False,
             reuse_cached_engines=False,
-            use_python_runtime=True,
             decompose_attention=False,
         )
         with torch.no_grad():
@@ -608,7 +886,7 @@ class TestTuringNativeFallback(TestCase):
 
         mod = Add()
         inputs = (torch.randn(4, 8, dtype=torch.bfloat16).cuda(),)
-        compiled = self._compile(mod, inputs, enabled_precisions={torch.bfloat16})
+        compiled = self._compile(mod, inputs)
         self.assertEqual(_trt_submodule_count(compiled), 0)
         with torch.no_grad():
             out = compiled(*inputs)

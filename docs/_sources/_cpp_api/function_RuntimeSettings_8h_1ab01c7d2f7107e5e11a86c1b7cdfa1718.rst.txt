@@ -1,0 +1,14 @@
+.. _exhale_function_RuntimeSettings_8h_1ab01c7d2f7107e5e11a86c1b7cdfa1718:
+
+Function torch_tensorrt::core::runtime::operator<<(std::ostream&, DynamicShapesKernelSpecializationStrategy)
+============================================================================================================
+
+- Defined in :ref:`file_core_runtime_RuntimeSettings.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::operator<<(std::ostream&, DynamicShapesKernelSpecializationStrategy)
+   :project: Torch-TensorRT

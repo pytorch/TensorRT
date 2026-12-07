@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import unittest
+from unittest import mock
 
 import torch
 import torch_tensorrt
 from torch_tensorrt.dynamo.utils import (
+    deallocate_module,
     get_torch_tensor,
     prepare_inputs,
     to_torch_device,
@@ -160,9 +162,7 @@ class TestNoncontiguousArgInputs(unittest.TestCase):
         x = torch.randn(1, 4, 8, device="cuda").transpose(1, 2)
         self.assertFalse(x.is_contiguous())
         ep = torch.export.export(M(), (x,))
-        trt_mod = torch_tensorrt.dynamo.compile(
-            ep, arg_inputs=[x], min_block_size=1, use_python_runtime=True
-        )
+        trt_mod = torch_tensorrt.dynamo.compile(ep, arg_inputs=[x], min_block_size=1)
         with torch.no_grad():
             torch.testing.assert_close(trt_mod(x), M().cuda()(x), rtol=1e-2, atol=1e-2)
 
@@ -178,7 +178,6 @@ class TestNoncontiguousArgInputs(unittest.TestCase):
             ir="dynamo",
             arg_inputs=[x],
             min_block_size=1,
-            use_python_runtime=True,
         )
         with torch.no_grad():
             torch.testing.assert_close(trt_mod(x), M().cuda()(x), rtol=1e-2, atol=1e-2)
@@ -243,6 +242,38 @@ class TestDeprecatedInputsAlias(unittest.TestCase):
 
         with self.assertRaises(AssertionError):
             torch_tensorrt.save(M(), arg_inputs=(), inputs=(torch.randn(2, 3),))
+
+
+class _TinyLinear(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(2, 2)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.linear(x)
+
+
+class TestDeallocateModule(unittest.TestCase):
+    def test_cpu_module_skips_empty_cache(self) -> None:
+        gm = torch.fx.symbolic_trace(_TinyLinear().eval())
+        with mock.patch("torch.cuda.empty_cache") as empty_cache:
+            deallocate_module(gm)
+        empty_cache.assert_not_called()
+        self.assertEqual(next(gm.parameters()).device.type, "cpu")
+
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
+    def test_cuda_module_moves_to_cpu(self) -> None:
+        gm = torch.fx.symbolic_trace(_TinyLinear().eval().cuda())
+        deallocate_module(gm)
+        self.assertEqual(next(gm.parameters()).device.type, "cpu")
+
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
+    def test_second_call_is_noop(self) -> None:
+        gm = torch.fx.symbolic_trace(_TinyLinear().eval().cuda())
+        deallocate_module(gm)
+        with mock.patch("torch.cuda.empty_cache") as empty_cache:
+            deallocate_module(gm)
+        empty_cache.assert_not_called()
 
 
 if __name__ == "__main__":

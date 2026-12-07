@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -177,8 +178,9 @@ class DynamicOutputAllocator : public nvinfer1::IOutputAllocator {
   std::unordered_map<std::string, nvinfer1::Dims> shapes;
 };
 
+/** @brief A deserialized TensorRT engine and its native runtime execution state. */
 struct TRTEngine : torch::CustomClassHolder {
-  // Resource Allocation Strategy
+  /** @brief Select static or dynamic execution context memory allocation. */
   typedef enum { kStatic = 0, kDynamic } ResourceAllocationStrategy;
   // Each engine needs it's own runtime object
   std::shared_ptr<nvinfer1::IRuntime> rt;
@@ -231,10 +233,16 @@ struct TRTEngine : torch::CustomClassHolder {
       const std::unordered_map<std::string, AliasedIOSpec>& aliased_io = {});
 
   TRTEngine(std::vector<std::string> serialized_info);
+  // Same as above, but the TensorRT plan comes from serialized_engine and
+  // serialized_info[ENGINE_IDX] is ignored. Lets callers hand over a plan they already
+  // hold (e.g. a Python bytes object) without copying it into a std::string.
+  TRTEngine(const std::vector<std::string>& serialized_info, std::string_view serialized_engine);
 
+  // serialized_engine is only read during construction, so it may point into a buffer
+  // the caller owns.
   TRTEngine(
       const std::string& mod_name,
-      const std::string& serialized_engine,
+      std::string_view serialized_engine,
       const RTDevice& cuda_device,
       const std::vector<std::string>& in_binding_names,
       const std::vector<std::string>& out_binding_names,
@@ -252,6 +260,11 @@ struct TRTEngine : torch::CustomClassHolder {
   void enable_profiling();
   void set_profile_format(std::string profile_format);
   void disable_profiling();
+  std::string get_profile_path_prefix();
+  void set_profile_path_prefix(const std::string& path);
+  // Apply process-global profiling settings when their generation changes.
+  // Called under ``mu`` before execution or a local profiling change.
+  void sync_global_profiling_state();
   std::string get_engine_layer_info();
   std::string get_serialized_metadata();
 
@@ -299,6 +312,8 @@ struct TRTEngine : torch::CustomClassHolder {
   // explicit ownership makes capture/replay behavior consistent across x86-64
   // and AArch64.
   at::cuda::CUDAGraph cudagraph = {true};
+  // Dynamically allocated workspace that ``cudagraph`` replays write to, kept for as long as the graph.
+  at::Tensor cudagraph_workspace;
   at::cuda::CUDAStream engine_stream = c10::cuda::getDefaultCUDAStream();
   at::cuda::CUDAStream caller_stream = c10::cuda::getDefaultCUDAStream();
   at::cuda::CUDAStream default_stream = c10::cuda::getDefaultCUDAStream();
@@ -332,7 +347,7 @@ struct TRTEngine : torch::CustomClassHolder {
   // method names are exposed via torchbind in register_jit_hooks.cpp
   // (``num_optimization_profiles``, ``_active_profile_index``,
   // ``_auto_select_profiles``, ``set_active_profile``). Index validation lives
-  // in the runtime-agnostic TorchTensorRTModule.resolve_profile_index.
+  // in the runtime-agnostic TorchTensorRTModule.set_optimization_profile.
   int64_t num_optimization_profiles = 1; // cuda_engine->getNbOptimizationProfiles()
   int64_t active_profile_index = 0; // profile currently loaded in exec_ctx
   bool auto_select_profiles = false; // opt-in shape-based selection (per call)
@@ -427,16 +442,20 @@ struct TRTEngine : torch::CustomClassHolder {
   std::string enqueue_profile_path;
   std::string trt_engine_profile_path;
   std::string cuda_graph_debug_path;
+  uint64_t applied_global_profiling_generation = 0;
   std::mutex mu;
   std::unique_ptr<TRTEngineProfiler> trt_engine_profiler;
   ResourceAllocationStrategy resource_allocation_strategy = kStatic;
+  /** @brief Set the context memory allocation strategy for subsequent execution. */
   void set_resource_allocation_strategy(ResourceAllocationStrategy new_strategy);
+  /** @brief Return the current context memory allocation strategy. */
   ResourceAllocationStrategy get_resource_allocation_strategy();
 
   // Owns the canonical `RuntimeSettings` plus the live `IRuntimeConfig` derived
   // from them.
   TRTRuntimeConfig runtime_cfg;
 
+  /** @brief Return this engine's current runtime settings. */
   [[nodiscard]] RuntimeSettings const& runtime_settings() const noexcept {
     return runtime_cfg.settings();
   }
@@ -445,6 +464,11 @@ struct TRTEngine : torch::CustomClassHolder {
   // read the diff result to decide whether to invalidate dependent state. On
   // change, invalidates the live ``IRuntimeConfig`` (the next ``exec_ctx()``
   // getter call rebuilds with the new settings).
+  /**
+   * @brief Update per-engine settings and invalidate dependent execution state.
+   * @param new_settings Settings to apply before the next execution.
+   * @return True if the settings changed; false if the update was a no-op.
+   */
   [[nodiscard]] bool runtime_settings(RuntimeSettings new_settings);
 
   // Whether the engine has any input binding with a dynamic dimension. Computed
@@ -468,8 +492,10 @@ struct TRTEngine : torch::CustomClassHolder {
   // factory throws if creation fails).
   nvinfer1::IExecutionContext* exec_ctx();
 
-  // Drop the live execution context without recreating. The next ``exec_ctx()``
-  // call rebuilds from the current ``runtime_cfg`` settings.
+  // Drop the live execution context, and this engine's own CUDA graph captured
+  // on it with its workspace, without recreating. The next ``exec_ctx()`` call
+  // rebuilds from the current ``runtime_cfg`` settings. If CUDA graphs mode is
+  // on, the next execution records a new graph.
   void invalidate_exec_ctx() noexcept;
 
   // True iff the execution context has been materialized. Probes WITHOUT
@@ -481,6 +507,14 @@ struct TRTEngine : torch::CustomClassHolder {
   }
 
  private:
+  // These apply state without locking or synchronizing. Callers must hold mu,
+  // except during construction or an existing internal context rebuild.
+  void enable_profiling_impl();
+  void disable_profiling_impl();
+  void set_profile_format_impl(TraceFormat format);
+  // Retain the selected format while the profiler is disabled or recreated.
+  TraceFormat profile_format_ = TraceFormat::kPERFETTO;
+
   // Backing storage for the execution context. External code reaches it only
   // through ``exec_ctx()`` / ``invalidate_exec_ctx()`` / ``has_exec_ctx()``.
   std::shared_ptr<nvinfer1::IExecutionContext> exec_ctx_;

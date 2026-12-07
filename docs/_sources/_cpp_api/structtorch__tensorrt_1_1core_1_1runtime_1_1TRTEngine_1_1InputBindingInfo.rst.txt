@@ -1,0 +1,23 @@
+.. _exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo:
+
+Struct TRTEngine::InputBindingInfo
+==================================
+
+- Defined in :ref:`file_core_runtime_TRTEngine.h`
+
+
+Nested Relationships
+--------------------
+
+This struct is a nested type of :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine`.
+
+
+Struct Documentation
+--------------------
+
+
+.. doxygenstruct:: torch_tensorrt::core::runtime::TRTEngine::InputBindingInfo
+   :project: Torch-TensorRT
+   :members:
+   :protected-members:
+   :undoc-members:

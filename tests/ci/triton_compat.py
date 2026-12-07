@@ -48,7 +48,7 @@ def main() -> None:
                 "-q",
                 "-o",
                 "addopts=",
-                "tests/py/kernels/test_triton_op.py",
+                "tests/py/kernel_tests/test_triton_op.py",
             ],
             cwd=Path(__file__).resolve().parents[2],
             env=env,

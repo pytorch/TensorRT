@@ -11,6 +11,7 @@
 #include <cuda_runtime.h>
 #include "NvInfer.h"
 #include "c10/cuda/CUDACachingAllocator.h"
+#include "c10/cuda/CUDAGuard.h"
 #include "c10/cuda/CUDAStream.h"
 #include "torch/csrc/jit/frontend/function_schema_parser.h"
 #include "torch/cuda.h"
@@ -24,7 +25,10 @@
 #include "torch/csrc/distributed/c10d/GroupRegistry.hpp"
 #include "torch/csrc/distributed/c10d/NCCLUtils.hpp"
 #include "torch/csrc/distributed/c10d/ProcessGroup.hpp"
+// Newer PyTorch wheels can expose NCCL2 without the legacy backend.
+#ifdef TORCHTRT_HAS_LEGACY_PROCESS_GROUP_NCCL
 #include "torch/csrc/distributed/c10d/ProcessGroupNCCL.hpp"
+#endif
 #ifdef TORCHTRT_HAS_PROCESS_GROUP_NCCL2
 #include "torch/csrc/distributed/c10d/nccl2/ProcessGroupNCCL.hpp"
 #endif
@@ -37,6 +41,16 @@ namespace runtime {
 namespace {
 // TensorRT marks unspecified dimensions in dynamic-shape engines with -1.
 constexpr int32_t kDynamicDim = -1;
+
+TraceFormat parse_profile_format(const std::string& format) {
+  if (format == "trex") {
+    return TraceFormat::kTREX;
+  }
+  if (format == "perfetto") {
+    return TraceFormat::kPERFETTO;
+  }
+  TORCHTRT_THROW_ERROR("Invalid profile format: " + format);
+}
 
 // Returns true iff any of the listed input bindings (including shape tensors) has a
 // dynamic dimension.
@@ -51,13 +65,15 @@ constexpr int32_t kDynamicDim = -1;
 }
 
 #ifdef ENABLE_TRT_NCCL_COLLECTIVES
-// PyTorch exposes both the legacy ProcessGroupNCCL and the newer nccl2
-// implementation under the built-in "nccl" backend. Both provide the raw
+// PyTorch may expose the legacy ProcessGroupNCCL, nccl2, or both under the
+// built-in "nccl" backend. Both implementations provide the raw
 // ncclComm_t that TensorRT's setCommunicator() expects.
 std::optional<int64_t> get_nccl_comm_ptr(c10d::Backend* backend) {
+#ifdef TORCHTRT_HAS_LEGACY_PROCESS_GROUP_NCCL
   if (auto* legacy_nccl = dynamic_cast<c10d::ProcessGroupNCCL*>(backend)) {
     return legacy_nccl->getCommPtr();
   }
+#endif
 #ifdef TORCHTRT_HAS_PROCESS_GROUP_NCCL2
   if (auto* nccl2 = dynamic_cast<c10d::nccl2::ProcessGroupNCCL*>(backend)) {
     return nccl2->getCommPtr();
@@ -141,9 +157,12 @@ TRTEngine::TRTEngine(
           aliased_io) {}
 
 TRTEngine::TRTEngine(std::vector<std::string> serialized_info)
+    : TRTEngine(serialized_info, serialized_info[ENGINE_IDX]) {}
+
+TRTEngine::TRTEngine(const std::vector<std::string>& serialized_info, std::string_view serialized_engine)
     : TRTEngine(
           serialized_info[NAME_IDX],
-          serialized_info[ENGINE_IDX],
+          serialized_engine,
           RTDevice(serialized_info[DEVICE_IDX]),
           split_serialized_binding_names(serialized_info[INPUT_BINDING_NAMES_IDX]),
           split_serialized_binding_names(serialized_info[OUTPUT_BINDING_NAMES_IDX]),
@@ -169,7 +188,7 @@ TRTEngine::TRTEngine(std::vector<std::string> serialized_info)
 
 TRTEngine::TRTEngine(
     const std::string& mod_name,
-    const std::string& serialized_engine,
+    std::string_view serialized_engine,
     const RTDevice& cuda_device,
     const std::vector<std::string>& _in_binding_names,
     const std::vector<std::string>& _out_binding_names,
@@ -208,7 +227,7 @@ TRTEngine::TRTEngine(
 
   name = slugify(mod_name);
 
-  cuda_engine = make_trt(rt->deserializeCudaEngine(serialized_engine.c_str(), serialized_engine.size()));
+  cuda_engine = make_trt(rt->deserializeCudaEngine(serialized_engine.data(), serialized_engine.size()));
   TORCHTRT_CHECK((cuda_engine.get() != nullptr), "Unable to deserialize the TensorRT engine");
 
   if (get_streamable_device_memory_budget() > 0) {
@@ -366,7 +385,7 @@ TRTEngine::TRTEngine(
   this->setup_optimization_profiles();
 
 #ifndef NDEBUG
-  this->enable_profiling();
+  this->enable_profiling_impl();
 #endif
   LOG_DEBUG(*this);
 
@@ -384,11 +403,12 @@ TRTEngine::TRTEngine(
 }
 
 TRTEngine::~TRTEngine() {
+  // Release the captured graph and context before the TensorRT objects below, which unload the kernels it runs.
+  invalidate_exec_ctx();
   // Disk persistence for runtime caches is owned by the Python side
   // (`RuntimeCacheHandle.save()` invoked from the runtime_cache CM or the engine
   // wrapper). The C++ side just lets refcounts drop.
   trt_engine_profiler.reset();
-  exec_ctx_.reset();
   cuda_engine.reset();
   if (empty_tensor_placeholder) {
     cudaFree(empty_tensor_placeholder);
@@ -397,6 +417,13 @@ TRTEngine::~TRTEngine() {
 }
 
 void TRTEngine::disable_profiling() {
+  std::scoped_lock lock(mu);
+  sync_global_profiling_state();
+  disable_profiling_impl();
+}
+
+void TRTEngine::disable_profiling_impl() {
+  c10::cuda::CUDAGuard device_guard(device_info.id);
   torch::cuda::synchronize(device_info.id);
   profile_execution = false;
   trt_engine_profiler.reset();
@@ -426,9 +453,49 @@ void TRTEngine::dump_engine_layer_info() {
 }
 
 void TRTEngine::enable_profiling() {
+  std::scoped_lock lock(mu);
+  sync_global_profiling_state();
+  enable_profiling_impl();
+}
+
+void TRTEngine::enable_profiling_impl() {
+  c10::cuda::CUDAGuard device_guard(device_info.id);
   profile_execution = true;
   trt_engine_profiler = std::make_unique<TRTEngineProfiler>(name);
+  trt_engine_profiler->set_profile_format(profile_format_);
   exec_ctx()->setProfiler(trt_engine_profiler.get());
+}
+
+std::string TRTEngine::get_profile_path_prefix() {
+  std::scoped_lock lock(mu);
+  return profile_path_prefix;
+}
+
+void TRTEngine::set_profile_path_prefix(const std::string& path) {
+  std::scoped_lock lock(mu);
+  sync_global_profiling_state();
+  profile_path_prefix = path;
+}
+
+void TRTEngine::sync_global_profiling_state() {
+  // The unchanged path is one atomic load. Copy the string-bearing snapshot
+  // under its mutex only after a global setter publishes a new generation.
+  if (get_global_profiling_generation() == applied_global_profiling_generation) {
+    return;
+  }
+  const auto config = get_global_profiling_config();
+
+  profile_path_prefix = config.profile_path_prefix;
+  set_profile_format_impl(parse_profile_format(config.profile_format));
+  if (config.enabled) {
+    if (!profile_execution || trt_engine_profiler == nullptr) {
+      enable_profiling_impl();
+    }
+  } else if (profile_execution) {
+    disable_profiling_impl();
+  }
+
+  applied_global_profiling_generation = config.generation;
 }
 
 void TRTEngine::set_output_tensors_as_unowned(bool enable) {
@@ -440,12 +507,16 @@ bool TRTEngine::are_output_tensors_unowned() {
 }
 
 void TRTEngine::set_profile_format(std::string format) {
-  if (format == "trex") {
-    this->trt_engine_profiler->set_profile_format(TraceFormat::kTREX);
-  } else if (format == "perfetto") {
-    this->trt_engine_profiler->set_profile_format(TraceFormat::kPERFETTO);
-  } else {
-    TORCHTRT_THROW_ERROR("Invalid profile format: " + format);
+  const auto parsed_format = parse_profile_format(format);
+  std::scoped_lock lock(mu);
+  sync_global_profiling_state();
+  set_profile_format_impl(parsed_format);
+}
+
+void TRTEngine::set_profile_format_impl(TraceFormat format) {
+  profile_format_ = format;
+  if (trt_engine_profiler != nullptr) {
+    trt_engine_profiler->set_profile_format(format);
   }
 }
 
@@ -466,9 +537,20 @@ std::vector<at::Tensor> TRTEngine::infer_outputs(std::vector<std::vector<int64_t
   TORCHTRT_CHECK(
       (in_binding_names.size() == input_shapes.size()),
       "The number of input shapes provided doesn't match with the number of input names registered.");
-  // Set all input shapes
+  // TensorRT accepts a shape that fits any optimization profile, not only the
+  // active one, so this needs no profile selection.
   for (size_t i = 0; i < input_shapes.size(); i++) {
-    ctx->setInputShape(in_binding_names[i].c_str(), core::util::toDims(input_shapes[i]));
+    // Like the run path, skip shape tensors. Their shape is fixed in the
+    // engine and can differ from the input's (a scalar is declared [1]).
+    if (input_binding_infos[i].is_shape_tensor) {
+      continue;
+    }
+    auto dims = core::util::toDims(input_shapes[i]);
+    TORCHTRT_CHECK(
+        ctx->setInputShape(in_binding_names[i].c_str(), dims),
+        "TensorRT refused shape " << dims << " for input " << in_binding_names[i] << " of engine " << name
+                                  << ", the engine declares "
+                                  << cuda_engine->getTensorShape(in_binding_names[i].c_str()));
   }
   for (size_t i = 0; i < out_binding_names.size(); i++) {
     auto output_shape = core::util::toVec(ctx->getTensorShape(out_binding_names[i].c_str()));
@@ -508,7 +590,7 @@ bool TRTEngine::set_device_memory_budget(int64_t budget) {
   // Eagerly rebuild if the user had profiling on (so the profiler is attached
   // before they query it); otherwise leave lazy.
   if (profile_execution) {
-    enable_profiling();
+    enable_profiling_impl();
   }
 #ifdef ENABLE_TRT_NCCL_COLLECTIVES
   // Context was invalidated -- re-bind the NCCL communicator if this is a
@@ -518,8 +600,6 @@ bool TRTEngine::set_device_memory_budget(int64_t budget) {
     bind_nccl_comm();
   }
 #endif
-  // Indicates to reevaluate the runtime settings
-  runtime_states.context_changed = true;
 
   return result;
 }
@@ -673,6 +753,7 @@ std::vector<std::string> TRTEngine::serialize() {
 
 void TRTEngine::reset_captured_graph() {
   cudagraph.reset();
+  cudagraph_workspace.reset();
 }
 
 void TRTEngine::setup_input_binding_infos() {
@@ -752,15 +833,34 @@ void TRTEngine::set_active_profile(int64_t profile_index) {
 }
 
 void TRTEngine::set_active_profile_with_stream(int64_t profile_index, const c10::cuda::CUDAStream& stream) {
-  if (num_optimization_profiles <= 1) {
+  // An index this engine does not have cannot be honored. A single-profile engine
+  // is the one case where that is not a mistake to fail on: it has profile 0 and
+  // nothing to switch to, so a pin aimed at some other engine is ignored with a
+  // warning rather than raising. A multi-profile engine handed an index it lacks
+  // could have done something different, and a negative index is a computed value
+  // gone wrong on any engine, so both stay hard errors -- silently running on
+  // mistuned kernels is worse than stopping. Same split as the ExecuTorch backend
+  // (kPinIgnoredSingleProfile vs kRequestedProfileUnavailable).
+  //
+  // Reachable only by driving the engine directly; the Python wrapper validates
+  // the index against the profile count first.
+  if (num_optimization_profiles <= 1 && profile_index > 0) {
+    LOG_WARNING(
+        "Ignoring optimization profile index " << profile_index << ": this engine has " << num_optimization_profiles
+                                               << " optimization profile(s), so it stays on profile "
+                                               << active_profile_index << ".");
     return;
   }
+  TORCHTRT_CHECK(
+      profile_index >= 0 && profile_index < num_optimization_profiles,
+      "Optimization profile index " << profile_index << " is out of range: this engine has "
+                                    << num_optimization_profiles << " optimization profile(s).");
   if (profile_index == active_profile_index) {
     return;
   }
 
-  // setOptimizationProfileAsync returns false for an out-of-range index; the
-  // index is validated upstream in TorchTensorRTModule.resolve_profile_index.
+  // The index is in range by the check above, so a false return here is TensorRT
+  // refusing the switch for some other reason.
   TORCHTRT_CHECK(
       exec_ctx()->setOptimizationProfileAsync(static_cast<int32_t>(profile_index), stream.stream()),
       "Failed to switch to optimization profile index " << profile_index);
@@ -1016,10 +1116,6 @@ bool TRTEngine::runtime_settings(RuntimeSettings new_settings) {
   // the next ``execute_engine`` must re-bind via ``bind_nccl_comm()``.
   nccl_initialized = false;
 #endif
-  // Existing recreate sites set runtime_states.context_changed for cudagraph
-  // re-record; do the same here so a settings flip inside an active CM forces
-  // the next enqueue to re-record any captured graph.
-  runtime_states.context_changed = true;
   return true;
 }
 
@@ -1031,6 +1127,9 @@ nvinfer1::IExecutionContext* TRTEngine::exec_ctx() {
 }
 
 void TRTEngine::invalidate_exec_ctx() noexcept {
+  // A captured graph replays this context's kernels and memory, so the graph must not outlive the context.
+  reset_captured_graph();
+  runtime_states.context_changed = true;
   exec_ctx_.reset();
 }
 
@@ -1044,6 +1143,11 @@ void TRTEngine::recreate_execution_context() {
       : nvinfer1::ExecutionContextAllocationStrategy::kSTATIC;
   exec_ctx_ = runtime_cfg.create_execution_context(cuda_engine.get(), allocation_strategy);
   TORCHTRT_CHECK(exec_ctx_.get() != nullptr, "Unable to (re)create TensorRT execution context");
+  // Local configuration can enable profiling before a later context rebuild.
+  // The profiler belongs to the engine and must follow its replacement context.
+  if (profile_execution && trt_engine_profiler != nullptr) {
+    exec_ctx_->setProfiler(trt_engine_profiler.get());
+  }
   ++num_execution_contexts_created_;
 }
 

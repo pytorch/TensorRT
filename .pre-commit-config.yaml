@@ -43,7 +43,8 @@ repos:
       rev: "v1.15.0"
       hooks:
           - id: mypy
-            exclude: "^py/torch_tensorrt/fx|^examples|^tests|^py/torch_tensorrt/dynamo/_experimental|^tools|^docs|noxfile.py|setup.py|versions.py"
+            additional_dependencies: [types-PyYAML]
+            exclude: "^examples|^tests|^py/torch_tensorrt/dynamo/_experimental|^tools|^docs|noxfile.py|setup.py|versions.py"
     - repo: https://github.com/astral-sh/ruff-pre-commit
       # Ruff version.
       rev: v0.11.7

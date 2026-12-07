@@ -42,10 +42,9 @@ cannot drift away from the model.
 
 Prerequisites
 -------------
-Install Torch-TensorRT with the ExecuTorch extra before running this example::
-
-    pip install -e ".[executorch]" \
-        --extra-index-url https://download.pytorch.org/whl/nightly/cu132
+Install Torch-TensorRT with its ``executorch`` extra, as the Installation section of
+the ExecuTorch deployment guide shows:
+https://docs.pytorch.org/TensorRT/user_guide/runtime_performance/executorch.html#installation
 
 ExecuTorch's CUDA backend also needs a CUDA toolkit (``nvcc``) at export time,
 for the AOTInductor compile.
@@ -60,6 +59,7 @@ import torch_tensorrt
 from executorch.backends.cuda.cuda_backend import CudaBackend
 from executorch.backends.cuda.cuda_partitioner import CudaPartitioner
 from executorch.exir._serialize._program import deserialize_pte_binary
+from torch_tensorrt.executorch.backend import get_backend_id
 
 SHAPE = (64, 64)
 
@@ -86,7 +86,6 @@ def main() -> None:
             exported_program,
             arg_inputs=example_input,
             min_block_size=1,
-            truncate_double=True,
         )
         # Write beside the target and move it into place only after the checks below pass. Saving
         # straight over the target would let a rejected export replace a good program.
@@ -112,7 +111,9 @@ def main() -> None:
         program = deserialize_pte_binary(staged_path.read_bytes()).program
         delegates = [d.id for plan in program.execution_plan for d in plan.delegates]
         missing = [
-            name for name in ("TensorRTBackend", "CudaBackend") if name not in delegates
+            name
+            for name in (get_backend_id(), CudaBackend.__name__)
+            if name not in delegates
         ]
         if missing:
             staged_path.unlink(missing_ok=True)

@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1a5256b54efb87fcfed49e0610e8e89e6e:
+
+Function torch_tensorrt::core::runtime::base64_decode
+=====================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::base64_decode(const std::string&)
+   :project: Torch-TensorRT

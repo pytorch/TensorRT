@@ -11,6 +11,16 @@ Directories
 .. toctree::
    :maxdepth: 5
 
+   dir_core.rst
+
+.. toctree::
+   :maxdepth: 5
+
+   dir_core_runtime.rst
+
+.. toctree::
+   :maxdepth: 5
+
    dir_cpp.rst
 
 .. toctree::
@@ -35,12 +45,42 @@ Files
 .. toctree::
    :maxdepth: 5
 
+   file_core_runtime_CUDAGraphUtils.h.rst
+
+.. toctree::
+   :maxdepth: 5
+
    file_cpp_include_torch_tensorrt_logging.h.rst
 
 .. toctree::
    :maxdepth: 5
 
    file_cpp_include_torch_tensorrt_macros.h.rst
+
+.. toctree::
+   :maxdepth: 5
+
+   file_cpp_include_torch_tensorrt_executorch_OptimizationProfileSelection.h.rst
+
+.. toctree::
+   :maxdepth: 5
+
+   file_core_runtime_Platform.h.rst
+
+.. toctree::
+   :maxdepth: 5
+
+   file_core_runtime_RTDevice.h.rst
+
+.. toctree::
+   :maxdepth: 5
+
+   file_core_runtime_runtime.h.rst
+
+.. toctree::
+   :maxdepth: 5
+
+   file_core_runtime_RuntimeSettings.h.rst
 
 .. toctree::
    :maxdepth: 5
@@ -55,12 +95,32 @@ Files
 .. toctree::
    :maxdepth: 5
 
+   file_core_runtime_TensorRTBindingNames.h.rst
+
+.. toctree::
+   :maxdepth: 5
+
    file_cpp_include_torch_tensorrt_executorch_TensorRTBlobHeader.h.rst
 
 .. toctree::
    :maxdepth: 5
 
    file_cpp_include_torch_tensorrt_torch_tensorrt.h.rst
+
+.. toctree::
+   :maxdepth: 5
+
+   file_core_runtime_TRTEngine.h.rst
+
+.. toctree::
+   :maxdepth: 5
+
+   file_core_runtime_TRTEngineProfiler.h.rst
+
+.. toctree::
+   :maxdepth: 5
+
+   file_core_runtime_TRTRuntimeConfig.h.rst
 
 .. toctree::
    :maxdepth: 5

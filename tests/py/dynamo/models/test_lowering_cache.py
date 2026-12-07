@@ -2,9 +2,11 @@ import os
 import tempfile
 import unittest
 from typing import Dict, Optional
+from unittest.mock import patch
 
 import torch
 from torch_tensorrt._Input import Input
+from torch_tensorrt.dynamo import _compiler
 from torch_tensorrt.dynamo._engine_cache import BaseEngineCache, DiskEngineCache
 from torch_tensorrt.dynamo._lowering_cache import (
     DiskLoweringCache,
@@ -79,6 +81,68 @@ class TestDiskLoweringCache(unittest.TestCase):
         )
 
         self.assertEqual(first, second)
+
+    @unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
+    def test_compile_only_lowers_on_cache_miss(self) -> None:
+        model = _Linear().cuda().eval()
+        inputs = (self.inputs[0].cuda(),)
+        expected = model(*inputs)
+        store = MemoryEngineCache()
+        options = {
+            "require_full_compilation": True,
+            "min_block_size": 1,
+            "disable_tf32": True,
+            "cache_lowered_graphs": True,
+            "reuse_cached_lowered_graphs": True,
+            "custom_engine_cache": store,
+        }
+
+        def compile_once():
+            return _compiler.compile(
+                torch.export.export(model, inputs), inputs, **options
+            )
+
+        with (
+            patch.object(
+                _compiler,
+                "maybe_run_decompositions",
+                wraps=_compiler.maybe_run_decompositions,
+            ) as decompose,
+            patch.object(_compiler, "post_lowering", wraps=post_lowering) as lower,
+        ):
+            torch.testing.assert_close(compile_once()(*inputs), expected)
+            decompose.assert_called_once()
+            lower.assert_called_once()
+            self.assertEqual(len(store.blobs), 1)
+
+            torch.testing.assert_close(compile_once()(*inputs), expected)
+            decompose.assert_called_once()
+            lower.assert_called_once()
+
+    @unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
+    def test_compile_keeps_dynamic_shapes_when_cache_is_enabled(self) -> None:
+        model = _Linear().cuda().eval()
+        example = self.inputs[0].cuda()
+        exported_program = torch.export.export(
+            model,
+            (example,),
+            dynamic_shapes=({0: torch.export.Dim("batch", min=2, max=8)},),
+        )
+        store = MemoryEngineCache()
+        compiled = _compiler.compile(
+            exported_program,
+            (Input(min_shape=(2, 4), opt_shape=(2, 4), max_shape=(4, 4)),),
+            require_full_compilation=True,
+            min_block_size=1,
+            disable_tf32=True,
+            cache_lowered_graphs=True,
+            reuse_cached_lowered_graphs=True,
+            custom_engine_cache=store,
+        )
+
+        value = torch.randn(3, 4, device="cuda")
+        torch.testing.assert_close(compiled(value), model(value))
+        self.assertFalse(store.blobs)
 
     def test_key_is_stable_for_scalar_buffers(self) -> None:
         # 0-dim tensors cannot be viewed as uint8; hashing must not fall back to

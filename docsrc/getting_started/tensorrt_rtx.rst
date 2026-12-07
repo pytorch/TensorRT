@@ -135,9 +135,10 @@ effect when the ``torch_tensorrt_rtx`` wheel is installed.
         model,
         ir="dynamo",
         inputs=inputs,
-        enabled_precisions={torch.float32},
-        use_python_runtime=True,
     )
+
+The model and input dtypes determine precision, and Torch-TensorRT selects the
+runtime automatically.
 
     # RTX-only: persist JIT-compiled kernels across runs, eagerly specialize
     # for the current input shape, and let TensorRT-RTX capture+replay the
@@ -176,7 +177,7 @@ RTX-Specific Dependencies
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Download the TensorRT-RTX tarball from https://developer.nvidia.com/tensorrt-rtx.
-Torch-TensorRT currently uses TensorRT-RTX version **1.6.1.120**.
+Torch-TensorRT currently uses TensorRT-RTX version **1.7.1.116**.
 
 Once downloaded:
 
@@ -184,15 +185,15 @@ Once downloaded:
 
 .. code-block:: sh
 
-    # If TensorRT-RTX is extracted in /your_local_download_path/TensorRT-RTX-1.6.1.120
-    export LD_LIBRARY_PATH=/your_local_download_path/TensorRT-RTX-1.6.1.120/lib:$LD_LIBRARY_PATH
+    # If TensorRT-RTX is extracted in /your_local_download_path/TensorRT-RTX-1.7.1.116
+    export LD_LIBRARY_PATH=/your_local_download_path/TensorRT-RTX-1.7.1.116/lib:$LD_LIBRARY_PATH
 
 **On Windows**, add the tarball ``lib`` directory to the system ``PATH``:
 
 .. code-block:: sh
 
-    # If TensorRT-RTX is downloaded in C:\your_local_download_path\TensorRT-RTX-1.6.1.120
-    set PATH="%PATH%;C:\your_local_download_path\TensorRT-RTX-1.6.1.120\lib"
+    # If TensorRT-RTX is downloaded in C:\your_local_download_path\TensorRT-RTX-1.7.1.116
+    set PATH="%PATH%;C:\your_local_download_path\TensorRT-RTX-1.7.1.116\lib"
     echo %PATH% | findstr TensorRT-RTX
 
 Install TensorRT-RTX Wheel

@@ -11,7 +11,7 @@ Torch-TensorRT 2.x is centered primarily around Python. As such, precompiled rel
 Dependencies
 ~~~~~~~~~~~~~~
 
-You need to have CUDA, PyTorch, and TensorRT (python package is sufficient) installed to use Torch-TensorRT
+Torch-TensorRT requires Python 3.11–3.14, CUDA, PyTorch, and TensorRT (the Python package is sufficient).
 
     * https://developer.nvidia.com/cuda
     * https://pytorch.org
@@ -27,6 +27,34 @@ You can install the python package using
     python -m pip install torch torch-tensorrt tensorrt
 
 Packages are uploaded for Linux on x86 and Windows
+
+Optional ModelOpt quantization
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+ModelOpt is not a package dependency. The default installation does not install
+or import it for unquantized models. To use ModelOpt quantization on a supported
+platform, install ModelOpt separately:
+
+.. code-block:: sh
+
+    python -m pip install "nvidia-modelopt[hf]>=0.44.0"
+
+This also applies to TensorRT-RTX and source installations. ModelOpt remains
+in the ``modelopt_quantization`` dependency group for tests and development
+environments using ``uv sync --group modelopt_quantization``. TorchAO and MSLK
+are in the separate ``torchao_quantization`` group.
+
+CI skips installing ModelOpt by default while it catches up with the PyTorch
+nightly API. Set ``INSTALL_MODELOPT_QUANTIZATION=1`` before running
+``.github/scripts/install-torch-tensorrt.sh`` to enable it. TorchAO and MSLK
+remain enabled by default to preserve TorchAO suite coverage; set
+``INSTALL_TORCHAO_QUANTIZATION=0`` to disable them. Setting either flag to ``0``
+also skips tests requiring its packages, including when those packages are
+already present in the runner image.
+
+Windows ARM64 users should use the default installation without ModelOpt,
+because ModelOpt does not support that platform. FP16, BF16, and FP32 models
+do not require ModelOpt. Quantized models that use ModelOpt still require it.
 
 Installing Torch-TensorRT for a specific CUDA version
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -46,13 +74,13 @@ Torch-TensorRT distributed nightlies targeting the PyTorch nightly. These can be
 
 .. code-block:: sh
 
-    python -m pip install --pre torch torch-tensorrt tensorrt --extra-index-url https://download.pytorch.org/whl/nightly/cu130
+    python -m pip install --pre torch torch-tensorrt tensorrt --extra-index-url https://download.pytorch.org/whl/nightly/cu132
 
 
 
 .. _bin-dist:
 
-C++ Precompiled Binaries (TorchScript Only)
+C++ Runtime Precompiled Binaries
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Precompiled tarballs for releases are provided here: https://github.com/pytorch/TensorRT/releases
@@ -153,7 +181,7 @@ Once the WORKSPACE has been configured properly, all that is required to build t
 
     .. code-block:: sh
 
-        python -m pip install --pre . --extra-index-url https://download.pytorch.org/whl/nightly/cu130
+        python -m pip install --pre . --extra-index-url https://download.pytorch.org/whl/nightly/cu132
 
 
 If you use the ``uv`` (`https://docs.astral.sh/uv/ <https://docs.astral.sh/uv/>`_) tool to manage python and your projects, the command is slightly simpler
@@ -168,7 +196,7 @@ To build the wheel file
 
     .. code-block:: sh
 
-        python -m pip wheel --no-deps --pre . --extra-index-url https://download.pytorch.org/whl/nightly/cu130 -w dist
+        python -m pip wheel --no-deps --pre . --extra-index-url https://download.pytorch.org/whl/nightly/cu132 -w dist
 
 Additional Build Options
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -178,29 +206,18 @@ Some features in the library are optional and allow builds to be lighter or more
 Python Only Distribution
 ............................
 
-There are multiple features of the library which require C++ components to be enabled. This includes both the TorchScript frontend which accepts TorchScript modules for compilation
-and the Torch-TensorRT runtime, the default executor for modules compiled with Torch-TensorRT, be it with the TorchScript or Dynamo frontend.
+The Torch-TensorRT C++ runtime is the default executor for modules compiled with the Dynamo frontend.
+TorchScript compilation and serialization have been removed.
 
 In the case you may want a build which does not require C++ you can disable these features and avoid building these components. As a result, the only available runtime will be the Python based on
 which has implications for features like serialization.
 
 .. code-block:: sh
 
-    PYTHON_ONLY=1 python -m pip install --pre . --extra-index-url https://download.pytorch.org/whl/nightly/cu130
+    PYTHON_ONLY=1 python -m pip install --pre . --extra-index-url https://download.pytorch.org/whl/nightly/cu132
 
 
-No TorchScript Frontend
-............................
-
-The TorchScript frontend is a legacy feature of Torch-TensorRT which is now in maintenance as TorchDynamo has become the preferred compiler technology for this project. It contains quite a bit
-of C++ code that is no longer necessary for most users. Therefore you can exclude this component from your build to speed up build times. The C++ based runtime will still be available to use.
-
-.. code-block:: sh
-
-    NO_TORCHSCRIPT=1 python -m pip install --pre . --extra-index-url https://download.pytorch.org/whl/nightly/cu130
-
-
-Building the C++ Library Standalone (TorchScript Only)
+Building the C++ Runtime Library Standalone
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Release Build
@@ -277,7 +294,7 @@ Build steps
 
 * Open the app "x64 Native Tools Command Prompt for VS 2022" - note that Admin privileges may be necessary
 * Ensure Bazelisk (Bazel launcher) is installed on your machine and available from the command line. Package installers such as Chocolatey can be used to install Bazelisk
-* Install latest version of Torch (i.e. with ``pip install --pre torch --index-url https://download.pytorch.org/whl/nightly/cu130``)
+* Install latest version of Torch (i.e. with ``pip install --pre torch --index-url https://download.pytorch.org/whl/nightly/cu132``)
 * Clone the Torch-TensorRT repository and navigate to its root directory
 * Run ``pip install ninja wheel setuptools``
 * Run ``pip install --pre -r py/requirements.txt``
@@ -298,10 +315,10 @@ Local versions of these packages can also be used on Windows. See ``toolchains\\
 Alternative Build Systems
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Building with CMake (TorchScript Only)
+Building the C++ Runtime with CMake
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-It is possible to build the API libraries (in cpp/) and the torchtrtc executable using CMake instead of Bazel.
+It is possible to build the runtime libraries using CMake instead of Bazel.
 Currently, the python API and the tests cannot be built with CMake.
 Begin by installing CMake.
 
@@ -351,19 +368,19 @@ To build natively on aarch64-linux-gnu platform, configure the ``WORKSPACE`` wit
 2. Configure the correct paths to directory roots containing local dependencies in the ``new_local_repository`` rules:
 
     NOTE: If you installed PyTorch using a pip package, the correct path is the path to the root of the python torch package.
-    In the case that you installed with ``sudo pip install`` this will be ``/usr/local/lib/python3.8/dist-packages/torch``.
-    In the case you installed with ``pip install --user`` this will be ``$HOME/.local/lib/python3.8/site-packages/torch``.
+    In the case that you installed with ``sudo pip install`` this will be ``/usr/local/lib/python3.11/dist-packages/torch``.
+    In the case you installed with ``pip install --user`` this will be ``$HOME/.local/lib/python3.11/site-packages/torch``.
 
 .. code-block:: shell
 
     new_local_repository(
         name = "libtorch",
-        path = "/usr/local/lib/python3.8/dist-packages/torch",
+        path = "/usr/local/lib/python3.11/dist-packages/torch",
         build_file = "third_party/libtorch/BUILD"
     )
 
 
-Compile C++ Library and Compiler CLI
+Compile C++ Runtime Library
 ........................................................
 
     NOTE: Due to shifting dependency locations between Jetpack 4.5 and 4.6 there is a now a flag to inform bazel of the Jetpack version

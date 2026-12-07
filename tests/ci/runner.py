@@ -138,8 +138,6 @@ def build_pytest_args(suite: Suite, variant: Variant) -> list[str]:
 def _setup_commands(step: str) -> list[tuple[list[str], Path]]:
     """(argv, cwd) pairs for a named setup step."""
     launcher = _launcher()
-    if step == "hub":
-        return [(launcher + ["hub.py"], REPO_ROOT / "tests/modules")]
     if step == "executorch":
         # ExecuTorch publishes CUDA builds only on the nightly channel matching the row's CUDA,
         # so a CUDA 13 row installs from its own channel. Any other row gets no index, which
@@ -179,6 +177,14 @@ def _setup_commands(step: str) -> list[tuple[list[str], Path]]:
         return [
             (
                 launcher + ["-m", "pip", "install", "cuda-tile>=1.3.0,<2"],
+                REPO_ROOT,
+            )
+        ]
+    if step == "cutedsl":
+        return [
+            (
+                # Exact pin matching uv.lock so new 4.x releases cannot break fast lanes.
+                launcher + ["-m", "pip", "install", "nvidia-cutlass-dsl==4.8.1"],
                 REPO_ROOT,
             )
         ]
@@ -245,11 +251,11 @@ def run_suite(
                 # These suites gate on optional dependencies, so a failed setup skips
                 # those files, leaves the rest passing, and reports success with a populated
                 # junit xml: the run looks green precisely when the thing it exists to test is
-                # absent. A missing ExecuTorch build or required cuTile compiler must fail
+                # absent. Missing ExecuTorch, cuTile or CuTe DSL dependencies must fail
                 # explicitly. Other steps keep warning and continuing, because their
                 # suites fail visibly on a missing dependency and a flaky checkpoint download
                 # should not fail a suite that would otherwise report honestly.
-                if step in {"executorch", "cuda-tile"}:
+                if step in {"executorch", "cuda-tile", "cutedsl"}:
                     print(
                         f"::error::setup step {step!r} exited {rc}, so the suite cannot test "
                         "what it was asked to test",

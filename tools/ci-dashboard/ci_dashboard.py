@@ -82,9 +82,7 @@ TIER_MAP = {
         ],
     ),
     "l0 core python tests": dict(fn="trt_tier_l0_py_core", paths=["tests/py/core/"]),
-    "l0 torchscript tests": dict(
-        fn="trt_tier_l0_torchscript", paths=["tests/py/ts/api/", "tests/modules/hub.py"]
-    ),
+    "l0 torchscript tests": dict(fn="retired TorchScript suite", paths=[]),
     "l1 dynamo core tests": dict(
         fn="trt_tier_l1_dynamo_core",
         paths=[
@@ -104,9 +102,7 @@ TIER_MAP = {
             "tests/py/dynamo/models/test_dyn_models.py",
         ],
     ),
-    "l1 torch script tests": dict(
-        fn="trt_tier_l1_torchscript", paths=["tests/py/ts/models/"]
-    ),
+    "l1 torch script tests": dict(fn="retired TorchScript suite", paths=[]),
     "l2 torch compile tests": dict(
         fn="trt_tier_l2_torch_compile",
         paths=[
@@ -127,12 +123,10 @@ TIER_MAP = {
         paths=[
             "tests/py/dynamo/conversion/",
             "tests/py/dynamo/automatic_plugin/",
-            "tests/py/kernels/",
+            "tests/py/kernel_tests/",
         ],
     ),
-    "l2 torch script tests": dict(
-        fn="trt_tier_l2_torchscript", paths=["tests/py/ts/integrations/"]
-    ),
+    "l2 torch script tests": dict(fn="retired TorchScript suite", paths=[]),
     "l2 dynamo distributed tests": dict(
         fn="trt_tier_l2_distributed", paths=["tests/py/dynamo/distributed/"]
     ),
@@ -1109,7 +1103,7 @@ DIDNT_RUN = ("skip", "cancel")
 # converter gap, or a real regression (numerical/assertion)? First pattern wins,
 # so order is most-specific → most-generic. `kind` drives the tag colour:
 #   infra = "probably not your bug"  ·  env/gap = setup/feature hole  ·  bug = real.
-# NOTE: an OOM often surfaces AS an AssertionError ("assert cuda_engine"); the OOM
+# NOTE: an OOM often surfaces as a failed engine build ("TensorRT could not build the engine"); the OOM
 # signatures below are listed first on purpose so they win over the generic assert.
 _FAIL_CATS = [
     (
@@ -1119,6 +1113,7 @@ _FAIL_CATS = [
         re.compile(
             r"OutOfMemory|out of memory|createCaskHardwareInfo|\bCask\b|"
             r"build_serialized_network returned None|assert cuda_engine|cuda_engine\b|"
+            r"TensorRT could not build the engine|"
             r"catchCudaError|cudaError|cuInit|defaultAllocator|no CUDA GPUs|"
             r"CUDA error|cudaMalloc|device-side assert",
             re.I,

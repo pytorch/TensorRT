@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=0866734c"></script>
+    <script src="../../_static/documentation_options.js?v=c42a3a7b"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -185,6 +185,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -197,19 +204,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../debugging/index.html">
     Debugging
@@ -220,13 +227,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -329,6 +329,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -359,13 +366,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -478,13 +478,14 @@ document.write(`
 <span class="c1"># SPDX-License-Identifier: BSD-3-Clause</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">threading</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">contextlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">contextmanager</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Iterator</span><span class="p">,</span> <span class="n">List</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">tensorrt</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">trt</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt._features</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">has_torch_tensorrt_runtime</span><span class="p">,</span>
-    <span class="n">has_torchscript_frontend</span><span class="p">,</span>
 <span class="p">)</span>
 
 <span class="n">logging</span><span class="o">.</span><span class="n">captureWarnings</span><span class="p">(</span><span class="kc">True</span><span class="p">)</span>
@@ -494,8 +495,32 @@ document.write(`
 <span class="k">class</span><span class="w"> </span><span class="nc">_TRTLogger</span><span class="p">(</span><span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="p">):</span>  <span class="c1"># type: ignore[misc]</span>
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_error_captures</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Lock</span><span class="p">()</span>
+
+    <span class="nd">@contextmanager</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">capture_errors</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Iterator</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]]:</span>
+<span class="w">        </span><span class="sd">"""Collect the errors TensorRT reports, from any thread, while the block runs, so a failure can name them."""</span>
+        <span class="n">errors</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+        <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_error_captures</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">errors</span><span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="k">yield</span> <span class="n">errors</span>
+        <span class="k">finally</span><span class="p">:</span>
+            <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">:</span>
+                <span class="c1"># By identity: two open captures can hold equal lists, for example both empty.</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_error_captures</span> <span class="o">=</span> <span class="p">[</span>
+                    <span class="n">e</span> <span class="k">for</span> <span class="n">e</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_error_captures</span> <span class="k">if</span> <span class="n">e</span> <span class="ow">is</span> <span class="ow">not</span> <span class="n">errors</span>
+                <span class="p">]</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">log</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">severity</span><span class="p">:</span> <span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="n">Severity</span><span class="p">,</span> <span class="n">msg</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">severity</span> <span class="ow">in</span> <span class="p">(</span>
+            <span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="n">Severity</span><span class="o">.</span><span class="n">INTERNAL_ERROR</span><span class="p">,</span>
+            <span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="n">Severity</span><span class="o">.</span><span class="n">ERROR</span><span class="p">,</span>
+        <span class="p">):</span>
+            <span class="k">with</span> <span class="bp">self</span><span class="o">.</span><span class="n">_lock</span><span class="p">:</span>
+                <span class="k">for</span> <span class="n">errors</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_error_captures</span><span class="p">:</span>
+                    <span class="n">errors</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
         <span class="c1"># TODO: Move to match once py39 reaches EoL</span>
         <span class="k">if</span> <span class="n">severity</span> <span class="o">==</span> <span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="n">Severity</span><span class="o">.</span><span class="n">INTERNAL_ERROR</span><span class="p">:</span>
             <span class="n">_LOGGER</span><span class="o">.</span><span class="n">critical</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
@@ -523,7 +548,6 @@ document.write(`
 
 <span class="sd">    This sets the log level for:</span>
 <span class="sd">    - Specified Python logger (or root torch_tensorrt logger if None)</span>
-<span class="sd">    - TorchScript frontend C++ logger (if available)</span>
 <span class="sd">    - Dynamo runtime C++ logger (if available)</span>
 
 <span class="sd">    Args:</span>
@@ -588,13 +612,7 @@ document.write(`
         <span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span> <span class="o">=</span> <span class="n">_LOGGER</span><span class="o">.</span><span class="n">getEffectiveLevel</span><span class="p">()</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">CRITICAL</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span> <span class="o">=</span> <span class="n">ts_logging</span><span class="o">.</span><span class="n">get_reportable_log_level</span><span class="p">()</span>
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="n">ts_logging</span><span class="o">.</span><span class="n">Level</span><span class="o">.</span><span class="n">InternalError</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">get_logging_level</span><span class="p">()</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span>
                 <span class="nb">int</span><span class="p">(</span><span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="n">Severity</span><span class="o">.</span><span class="n">INTERNAL_ERROR</span><span class="p">)</span>
@@ -603,12 +621,7 @@ document.write(`
     <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">exc_type</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_value</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_tb</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span><span class="p">)</span></div>
 
 
@@ -630,25 +643,14 @@ document.write(`
         <span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span> <span class="o">=</span> <span class="n">_LOGGER</span><span class="o">.</span><span class="n">getEffectiveLevel</span><span class="p">()</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">ERROR</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span> <span class="o">=</span> <span class="n">ts_logging</span><span class="o">.</span><span class="n">get_reportable_log_level</span><span class="p">()</span>
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="n">ts_logging</span><span class="o">.</span><span class="n">Level</span><span class="o">.</span><span class="n">Error</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">get_logging_level</span><span class="p">()</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="n">Severity</span><span class="o">.</span><span class="n">ERROR</span><span class="p">))</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">exc_type</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_value</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_tb</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span><span class="p">)</span></div>
 
 
@@ -670,25 +672,14 @@ document.write(`
         <span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span> <span class="o">=</span> <span class="n">_LOGGER</span><span class="o">.</span><span class="n">getEffectiveLevel</span><span class="p">()</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">WARNING</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span> <span class="o">=</span> <span class="n">ts_logging</span><span class="o">.</span><span class="n">get_reportable_log_level</span><span class="p">()</span>
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="n">ts_logging</span><span class="o">.</span><span class="n">Level</span><span class="o">.</span><span class="n">Warning</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">get_logging_level</span><span class="p">()</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="n">Severity</span><span class="o">.</span><span class="n">WARNING</span><span class="p">))</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">exc_type</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_value</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_tb</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span><span class="p">)</span></div>
 
 
@@ -710,25 +701,14 @@ document.write(`
         <span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span> <span class="o">=</span> <span class="n">_LOGGER</span><span class="o">.</span><span class="n">getEffectiveLevel</span><span class="p">()</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">INFO</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span> <span class="o">=</span> <span class="n">ts_logging</span><span class="o">.</span><span class="n">get_reportable_log_level</span><span class="p">()</span>
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="n">ts_logging</span><span class="o">.</span><span class="n">Level</span><span class="o">.</span><span class="n">Info</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">get_logging_level</span><span class="p">()</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="n">Severity</span><span class="o">.</span><span class="n">INFO</span><span class="p">))</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">exc_type</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_value</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_tb</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span><span class="p">)</span></div>
 
 
@@ -750,25 +730,14 @@ document.write(`
         <span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span> <span class="o">=</span> <span class="n">_LOGGER</span><span class="o">.</span><span class="n">getEffectiveLevel</span><span class="p">()</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">DEBUG</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span> <span class="o">=</span> <span class="n">ts_logging</span><span class="o">.</span><span class="n">get_reportable_log_level</span><span class="p">()</span>
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="n">ts_logging</span><span class="o">.</span><span class="n">Level</span><span class="o">.</span><span class="n">Debug</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">get_logging_level</span><span class="p">()</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="n">Severity</span><span class="o">.</span><span class="n">VERBOSE</span><span class="p">))</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">exc_type</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_value</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_tb</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span><span class="p">)</span></div>
 
 
@@ -791,25 +760,14 @@ document.write(`
         <span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span> <span class="o">=</span> <span class="n">_LOGGER</span><span class="o">.</span><span class="n">getEffectiveLevel</span><span class="p">()</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="n">logging</span><span class="o">.</span><span class="n">NOTSET</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span> <span class="o">=</span> <span class="n">ts_logging</span><span class="o">.</span><span class="n">get_reportable_log_level</span><span class="p">()</span>
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="n">ts_logging</span><span class="o">.</span><span class="n">Level</span><span class="o">.</span><span class="n">Graph</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">get_logging_level</span><span class="p">()</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">trt</span><span class="o">.</span><span class="n">ILogger</span><span class="o">.</span><span class="n">Severity</span><span class="o">.</span><span class="n">VERBOSE</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">exc_type</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_value</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">exc_tb</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">_LOGGER</span><span class="o">.</span><span class="n">setLevel</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">external_lvl</span><span class="p">)</span>
 
-        <span class="k">if</span> <span class="n">has_torchscript_frontend</span><span class="p">():</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.ts</span><span class="w"> </span><span class="kn">import</span> <span class="n">logging</span> <span class="k">as</span> <span class="n">ts_logging</span>
-
-            <span class="n">ts_logging</span><span class="o">.</span><span class="n">set_reportable_log_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">ts_level</span><span class="p">)</span>
-
-        <span class="k">elif</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
+        <span class="k">if</span> <span class="n">has_torch_tensorrt_runtime</span><span class="p">():</span>
             <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">set_logging_level</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rt_level</span><span class="p">)</span></div>
 
 </pre></div>

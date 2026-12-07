@@ -70,6 +70,22 @@ static auto TORCHTRT_UNUSED RuntimeCacheHandleRegistration =
 static auto TORCHTRT_UNUSED TRTEngineTSRegistrtion =
     torch::class_<TRTEngine>("tensorrt", "Engine")
         .def(torch::init<std::vector<std::string>>())
+        // Builds the engine from a uint8 CPU tensor holding the TensorRT plan and ignores
+        // serialized_info[ENGINE_IDX]. Converting a Python list holding the plan as bytes
+        // into the std::vector<std::string> that __init__ takes copies the plan twice,
+        // and plans run to gigabytes. A tensor viewing the caller's buffer is read in place.
+        .def_static(
+            "from_engine_tensor",
+            [](std::vector<std::string> serialized_info,
+               at::Tensor serialized_engine) -> c10::intrusive_ptr<TRTEngine> {
+              TORCHTRT_CHECK(
+                  serialized_engine.device().is_cpu() && serialized_engine.is_contiguous(),
+                  "The serialized TensorRT engine must be a contiguous CPU tensor");
+              return c10::make_intrusive<TRTEngine>(
+                  serialized_info,
+                  std::string_view(
+                      static_cast<const char*>(serialized_engine.const_data_ptr()), serialized_engine.nbytes()));
+            })
         // TODO: .def("__call__", &TRTEngine::Run)
         // TODO: .def("run", &TRTEngine::Run)
         .def("__str__", &TRTEngine::to_str)
@@ -93,7 +109,7 @@ static auto TORCHTRT_UNUSED TRTEngineTSRegistrtion =
         .def("enable_profiling", &TRTEngine::enable_profiling)
         .def("set_profile_format", &TRTEngine::set_profile_format)
         .def("disable_profiling", &TRTEngine::disable_profiling)
-        .def_readwrite("profile_path_prefix", &TRTEngine::profile_path_prefix)
+        .def_property("profile_path_prefix", &TRTEngine::get_profile_path_prefix, &TRTEngine::set_profile_path_prefix)
         .def("dump_engine_layer_info_to_file", &TRTEngine::dump_engine_layer_info_to_file)
         .def("dump_engine_layer_info", &TRTEngine::dump_engine_layer_info)
         .def("get_engine_layer_info", &TRTEngine::get_engine_layer_info)
@@ -216,6 +232,14 @@ TORCH_LIBRARY(tensorrt, m) {
   m.def("get_cudagraphs_mode", []() -> int64_t { return CUDAGRAPHS_MODE; });
   m.def("set_cudagraphs_mode", [](int64_t cudagraphs_mode) -> void {
     CUDAGRAPHS_MODE = CudaGraphsMode(cudagraphs_mode);
+  });
+  m.def("get_profile_execution", []() -> bool { return get_profile_execution(); });
+  m.def("set_profile_execution", [](bool enabled) -> void { set_profile_execution(enabled); });
+  m.def("get_profile_format", []() -> std::string { return get_profile_format(); });
+  m.def("set_profile_format", [](std::string profile_format) -> void { set_profile_format(profile_format); });
+  m.def("get_profile_path_prefix", []() -> std::string { return get_profile_path_prefix(); });
+  m.def("set_profile_path_prefix", [](std::string profile_path_prefix) -> void {
+    set_profile_path_prefix(profile_path_prefix);
   });
   m.def("set_logging_level", [](int64_t level) -> void {
     util::logging::get_logger().set_reportable_log_level(util::logging::LogLevel(level));

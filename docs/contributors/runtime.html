@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=0866734c"></script>
+    <script src="../_static/documentation_options.js?v=c42a3a7b"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -188,6 +188,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" current active">
   <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -334,6 +334,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -443,7 +443,6 @@ document.write(`
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="lowering_passes.html">Built-in Dynamo Lowering Passes</a></li>
 <li class="toctree-l1"><a class="reference internal" href="observer.html">Observer / Callback System</a></li>
-<li class="toctree-l1"><a class="reference internal" href="ts_converters.html">Writing TorchScript Converters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="useful_links.html">Useful Links for Torch-TensorRT Development</a></li>
 </ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Feature Design</span></p>
@@ -593,44 +592,7 @@ triggers a full recompilation, using the engine cache to skip unchanged subgraph
 </ul>
 <p>This gives the ergonomics of a regular <code class="docutils literal notranslate"><span class="pre">nn.Module</span></code> with TensorRT performance, and is
 compatible with HuggingFace <code class="docutils literal notranslate"><span class="pre">diffusers</span></code> LoRA workflows without any code changes.</p>
-</section>
 <hr class="docutils" />
-<section id="torchscript-runtime-legacy-ts-path">
-<h2>TorchScript Runtime (Legacy <code class="docutils literal notranslate"><span class="pre">ts</span></code> Path)<a class="headerlink" href="#torchscript-runtime-legacy-ts-path" title="Link to this heading">#</a></h2>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>The following describes the legacy TorchScript runtime. For new development use
-the Dynamo path above.</p>
-</div>
-<p>The TorchScript runtime is based around a PyTorch JIT stack machine. All operators pop
-arguments off the stack, execute, and push results back. Stack elements are
-<code class="docutils literal notranslate"><span class="pre">torch::jit::IValue</span></code> objects.</p>
-<p>When Torch-TensorRT is loaded it registers the
-<code class="docutils literal notranslate"><span class="pre">trt::execute_engine(Tensor[]</span> <span class="pre">inputs,</span> <span class="pre">Engine</span> <span class="pre">engine)</span> <span class="pre">-&gt;</span> <span class="pre">Tensor[]</span></code> operator in the
-JIT operator library. Compiled TorchScript graphs store the engine as an attribute so
-it is portable and serializable. A typical compiled graph looks like:</p>
-<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>graph(%self_1 : ..., %input_0 : Tensor):
-    %1 : Engine = prim::GetAttr[name="...engine"](%self_1)
-    %3 : Tensor[] = prim::ListConstruct(%input_0)
-    %4 : Tensor[] = trt::execute_engine(%3, %1)
-    %5 : Tensor = prim::ListUnpack(%4)
-    return (%5)
-</pre></div>
-</div>
-<p>Serialization uses TorchBind. When a TorchScript module is saved the pickler
-serializes the engine bytes into the zip archive; the unpickler reconstructs the engine
-holder at load time.</p>
-<section id="abi-versioning">
-<h3>ABI Versioning<a class="headerlink" href="#abi-versioning" title="Link to this heading">#</a></h3>
-<p>Torch-TensorRT TorchScript programs are versioned with an ABI version number that tells
-the runtime about compatibility. The serialized format is a vector of strings encoding:</p>
-<ul class="simple">
-<li><p>ABI version</p></li>
-<li><p>Engine name</p></li>
-<li><p>Device information (SM capability, device type)</p></li>
-<li><p>Serialized TensorRT engine bytes</p></li>
-</ul>
-</section>
 </section>
 </section>
 
@@ -688,10 +650,6 @@ the runtime about compatibility. The serialized format is a vector of strings en
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#mutabletorchtensorrtmodule">MutableTorchTensorRTModule</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#torchscript-runtime-legacy-ts-path">TorchScript Runtime (Legacy <code class="docutils literal notranslate"><span class="pre">ts</span></code> Path)</a><ul class="visible nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#abi-versioning">ABI Versioning</a></li>
-</ul>
-</li>
 </ul>
   </nav></div>
 

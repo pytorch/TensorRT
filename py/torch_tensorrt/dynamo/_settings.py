@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 from dataclasses import dataclass, field
-from typing import Any, Collection, List, Optional, Set, Tuple, Union
+from typing import Any, Collection, FrozenSet, List, Optional, Set, Tuple, Union
 
 import tensorrt as trt
 import torch
@@ -17,16 +17,22 @@ from torch_tensorrt.dynamo._defaults import (
     ASSUME_DYNAMIC_SHAPE_SUPPORT,
     ATTN_BIAS_IS_CAUSAL,
     AUTOCAST_CALIBRATION_DATALOADER,
+    AUTOCAST_EXCLUDED_NODE_NAMES,
     AUTOCAST_EXCLUDED_NODES,
     AUTOCAST_EXCLUDED_OPS,
     AUTOCAST_LOW_PRECISION_TYPE,
     AUTOCAST_MAX_DEPTH_OF_REDUCTION,
     AUTOCAST_MAX_OUTPUT_THRESHOLD,
+    AUTOCAST_MODEL_CASTS,
+    AUTOCAST_MODEL_REGIONS,
     BUILD_ROUTE,
     CACHE_BUILT_ENGINES,
     CACHE_LOWERED_GRAPHS,
+    COLLAPSE_HIGH_RANK_PERMUTES,
+    CONVERT_ANTIALIASED_RESIZE,
     CPU_MEMORY_BUDGET,
     DECOMPOSE_ATTENTION,
+    DEDUPLICATE_WEIGHTS,
     DISABLE_TF32,
     DISABLED_CONSTANT_FOLD_EXCLUSIONS,
     DLA_GLOBAL_DRAM_SIZE,
@@ -41,21 +47,27 @@ from torch_tensorrt.dynamo._defaults import (
     ENABLE_WEIGHT_STREAMING,
     ENGINE_CAPABILITY,
     FALLBACK_DATA_DEPENDENT_OPS,
+    FALLBACK_PYTORCH_PLUGIN_OPS,
+    FOLD_SHARED_KV_ATTENTION,
     HARDWARE_COMPATIBLE,
     IMMUTABLE_WEIGHTS,
     L2_LIMIT_FOR_TILING,
     LAZY_ENGINE_INIT,
     MAX_AUX_STREAMS,
+    MAX_PARTITION_SIZE,
     MIN_BLOCK_SIZE,
     NUM_AVG_TIMING_ITERS,
     OFFLOAD_MODULE_TO_CPU,
     OPTIMIZATION_LEVEL,
     PASS_THROUGH_BUILD_FAILURES,
     REFIT_IDENTICAL_ENGINE_WEIGHTS,
+    RELEASE_WEIGHTS_AFTER_BUILD,
+    REPLACE_INTERLEAVE_STACK_WITH_CAT,
     REQUIRE_FULL_COMPILATION,
     REUSE_CACHED_ENGINES,
     REUSE_CACHED_LOWERED_GRAPHS,
     SPARSE_WEIGHTS,
+    STORE_REPEATED_CONSTANTS_ONCE,
     STRIP_ENGINE_WEIGHTS,
     TARGET_COMPUTE_CAPABILITIES,
     TILING_OPTIMIZATION_LEVEL,
@@ -92,6 +104,20 @@ def _normalize_disabled_constant_fold_exclusions(
     # Typed local: --strict mypy rejects returning the untyped helper directly.
     normalized: Set[str] = validate_disabled_constant_fold_exclusions(rule_ids)
     return normalized
+
+
+def _autocast_op_names(ops: Optional[Collection[Target]]) -> Set[str]:
+    # Autocast matches ops by name, and op objects cannot be pickled into the
+    # engine metadata.
+    from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+        ConverterRegistry,
+    )
+
+    if ops is None:
+        return set()
+    if isinstance(ops, str):
+        ops = (ops,)
+    return {ConverterRegistry.qualified_name_or_str(op) for op in ops}
 
 
 @dataclass
@@ -146,13 +172,31 @@ class CompilationSettings:
         use_distributed_mode_trace (bool):  Using aot_autograd to trace the graph. This is enabled when DTensors or distributed tensors are present in distributed model
         enable_autocast (bool): Whether to enable autocast.
         autocast_low_precision_type (Optional[Union[torch.dtype, dtype]]): The precision to reduce to. We currently support torch.float16 and torch.bfloat16. Default is None, which means no low precision is used.
-        autocast_excluded_nodes (Collection[str]): The set of regex patterns to match user-specified node names that should remain in FP32. Default is [].
+        autocast_excluded_nodes (Collection[str]): The set of regex patterns for the paths of the modules, such as "block.norm", whose nodes should remain in FP32. Default is [].
+        autocast_excluded_node_names (Collection[str]): The set of regex patterns for the names of the nodes in the exported graph, such as "layer_norm_1", that should remain in FP32. A pattern matches from the start of a name, so "layer_norm_1$" matches layer_norm_1 and not layer_norm_10. Default is [].
         autocast_excluded_ops (Collection[Target]): The set of targets (ATen ops) that should remain in FP32. Default is [].
-        autocast_max_output_threshold (float): Maximum absolute value for node outputs, nodes with outputs greater than this value will remain in FP32. Default is 512.
-        autocast_max_depth_of_reduction (Optional[int]): Maximum depth of reduction allowed in low precision. Nodes with higher reduction depths will remain in FP32. This helps prevent excessive accuracy loss in operations particularly sensitive to reduced precision, as higher-depth reductions may amplify computation errors in low precision formats. If not provided, infinity will be used. Default is None.
+        autocast_max_output_threshold (float): Maximum absolute value for node outputs, nodes with outputs greater than this value will remain in FP32. Needs autocast_calibration_dataloader. Default is 512.
+        autocast_max_depth_of_reduction (Optional[int]): Maximum depth of reduction allowed in low precision. Nodes with higher reduction depths will remain in FP32. This helps prevent excessive accuracy loss in operations particularly sensitive to reduced precision, as higher-depth reductions may amplify computation errors in low precision formats. If not provided, infinity will be used. Needs autocast_calibration_dataloader. Default is None.
         autocast_calibration_dataloader (Optional[torch.utils.data.DataLoader]): The dataloader to use for autocast calibration. Default is None.
+        autocast_model_regions (str): What autocast does with the regions the model itself runs under torch.autocast. "keep" builds them with the precisions that PyTorch autocast gives them. "reclassify" removes their autocast, so that the autocast rules, exclusions and calibration of Torch-TensorRT choose the precision of every op in them too. Regions with enabled=False, which a model uses to keep ops in FP32, keep their autocast. "reclassify_all" removes theirs too, so that autocast can also run those ops in low precision, and the autocast exclusions and calibration choose which of them stay in FP32. "reclassify_all" does not tell apart a region that keeps ops in FP32 for correctness, such as rotary embeddings, and calibration may not catch one either, so add the path of the module that runs such a region, as named_modules() gives it, to autocast_excluded_nodes as a full match, such as "^rotary$". That keeps the ops the module runs directly in FP32, but not those of its submodules, so it works best when the region is the whole forward of a module. Without the "$", the pattern also matches its submodules and any other module whose path starts the same way. With "reclassify" or "reclassify_all", regions whose values inlining would change, such as one that writes into a buffer in place, regions inside a torch.no_grad() block when the model is exported with grad mode on, and regions nested in a region that keeps its autocast, keep their autocast. autocast_excluded_node_names also matches the names that ops have in the regions. Default is "keep".
+        autocast_model_casts (str): What autocast does with the casts to FP32 that the model itself writes with a dtype, such as x.float() or x.to(torch.float32). "keep" keeps them. An op that autocast runs in the low precision type still casts its inputs to that type, so such a cast between two of those ops becomes a round trip, for example float16 to FP32 and back. "reclassify" removes these round trips from the graph: a cast that autocast runs in the low precision type, and whose users all cast their input to that type too, keeps the dtype of its input. This makes the graph and the TensorRT network smaller, but it is not expected to make the engine faster, since TensorRT already removes most of these round trips. With autocast_model_regions="reclassify" or "reclassify_all" this also covers the casts that inlining adds at the boundary of a region. A reclassified to() cast that changed the dtype when traced keeps copy=True, so it still makes the copy it made then. Other casts still cast to FP32: an excluded cast, one with a user in FP32, one with a user given a dtype such as sum(dtype=torch.float32) or that makes only integer or complex values such as argmax, and one that makes an output of the model. A cast from float16 or bfloat16 to FP32 is exact, so the values match "keep", except where an op writes in place. In an FP32 model, x.float() returns x itself, so a write into it also changes x. "keep" gets that wrong once autocast gives x the low precision type, since the cast then copies, and "reclassify" gets it right when it removes the cast. When it leaves such a cast and an op writes in place into x or a view of it after the cast, x, its views and its in-place ops stay in FP32, so the op that makes x runs in FP32. This does not cover a cast of a piece of split, chunk or unbind, or of the result of an op such as dropout in eval mode or atleast_1d. A write into a cast that copied, read through a view of the cast, can also give other values than "keep", where "reclassify" matches PyTorch. To keep an op in FP32, exclude the op, not the cast. x.to(y) is such a cast too, since export gives it the dtype of y. A type_as is not: autocast chooses its precision as for other ops. Default is "keep".
+        max_partition_size (Optional[int]): The weight bytes per TensorRT engine the resource partitioner
+            splits to: a finer control than ``cpu_memory_budget``, which it replaces, so the two can't both be set. The
+            size is then not derived from the budget and the process's resident memory, so the same model and size always
+            give the same split. Setting it turns resource partitioning on. Default is None.
         offload_module_to_cpu (bool): Offload the model to CPU to reduce memory footprint during compilation
         dynamically_allocate_resources (bool): Dynamically allocate resources for TensorRT engines
+        release_weights_after_build (Optional[bool]): Release the memory of each model weight once
+            the last TensorRT engine that reads it is built, and of weights no partition reads before
+            the first build, so compilation holds only the weights still to be built.
+            ``None`` (default) releases only weights mapped by ``map_weights``: their pages are dropped
+            and re-read from the file if used again, so the source module keeps working, but an in-place
+            write to a mapped weight is lost. ``True`` also frees ordinary weights: the model's tensors
+            share that memory, so the source module (and an ``ExportedProgram`` exported from it) must
+            not be used after compilation, even if compilation fails. ``False`` releases nothing.
+            Weights read by subgraphs that run in PyTorch are kept. Applies to
+            ``torch_tensorrt.dynamo.compile``; no effect under ``torch.compile`` (parameters arrive as
+            graph inputs). ``MutableTorchTensorRTModule`` uses ``False``.
         decompose_attention (bool): Whether to decompose attention layers into smaller operations
             instead of using the attention converters. When combined with ``use_fp32_acc=True``,
             decomposed FP16 attention keeps its intermediate calculation in FP32 and casts only
@@ -160,11 +204,19 @@ class CompilationSettings:
         disabled_constant_fold_exclusions (Collection[str]): IDs of predefined
             Torch-TensorRT rules to disable. Rules are registered by lowering
             implementations and enabled by default; compilation users do not
-            need to register them. Disabling a rule makes its matching nodes
-            foldable. Supported IDs: ``"attention_mask_arange"``.
+            need to register them. Disabling a rule makes the nodes that only
+            it matches foldable. Supported IDs: ``"attention_mask_arange"``,
+            ``"scatter_add_positions"``.
             Default is empty.
-        attn_bias_is_causal (bool): Whether the attn_bias in efficient SDPA is causal. Default is True. This can accelerate models from HF because attn_bias is always a causal mask in HF. If you want to use non-causal attn_bias, you can set this to False.
+        attn_bias_is_causal (Union[bool, str]): Which attn_bias of efficient SDPA to replace with TensorRT's built-in causal mask, which is faster and more accurate. True: a bias proven causal, one that depends on no graph input and holds 0 on and below the diagonal and -inf (or the dtype's lowest value) above, and also a bias that cannot be proven, such as one built from an input, with a dynamic sequence length, or from a module buffer under torch.compile; you assert that it is causal. "proven": only a bias proven causal, for models whose input-built masks may not be causal, such as masks with padding. A bias that is computed and found not causal is always kept. A mask longer than 4096, or one whose check fails, is not proven: True replaces it and "proven" keeps it. False: never replace. A replaced bias is not read again, so refitting the weights it came from does not change the engine. Default is True.
+        fold_shared_kv_attention (bool): For attention where all query heads share one key/value head (multi-query attention), compute it against that one head instead of the copies that Hugging Face models make for each query head. TensorRT then runs two plain matrix products instead of its fused attention kernel, which can be faster or slower depending on the GPU, so measure it. In float16 the result can round differently; use_fp32_acc=True reduces that. Only static shapes are rewritten, and scaled_dot_product_attention also needs decompose_attention=True. Both preserved matmuls and the reshape/bmm form produced by AOT tracing under torch.compile are supported for repeat_kv style graphs. In the bmm form, broadcasting a single KV head with enable_gqa=True is not folded. Default is False.
+        store_repeated_constants_once (bool): Store repeated constant data once, not once per copy. To do this, keep an expand or repeat of a constant out of constant folding when folding it would store over 1 MiB more. The engine then stores the small input once, and TensorRT makes the copies at run time. This shrinks engines that broadcast a constant over the batch, such as an attention mask or bias built from small tables. The size includes the clones, permutes, unsqueezes, expands, repeats and slices after the broadcast, since they only hand it on. Some broadcasts still fold. One that a matmul or a convolution reads folds, and so does the query, key or value of attention, because they run slower on a broadcast. One that a quantization op reads folds, because a kept int8 broadcast reaches it as int32, which TensorRT does not dequantize. So does one that a PT2E quantize or dequantize reads as its scale or zero point, which TensorRT needs as constants. One also folds when its reader has no other input that stays in the graph after folding (a graph input, for example), as with a cast, a reshape or a multiply by a number, because that reader would then run on every copy. With decompose_attention=True the attention mask usually folds for that reason, since the decomposition often inverts it or adds zeros to it first. A complex broadcast also folds when use_complex_decomposition is on, which is its default with PyTorch 2.14 or newer. A folded constant whose values repeat along a dimension, such as one of these broadcasts, is also stored as one slice along that dimension when that saves over 1 MiB, every reader is elementwise and gives an output of the same shape and strides from the slice, and the other inputs of those readers have static shapes. A refittable engine keeps the whole constant, since refitted weights may not repeat. Under torch.compile, weights and buffers are engine inputs, not constants, so this setting does not change their broadcasts. It can change speed either way, so measure it. Default is False.
+        deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Under torch.compile the weights are engine inputs, not constants, so they are not shared. Default is False.
         fallback_data_dependent_ops (bool): If True, operators whose converters require a TensorRT output allocator (i.e. data-dependent output shapes, such as nonzero) are added to torch_executed_ops and run in PyTorch instead of being lowered into a TensorRT engine. This is useful when targeting runtimes that cannot consume a TensorRT output allocator. Default is False.
+        fallback_pytorch_plugin_ops (bool): If True, operators whose converters insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel) run in PyTorch instead of being lowered into a TensorRT engine. An accumulating aten.index_put with one 1-D index then stays in TensorRT through TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Otherwise the operator runs in PyTorch. Use it for runtimes without PyTorch, such as the ExecuTorch TensorRT runtime. Default is False.
+        collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Only static shapes are rewritten. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
+        convert_antialiased_resize (bool): Run antialiased bilinear and bicubic resize (F.interpolate with antialias=True) in TensorRT instead of PyTorch, so it does not split the graph. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
+        replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
         build_route (Optional[str]): TensorRT Global Performance Tuning build route string (space-separated "-knob=value" tokens). None uses the default route. This feature requires TensorRT with Global Performance Tuning enabled; currently unavailable on TensorRT-RTX / Windows.
         tune_build_routes (Optional[str]): Build-route expression for an autotuning sweep that runs each candidate in a spawned child process (e.g. "-slice_fusion=[on|off] -kgen:codegen:cuda_tile=[0|1|2|3]"). None disables tuning.
         tune_build_route_file (Optional[str]): Path to a file with one route token per line (same as "tune_build_routes"). Mutually exclusive with "tune_build_routes".
@@ -229,6 +281,9 @@ class CompilationSettings:
     autocast_excluded_nodes: Collection[str] = field(
         default_factory=lambda: AUTOCAST_EXCLUDED_NODES
     )
+    autocast_excluded_node_names: Collection[str] = field(
+        default_factory=lambda: AUTOCAST_EXCLUDED_NODE_NAMES
+    )
     autocast_excluded_ops: Collection[Target] = field(
         default_factory=lambda: AUTOCAST_EXCLUDED_OPS
     )
@@ -237,15 +292,38 @@ class CompilationSettings:
     autocast_calibration_dataloader: Optional[torch.utils.data.DataLoader] = (
         AUTOCAST_CALIBRATION_DATALOADER
     )
+    autocast_model_regions: str = AUTOCAST_MODEL_REGIONS
+    autocast_model_casts: str = AUTOCAST_MODEL_CASTS
+    # Set by autocast, not by users: the nodes it kept in high precision using the
+    # calibration data. Saved in place of the data so refit can reuse the choice.
+    _autocast_calibrated_high_precision_nodes: Optional[FrozenSet[str]] = field(
+        default=None, repr=False
+    )
+    # Set by autocast, not by users: the nodes it kept in high precision because a
+    # constant they read does not fit in the low precision type, or because they share
+    # the memory of such a node. Refit reuses them, so settings that compiled one
+    # program must not compile another.
+    _autocast_constant_range_nodes: Optional[FrozenSet[str]] = field(
+        default=None, repr=False
+    )
     enable_resource_partitioning: bool = ENABLE_RESOURCE_PARTITIONING
     cpu_memory_budget: Optional[int] = CPU_MEMORY_BUDGET
+    max_partition_size: Optional[int] = MAX_PARTITION_SIZE
     dynamically_allocate_resources: bool = DYNAMICALLY_ALLOCATE_RESOURCES
+    release_weights_after_build: Optional[bool] = RELEASE_WEIGHTS_AFTER_BUILD
     decompose_attention: bool = DECOMPOSE_ATTENTION
     disabled_constant_fold_exclusions: Collection[str] = (
         DISABLED_CONSTANT_FOLD_EXCLUSIONS
     )
-    attn_bias_is_causal: bool = ATTN_BIAS_IS_CAUSAL
+    attn_bias_is_causal: Union[bool, str] = ATTN_BIAS_IS_CAUSAL
+    fold_shared_kv_attention: bool = FOLD_SHARED_KV_ATTENTION
+    store_repeated_constants_once: bool = STORE_REPEATED_CONSTANTS_ONCE
+    deduplicate_weights: bool = DEDUPLICATE_WEIGHTS
     fallback_data_dependent_ops: bool = FALLBACK_DATA_DEPENDENT_OPS
+    fallback_pytorch_plugin_ops: bool = FALLBACK_PYTORCH_PLUGIN_OPS
+    collapse_high_rank_permutes: bool = COLLAPSE_HIGH_RANK_PERMUTES
+    convert_antialiased_resize: bool = CONVERT_ANTIALIASED_RESIZE
+    replace_interleave_stack_with_cat: bool = REPLACE_INTERLEAVE_STACK_WITH_CAT
     build_route: Optional[str] = BUILD_ROUTE
     tune_build_routes: Optional[str] = TUNE_BUILD_ROUTES
     tune_build_route_file: Optional[str] = TUNE_BUILD_ROUTE_FILE
@@ -265,6 +343,42 @@ class CompilationSettings:
                 self.disabled_constant_fold_exclusions
             )
         )
+        if self.max_partition_size is not None:
+            if self.max_partition_size <= 0:
+                raise ValueError(
+                    "max_partition_size must be a positive number of bytes, "
+                    f"got {self.max_partition_size}"
+                )
+            if self.cpu_memory_budget is not None:
+                raise ValueError(
+                    "Set max_partition_size or cpu_memory_budget, not both: the size replaces "
+                    "the budget as the size the resource partitioner splits to."
+                )
+            self.enable_resource_partitioning = True
+        if self.attn_bias_is_causal not in (True, False, "proven"):
+            raise ValueError(
+                'attn_bias_is_causal must be True, False or "proven", got '
+                f"{self.attn_bias_is_causal!r}"
+            )
+        self.autocast_excluded_ops = _autocast_op_names(self.autocast_excluded_ops)
+        # A dry run builds and runs no engine, so it moves no weights, which may still be on meta.
+        if self.dryrun:
+            self.offload_module_to_cpu = False
+        # None (mapped weights only) is a third value, so a falsy 0 must not read as "not False".
+        if self.release_weights_after_build is not None:
+            self.release_weights_after_build = bool(self.release_weights_after_build)
+        if isinstance(self.autocast_excluded_node_names, str):
+            self.autocast_excluded_node_names = {self.autocast_excluded_node_names}
+        if self.autocast_model_regions not in ("keep", "reclassify", "reclassify_all"):
+            raise ValueError(
+                'autocast_model_regions must be "keep", "reclassify" or "reclassify_all", got '
+                f"{self.autocast_model_regions!r}"
+            )
+        if self.autocast_model_casts not in ("keep", "reclassify"):
+            raise ValueError(
+                'autocast_model_casts must be "keep" or "reclassify", got '
+                f"{self.autocast_model_casts!r}"
+            )
         if self.target_compute_capabilities:
             from torch_tensorrt._features import ENABLED_FEATURES
 
@@ -280,6 +394,12 @@ class CompilationSettings:
         )
 
         state = self.__dict__.copy()
+        # Pickles and copies (saved programs, the engine cache, each engine's own
+        # settings) leave out the calibration data. Refit then reuses the recorded
+        # precisions instead of deciding again from new weights.
+        state["autocast_calibration_dataloader"] = None
+        state.pop("autocast_calibration_trace", None)
+        state.pop("_autocast_refit", None)
         state["torch_executed_ops"] = {
             op if isinstance(op, str) else ConverterRegistry.qualified_name_or_str(op)
             for op in state["torch_executed_ops"]
@@ -293,7 +413,20 @@ class CompilationSettings:
                 state.get("disabled_constant_fold_exclusions", ())
             )
         )
+        state["autocast_excluded_ops"] = _autocast_op_names(
+            state.get("autocast_excluded_ops", ())
+        )
         state.setdefault("fallback_data_dependent_ops", FALLBACK_DATA_DEPENDENT_OPS)
+        state.setdefault("fallback_pytorch_plugin_ops", FALLBACK_PYTORCH_PLUGIN_OPS)
+        state.setdefault("collapse_high_rank_permutes", COLLAPSE_HIGH_RANK_PERMUTES)
+        state.setdefault("convert_antialiased_resize", CONVERT_ANTIALIASED_RESIZE)
+        state.setdefault(
+            "replace_interleave_stack_with_cat", REPLACE_INTERLEAVE_STACK_WITH_CAT
+        )
+        state.setdefault("fold_shared_kv_attention", FOLD_SHARED_KV_ATTENTION)
+        state.setdefault("store_repeated_constants_once", STORE_REPEATED_CONSTANTS_ONCE)
+        state.setdefault("release_weights_after_build", RELEASE_WEIGHTS_AFTER_BUILD)
+        state.setdefault("deduplicate_weights", DEDUPLICATE_WEIGHTS)
         state.setdefault("build_route", BUILD_ROUTE)
         state.setdefault("tune_build_routes", TUNE_BUILD_ROUTES)
         state.setdefault("tune_build_route_file", TUNE_BUILD_ROUTE_FILE)
@@ -308,6 +441,12 @@ class CompilationSettings:
         state.setdefault("accuracy_rtol", ACCURACY_RTOL)
         state.setdefault("cache_lowered_graphs", CACHE_LOWERED_GRAPHS)
         state.setdefault("reuse_cached_lowered_graphs", REUSE_CACHED_LOWERED_GRAPHS)
+        state.setdefault("max_partition_size", MAX_PARTITION_SIZE)
+        state.setdefault("autocast_excluded_node_names", AUTOCAST_EXCLUDED_NODE_NAMES)
+        state.setdefault("autocast_model_regions", AUTOCAST_MODEL_REGIONS)
+        state.setdefault("autocast_model_casts", AUTOCAST_MODEL_CASTS)
+        state.setdefault("_autocast_calibrated_high_precision_nodes", None)
+        state.setdefault("_autocast_constant_range_nodes", None)
         self.__dict__.update(state)
 
 
@@ -329,14 +468,23 @@ _SETTINGS_TO_BE_ENGINE_INVARIANT = {
     "enable_autocast",
     "autocast_low_precision_type",
     "autocast_excluded_nodes",
+    "autocast_excluded_node_names",
     "autocast_excluded_ops",
     "autocast_max_output_threshold",
     "autocast_max_depth_of_reduction",
-    "autocast_calibration_dataloader",
+    "autocast_model_regions",
+    "autocast_model_casts",
     "decompose_attention",
     "disabled_constant_fold_exclusions",
     "attn_bias_is_causal",
+    "fold_shared_kv_attention",
+    "store_repeated_constants_once",
+    "deduplicate_weights",
     "build_route",
+    "fallback_pytorch_plugin_ops",
+    "collapse_high_rank_permutes",
+    "convert_antialiased_resize",
+    "replace_interleave_stack_with_cat",
 }
 
 
