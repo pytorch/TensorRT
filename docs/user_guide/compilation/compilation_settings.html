@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=2b370b01"></script>
+    <script src="../../_static/documentation_options.js?v=c42a3a7b"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -1104,7 +1104,39 @@ form produced by AOT tracing under <code class="docutils literal notranslate"><s
 <code class="docutils literal notranslate"><span class="pre">repeat_kv</span></code> style graphs. In the <code class="docutils literal notranslate"><span class="pre">bmm</span></code> form, broadcasting a single KV
 head with <code class="docutils literal notranslate"><span class="pre">enable_gqa=True</span></code> is not folded.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">fallback_pytorch_plugin_ops</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">store_repeated_constants_once</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Store repeated constant data once, not once per copy. To do this, keep
+an <code class="docutils literal notranslate"><span class="pre">expand</span></code> or <code class="docutils literal notranslate"><span class="pre">repeat</span></code> of a constant out of constant folding when
+folding it would store over 1 MiB more. The engine then stores the small
+input once, and TensorRT makes the copies at run time. This shrinks
+engines that broadcast a constant over the batch, such as an attention
+mask or bias built from small tables. The size includes the clones,
+permutes, unsqueezes, expands, repeats and slices after the broadcast,
+since they only hand it on. Some broadcasts still fold. One that a
+matmul or a convolution reads folds, and so does the query, key or value
+of attention, because they run slower on a broadcast. One that a
+quantization op reads folds, because a kept int8 broadcast reaches it as
+int32, which TensorRT does not dequantize. So does one that a PT2E
+quantize or dequantize reads as its scale or zero point, which TensorRT
+needs as constants. One also folds when its reader has no other input
+that stays in the graph after folding (a graph input, for example), as
+with a cast, a reshape or a multiply by a number, because that reader
+would then run on every copy. With <code class="docutils literal notranslate"><span class="pre">decompose_attention=True</span></code> the
+attention mask usually folds for that reason, since the decomposition
+often inverts it or adds zeros to it first. A complex broadcast also
+folds when <code class="docutils literal notranslate"><span class="pre">use_complex_decomposition</span></code> is on, which is its default
+with PyTorch 2.14 or newer. A folded constant whose values repeat along
+a dimension, such as one of these broadcasts, is also stored as one
+slice along that dimension when that saves over 1 MiB, every reader is
+elementwise and gives an output of the same shape and strides from the
+slice, and the other inputs of those readers have static shapes. A
+refittable engine keeps the whole constant, since refitted weights may
+not repeat. Under <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code>, weights and buffers are engine
+inputs, not constants, so this setting does not change their broadcasts.
+It can change speed either way, so measure it.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">fallback_pytorch_plugin_ops</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
 <td><p>Run operators whose converters insert a TensorRT plugin that runs PyTorch,
 such as an accumulating <code class="docutils literal notranslate"><span class="pre">aten.index_put</span></code> (Torch-TensorRT’s ScatterAdd
@@ -1115,7 +1147,7 @@ With it, an accumulating <code class="docutils literal notranslate"><span class=
 through TensorRT’s ScatterElements plugin, which needs no PyTorch. The data
 type and size limits are in the ExecuTorch guide.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">collapse_high_rank_permutes</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">collapse_high_rank_permutes</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
 <td><p>Rewrite a reshape, permute, reshape chain over more than 8 dimensions
 (TensorRT’s limit) as reshapes and permutes of at most 8 dimensions that give
@@ -1125,14 +1157,14 @@ the graph, and the partitioner can then hand many large tensors across one
 engine boundary. Only static shapes are rewritten. Fewer, larger engines can
 need much more time and memory to build and to run, so measure it.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
 <td><p>Run antialiased bilinear and bicubic resize (<code class="docutils literal notranslate"><span class="pre">F.interpolate</span></code> with
 <code class="docutils literal notranslate"><span class="pre">antialias=True</span></code>) in TensorRT instead of PyTorch, so it does not split the
 graph. Only static input and output heights and widths and floating-point
 inputs are converted. Some sizes run slower than in PyTorch, so measure it.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">replace_interleave_stack_with_cat</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">replace_interleave_stack_with_cat</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
 <td><p>Write a stack whose only user is a reshape that merges the new axis into a
 neighbor axis, as in <code class="docutils literal notranslate"><span class="pre">torch.stack([even,</span> <span class="pre">odd],</span> <span class="pre">dim=3).flatten(2,</span> <span class="pre">3)</span></code> for a
@@ -1275,7 +1307,8 @@ rebuilt from scratch:</p>
 <code class="docutils literal notranslate"><span class="pre">autocast_model_casts</span></code>,
 <code class="docutils literal notranslate"><span class="pre">decompose_attention</span></code>,
 <code class="docutils literal notranslate"><span class="pre">disabled_constant_fold_exclusions</span></code>, <code class="docutils literal notranslate"><span class="pre">attn_bias_is_causal</span></code>,
-<code class="docutils literal notranslate"><span class="pre">fold_shared_kv_attention</span></code>, <code class="docutils literal notranslate"><span class="pre">deduplicate_weights</span></code>, <code class="docutils literal notranslate"><span class="pre">build_route</span></code>,
+<code class="docutils literal notranslate"><span class="pre">fold_shared_kv_attention</span></code>, <code class="docutils literal notranslate"><span class="pre">store_repeated_constants_once</span></code>,
+<code class="docutils literal notranslate"><span class="pre">deduplicate_weights</span></code>, <code class="docutils literal notranslate"><span class="pre">build_route</span></code>,
 <code class="docutils literal notranslate"><span class="pre">fallback_pytorch_plugin_ops</span></code>, <code class="docutils literal notranslate"><span class="pre">collapse_high_rank_permutes</span></code>,
 <code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code>, <code class="docutils literal notranslate"><span class="pre">replace_interleave_stack_with_cat</span></code>.
 On TensorRT older than 10.14, <code class="docutils literal notranslate"><span class="pre">strip_engine_weights</span></code> also invalidates cached engines.</p>
