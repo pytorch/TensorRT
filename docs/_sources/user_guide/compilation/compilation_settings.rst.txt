@@ -477,6 +477,37 @@ Graph Partitioning
        form produced by AOT tracing under ``torch.compile`` are supported for
        ``repeat_kv`` style graphs. In the ``bmm`` form, broadcasting a single KV
        head with ``enable_gqa=True`` is not folded.
+   * - ``store_repeated_constants_once``
+     - ``False``
+     - Store repeated constant data once, not once per copy. To do this, keep
+       an ``expand`` or ``repeat`` of a constant out of constant folding when
+       folding it would store over 1 MiB more. The engine then stores the small
+       input once, and TensorRT makes the copies at run time. This shrinks
+       engines that broadcast a constant over the batch, such as an attention
+       mask or bias built from small tables. The size includes the clones,
+       permutes, unsqueezes, expands, repeats and slices after the broadcast,
+       since they only hand it on. Some broadcasts still fold. One that a
+       matmul or a convolution reads folds, and so does the query, key or value
+       of attention, because they run slower on a broadcast. One that a
+       quantization op reads folds, because a kept int8 broadcast reaches it as
+       int32, which TensorRT does not dequantize. So does one that a PT2E
+       quantize or dequantize reads as its scale or zero point, which TensorRT
+       needs as constants. One also folds when its reader has no other input
+       that stays in the graph after folding (a graph input, for example), as
+       with a cast, a reshape or a multiply by a number, because that reader
+       would then run on every copy. With ``decompose_attention=True`` the
+       attention mask usually folds for that reason, since the decomposition
+       often inverts it or adds zeros to it first. A complex broadcast also
+       folds when ``use_complex_decomposition`` is on, which is its default
+       with PyTorch 2.14 or newer. A folded constant whose values repeat along
+       a dimension, such as one of these broadcasts, is also stored as one
+       slice along that dimension when that saves over 1 MiB, every reader is
+       elementwise and gives an output of the same shape and strides from the
+       slice, and the other inputs of those readers have static shapes. A
+       refittable engine keeps the whole constant, since refitted weights may
+       not repeat. Under ``torch.compile``, weights and buffers are engine
+       inputs, not constants, so this setting does not change their broadcasts.
+       It can change speed either way, so measure it.
    * - ``fallback_pytorch_plugin_ops``
      - ``False``
      - Run operators whose converters insert a TensorRT plugin that runs PyTorch,
@@ -616,7 +647,8 @@ rebuilt from scratch:
 ``autocast_model_casts``,
 ``decompose_attention``,
 ``disabled_constant_fold_exclusions``, ``attn_bias_is_causal``,
-``fold_shared_kv_attention``, ``deduplicate_weights``, ``build_route``,
+``fold_shared_kv_attention``, ``store_repeated_constants_once``,
+``deduplicate_weights``, ``build_route``,
 ``fallback_pytorch_plugin_ops``, ``collapse_high_rank_permutes``,
 ``convert_antialiased_resize``, ``replace_interleave_stack_with_cat``.
 On TensorRT older than 10.14, ``strip_engine_weights`` also invalidates cached engines.
