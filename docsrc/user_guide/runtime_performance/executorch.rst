@@ -519,8 +519,17 @@ calls, such as creating the stream, also need the CUDA runtime library:
 * One guard reaches every delegate, because they all share one ``extension_cuda`` library.
 * The stream must be on the same device as the engine.
 * The CUDA backend refuses a caller stream for a method that uses its own CUDA graph option.
-* **Synchronize the stream before you read GPU outputs.** The TensorRT delegate always waits for
-  its work to finish, but the CUDA backend can return while its work is still queued.
+* **Synchronize the stream before you read GPU outputs.** The TensorRT delegate waits for its
+  work to finish, except while the stream captures a CUDA graph, but the CUDA backend can return
+  while its work is still queued.
+* To record a TensorRT delegate call into your own CUDA graph, export the method with
+  ``skip_h2d_for_method_inputs=True`` and ``skip_d2h_for_method_outputs=True``, and follow
+  `what a recording needs <https://github.com/pytorch/TensorRT/blob/main/cpp/src/torch_tensorrt/executorch/README.md#capturing-an-unpooled-call>`__.
+  A zero-copy KV export refuses ``skip_h2d_for_method_inputs``, so set only
+  ``skip_d2h_for_method_outputs=True`` there and pass the method's own inputs in pinned host memory.
+  A whole zero-copy KV program has not been recorded in a test yet. Python callers cannot record
+  yet: in ExecuTorch 1.6 and earlier, the Python ``execute()`` allocates its outputs with
+  ``cudaMalloc``, or waits for the whole GPU, and a capture refuses both.
 * If another thread uses the same stream at the same time, for example to launch a CUDA graph and
   synchronize the stream, compile with ``max_aux_streams=0``. NVIDIA drivers 580 and 595 were seen
   to drop a stream's wait on an event in that case, and TensorRT joins its auxiliary streams back to
@@ -749,8 +758,9 @@ the delegate takes a per-device lock from claiming the buffer to queuing the wor
 stream waits for the call before it on a CUDA event and on a small flag in GPU memory. A GPU without
 64-bit stream memory operations has no such flag, so there the delegate holds the lock until the
 call has finished. The buffer never shrinks. Do not call ``cudaDeviceReset()`` on a device that ran
-an engine with the shared buffer. Recording a call into your own CUDA graph is not supported, with
-or without the shared buffer.
+an engine with the shared buffer. A call that uses the shared buffer, or a call of an engine with
+CUDA graph replay on, cannot be recorded into your own CUDA graph; for other calls, the
+`backend README <https://github.com/pytorch/TensorRT/blob/main/cpp/src/torch_tensorrt/executorch/README.md#capturing-an-unpooled-call>`__ says what such a recording needs.
 
 Shared engines
 ^^^^^^^^^^^^^^^
