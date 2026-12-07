@@ -139,6 +139,57 @@ def cond_capability_validator(
     return all(_subgraph_is_supported(branch) for branch in branches)
 
 
+def scan_capability_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    """Support scan when its body is fully TRT-convertible and it runs a fixed, nonzero number of steps."""
+    del settings
+    gm = node.graph.owning_module
+    combine = node.args[0] if node.args else None
+    if gm is None or not isinstance(combine, Node) or combine.op != "get_attr":
+        return False
+    try:
+        body = _fetch_attr(gm, str(combine.target))
+    except AttributeError:
+        return False
+    if not isinstance(body, torch.fx.GraphModule) or not _subgraph_is_supported(body):
+        return False
+    xs = node.args[2]
+    if not isinstance(xs, (list, tuple)) or not xs:
+        return False
+    length = getattr(getattr(xs[0], "meta", {}).get("val"), "shape", [None])[0]
+    if not isinstance(length, int) or length < 1:
+        _LOGGER.debug(
+            "scan %s needs a static, nonzero length, got %s", node.name, length
+        )
+        return False
+    return True
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.higher_order.scan,
+    capability_validator=scan_capability_validator,
+)
+def higher_order_ops_scan(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    del kwargs
+    return impl.loop.scan(
+        ctx,
+        target,
+        SourceIR.UNKNOWN,
+        name,
+        combine_fn=args[0],
+        init=args[1],
+        xs=args[2],
+        additional_inputs=args[3] if len(args) > 3 else (),
+    )
+
+
 @dynamo_tensorrt_converter(
     torch.ops.higher_order.cond,
     capability_validator=cond_capability_validator,

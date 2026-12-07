@@ -139,7 +139,8 @@ class ResourcePartitioner(_SplitterBase):  # type: ignore
         subgraphs = self.put_nodes_into_subgraphs()
         sizes = self.size_of_subgraphs(subgraphs)
         if (
-            sum(sizes) * ENGINE_COMPILATION_MEMORY_USAGE_MULTIPLIER
+            len(subgraphs) == 1
+            and sum(sizes) * ENGINE_COMPILATION_MEMORY_USAGE_MULTIPLIER
             < self.remaining_memory_budget
         ):
             return self.module
@@ -191,12 +192,17 @@ class ResourcePartitioner(_SplitterBase):  # type: ignore
         """
 
         nodes = []
+        subgraphs = [Subgraph(is_acc=True, nodes=[])]
         for node in self.module.graph.nodes:
             if hasattr(node, "tag"):
                 del node.tag
             if node.op in CALLABLE_NODE_OPS:
                 nodes.append(node)
-        subgraphs = [Subgraph(is_acc=True, nodes=nodes)]
+                # A loop starts an engine: TensorRT can fail to build a loop in the same engine as the
+                # layers that make its inputs (MyelinCheckException in ssa_validation).
+                if node.target is torch.ops.higher_order.scan and subgraphs[-1].nodes:
+                    subgraphs.append(Subgraph(is_acc=True, nodes=[]))
+                subgraphs[-1].nodes.append(node)
         self.fusion_patterns = get_node_in_fusion_pattern(self.module.graph)
         # A TensorRT engine cannot output a tuple, so a node that returns several values
         # stays in one subgraph with the getitems that unpack them, like a fusion group.
