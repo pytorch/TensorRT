@@ -9,6 +9,7 @@ import tensorrt as trt
 import torch
 import torch_tensorrt
 from parameterized import parameterized
+from torch._higher_order_ops.scan import scan
 from torch.testing._internal.common_cuda import (
     PLATFORM_SUPPORTS_CUDNN_ATTENTION,
     PLATFORM_SUPPORTS_FLASH_ATTENTION,
@@ -1400,6 +1401,29 @@ class TestLowering(TestCase):
             optimized_model_results.shape,
             torch_model_results.shape,
             f"The optimized model results shape and torch model results shape should be equal in empty_stride",
+        )
+
+    def test_empty_strided_keeps_device(self):
+        class Scan(torch.nn.Module):
+            """Functionalizing a scan makes its outputs with empty_strided on the inputs' device."""
+
+            def __init__(self):
+                super().__init__()
+                self.proj = torch.nn.Linear(4, 4)
+
+            def forward(self, x, xs):
+                def step(carry, row):
+                    return carry + self.proj(carry) * row, ()
+
+                return scan(step, x, xs)[0]
+
+        exported = torch.export.export(
+            Scan().eval(), (torch.randn(2, 4), torch.randn(3, 2, 4))
+        )
+        lowered = exported.run_decompositions(get_decompositions(False))
+        self.assertEqual(
+            lowered.module()(torch.randn(2, 4), torch.randn(3, 2, 4)).device.type,
+            "cpu",
         )
 
     def test_scatter_add_symbolic_extent_filters_unrolled_decomposition(self):

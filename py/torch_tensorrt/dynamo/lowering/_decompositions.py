@@ -271,7 +271,10 @@ def empty_strided_decomposition(*args, **kwargs) -> torch.Tensor:  # type: ignor
     empty_size = args[0]
     empty_stride = args[1]
     return torch.as_strided(
-        torch.empty(empty_size, device=to_torch_device(default_device())),
+        torch.empty(
+            empty_size,
+            device=kwargs.get("device") or to_torch_device(default_device()),
+        ),
         empty_size,
         empty_stride,
     )
