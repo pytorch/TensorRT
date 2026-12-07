@@ -58,7 +58,8 @@ class TRTLogger : public nvinfer1::ILogger {
  * with a shared per-device pool instead of giving every context its own.
  *
  * Boolean, default false. Read by TensorRTBackend::set_option, and delivered as
- * `executorch::runtime::set_option("TensorRTBackend", options.view())`. A
+ * `executorch::runtime::set_option("TensorRTBackend", options.view())` (use
+ * `"TensorRTRTXBackend"` for an RTX build). A
  * context's allocation strategy is fixed when the context is created, so a
  * later call governs only the methods loaded after it, and a pooled context and
  * a private-scratch one coexist in one process.
@@ -96,36 +97,56 @@ inline constexpr char kSharedEnginesKey[] = "use_shared_engines";
  * to Module::load, which overrides everything else. Otherwise an explicit process
  * option of false refuses recording. Then the program's compile spec, b"1" or
  * b"0", overrides the process default, which is false unless set. Any other
- * compile spec value, or the key twice, fails the load. Engines with aliased
- * outputs, GPUs without stream-ordered memory, and drivers older than CUDA 12.5
- * keep ordinary enqueueV3. A replay reads and writes the buffers it was recorded
- * on, so keep each input and output in the same device buffer from call to call,
- * and replays copy nothing. A graph goes on the caller's buffers once a call
- * brings the buffers of the call before it, and on buffers of its own until
- * then. When the buffers under a graph on the caller's buffers move, that call
- * records again on the new ones. When they move a second time, for any shapes,
- * that graph records on buffers of its own and copies the inputs in and the
- * outputs out on every call, also after the shapes or the optimization profile
- * change. The plain graph and the graph of each green context count their own
+ * compile spec value, or the key twice, fails the load. GPUs without
+ * stream-ordered memory and drivers older than CUDA 12.5 keep ordinary
+ * enqueueV3. A replay reads and writes the buffers it was recorded on, so keep
+ * each input and output in the same device buffer from call to call, and
+ * replays copy nothing, except an updated input that the engine also returns in
+ * a separate output tensor, which is copied into that tensor after every call.
+ * Each input and output goes on the caller's buffer once a call brings the same
+ * buffer for it as the call before it, and on a buffer of the graph's own until
+ * then. When a buffer the graph reads or writes in place moves, that call
+ * records again on the new one. When the same input or output moves a second
+ * time, for any shapes, that graph records it on a buffer of its own and copies
+ * it in or out on every call, also after the shapes or the optimization profile
+ * change. Buffers that change in the same call as the shapes or the profile are
+ * not counted as a move, since new shapes record again. The others stay in
+ * place, so inputs that never move, such as weights passed as inputs, are not
+ * copied. For an engine without aliased outputs, a recording for a call from
+ * another regular context puts every input and output of the plain graph on
+ * buffers of the graph's own until the shapes or the profile change. An aliased
+ * output, which updates an input in place, and that input never go on buffers
+ * of the graph's own: while their buffer moves, calls run without a graph, and
+ * the first call that repeats the previous call's buffer records again on it. A
+ * move to another buffer than the one of the last recording under the current
+ * shapes counts, and from the second one on the engine runs without a graph
+ * until 32 calls pass without another, which also starts its count of moves
+ * over. The plain graph and the graph of each green context count their own
  * moves. Host buffers on a GPU that does not read host memory directly, buffers
  * off a 256-byte boundary, inputs that are not row-major, and outputs that
- * share memory with an input are still copied on every call.
+ * share memory with an input they do not update in place are still copied on
+ * every call.
  * An engine on the shared activation scratch pool records again whenever the
  * pool hands it a different buffer. Streams of the current regular context,
  * green context streams of the engine's device, and calls with no caller stream
  * replay; the backend README covers the green context and other regular context
- * cases. The engine keeps the graphs it records on green contexts, so destroy
+ * cases; a call of an engine with aliased outputs from another regular context
+ * replays only on the buffers its graph was recorded on, and fails otherwise.
+ * The engine keeps the graphs it records on green contexts, so destroy
  * it before any green context it ran on. A stream of another device fails. An
  * engine on the shared activation scratch pool also fails on a stream of another
- * regular context; see kSharedActivationScratchKey.
+ * regular context; see kSharedActivationScratchKey. Unless the GPU lacks
+ * stream-ordered memory, an engine loaded with this key refuses a call on a
+ * stream that is capturing a CUDA graph with Error::NotSupported, because later
+ * calls replace the buffers its own graphs use.
  */
 inline constexpr char kCudaGraphsKey[] = "use_cuda_graphs";
 
 /**
  * @brief The delegate ExecuTorch calls to run a TensorRT engine.
  *
- * Registered under the backend id `TensorRTBackend`, the name the partitioner
- * writes into the `.pte`; a `.pte` produced by
+ * Registered under the backend id `TensorRTBackend` (`TensorRTRTXBackend` for an
+ * RTX build), the name the partitioner writes into the `.pte`; a `.pte` produced by
  * torch_tensorrt.save(output_format="executorch") dispatches to it.
  */
 class TensorRTBackend final : public ::executorch::runtime::BackendInterface {
@@ -145,11 +166,31 @@ class TensorRTBackend final : public ::executorch::runtime::BackendInterface {
    * its executorch::extension::cuda::CallerStreamGuard selected.
    *
    * Returns once the work is finished, whatever memory it was given, so outputs
-   * are readable as soon as this returns. The stream in use must be on the
-   * engine's device, and calls on one handle must not overlap each other or its
-   * destruction. Every buffer passed in must stay alive and unchanged until this
-   * returns. Freeing one while the call runs is not detectable here or anywhere
-   * below, and returns a plausible wrong answer rather than an error.
+   * are readable as soon as this returns. On a stream that is capturing a CUDA
+   * graph the work is recorded instead, and runs when the graph is launched,
+   * whichever thread began the capture, so do not share the selected stream
+   * with a thread that may capture it. A call is refused with
+   * Error::NotSupported before it records anything when it needs a larger
+   * buffer of the delegate, a switch of optimization profile, other input
+   * shapes than the last call that was not captured, or, on a GPU that does not
+   * use the host's page tables, a copy from or to pageable host memory. A call
+   * on the legacy default stream is refused too while another blocking stream
+   * captures. GPU work a method recorded
+   * before a refused call stays in the graph. Other calls that a capture
+   * cannot take invalidate it; the backend README lists what a recording needs.
+   * The stream in use must be on the engine's device, and calls on one handle
+   * must not overlap each other or its destruction. Do not call this while a
+   * replay of a graph that recorded a call of this handle may run, and do not
+   * run two such replays at once. While such a graph is in use, every call of
+   * this handle must keep the input shapes, buffer addresses and optimization
+   * profile the graph recorded, or a replay returns a wrong answer with no
+   * error. Every buffer passed in must stay alive and unchanged until this
+   * returns, and for a recorded call, alive while the graph is in use and
+   * unchanged while a replay may run. Freeing one while the call runs is not
+   * detectable here or anywhere below, and returns a plausible wrong answer
+   * rather than an error. A replay of a recorded call writes through the
+   * addresses it recorded, so after a buffer is freed it overwrites whatever
+   * took that memory, or can leave the CUDA context unusable.
    *
    * With the shared activation scratch pool (kSharedActivationScratchKey) one
    * buffer per device backs every context created while the option was on. What
@@ -165,20 +206,27 @@ class TensorRTBackend final : public ::executorch::runtime::BackendInterface {
    *     of it. If the caller parks work that only the caller will release once
    *     execute() returns, the call does not return. Do not hold a pooled call
    *     behind something it has to come back to release.
-   *   - Capturing a CUDA graph around this delegate is not supported, with the
-   *     option on or off. A handle that claims pooled scratch refuses a
-   *     capturing selected stream with Error::NotSupported. Other streams are
-   *     not checked. Do not overlap execution with a Global capture on any
-   *     thread or a ThreadLocal capture on the calling thread, even with the
+   *   - A handle that claims pooled scratch refuses a capturing selected
+   *     stream with Error::NotSupported, and so does one that replays CUDA
+   *     graphs of its own (kCudaGraphsKey). Any other handle can be recorded
+   *     into a graph captured on the selected stream when it meets the
+   *     conditions the backend README lists. Other streams are not checked,
+   *     except that a call on the legacy default stream is refused while
+   *     another blocking stream captures.
+   *     Do not overlap execution with a Global capture of another stream on
+   *     any thread or a ThreadLocal one on the calling thread, even with the
    *     option off or with an engine that needs no scratch: the call can
    *     invalidate it.
    *   - cudaDeviceReset() invalidates the pool without emptying it, and the next
    *     call on that device uses what it destroyed. There is no guard: do not
    *     reset a device this backend has run a pooled engine on.
    *   - Pool failures share error codes with other failures in execute().
-   *     Error::NotSupported can also mean an output resize was refused.
-   *     Error::Internal can mean handoff event creation, cudaFree(nullptr), or
-   *     the final stream synchronization failed. The CUDA call can fail because
+   *     Error::NotSupported can also mean an output resize was refused, or
+   *     that an unpooled call on a capturing stream was refused, as described
+   *     above. Error::InvalidProgram can also mean the query of whether the
+   *     stream is capturing failed, pooled or not. Error::Internal can mean
+   *     handoff event creation, cudaFree(nullptr), or the final stream
+   *     synchronization failed. The CUDA call can fail because
    *     of a capture or an earlier device fault. Check the error log for the
    *     cause.
    *
@@ -192,7 +240,8 @@ class TensorRTBackend final : public ::executorch::runtime::BackendInterface {
 
   /**
    * @brief Applies the runtime backend options a caller passes to
-   * `executorch::runtime::set_option("TensorRTBackend", ...)`.
+   * `executorch::runtime::set_option("TensorRTBackend", ...)` (use
+   * `"TensorRTRTXBackend"` for an RTX build).
    *
    * The keys read are kSharedActivationScratchKey and kCudaGraphsKey, both
    * booleans. A kCudaGraphsKey load option wins over this one, and an explicit
@@ -203,7 +252,8 @@ class TensorRTBackend final : public ::executorch::runtime::BackendInterface {
       ET_UNUSED ::executorch::runtime::BackendOptionContext& context,
       const ::executorch::runtime::Span<::executorch::runtime::BackendOption>& backend_options) override;
 
-  /// @brief Releases the handle; execute() already waited for its work.
+  /// @brief Releases the handle. execute() waited for every call it did not record,
+  /// and every CUDA graph that recorded one must be out of use first.
   void destroy(::executorch::runtime::DelegateHandle* handle) const override;
 
  private:

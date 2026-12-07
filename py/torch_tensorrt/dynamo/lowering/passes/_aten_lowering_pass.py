@@ -8,6 +8,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 import torch
 import torch.utils._pytree as pytree
 from torch.fx.experimental.symbolic_shapes import statically_known_true
+from torch_tensorrt._enums import dtype
 from torch_tensorrt._utils import is_tegra_platform
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.lowering.passes._FakeTensorUpdater import FakeTensorUpdater
@@ -18,8 +19,10 @@ from torch_tensorrt.dynamo.lowering.passes.mark_constant_fold_exclusions import 
     mark_constant_fold_exclusions,
 )
 from torch_tensorrt.dynamo.lowering.passes.pass_utils import (
+    changes_dtype,
     flush_deferred_graph_cleanup,
     iter_cond_subgraphs,
+    keep_copy,
     set_defer_graph_cleanup,
     trace_intermediate_node_outputs,
 )
@@ -35,14 +38,16 @@ from .complex_graph_rewrite import complex_graph_detection
 from .constant_folding import constant_fold
 from .decompose_dynamic_slice_scatter import decompose_dynamic_slice_scatter
 from .decompose_unsupported_attention import decompose_unsupported_attention
+from .decompose_varlen_attention import decompose_varlen_attention
 from .eliminate_sym_min_int64_max import eliminate_sym_min_int64_max  # noqa: F401
 from .fold_shared_kv_attention import fold_shared_kv_attention
 from .fold_slice_into_constant_pad import fold_slice_into_constant_pad
 from .force_causal_efficient_attention import force_causal_efficient_attention
 from .fuse_pad_into_convolution import fuse_pad_into_convolution
 from .fuse_prims_broadcast import fuse_prims_broadcast
-from .inline_autocast_regions import inline_autocast_regions
+from .inline_autocast_regions import inline_autocast_regions, log_kept_regions
 from .lower_associative_scan import lower_associative_scan
+from .nodeclassifier import record_weight_magnitudes
 from .normalize_negative_slice_stop import normalize_negative_slice_stop  # noqa: F401
 from .pass_manager import DynamoPassManager
 from .preserve_attention_output_layout import preserve_attention_output_layout
@@ -99,6 +104,7 @@ post_lowering_pass_list = [
     complex_lowering_pass,
     fold_shared_kv_attention,
     force_causal_efficient_attention,
+    decompose_varlen_attention,
     decompose_unsupported_attention,
     split_sequence_first_attention_heads,
     annotate_fp8_sdpa,
@@ -314,8 +320,13 @@ def _copy_program(ep: torch.export.ExportedProgram) -> torch.export.ExportedProg
 def pre_export_lowering(
     ep: torch.export.ExportedProgram,
     settings: CompilationSettings = CompilationSettings(),
+    refit: bool = False,
 ) -> torch.export.ExportedProgram:
-    """Applies the lowering passes to an ExportedProgram after torch.export/torch.compile but before run_decompositions, returns the modified ExportedProgram."""
+    """Apply lowering passes to an ExportedProgram before run_decompositions.
+
+    With refit, autocast keeps the precisions that settings recorded for the engine
+    instead of choosing them again.
+    """
     if ep.dialect == "ATEN" and pre_export_lowering_needs_undecomposed_graph(settings):
         # The program is already decomposed, so a pass that matches an op the
         # decompositions rewrite finds nothing and silently does nothing. This is
@@ -340,14 +351,36 @@ def pre_export_lowering(
         # Autocast inserts casts and changes the dtypes of nodes, so it works on a
         # copy, and the caller's program stays as it was.
         ep = _copy_program(ep)
+        # Autocast can give the input of a cast the dtype the cast makes, and the cast
+        # would then return its input, see keep_copy. A block such as torch.no_grad or
+        # torch.autocast keeps its ops in a graph of its own. Inlining traces the ops of
+        # a region again, in other dtypes, so this comes before it.
+        for module in ep.graph_module.modules():
+            if isinstance(module, torch.fx.GraphModule):
+                casts = [node for node in module.graph.nodes if changes_dtype(node)]
+                for node in casts:
+                    keep_copy(node)
+                if casts:
+                    module.recompile()
         # Without a low precision type autocast changes nothing, so the regions keep
-        # theirs. Inlining comes before calibration, so that it records the values of
-        # the inlined ops.
-        if (
-            settings.autocast_model_regions == "reclassify"
-            and settings.autocast_low_precision_type is not None
-        ):
-            inline_autocast_regions(ep.graph_module)
+        # theirs. Inlining comes before calibration and the weight magnitudes, so that
+        # they cover the inlined ops. Like inlining, the message about kept regions
+        # reads the graph before the later passes change it.
+        low_precision_type = settings.autocast_low_precision_type
+        if isinstance(low_precision_type, dtype):
+            low_precision_type = low_precision_type.to(torch.dtype)
+        mode = settings.autocast_model_regions
+        if low_precision_type is not None and mode == "keep":
+            log_kept_regions(ep.graph_module, low_precision_type)
+        elif low_precision_type is not None:
+            inline_autocast_regions(
+                ep.graph_module,
+                include_disabled=mode == "reclassify_all",
+                low_precision_type=low_precision_type,
+            )
+        if settings.autocast_low_precision_type is not None:
+            record_weight_magnitudes(ep)
+            settings._autocast_refit = refit
         if iter_cond_subgraphs(ep.graph_module):
             raise RuntimeError(
                 "Autocast does not support models with torch.cond yet: it would cast every "

@@ -8,18 +8,25 @@ from typing import Any
 
 import torch
 import torch.utils._pytree as pytree
+from torch.fx.experimental.symbolic_shapes import statically_known_true, sym_eq
 from torch_tensorrt._enums import dtype
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.lowering.passes._undecomposed_graph import (
     needs_undecomposed_graph,
 )
 
-from .nodeclassifier import NodeClassifier, NodeNameSetRule
+from .inline_autocast_regions import clear_ran_again
+from .nodeclassifier import ConstantRangeRule, NodeClassifier, NodeNameSetRule
 from .pass_utils import (
+    _has_no_floating_point_tensors,
+    _has_only_integer_outputs,
+    _is_given_a_dtype,
     _wait_tensor_op,
     clean_up_graph_after_modifications,
+    set_schema_argument,
     tensors_maybe_written_by,
     tensors_written_by,
+    writes_a_list,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,33 +59,36 @@ def is_tensor_node(n: torch.fx.Node) -> bool:
     return False
 
 
-def _is_given_a_dtype(n: torch.fx.Node) -> bool:
-    if not isinstance(n.target, torch._ops.OpOverload):
+def _is_cast_to_float32(n: torch.fx.Node) -> bool:
+    """Whether n is a cast to float32, such as x.float(), of a float16 or bfloat16
+    tensor."""
+    if not (
+        _is_given_a_dtype(n)
+        and n.target.overloadpacket in (torch.ops.aten.to, torch.ops.aten._to_copy)
+        and n.args
+        and isinstance(n.args[0], torch.fx.Node)
+    ):
         return False
-    for i, a in enumerate(n.target._schema.arguments):
-        if a.name == "dtype":
-            given = n.args[i] if i < len(n.args) else n.kwargs.get("dtype")
-            return given is not None
-    return False
-
-
-def _has_only_integer_outputs(n: torch.fx.Node) -> bool:
-    tensors = [
-        v for v in pytree.tree_leaves(n.meta.get("val")) if isinstance(v, torch.Tensor)
-    ]
-    return bool(tensors) and not any(
-        t.dtype.is_floating_point or t.dtype == torch.bool for t in tensors
+    src, out = n.args[0].meta.get("val"), n.meta.get("val")
+    return (
+        isinstance(src, torch.Tensor)
+        and isinstance(out, torch.Tensor)
+        and src.dtype in (torch.float16, torch.bfloat16)
+        and out.dtype == torch.float32
     )
 
 
-def _has_no_floating_point_tensors(n: torch.fx.Node) -> bool:
-    tensors = [
-        v
-        for m in (n, *n.all_input_nodes)
-        for v in pytree.tree_leaves(m.meta.get("val"))
-        if isinstance(v, torch.Tensor)
-    ]
-    return bool(tensors) and not any(t.dtype.is_floating_point for t in tensors)
+def _stays_a_cast_to_float32(n: torch.fx.Node, low_precision_nodes: list[str]) -> bool:
+    """Whether reclassify leaves n, a cast to float32, as it is: n is excluded, or a
+    user of n runs in FP32, makes an output of the model, is given a dtype such as
+    sum(dtype=torch.float32), or makes only integer or complex values. Autocast casts
+    the input of none of these to the low precision type."""
+    return n.name not in low_precision_nodes or any(
+        u.name not in low_precision_nodes
+        or _is_given_a_dtype(u)
+        or _has_only_integer_outputs(u)
+        for u in n.users
+    )
 
 
 def _returns_its_input(n: torch.fx.Node) -> bool:
@@ -87,6 +97,11 @@ def _returns_its_input(n: torch.fx.Node) -> bool:
     if not isinstance(n.target, torch._ops.OpOverload):
         return False
     schema = n.target._schema
+    if n.target.overloadpacket is torch.ops.aten.to:
+        # Its schema says it may return its input, but with copy=True it never does.
+        i = [a.name for a in schema.arguments].index("copy")
+        if n.args[i] if i < len(n.args) else n.kwargs.get("copy"):
+            return False
     return bool(schema.arguments and schema.returns) and (
         schema.arguments[0].alias_info is not None
         and schema.returns[0].alias_info is not None
@@ -112,6 +127,31 @@ def _sharing_memory(n: torch.fx.Node) -> list[torch.fx.Node]:
                 nodes.append(user)
         i += 1
     return nodes
+
+
+def _operands_written_by_block(node: torch.fx.Node) -> list[torch.fx.Node]:
+    """The operands of a block such as torch.no_grad that its body writes into, also
+    through a view."""
+    bodies = [
+        i
+        for i, a in enumerate(node.args)
+        if isinstance(a, torch.fx.Node) and a.op == "get_attr"
+    ]
+    if len(bodies) != 1:
+        return []
+    body = operator.attrgetter(node.args[bodies[0]].target)(node.graph.owning_module)
+    return [
+        t
+        for t, p in zip(
+            node.args[bodies[0] + 1 :], body.graph.find_nodes(op="placeholder")
+        )
+        if isinstance(t, torch.fx.Node)
+        and any(
+            m in tensors_maybe_written_by(u)
+            for m in _sharing_memory(p)
+            for u in m.users
+        )
+    ]
 
 
 def _retype_tensors(val: Any, target_dtype: torch.dtype) -> Any:
@@ -153,7 +193,8 @@ def _keep_tiny_constants_nonzero(
 
 # Autocast inserts casts, which decompose, anywhere in the graph, and
 # pre_export_lowering calibrates it on the graph as exported.
-@needs_undecomposed_graph(when=lambda settings: settings.enable_autocast)
+# Mypy skips the decorator's module when checking this file on its own.
+@needs_undecomposed_graph(when=lambda settings: settings.enable_autocast)  # type: ignore[misc, unused-ignore]
 def rule_based_autocast(
     gm: torch.fx.GraphModule, settings: CompilationSettings
 ) -> torch.fx.GraphModule:
@@ -179,6 +220,7 @@ def rule_based_autocast(
     reference_data, reference_shapes = vars(settings).pop(
         "autocast_calibration_trace", ({}, {})
     )
+    refit = vars(settings).pop("_autocast_refit", False)
     recorded_nodes = settings._autocast_calibrated_high_precision_nodes
     replay_rule = None
     if not reference_data and recorded_nodes is not None:
@@ -203,6 +245,23 @@ def rule_based_autocast(
             f"values may then run in {autocast_low_precision_type}."
         )
 
+    # Refit cannot change the engine's precisions, so it reuses the nodes that the
+    # weights of the compiled program kept in high precision. An engine saved by an
+    # earlier version kept none. A compile chooses them again.
+    if refit:
+        constant_nodes = settings._autocast_constant_range_nodes or frozenset()
+        missing = constant_nodes - {n.name for n in gm.graph.nodes}
+        if missing:
+            raise RuntimeError(
+                "Autocast cannot reuse the precisions that the constants chose, because "
+                f"these nodes are not in the graph: {sorted(missing)}. Compile the model "
+                "again."
+            )
+    constant_rule = (
+        NodeNameSetRule(constant_nodes)
+        if refit
+        else ConstantRangeRule(autocast_low_precision_type)
+    )
     node_classifier = NodeClassifier(
         gm.graph.nodes,
         excluded_nodes=autocast_excluded_nodes,
@@ -211,10 +270,13 @@ def rule_based_autocast(
         max_output_threshold=autocast_max_output_threshold,
         max_depth_of_reduction=autocast_max_depth_of_reduction,
         custom_rule=replay_rule,
+        constant_rule=constant_rule,
     )
     low_precision_nodes, high_precision_nodes = node_classifier.run(
         reference_data, reference_shapes
     )
+    if isinstance(constant_rule, ConstantRangeRule):
+        settings._autocast_constant_range_nodes = frozenset(constant_rule.kept)
     if reference_data:
         # A saved program drops the calibration data, so refit reuses this.
         settings._autocast_calibrated_high_precision_nodes = frozenset(
@@ -262,7 +324,9 @@ def rule_based_autocast(
         else:
             return arg
 
-    def _cast_tensor_args_to_dtype(node: torch.fx.Node, dtype: torch.dtype) -> None:
+    def _cast_tensor_args_to_dtype(
+        node: torch.fx.Node, dtype: torch.dtype, keep_first: bool = False
+    ) -> None:
         names = (
             [a.name for a in node.target._schema.arguments]
             if isinstance(node.target, torch._ops.OpOverload)
@@ -271,7 +335,8 @@ def rule_based_autocast(
         node.args = tuple(
             (
                 arg
-                if i < len(names) and names[i] in _INDEX_ARGUMENTS
+                if (keep_first and i == 0)
+                or (i < len(names) and names[i] in _INDEX_ARGUMENTS)
                 else _cast_all_tensor_args_to_dtype(node, arg, dtype)
             )
             for i, arg in enumerate(node.args)
@@ -301,6 +366,12 @@ def rule_based_autocast(
             for a in node.args
         )
 
+    def _cast_list_source(node: torch.fx.Node, t: torch.fx.Node, a: Any) -> Any:
+        dtype = traced_dtypes.get(a)
+        if dtype is None or dtype == traced_dtypes.get(t):
+            dtype = getattr(t.meta.get("val"), "dtype", None)
+        return a if dtype is None else _cast_all_tensor_args_to_dtype(node, a, dtype)
+
     # view(dtype) shares the memory of its input. When an in-place op, or a block such
     # as torch.autocast or torch.no_grad whose body writes in place, writes into that
     # memory, a cast copy of the input would miss the write, so the tensor that owns the
@@ -310,40 +381,74 @@ def rule_based_autocast(
     kept: set[torch.fx.Node] = set()
     for n in gm.graph.nodes:
         if n.target == torch.ops.aten.view.dtype:
-            nodes = _sharing_memory(n)
-            if any(
-                m in tensors_maybe_written_by(user) for m in nodes for user in m.users
-            ):
-                kept.update(nodes)
+            after = None
+        elif (
+            # A cast to float32 that returned its input when traced, such as h.float()
+            # of a float32 h, would copy a low precision h when reclassify leaves it a
+            # cast. Then h is made in float32 like the owner of a view(dtype). The copy
+            # already holds a write that comes before the cast.
+            settings.autocast_model_casts == "reclassify"
+            and _is_given_a_dtype(n)
+            and _returns_its_input(n)
+            and n.args[0].name in low_precision_nodes
+            and traced_dtypes.get(n.args[0]) == traced_dtypes.get(n) == torch.float32
+            and _stays_a_cast_to_float32(n, low_precision_nodes)
+        ):
+            after = n
+        else:
+            continue
+        nodes = _sharing_memory(n)
+        if any(
+            m in tensors_maybe_written_by(user) and (after is None or user > after)
+            for m in nodes
+            for user in m.users
+        ):
+            kept.update(nodes)
     owners = {n for n in kept if not _returns_its_input(n) and n in traced_dtypes}
+    if refit:
+        check = ConstantRangeRule(autocast_low_precision_type)
+        check.earlier_rules = node_classifier.earlier_rules
+        # Every node in kept runs in its traced dtype.
+        low = set(low_precision_nodes) - {
+            n.name for n in kept if traced_dtypes.get(n) != autocast_low_precision_type
+        }
+        overflowing = [
+            n.name for n in gm.graph.nodes if n.name in low and check._check_inner(n)
+        ]
+        if overflowing:
+            raise RuntimeError(
+                "Refit cannot change the precisions of the engine, and these nodes run "
+                f"in {autocast_low_precision_type} but read constants with values "
+                "that become inf in it, or share memory with nodes that do: "
+                f"{overflowing}. Compile the model again to keep them in "
+                f"{autocast_high_precision_type}."
+            )
     wait_tensor = _wait_tensor_op()
     for node in list(gm.graph.nodes):
         if node.op == "call_function":
+            if writes_a_list(node):
+                # A list writer, such as _foreach_lerp_, writes each tensor in its own
+                # dtype, as eager does, so it gets each source in that dtype. A source
+                # traced in another dtype keeps it, as eager computes _foreach_mul_ of
+                # a float32 source into a float16 tensor in float32.
+                node.args = node.args[:1] + tuple(
+                    (
+                        type(arg)(
+                            _cast_list_source(node, t, a)
+                            for t, a in zip(node.args[0], arg)
+                        )
+                        if isinstance(arg, (list, tuple))
+                        and len(arg) == len(node.args[0])
+                        else arg
+                    )
+                    for arg in node.args[1:]
+                )
+                continue
             if node in kept and node not in owners:
                 if isinstance(node.target, torch._ops.HigherOrderOperator):
                     _cast_args_to_traced_dtypes(node)
                 elif node.args[0] in tensors_written_by(node):
                     _cast_tensor_args_to_dtype(node, traced_dtypes[node])
-                elif isinstance(node.args[0], (list, tuple)):
-                    # A list writer, such as _foreach_lerp_, gets each source in the
-                    # dtype of the tensor it updates.
-                    dtypes = [traced_dtypes.get(t) for t in node.args[0]]
-                    node.args = node.args[:1] + tuple(
-                        (
-                            type(arg)(
-                                (
-                                    a
-                                    if d is None
-                                    else _cast_all_tensor_args_to_dtype(node, a, d)
-                                )
-                                for a, d in zip(arg, dtypes)
-                            )
-                            if isinstance(arg, (list, tuple))
-                            and len(arg) == len(dtypes)
-                            else arg
-                        )
-                        for arg in node.args[1:]
-                    )
                 continue
             if node.target in (
                 torch.ops.higher_order.wrap_with_autocast,
@@ -371,9 +476,32 @@ def rule_based_autocast(
                 # A factory op such as torch.zeros has no inputs to cast, so its
                 # output keeps the dtype it was created with.
                 continue
+            if (
+                settings.autocast_model_casts == "reclassify"
+                and _is_cast_to_float32(node)
+                # Each user must cast its input to the low precision type anyway.
+                and not _stays_a_cast_to_float32(node, low_precision_nodes)
+                and not any(user in kept for user in node.users)
+            ):
+                input_dtype = node.args[0].meta["val"].dtype
+                set_schema_argument(node, "dtype", input_dtype)
+                node.meta["val"] = node.meta["val"].to(input_dtype)
             if _is_given_a_dtype(node):
                 # An op such as x.float() or cumsum(dtype=torch.float32) makes the
                 # dtype it is given, whatever its inputs are.
+                if (
+                    node.target.overloadpacket is torch.ops.aten.to
+                    and traced_dtypes.get(node.args[0]) != traced_dtypes[node]
+                    and node.args[0].meta["val"].dtype == traced_dtypes[node]
+                ):
+                    # to() returns its input when that already has the dtype, as
+                    # h.float() does when autocast now runs the op that made h in
+                    # FP32. Keep the copy it made, which a write into it needs.
+                    names = [a.name for a in node.target._schema.arguments]
+                    if names.index("copy") < len(node.args):
+                        node.update_arg(names.index("copy"), True)
+                    else:
+                        node.update_kwarg("copy", True)
                 continue
             if _has_only_integer_outputs(node):
                 # An integer op such as ids % k must still make integers, for
@@ -392,16 +520,125 @@ def rule_based_autocast(
                 target_dtype = autocast_high_precision_type
             else:
                 continue
-            _cast_tensor_args_to_dtype(node, target_dtype)
+            # A view of, or an in-place op on, a tensor whose type is not float32 and
+            # that autocast does not change, such as a float16 buffer, must not use a
+            # cast copy of it in FP32, or the reads after a write would miss it. A view,
+            # or an in-place op that only changes the shape such as unsqueeze_, keeps
+            # the tensor. Another in-place op computes on a float32 copy, as an op such
+            # as lerp_ needs one type, and its result is rounded to the type of the
+            # tensor, as eager does, and written back for the ops after it to read.
+            keeps_its_type = (
+                target_dtype == autocast_high_precision_type
+                and _returns_its_input(node)
+                and traced_dtypes.get(node.args[0]) not in (None, target_dtype)
+                and node.args[0].meta["val"].dtype == traced_dtypes[node.args[0]]
+            )
+            written = (
+                node.args[0]
+                if keeps_its_type
+                and node.args[0] in tensors_written_by(node)
+                and torch.Tag.inplace_view not in node.target.tags
+                else None
+            )
+            viewed = keeps_its_type and written is None
+            outs = (
+                _operands_written_by_block(node)
+                if isinstance(node.target, torch._ops.HigherOrderOperator)
+                else [
+                    t
+                    for t in tensors_written_by(node)
+                    if t is not node.args[0] or not _returns_its_input(node)
+                ]
+            )
+            # A block in FP32 that writes a tensor of another type that keeps its type,
+            # such as a float16 buffer, gets every tensor in the type it was traced
+            # with, as in eager, so a view of that tensor that it returns sees the
+            # writes after it.
+            as_traced = (
+                isinstance(node.target, torch._ops.HigherOrderOperator)
+                and target_dtype == autocast_high_precision_type
+                and any(
+                    traced_dtypes.get(t) not in (None, target_dtype)
+                    and t.meta["val"].dtype == traced_dtypes[t]
+                    for t in outs
+                )
+            )
+            inputs = set(node.all_input_nodes)
+            if as_traced:
+                _cast_args_to_traced_dtypes(node)
+            else:
+                _cast_tensor_args_to_dtype(node, target_dtype, keep_first=viewed)
             if target_dtype == autocast_low_precision_type:
                 _keep_tiny_constants_nonzero(node, target_dtype)
-            if any(
+            if not (viewed or as_traced) and any(
                 getattr(n.meta.get("val"), "dtype", None) == target_dtype
                 for n in node.all_input_nodes
             ):
                 # With only bool inputs, mask * 0.5 still makes float32.
                 node.meta["val"] = _retype_tensors(node.meta["val"], target_dtype)
+            # An op that writes another tensor it takes, such as the out of torch.add,
+            # or a block such as torch.no_grad, writes into the cast copy of it, so that
+            # copy is written back too. An op that returns it, as add.out does, returns
+            # the tensor written back. Only the casts added here are such copies. A cast
+            # in the model, such as h = b.half(), can hold the values from before the
+            # write, so it is not written back.
+            backs = [(written, node)] if written is not None else []
+            copies = {
+                n.args[0]: n
+                for n in node.all_input_nodes
+                if n not in inputs and n.args[0] in outs
+            }
+            returns_it = (
+                len(outs) == 1
+                and isinstance(node.meta.get("val"), torch.Tensor)
+                and node.target._schema.returns[0].alias_info is not None
+            )
+            backs += [(t, node if returns_it else copies[t]) for t in copies]
+            # The cast copy of an out= tensor keeps the size it was traced with, and an
+            # op such as topk returns its out= tensors in order, at their new sizes.
+            vals = node.meta.get("val")
+            results = (
+                dict(zip(outs, vals))
+                if isinstance(node.target, torch._ops.OpOverload)
+                and isinstance(vals, (list, tuple))
+                and len(vals) == len(outs)
+                and all(r.alias_info for r in node.target._schema.returns)
+                else {}
+            )
+            at = node
+            for tensor, value in backs:
+                # copy_ casts too, but a functional program reads its source instead.
+                with gm.graph.inserting_after(at):
+                    rounded = gm.graph.call_function(
+                        torch.ops.aten.to.dtype,
+                        args=(value, tensor.meta["val"].dtype),
+                    )
+                added, target, val = [rounded], tensor, tensor.meta["val"]
+                result = results.get(tensor, value.meta["val"])
+                if not statically_known_true(sym_eq(val.shape, result.shape)):
+                    # The op resized an out= tensor of another size, such as
+                    # torch.zeros(0), so the tensor written back is resized too.
+                    with gm.graph.inserting_after(rounded):
+                        target = gm.graph.call_function(
+                            torch.ops.aten.resize_as_.default, args=(tensor, rounded)
+                        )
+                    added.append(target)
+                    val = _retype_tensors(result, val.dtype)
+                with gm.graph.inserting_after(added[-1]):
+                    back = gm.graph.call_function(
+                        torch.ops.aten.copy_.default, args=(target, rounded)
+                    )
+                for n in (*added, back):
+                    n.meta.update(node.meta)
+                    n.meta["val"] = val
+                traced_dtypes[back] = traced_dtypes[tensor]
+                if value is node:
+                    node.replace_all_uses_with(
+                        back, delete_user_cb=lambda user, r=rounded: user is not r
+                    )
+                at = back
 
+    clear_ran_again(gm)
     gm = clean_up_graph_after_modifications(gm)
     logger.debug("Graph after Autocast based on the rules:\n%s", gm.graph)
 

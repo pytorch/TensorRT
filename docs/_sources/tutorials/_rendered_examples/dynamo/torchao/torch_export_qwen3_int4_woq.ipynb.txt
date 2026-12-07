@@ -119,7 +119,7 @@
       "cell_type": "markdown",
       "metadata": {},
       "source": [
-        "## Export and compile\nstrict=False matches other Torch-TensorRT LLM examples (aotautograd).\nimmutable_weights=True is required for INT4 packed constants.\n\n"
+        "## Export and compile\nstrict=False matches other Torch-TensorRT LLM examples (aotautograd).\nimmutable_weights=True lets TensorRT fuse the INT4 dequantize into the matmul.\n\n"
       ]
     },
     {

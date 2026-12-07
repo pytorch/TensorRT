@@ -134,7 +134,8 @@ cmake --build build-torchtrt-executorch --target executorch_trt_backend -j
 
 ## Running programs from C++
 
-The delegate registers itself as `TensorRTBackend` when its library loads. After that you use the
+The delegate registers itself as `TensorRTBackend` (`TensorRTRTXBackend` for an RTX build) when
+its library loads. After that you use the
 ordinary ExecuTorch C++ API, for example `executorch::extension::Module`. The rules below are the
 ones a caller has to keep.
 
@@ -152,6 +153,8 @@ ones a caller has to keep.
 Every buffer you pass in must stay alive and unchanged until `execute()` returns. If another
 thread frees an input during the call, the call can return a wrong answer with `Error::Ok`. Nothing
 below your code can detect that. Python callers cannot hit this, because a tensor owns its memory.
+A call recorded into a CUDA graph is different: its buffers must stay alive while the graph is in
+use, and must not change while a replay may be running.
 
 An output that shares memory with an input, other than an output the program declares an alias of
 that input, is written to a buffer of the delegate and copied over once the engine finishes, with or
@@ -199,7 +202,8 @@ program declares an alias of an input must have that input's type, or the progra
   then warns that the engine was built without green context constraints, which it says may cause
   crashes or undefined behavior. Torch-TensorRT has no option to build engines with them.
 - The stream must be on the same device as the engine.
-- `execute()` always waits for the engine to finish before it returns, on any stream.
+- `execute()` waits for the engine to finish before it returns, on any stream, unless that stream is
+  capturing a CUDA graph. See [Capturing an unpooled call](#capturing-an-unpooled-call).
 - Calls on one delegate handle are serialized by the delegate. Destroying a handle while a call on
   it runs is not allowed.
 - If another thread uses the same stream at the same time, for example to launch a CUDA graph and
@@ -303,26 +307,35 @@ loaded. The first match wins:
 
 How it runs: the first call with a set of input shapes runs normally, the second records the graph
 and launches it, and later calls replay it. When the second call brings the buffers of the first,
-the graph is on those buffers, unless earlier buffers moved twice (see below), and later calls with
-the same buffers replay it with no copies of its own. A buffer the delegate copies without replay,
-such as host memory on a GPU that does not read host memory directly, pinned or not, memory not
-aligned to 256 bytes, or an input not in row-major order, is still copied. A call of an engine that
-uses the shared activation scratch does not wait while another engine loads, is destroyed or
-records. It runs normally, and a later call records. A stream of another regular CUDA context is the
-exception (see below).
+the graph is on those buffers, except the ones that moved twice (see below), and later calls with
+the same buffers replay it and copy only the ones that moved twice. A buffer the delegate copies
+without replay, such as host memory on a GPU that does not read host memory directly, pinned or not,
+memory not aligned to 256 bytes, or an input not in row-major order, is still copied. A call of an
+engine that uses the shared activation scratch does not wait while another engine loads, is
+destroyed or records. It runs normally, and a later call records. A stream of another regular CUDA
+context is the exception (see below).
 
 Keep each input and output in the same buffer from call to call, as ExecuTorch's memory planning
-does, and as a caller that reuses its device tensors does. A graph goes on the caller's buffers once
-a call brings the same buffers as the call before it. Until then it goes on one GPU buffer of its
-own per input and output, for each graph, and every call after the first copies its inputs in and
-its outputs out. When the buffers of a graph on the caller's buffers change, that call records again
-on the new ones. When they change a second time, for any shapes, that graph stops following them,
-also after the shapes or the profile change: it records on buffers of its own, and every call
-copies. The plain graph and the graph of each green context count their own changes. For an engine
-with few kernels, or with large inputs and outputs, these copies can cost more than they save. So a
-caller that moves its buffers on every call, or alternates two sets, records once for each set of
-shapes in each graph, as one that keeps them does, and both first replay on the 3rd call. Each
-growth of the shared scratch in between adds a call without a graph and then a recording.
+does, and as a caller that reuses its device tensors does. Each input and output goes on the
+caller's buffer once a call brings the same buffer for it as the call before it. Until then it goes
+on a GPU buffer of its own, one for each graph, and every call after the first copies it in or out.
+When an input or output the graph reads or writes in place changes, that call records again on the
+new buffer. When the same input or output changes a second time, for any shapes, that graph stops
+following it, also after the shapes or the profile change: it records that input or output on a
+buffer of its own, and every call copies it. Buffers that change in the same call as the shapes or
+the profile are not counted, since new shapes record again. The others stay in place, so inputs
+that never move, such as weights passed as inputs, are not copied even when an output moves on every
+call. An aliased output and the input it updates never go on buffers of their own (see below). The
+plain graph and the graph of each green context count their own changes. For an engine with few
+kernels, or with large inputs and outputs, these copies can cost more than they save. So a caller
+that moves its buffers on every call, or alternates two sets, records once for each set of shapes in
+each graph, as one that keeps them does, and both first replay on the 3rd call, unless the engine
+has aliased outputs. Inputs and outputs that change at different calls each count on their own, so N
+of them that change one after another can cost up to 3N+1 recordings for one set of shapes in each
+graph, apart from an aliased output and its input. More can come from each growth of the shared
+scratch, which also adds a call without a graph, from a call on a stream of another regular CUDA
+context (see below), and from a recording that fails, or that a call on the shared scratch skips
+while another engine loads, is destroyed or records.
 
 CUDA allows a green context handle on one CPU thread at a time. The delegate takes a lock around
 its own calls on the handle, but your threads do not take that lock, so do not use the same green
@@ -364,20 +377,22 @@ Some calls do not replay:
 - A change of input shapes, or of the optimization profile, records again.
   A growth of the shared activation scratch below runs one call without a graph, then records again
   on the same buffers as before. A loop that changes shape or profile on every call never replays.
-- An engine with aliased outputs, a GPU without stream-ordered memory, or a driver older than CUDA
-  12.5 never replays. The delegate logs the reason.
+- A GPU without stream-ordered memory, or a driver older than CUDA 12.5, never replays. The delegate
+  logs the reason.
+- An engine with aliased outputs, such as one that updates a KV cache in place, does not replay
+  while the cache keeps moving. See below.
 - A green context stream while a regular context other than its device's primary one is current,
   and a plain stream while a green context is current, take the ordinary path, and the recorded
   graphs are kept.
 - A stream on another device fails, with or without replay. So does a stream from a regular CUDA
-  context other than the one the engine was loaded in, except that, while the stream's own context is
-  current, the engine's own graph replays on it. When that caller's buffers are not the
-  ones the graph was recorded on, and the graph is not already on buffers of its own, the engine
-  records again in its own context, on buffers of its own, and from then on every call of the engine
-  that replays on a plain stream, its own included, copies the inputs in and the outputs out until
-  its shapes or its profile change. When that recording cannot go ahead (the engine's own context
-  has not run the shapes yet, or the recording fails), the call fails with an error that says why.
-  The engine's own calls keep their graph, unless that call brought new shapes, which drop it. The
+  context other than the one the engine was loaded in, except that, while the stream's own context
+  is current, the engine's own graph replays on it. When that caller brings another buffer for any
+  input or output the graph reads or writes in place, an engine without aliased outputs records
+  again in its own context, on buffers of its own, and from then on every call of the engine that
+  replays on a plain stream, its own included, copies the inputs in and the outputs out until its
+  shapes or its profile change. When that recording cannot go ahead (the engine's own context has
+  not run the shapes yet, or the recording fails), the call fails with an error that says why. The
+  engine's own calls keep their graph, unless that call brought new shapes, which drop it. The
   buffers the delegate keeps for such a call are allocated in the engine's context, so that other
   context may be destroyed first.
 - An engine on the shared activation scratch fails on a stream of another device or of another
@@ -398,6 +413,46 @@ Some calls do not replay:
 
 Engines on the shared activation scratch replay too.
 
+**Engines that update a cache in place.** An engine with aliased outputs writes an input in place
+and returns it, such as a decoder step that updates its KV cache. The delegate keeps that input and
+its aliased output on the caller's buffer, never on a buffer of the graph's own, since that would
+copy the whole cache on every call. Its other inputs and outputs follow the rules above. The cache
+buffer follows these rules:
+
+- While it moves, calls run without a graph. The first call that brings the same buffer as the
+  call before it records again on it. After 32 calls in a row that each move it, the engine logs
+  that.
+- A move to another buffer than the one of the last recording under the current shapes counts. A
+  move that comes with new shapes or a new profile does not, since those record again.
+- At the second counted move with fewer than 32 calls in between, the engine runs without a graph
+  and logs that. Once 32 calls pass without a counted move, the count starts over and the engine
+  records again.
+- Plain streams and each green context keep their own count. A green context's count starts over
+  when its graph is dropped to make room for another green context.
+
+Some examples:
+
+- A decode loop with ExecuTorch's memory planning keeps the cache in place. It records on its 2nd
+  call with a set of shapes and replays while the shapes stay the same. A new token or position
+  tensor on every call goes through a buffer of the graph's own, as for any engine, so decode still
+  replays.
+- With one set of buffers for prefill and another for decode, decode replays in every round, also
+  when the last prefill chunk has the decode shapes.
+- A one-token prompt on the prefill buffer has the decode shapes, so it moves the cache and counts.
+  A second one within 32 calls stops recording for at least 32 calls.
+- A new cache for each conversation, or a server that switches between cache slots every few
+  hundred tokens, costs one call without a graph and one recording at each switch, and replays in
+  between.
+- A loop that switches caches on every call never records. One that switches every few calls
+  stops recording at its second switch.
+
+An updated input that the engine also returns in a separate output tensor is copied into that
+tensor after every call, replay or not.
+
+A call on a stream of another regular CUDA context replays such an engine's graph only when it
+brings the buffers the graph reads and writes in place. Otherwise it fails with an error that says
+why.
+
 **When recording is unsafe.** The delegate keeps its own engine loads and destroys from overlapping
 a recording. It cannot protect against the rest of the process. While a recording runs, these are
 unsafe on any thread:
@@ -407,8 +462,8 @@ unsafe on any thread:
   program with ExecuTorch's CUDA backend can make such a sync too.
 
 Recording can happen at any time in an engine's life, for example on its first larger shape. Leave
-replay off when other threads may do any of these things. Also do not record a call to `execute()`
-into a CUDA graph of your own.
+replay off when other threads may do any of these things. A call of an engine with replay on cannot
+be recorded into a CUDA graph of your own: it fails with `Error::NotSupported`.
 
 ### Shared activation scratch
 
@@ -426,6 +481,7 @@ using namespace executorch::runtime;
 
 BackendOptions<1> options;
 options.set_option("use_shared_activation_scratch", true);
+// RTX builds use "TensorRTRTXBackend" as the backend name.
 const Error error = set_option("TensorRTBackend", options.view());
 ```
 
@@ -453,14 +509,15 @@ replay on or off; [CUDA graph replay](#cuda-graph-replay) has the detail. What i
 - **The buffer never shrinks.** The largest size ever needed stays allocated until the process
   exits. Whether an engine asks for the size its current shapes need, or for the most its profile
   allows, is decided when TensorRT builds it.
-- **No CUDA graph capture.** See the capture section below.
+- **No CUDA graph capture of a pooled call.** See
+  [Capturing a pooled call into a CUDA graph is not supported](#capturing-a-pooled-call-into-a-cuda-graph-is-not-supported).
 - **No `cudaDeviceReset()`.** The pool keeps its buffer, an event, a stream and the handoff flag for
   the life of the process. Do not reset a device that ran a pooled engine.
 
 With `use_cuda_graphs` on as well, an engine that copies through buffers of its own, as described
 above, keeps them apart from the pool.
 
-#### Capturing a call into a CUDA graph is not supported
+#### Capturing a pooled call into a CUDA graph is not supported
 
 A pooled call whose stream is being captured fails with `Error::NotSupported`. The handoff from one
 pooled call to the next waits on an event recorded outside the capture, and that wait fails with
@@ -474,13 +531,99 @@ thread-local capture. Without the refusal, you would learn of these only when
 - The check runs before anything in the call that could break the capture.
 - If the query fails for another reason, such as an earlier fault on the device, the call fails
   with `Error::InvalidProgram` and that fault's message instead.
-- Only pooled calls check, and only their own stream. A capture on another stream is not caught.
-  So do not overlap `execute()` with a global capture on any thread, or with a thread-local capture
-  on the calling thread. This holds for every stream, and also with the option off or for an engine
-  that needs no scratch: the call's final `cudaStreamSynchronize`, or the `cudaFree(nullptr)` on a
-  default stream, can invalidate the capture too.
+- Every call checks only its own stream, except a call on the legacy default stream, which is
+  refused while another blocking stream captures. Otherwise a capture on another stream is not caught.
+  So do not overlap `execute()` with a global capture of another stream on any thread, or with a
+  thread-local capture of another stream on the calling thread. This holds also with the option off
+  or for an engine that needs no scratch. These calls in `execute()`, for example, can invalidate
+  the capture:
+  - its final `cudaStreamSynchronize`;
+  - the `cudaMalloc` that grows a staging buffer, and the `cudaFree` of the buffer it replaces;
+  - the `cudaFree(nullptr)` it makes before a call on a default stream, before a call of an engine
+    that replays CUDA graphs, and before a switch of optimization profile. It makes this call only on
+    a thread with no current CUDA context.
 
-None of this makes capturing the delegate itself supported.
+  So on a thread with a context current, the call can queue the engine before it is refused. A thread
+  has one once it has called `cudaSetDevice` or allocated, copied or launched work, or once `execute()`
+  has switched devices, checked a pooled call, or checked a call on the legacy default stream.
+  Before it returns its error, `execute()` waits for what it queued, so none of it is still running.
+  The exception is a call on the legacy default stream (`nullptr` or `cudaStreamLegacy`), where the
+  capture refuses that wait too, so the engine can still be running when the error returns.
+  Its outputs, and any input the engine updates in place, may then already be written, so a retry
+  runs those updates a second time.
+
+None of this makes capturing a pooled call supported.
+
+#### Capturing an unpooled call
+
+A call of an engine that does not use the pool can be recorded into a CUDA graph that the caller
+captures on the stream it selected with `CallerStreamGuard`. `execute()` then queues the engine and
+returns without its final wait, and the engine runs when the graph is launched. Python callers
+cannot do this yet: in ExecuTorch 1.6 and earlier, the Python `execute()` allocates its outputs
+with `cudaMalloc`, or waits for the whole GPU, and a capture refuses both.
+
+- Pass inputs and outputs in device memory or in pinned host memory (`cudaHostAlloc`). Unless the
+  GPU uses the host's page tables, as on Grace Hopper, a call with pageable memory fails with
+  `Error::NotSupported`. Recording with pageable memory on such a GPU has not been tested. The host
+  code of the method, for example an operator that no delegate takes, runs once, during the capture,
+  and not on a replay.
+- Export the method with its inputs and outputs in device memory (`skip_h2d_for_method_inputs=True`
+  and `skip_d2h_for_method_outputs=True`). A default export puts an `et_copy::_h2d_copy` before the
+  delegate, which refuses an input in device memory, and an `et_copy::_d2h_copy.out` after it, which
+  waits for the stream, which a capture refuses. A zero-copy KV export (`zero_copy_kv=True`) refuses
+  `skip_h2d_for_method_inputs`. For one, set only `skip_d2h_for_method_outputs=True` and pass the
+  method's own inputs in pinned host memory: the `et_copy::_h2d_copy` then queues a copy from it on
+  the selected stream, which the capture records. The engine updates the caches in place on every
+  replay. A whole zero-copy KV program has not been recorded in a test yet.
+- Run the method right before the capture, outside it, with the same buffers and shapes. TensorRT's
+  first run after a shape change does setup work that a capture must not record. During the
+  capture, a call fails with `Error::NotSupported` before it records anything, and the capture stays
+  valid, when it needs a larger buffer of the delegate, a switch of optimization profile, or other
+  shapes than the last call outside a capture. This holds in every capture mode,
+  `cudaStreamCaptureModeRelaxed` too, since CUDA does not report the mode of a capture. It holds
+  for the delegate call, not for the whole method: GPU work the method recorded before that call
+  stays in the graph, and running the method again in the same capture records that work twice.
+  So after a refused `method.execute()`, end the capture and discard its graph, unless nothing
+  ran before the refused call.
+- After any other error from a call during the capture, end the capture and discard its graph. The
+  staging copies that call bound are kept until the program is destroyed, as for a recorded call.
+- Select the capturing stream itself. A call on the legacy default stream while another blocking
+  stream captures fails with `Error::NotSupported`, because work there would invalidate that
+  capture. While only non-blocking streams capture, a call on the legacy stream is not refused and
+  not recorded, but its final wait still invalidates a capture the calling thread began, in
+  `cudaStreamCaptureModeThreadLocal` too.
+- An engine whose internal sizes depend on its data, such as one with a `NonZero` layer (what
+  boolean mask indexing becomes), cannot be recorded: TensorRT allocates memory and waits inside
+  every run of it, which invalidates the capture.
+- Keep the method loaded, and its shapes, buffer addresses and optimization profile unchanged, while
+  the graph is in use, and destroy the program only after no replay can run. The graph uses memory
+  the delegate owns: the engine's activation memory, and a staging copy of any input or output that
+  cannot be bound directly. A call with other shapes changes what that memory holds, so the graph is
+  right only for the shapes it was recorded with. Even so, a later call that outgrows a staging copy
+  a recorded call bound does not free it. The delegate keeps it until the program is destroyed, even
+  after the graph is gone, so a replay never writes to freed memory. So recording again after each
+  growth adds memory each time, also for a caller that keeps the rule above. Growing a kept copy
+  doubles it, and only to the size the call needs when the doubled size cannot be allocated. An
+  input's copy never grows past the most its optimization profile admits. An output's copy has no
+  such limit, so it can reach almost twice the largest output. So recording after each small growth
+  keeps a few copies, not one per size. Destroy and load the program again to release them.
+- Do not run the method while a replay of the graph may still be running. Do not run two replays
+  that recorded the same method at once either, for example from two captures, or from one graph
+  instantiated twice. They all use that memory.
+- Prefer `cudaStreamCaptureModeThreadLocal`. Under `cudaStreamCaptureModeGlobal`, a call of this
+  delegate on another stream, from any thread, can invalidate the capture. In either mode, while the capture
+  is open, other threads should not load or destroy a TensorRT program or context, or synchronize
+  the whole device.
+- A call on a capturing stream is recorded whichever thread began the capture, and returns
+  `Error::Ok` before its outputs are written. So do not share the selected stream with a thread that
+  may capture it.
+- On TensorRT-RTX, keep all weights resident. A call of an engine that streams weights fails there
+  with `Error::NotSupported`, since TensorRT-RTX cannot record it.
+  A call that TensorRT-RTX reports it cannot capture, which can happen after it specializes kernels
+  again, fails with `Error::NotSupported`. Recording on TensorRT-RTX has not been tested.
+- Load these engines with `use_cuda_graphs` off. An engine that replays CUDA graphs of its own
+  refuses such a call with `Error::NotSupported`, because later calls replace the buffers those
+  graphs use.
 
 #### How the pool grows
 
@@ -598,3 +741,44 @@ constexpr int32_t kPrefillProfile = 1;
   wheel ships no header. On Linux, an application can compile against the header, which also needs
   the TensorRT headers, and link the wheel's delegate. On Windows, the wheel's library does not
   export the guard. Python cannot choose a profile.
+
+
+### TensorRT-RTX engines
+
+The same delegate sources can be built against TensorRT-RTX 1.7 or newer. First
+build the ExecuTorch core runtime as described in **Standalone archive** above,
+keeping `EXECUTORCH_ROOT` set to that source checkout. Then run from the
+Torch-TensorRT repository root, pointing `EXECUTORCH_EXTENSION_CUDA_LIBRARY` at
+the prebuilt shared `libextension_cuda.so` (for example, the one shipped in
+`libtorchtrt.tar.gz`):
+
+```sh
+cmake -S cpp/src/torch_tensorrt/executorch -B build/et-rtx \
+  -DEXECUTORCH_ROOT="${EXECUTORCH_ROOT}" \
+  -DEXECUTORCH_EXTENSION_CUDA_LIBRARY=/path/to/libextension_cuda.so \
+  -DTORCH_TENSORRT_EXECUTORCH_USE_RTX=ON \
+  -DTensorRTRTX_ROOT=/path/to/TensorRT-RTX
+cmake --build build/et-rtx --target executorch_trt_backend -j
+```
+
+An RTX build registers `TensorRTRTXBackend`; a standard build registers
+`TensorRTBackend`. RTX applications must pass `"TensorRTRTXBackend"` to
+`executorch::runtime::set_option`, including in the option examples above and in
+`TensorRTBackend.h`. For example:
+
+```cpp
+const Error error = set_option("TensorRTRTXBackend", options.view());
+```
+
+Export automatically selects the backend matching the active
+Torch-TensorRT compiler. Engine blobs record the family and use distinct `RX01`,
+`RX02`, and `RX03` signatures. Engines cannot be exchanged between the two runtimes.
+
+RTX contexts use eager dynamic-shape specialization and disable RTX's internal
+CUDA graphs, so the delegate owns capture/replay. If RTX reports that the stream
+is not capturable, the delegate logs once and defers new recordings until the
+input shapes or optimization profile change. Existing graphs can still replay.
+Persistent RTX runtime-cache files are not
+exposed by this initial integration. TensorRT plugins and lean runtimes are not
+used by the RTX delegate. The existing output-allocator and refitting restrictions
+also apply to RTX exports.

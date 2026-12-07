@@ -1,0 +1,14 @@
+.. _exhale_function_core_2runtime_2TensorRTBindingNames_8h_1a4ac28a7de9598a9b662c7039ac921187:
+
+Function torch_tensorrt::core::runtime::split_serialized_binding_names
+======================================================================
+
+- Defined in :ref:`file_core_runtime_TensorRTBindingNames.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::split_serialized_binding_names(const std::string&)
+   :project: Torch-TensorRT

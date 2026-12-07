@@ -37,6 +37,9 @@ struct EngineHandle {
   // the same device and weight streaming request, so the weights are on the device once. The context
   // and everything below it stay this handle's own.
   std::shared_ptr<nvinfer1::ICudaEngine> engine;
+#ifdef TRT_MAJOR_RTX
+  TRTUniquePtr<nvinfer1::IRuntimeConfig> runtime_config;
+#endif
   TRTUniquePtr<nvinfer1::IExecutionContext> exec_ctx;
   std::vector<std::string> input_binding_names;
   std::vector<std::string> output_binding_names;
@@ -45,6 +48,10 @@ struct EngineHandle {
   std::vector<size_t> cached_input_sizes;
   std::vector<void*> cached_output_ptrs;
   std::vector<size_t> cached_output_sizes;
+  // The buffers above that a call recorded into a caller's CUDA graph uses. When a later call outgrows one, it
+  // moves to kept_for_graphs instead of being freed, until this handle is destroyed.
+  std::vector<void*> recorded_buffers;
+  std::vector<void*> kept_for_graphs;
   // What exec_ctx holds, so execute() skips the TensorRT call when a shape or an address is the one it
   // already gave. Setting an unchanged input shape still costs about half a microsecond, and an address
   // or inferShapes tens of nanoseconds, and most callers pass the same ones every time. An unknown shape
@@ -55,8 +62,14 @@ struct EngineHandle {
   // Changes whenever exec_ctx's input shapes or optimization profile may have changed, so a recorded
   // CUDA graph can tell that the shapes it was recorded under are gone.
   uint64_t shape_epoch = 0;
+  // shape_epoch at the last successful enqueue that was not recorded into a caller's CUDA graph, or UINT64_MAX
+  // before the first. TensorRT's first enqueue after a shape change does setup work that a capture must not record.
+  uint64_t uncaptured_enqueue_epoch = UINT64_MAX;
   // Whether inferShapes has succeeded since the shapes or the profile last changed.
   bool shapes_inferred = false;
+  // What exec_ctx reports for each output's shape, read right after inferShapes succeeds, so a call whose shapes
+  // did not change skips one TensorRT lookup by name per output.
+  std::vector<nvinfer1::Dims> output_dims;
   size_t num_inputs = 0;
   size_t num_outputs = 0;
   // The ExecuTorch type of each binding, inputs then outputs, read once at init so execute() checks each
@@ -126,6 +139,8 @@ struct EngineHandle {
 
   // setTensorAddress for binding `index`, inputs then outputs, unless exec_ctx already holds `address`.
   bool bind_address(size_t index, void* address);
+  // Whether exec_ctx already holds `dims` for input `index`.
+  bool holds_input_shape(size_t index, const nvinfer1::Dims& dims) const;
   // setInputShape for input `index`, unless exec_ctx already holds `dims` and `again` is false.
   bool bind_input_shape(size_t index, const nvinfer1::Dims& dims, bool again = false);
   // setOptimizationProfileAsync, after forgetting every shape and address exec_ctx holds and the active profile.

@@ -1,0 +1,37 @@
+.. _exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine:
+
+Struct TRTEngine
+================
+
+- Defined in :ref:`file_core_runtime_TRTEngine.h`
+
+
+Nested Relationships
+--------------------
+
+
+Nested Types
+************
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1DynamicProfileDim`
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo`
+
+
+Inheritance Relationships
+-------------------------
+
+Base Type
+*********
+
+- ``public CustomClassHolder``
+
+
+Struct Documentation
+--------------------
+
+
+.. doxygenstruct:: torch_tensorrt::core::runtime::TRTEngine
+   :project: Torch-TensorRT
+   :members:
+   :protected-members:
+   :undoc-members:

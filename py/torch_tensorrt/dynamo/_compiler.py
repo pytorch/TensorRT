@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import collections.abc
 import copy
+import inspect
 import logging
 import operator
 import os
 import platform
-import warnings
 from typing import Any, Collection, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import sympy
@@ -99,6 +99,7 @@ from torch_tensorrt.dynamo.utils import (
     release_host_and_device_memory,
     to_torch_device,
     to_torch_tensorrt_device,
+    validate_compiler_options,
     validate_optimization_profiles,
 )
 from torch_tensorrt.reporting import Stage
@@ -106,8 +107,18 @@ from torch_tensorrt.reporting import Stage
 logger = logging.getLogger(__name__)
 
 
+def validate_compiler_kwargs(kwargs: Dict[str, Any], api: Any) -> None:
+    """Reject removed, misspelled, or unsupported compiler options."""
+    valid_options = {
+        name
+        for name in inspect.signature(api).parameters
+        if name not in {"kwargs", "exported_program"}
+    }
+    validate_compiler_options(kwargs, valid_options, api.__name__)
+
+
 @needs_cross_compile  # type: ignore[misc]
-@with_compiler_lock
+@with_compiler_lock  # type: ignore[misc]
 def cross_compile_for_windows(
     exported_program: ExportedProgram,
     inputs: Optional[Sequence[Sequence[Any]]] = None,
@@ -134,7 +145,6 @@ def cross_compile_for_windows(
     max_aux_streams: Optional[int] = _defaults.MAX_AUX_STREAMS,
     version_compatible: bool = _defaults.VERSION_COMPATIBLE,
     optimization_level: Optional[int] = _defaults.OPTIMIZATION_LEVEL,
-    use_python_runtime: bool = False,  # Deprecated; setting True emits DeprecationWarning. Kept for backward compatibility.
     use_fast_partitioner: bool = _defaults.USE_FAST_PARTITIONER,
     enable_experimental_decompositions: bool = _defaults.ENABLE_EXPERIMENTAL_DECOMPOSITIONS,
     dryrun: bool = _defaults.DRYRUN,
@@ -165,6 +175,7 @@ def cross_compile_for_windows(
     ] = _defaults.DISABLED_CONSTANT_FOLD_EXCLUSIONS,
     attn_bias_is_causal: Union[bool, str] = _defaults.ATTN_BIAS_IS_CAUSAL,
     fold_shared_kv_attention: bool = _defaults.FOLD_SHARED_KV_ATTENTION,
+    store_repeated_constants_once: bool = _defaults.STORE_REPEATED_CONSTANTS_ONCE,
     deduplicate_weights: bool = _defaults.DEDUPLICATE_WEIGHTS,
     fallback_data_dependent_ops: bool = _defaults.FALLBACK_DATA_DEPENDENT_OPS,
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
@@ -224,7 +235,6 @@ def cross_compile_for_windows(
         max_aux_stream (Optional[int]): Maximum streams in the engine
         version_compatible (bool): Build the TensorRT engines compatible with future versions of TensorRT (Restrict to lean runtime operators to provide version forward compatibility for the engines)
         optimization_level: (Optional[int]): Setting a higher optimization level allows TensorRT to spend longer engine building time searching for more optimization options. The resulting engine may have better performance compared to an engine built with a lower optimization level. The default optimization level is 3. Valid values include integers from 0 to the maximum optimization level, which is currently 5. Setting it to be greater than the maximum level results in identical behavior to the maximum level.
-        use_python_runtime: (bool): **Deprecated**. Kept for backward compatibility; emits a ``DeprecationWarning`` when set to ``True``. The Python and C++ runtimes are now merged and the runtime is selected automatically based on whether the C++ Torch-TensorRT runtime is available.
         use_fast_partitioner: (bool): Use the adjacency based partitioning scheme instead of the global partitioner. Adjacency partitioning is faster but may not be optimal. Use the global paritioner (``False``) if looking for best performance
         enable_experimental_decompositions (bool): Use the full set of operator decompositions. These decompositions may not be tested but serve to make the graph easier to convert to TensorRT, potentially increasing the amount of graphs run in TensorRT.
         dryrun (bool): Toggle for "Dryrun" mode, running everything except conversion to TRT and logging outputs
@@ -264,6 +274,7 @@ def cross_compile_for_windows(
             Default is empty.
         attn_bias_is_causal (Union[bool, str]): Which attn_bias of efficient SDPA to replace with TensorRT's built-in causal mask, which is faster and more accurate. True: a bias proven causal, one that depends on no graph input and holds 0 on and below the diagonal and -inf (or the dtype's lowest value) above, and also a bias that cannot be proven, such as one built from an input, with a dynamic sequence length, or from a module buffer under torch.compile; you assert that it is causal. "proven": only a bias proven causal, for models whose input-built masks may not be causal, such as masks with padding. A bias that is computed and found not causal is always kept. A mask longer than 4096, or one whose check fails, is not proven: True replaces it and "proven" keeps it. False: never replace. A replaced bias is not read again, so refitting the weights it came from does not change the engine. Default is True.
         fold_shared_kv_attention (bool): For attention where all query heads share one key/value head (multi-query attention), compute it against that one head instead of the copies that Hugging Face models make for each query head. TensorRT then runs two plain matrix products instead of its fused attention kernel, which can be faster or slower depending on the GPU, so measure it. In float16 the result can round differently; use_fp32_acc=True reduces that. Only static shapes are rewritten, and scaled_dot_product_attention also needs decompose_attention=True. Both preserved matmuls and the reshape/bmm form produced by AOT tracing under torch.compile are supported for repeat_kv style graphs. In the bmm form, broadcasting a single KV head with enable_gqa=True is not folded. Default is False.
+        store_repeated_constants_once (bool): Store repeated constant data once, not once per copy. To do this, keep an expand or repeat of a constant out of constant folding when folding it would store over 1 MiB more. The engine then stores the small input once, and TensorRT makes the copies at run time. This shrinks engines that broadcast a constant over the batch, such as an attention mask or bias built from small tables. The size includes the clones, permutes, unsqueezes, expands, repeats and slices after the broadcast, since they only hand it on. Some broadcasts still fold. One that a matmul or a convolution reads folds, and so does the query, key or value of attention, because they run slower on a broadcast. One that a quantization op reads folds, because a kept int8 broadcast reaches it as int32, which TensorRT does not dequantize. So does one that a PT2E quantize or dequantize reads as its scale or zero point, which TensorRT needs as constants. One also folds when its reader has no other input that stays in the graph after folding (a graph input, for example), as with a cast, a reshape or a multiply by a number, because that reader would then run on every copy. With decompose_attention=True the attention mask usually folds for that reason, since the decomposition often inverts it or adds zeros to it first. A complex broadcast also folds when use_complex_decomposition is on, which is its default with PyTorch 2.14 or newer. A folded constant whose values repeat along a dimension, such as one of these broadcasts, is also stored as one slice along that dimension when that saves over 1 MiB, every reader is elementwise and gives an output of the same shape and strides from the slice, and the other inputs of those readers have static shapes. A refittable engine keeps the whole constant, since refitted weights may not repeat. Under torch.compile, weights and buffers are engine inputs, not constants, so this setting does not change their broadcasts. It can change speed either way, so measure it. Default is False.
         deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Default is False.
         fallback_data_dependent_ops (bool): If True, operators whose converters require a TensorRT output allocator (i.e. data-dependent output shapes, such as nonzero) are added to torch_executed_ops and run in PyTorch instead of being lowered into a TensorRT engine. This is useful when targeting runtimes that cannot consume a TensorRT output allocator. Default is False.
         fallback_pytorch_plugin_ops (bool): If True, operators whose converters insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel) run in PyTorch instead of being lowered into a TensorRT engine. An accumulating aten.index_put with one 1-D index then stays in TensorRT through TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Otherwise the operator runs in PyTorch. Use it for runtimes without PyTorch, such as the ExecuTorch TensorRT runtime. Default is False.
@@ -280,61 +291,7 @@ def cross_compile_for_windows(
             f"Cross compile for windows is only supported on x86-64 Linux architecture, current platform: {platform.system()=}, {platform.architecture()[0]=}"
         )
 
-    if kwargs.get("debug", False):
-        warnings.warn(
-            "`debug` is deprecated. Please use `with torch_tensorrt.dynamo.Debugger(...)` to wrap your compilation call to enable debugging functionality.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-    if "truncate_long_and_double" in kwargs.keys():
-        if truncate_double is not _defaults.TRUNCATE_DOUBLE:
-            raise ValueError(
-                'Provided configuration for "truncate_double" and deprecated API "truncate_long_and_double", please only use "truncate_double"'
-            )
-        else:
-            truncate_double = kwargs["truncate_long_and_double"]
-            warnings.warn(
-                'Compiler option "truncate_long_and_double" is deprecated in favor of "truncate_double" as int64 is now natively supported, this option will be removed in the next version',
-                DeprecationWarning,
-                stacklevel=2,
-            )
-
-    if use_python_runtime:
-        warnings.warn(
-            "`use_python_runtime` is deprecated and has no effect. The Python and C++ "
-            "runtimes have been merged; the runtime is now selected automatically based "
-            "on whether the C++ Torch-TensorRT runtime is available. This argument will "
-            "be removed in a future release.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-    if "refit" in kwargs.keys():
-        warnings.warn(
-            "`refit` is deprecated. Please set `immutable_weights=False` to build a refittable engine whose weights can be refitted.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        if immutable_weights:
-            raise ValueError(
-                "Use flag `immutable_weights` only. Flag `refit` is deprecated."
-            )
-        else:
-            immutable_weights = not kwargs["refit"]
-
-    if "make_refittable" in kwargs.keys():
-        warnings.warn(
-            "`make_refittable` is deprecated. Please set `immutable_weights=False` to build a refittable engine whose weights can be refitted",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        if immutable_weights:
-            raise ValueError(
-                "Use flag `immutable_weights` only. Flag `make_refittable` is deprecated."
-            )
-        else:
-            immutable_weights = not kwargs["make_refittable"]
+    validate_compiler_kwargs(kwargs, cross_compile_for_windows)
 
     if refit_identical_engine_weights:
         if immutable_weights:
@@ -430,6 +387,7 @@ def cross_compile_for_windows(
         "disabled_constant_fold_exclusions": disabled_constant_fold_exclusions,
         "attn_bias_is_causal": attn_bias_is_causal,
         "fold_shared_kv_attention": fold_shared_kv_attention,
+        "store_repeated_constants_once": store_repeated_constants_once,
         "deduplicate_weights": deduplicate_weights,
         "fallback_data_dependent_ops": fallback_data_dependent_ops,
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
@@ -471,7 +429,7 @@ def cross_compile_for_windows(
     logger.debug("Lowered Input graph: " + str(gm.graph))
 
     # Move the weights in the state_dict to CPU
-    if offload_module_to_cpu:
+    if settings.offload_module_to_cpu:
         # Complex lowering can return a new module without the weights that only
         # constant folding read, so offload the module lowering started from too.
         deallocate_module(unlowered_gm)
@@ -480,7 +438,7 @@ def cross_compile_for_windows(
             "The PyTorch model was moved to the CPU to allocate all GPU memory to TensorRT. To retain the model on the GPU, set offload_module_to_cpu=False"
         )
         logger.debug(f"CPU memory usage after CPU offload: {get_cpu_memory_usage()} MB")
-    elif not is_analyzing():
+    elif not is_analyzing() and not settings.dryrun:
         remaining_memory, total_memory = torch.cuda.mem_get_info()
         if remaining_memory < total_memory // 2:
             logger.warning(
@@ -496,7 +454,7 @@ def cross_compile_for_windows(
     return trt_gm
 
 
-@with_compiler_lock
+@with_compiler_lock  # type: ignore[misc]
 def compile(
     exported_program: ExportedProgram,
     inputs: Optional[Sequence[Sequence[Any]]] = None,
@@ -523,7 +481,6 @@ def compile(
     max_aux_streams: Optional[int] = _defaults.MAX_AUX_STREAMS,
     version_compatible: bool = _defaults.VERSION_COMPATIBLE,
     optimization_level: Optional[int] = _defaults.OPTIMIZATION_LEVEL,
-    use_python_runtime: bool = False,  # Deprecated; setting True emits DeprecationWarning. Kept for backward compatibility.
     use_fast_partitioner: bool = _defaults.USE_FAST_PARTITIONER,
     enable_experimental_decompositions: bool = _defaults.ENABLE_EXPERIMENTAL_DECOMPOSITIONS,
     dryrun: bool = _defaults.DRYRUN,
@@ -564,6 +521,7 @@ def compile(
         torch.utils.data.DataLoader
     ] = _defaults.AUTOCAST_CALIBRATION_DATALOADER,
     autocast_model_regions: str = _defaults.AUTOCAST_MODEL_REGIONS,
+    autocast_model_casts: str = _defaults.AUTOCAST_MODEL_CASTS,
     cpu_memory_budget: Optional[int] = _defaults.CPU_MEMORY_BUDGET,
     max_partition_size: Optional[int] = _defaults.MAX_PARTITION_SIZE,
     enable_resource_partitioning: bool = _defaults.ENABLE_RESOURCE_PARTITIONING,
@@ -575,6 +533,7 @@ def compile(
     ] = _defaults.DISABLED_CONSTANT_FOLD_EXCLUSIONS,
     attn_bias_is_causal: Union[bool, str] = _defaults.ATTN_BIAS_IS_CAUSAL,
     fold_shared_kv_attention: bool = _defaults.FOLD_SHARED_KV_ATTENTION,
+    store_repeated_constants_once: bool = _defaults.STORE_REPEATED_CONSTANTS_ONCE,
     deduplicate_weights: bool = _defaults.DEDUPLICATE_WEIGHTS,
     fallback_data_dependent_ops: bool = _defaults.FALLBACK_DATA_DEPENDENT_OPS,
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
@@ -597,10 +556,10 @@ def compile(
 ) -> torch.fx.GraphModule:
     """Compile an ExportedProgram module for NVIDIA GPUs using TensorRT
 
-    Takes a existing TorchScript module and a set of settings to configure the compiler
+    Takes a PyTorch module and a set of settings to configure the compiler
     and will convert methods to JIT Graphs which call equivalent TensorRT engines
 
-    Converts specifically the forward method of a TorchScript Module
+    Converts specifically the forward method of a PyTorch module
 
     Arguments:
         exported_program (torch.export.ExportedProgram): Source module, running torch.export on a ``torch.nn.Module``
@@ -648,7 +607,6 @@ def compile(
         max_aux_streams (Optional[int]): Maximum streams in the engine
         version_compatible (bool): Build the TensorRT engines compatible with future versions of TensorRT (Restrict to lean runtime operators to provide version forward compatibility for the engines)
         optimization_level: (Optional[int]): Setting a higher optimization level allows TensorRT to spend longer engine building time searching for more optimization options. The resulting engine may have better performance compared to an engine built with a lower optimization level. The default optimization level is 3. Valid values include integers from 0 to the maximum optimization level, which is currently 5. Setting it to be greater than the maximum level results in identical behavior to the maximum level.
-        use_python_runtime: (bool): **Deprecated**. Kept for backward compatibility; emits a ``DeprecationWarning`` when set to ``True``. The Python and C++ runtimes are now merged and the runtime is selected automatically based on whether the C++ Torch-TensorRT runtime is available.
         use_fast_partitioner: (bool): Use the adjacency based partitioning scheme instead of the global partitioner. Adjacency partitioning is faster but may not be optimal. Use the global paritioner (``False``) if looking for best performance
         enable_experimental_decompositions (bool): Use the full set of operator decompositions. These decompositions may not be tested but serve to make the graph easier to convert to TensorRT, potentially increasing the amount of graphs run in TensorRT.
         dryrun (bool): Toggle for "Dryrun" mode, running everything except conversion to TRT and logging outputs
@@ -681,7 +639,8 @@ def compile(
         autocast_max_output_threshold (float): Maximum absolute value for node outputs, nodes with outputs greater than this value will remain in FP32. Needs autocast_calibration_dataloader. Default is 512.
         autocast_max_depth_of_reduction (Optional[int]): Maximum depth of reduction allowed in low precision. Nodes with higher reduction depths will remain in FP32. This helps prevent excessive accuracy loss in operations particularly sensitive to reduced precision, as higher-depth reductions may amplify computation errors in low precision formats. If not provided, infinity will be used. Needs autocast_calibration_dataloader. Default is None.
         autocast_calibration_dataloader (Optional[torch.utils.data.DataLoader]): The dataloader to use for autocast calibration. Default is None.
-        autocast_model_regions (str): What autocast does with the regions the model itself runs under torch.autocast. "keep" builds them with the precisions that PyTorch autocast gives them. "reclassify" removes their autocast, so that the autocast rules, exclusions and calibration of Torch-TensorRT choose the precision of every op in them too. Regions with enabled=False, which a model uses to keep ops in FP32, keep their autocast. So do regions whose values inlining would change, such as one that writes into a buffer in place, and regions inside a torch.no_grad() block when the model is exported with grad mode on. autocast_excluded_node_names also matches the names that ops have in the regions. Default is "keep".
+        autocast_model_regions (str): What autocast does with the regions the model itself runs under torch.autocast. "keep" builds them with the precisions that PyTorch autocast gives them. "reclassify" removes their autocast, so that the autocast rules, exclusions and calibration of Torch-TensorRT choose the precision of every op in them too. Regions with enabled=False, which a model uses to keep ops in FP32, keep their autocast. "reclassify_all" removes theirs too, so that autocast can also run those ops in low precision, and the autocast exclusions and calibration choose which of them stay in FP32. "reclassify_all" does not tell apart a region that keeps ops in FP32 for correctness, such as rotary embeddings, and calibration may not catch one either, so add the path of the module that runs such a region, as named_modules() gives it, to autocast_excluded_nodes as a full match, such as "^rotary$". That keeps the ops the module runs directly in FP32, but not those of its submodules, so it works best when the region is the whole forward of a module. Without the "$", the pattern also matches its submodules and any other module whose path starts the same way. With "reclassify" or "reclassify_all", regions whose values inlining would change, such as one that writes into a buffer in place, regions inside a torch.no_grad() block when the model is exported with grad mode on, and regions nested in a region that keeps its autocast, keep their autocast. autocast_excluded_node_names also matches the names that ops have in the regions. Default is "keep".
+        autocast_model_casts (str): What autocast does with the casts to FP32 that the model itself writes with a dtype, such as x.float() or x.to(torch.float32). "keep" keeps them. An op that autocast runs in the low precision type still casts its inputs to that type, so such a cast between two of those ops becomes a round trip, for example float16 to FP32 and back. "reclassify" removes these round trips from the graph: a cast that autocast runs in the low precision type, and whose users all cast their input to that type too, keeps the dtype of its input. This makes the graph and the TensorRT network smaller, but it is not expected to make the engine faster, since TensorRT already removes most of these round trips. With autocast_model_regions="reclassify" or "reclassify_all" this also covers the casts that inlining adds at the boundary of a region. A reclassified to() cast that changed the dtype when traced keeps copy=True, so it still makes the copy it made then. Other casts still cast to FP32: an excluded cast, one with a user in FP32, one with a user given a dtype such as sum(dtype=torch.float32) or that makes only integer or complex values such as argmax, and one that makes an output of the model. A cast from float16 or bfloat16 to FP32 is exact, so the values match "keep", except where an op writes in place. In an FP32 model, x.float() returns x itself, so a write into it also changes x. "keep" gets that wrong once autocast gives x the low precision type, since the cast then copies, and "reclassify" gets it right when it removes the cast. When it leaves such a cast and an op writes in place into x or a view of it after the cast, x, its views and its in-place ops stay in FP32, so the op that makes x runs in FP32. This does not cover a cast of a piece of split, chunk or unbind, or of the result of an op such as dropout in eval mode or atleast_1d. A write into a cast that copied, read through a view of the cast, can also give other values than "keep", where "reclassify" matches PyTorch. To keep an op in FP32, exclude the op, not the cast. x.to(y) is such a cast too, since export gives it the dtype of y. A type_as is not: autocast chooses its precision as for other ops. Default is "keep".
         enable_resource_partitioning (bool): Enable resource-aware partitioning. This is useful when the model is large and the CPU memory is limited.
         cpu_memory_budget (Optional[int]): With resource partitioning, the host memory in bytes the compilation may use: each TensorRT engine is sized to a quarter of what the process's resident memory leaves of it. Defaults to the available system memory.
         max_partition_size (Optional[int]): The weight bytes per TensorRT engine the resource partitioner splits to: a finer control than ``cpu_memory_budget``, which it replaces, so the two can't both be set. The size is then not derived from the budget and the process's resident memory, so the same model and size always give the same split. Setting it turns resource partitioning on.
@@ -706,6 +665,7 @@ def compile(
             Default is empty.
         attn_bias_is_causal (Union[bool, str]): Which attn_bias of efficient SDPA to replace with TensorRT's built-in causal mask, which is faster and more accurate. True: a bias proven causal, one that depends on no graph input and holds 0 on and below the diagonal and -inf (or the dtype's lowest value) above, and also a bias that cannot be proven, such as one built from an input, with a dynamic sequence length, or from a module buffer under torch.compile; you assert that it is causal. "proven": only a bias proven causal, for models whose input-built masks may not be causal, such as masks with padding. A bias that is computed and found not causal is always kept. A mask longer than 4096, or one whose check fails, is not proven: True replaces it and "proven" keeps it. False: never replace. A replaced bias is not read again, so refitting the weights it came from does not change the engine. Default is True.
         fold_shared_kv_attention (bool): For attention where all query heads share one key/value head (multi-query attention), compute it against that one head instead of the copies that Hugging Face models make for each query head. TensorRT then runs two plain matrix products instead of its fused attention kernel, which can be faster or slower depending on the GPU, so measure it. In float16 the result can round differently; use_fp32_acc=True reduces that. Only static shapes are rewritten, and scaled_dot_product_attention also needs decompose_attention=True. Both preserved matmuls and the reshape/bmm form produced by AOT tracing under torch.compile are supported for repeat_kv style graphs. In the bmm form, broadcasting a single KV head with enable_gqa=True is not folded. Default is False.
+        store_repeated_constants_once (bool): Store repeated constant data once, not once per copy. To do this, keep an expand or repeat of a constant out of constant folding when folding it would store over 1 MiB more. The engine then stores the small input once, and TensorRT makes the copies at run time. This shrinks engines that broadcast a constant over the batch, such as an attention mask or bias built from small tables. The size includes the clones, permutes, unsqueezes, expands, repeats and slices after the broadcast, since they only hand it on. Some broadcasts still fold. One that a matmul or a convolution reads folds, and so does the query, key or value of attention, because they run slower on a broadcast. One that a quantization op reads folds, because a kept int8 broadcast reaches it as int32, which TensorRT does not dequantize. So does one that a PT2E quantize or dequantize reads as its scale or zero point, which TensorRT needs as constants. One also folds when its reader has no other input that stays in the graph after folding (a graph input, for example), as with a cast, a reshape or a multiply by a number, because that reader would then run on every copy. With decompose_attention=True the attention mask usually folds for that reason, since the decomposition often inverts it or adds zeros to it first. A complex broadcast also folds when use_complex_decomposition is on, which is its default with PyTorch 2.14 or newer. A folded constant whose values repeat along a dimension, such as one of these broadcasts, is also stored as one slice along that dimension when that saves over 1 MiB, every reader is elementwise and gives an output of the same shape and strides from the slice, and the other inputs of those readers have static shapes. A refittable engine keeps the whole constant, since refitted weights may not repeat. Under torch.compile, weights and buffers are engine inputs, not constants, so this setting does not change their broadcasts. It can change speed either way, so measure it. Default is False.
         deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Default is False.
         fallback_data_dependent_ops (bool): If True, operators whose converters require a TensorRT output allocator (i.e. data-dependent output shapes, such as nonzero) are added to torch_executed_ops and run in PyTorch instead of being lowered into a TensorRT engine. This is useful when targeting runtimes that cannot consume a TensorRT output allocator. Default is False.
         fallback_pytorch_plugin_ops (bool): If True, operators whose converters insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel) run in PyTorch instead of being lowered into a TensorRT engine. An accumulating aten.index_put with one 1-D index then stays in TensorRT through TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Otherwise the operator runs in PyTorch. Use it for runtimes without PyTorch, such as the ExecuTorch TensorRT runtime. Default is False.
@@ -729,75 +689,13 @@ def compile(
         torch.fx.GraphModule: Compiled FX Module, when run it will execute via TensorRT
     """
 
-    if kwargs.get("debug", False):
-        warnings.warn(
-            "`debug` is deprecated. Please use `with torch_tensorrt.dynamo.Debugger(...)` to wrap your compilation call to enable debugging functionality.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-    if "truncate_long_and_double" in kwargs.keys():
-        if truncate_double is not _defaults.TRUNCATE_DOUBLE:
-            raise ValueError(
-                'Provided configuration for "truncate_double" and deprecated API "truncate_long_and_double", please only use "truncate_double"'
-            )
-        else:
-            truncate_double = kwargs["truncate_long_and_double"]
-            warnings.warn(
-                'Compiler option "truncate_long_and_double" is deprecated in favor of "truncate_double" as int64 is now natively supported, this option will be removed in the next version',
-                DeprecationWarning,
-                stacklevel=2,
-            )
-
-    if use_python_runtime:
-        warnings.warn(
-            "`use_python_runtime` is deprecated and has no effect. The Python and C++ "
-            "runtimes have been merged; the runtime is now selected automatically based "
-            "on whether the C++ Torch-TensorRT runtime is available. This argument will "
-            "be removed in a future release.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-    if "refit" in kwargs.keys():
-        warnings.warn(
-            "`refit` is deprecated. Please set `immutable_weights=False` to build a refittable engine whose weights can be refitted",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        if immutable_weights:
-            raise ValueError(
-                "Use flag `immutable_weights` only. Flag `refit` is deprecated."
-            )
-        else:
-            immutable_weights = not kwargs["refit"]
-
-    if "make_refittable" in kwargs.keys():
-        warnings.warn(
-            "`make_refittable` is deprecated. Please set `immutable_weights=False` to build a refittable engine whose weights can be refitted",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        if immutable_weights:
-            raise ValueError(
-                "Use flag `immutable_weights` only. Flag `make_refittable` is deprecated."
-            )
-        else:
-            immutable_weights = not kwargs["make_refittable"]
+    validate_compiler_kwargs(kwargs, compile)
 
     if refit_identical_engine_weights:
         if immutable_weights:
             raise ValueError(
                 "`immutable_weights` must be False when `refit_identical_engine_weights` is True."
             )
-
-    if (
-        "enable_cross_compile_for_windows" in kwargs.keys()
-        and kwargs["enable_cross_compile_for_windows"]
-    ):
-        raise ValueError(
-            "Please use torch_tensorrt.dynamo.cross_compile_for_windows() if you want to cross compile the module in Linux for inferencing in Windows."
-        )
 
     engine_capability = EngineCapability._from(engine_capability)
 
@@ -912,6 +810,7 @@ def compile(
         "autocast_max_depth_of_reduction": autocast_max_depth_of_reduction,
         "autocast_calibration_dataloader": autocast_calibration_dataloader,
         "autocast_model_regions": autocast_model_regions,
+        "autocast_model_casts": autocast_model_casts,
         "enable_resource_partitioning": enable_resource_partitioning,
         "cpu_memory_budget": cpu_memory_budget,
         "max_partition_size": max_partition_size,
@@ -921,6 +820,7 @@ def compile(
         "disabled_constant_fold_exclusions": disabled_constant_fold_exclusions,
         "attn_bias_is_causal": attn_bias_is_causal,
         "fold_shared_kv_attention": fold_shared_kv_attention,
+        "store_repeated_constants_once": store_repeated_constants_once,
         "deduplicate_weights": deduplicate_weights,
         "fallback_data_dependent_ops": fallback_data_dependent_ops,
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
@@ -991,7 +891,7 @@ def compile(
     assert_no_kv_alias_markers_survived(gm, _no_kv_alias_writes)
 
     # Move the weights in the state_dict to CPU
-    if offload_module_to_cpu:
+    if settings.offload_module_to_cpu:
         # Complex lowering can return a new module without the weights that only
         # constant folding read, so offload the module lowering started from too.
         deallocate_module(unlowered_gm)
@@ -1000,7 +900,7 @@ def compile(
             "The PyTorch model was moved to the CPU to allocate all GPU memory to TensorRT. To retain the model on the GPU, set offload_module_to_cpu=False"
         )
         logger.debug(f"CPU memory usage after CPU offload: {get_cpu_memory_usage()} MB")
-    elif not is_analyzing():
+    elif not is_analyzing() and not settings.dryrun:
         remaining_memory, total_memory = torch.cuda.mem_get_info()
         if remaining_memory < total_memory // 2:
             logger.warning(
@@ -1400,8 +1300,9 @@ def _placeholders_are_engine_bindings(gm: torch.fx.GraphModule) -> bool:
     return True
 
 
+@with_compiler_lock  # type: ignore[misc]
+# Register the original function so Debugger can update its keyword defaults.
 @fn_supports_debugger  # type: ignore[misc]
-@with_compiler_lock
 def compile_module(
     gm: torch.fx.GraphModule,
     sample_arg_inputs: Sequence[Input],
@@ -2176,7 +2077,7 @@ def _resolve_pytree_binding_names(
     return list(leaves)
 
 
-@with_compiler_lock
+@with_compiler_lock  # type: ignore[misc]
 def convert_exported_program_to_serialized_trt_engine(
     exported_program: ExportedProgram,
     inputs: Optional[Sequence[Sequence[Any]]] = None,
@@ -2203,7 +2104,6 @@ def convert_exported_program_to_serialized_trt_engine(
     max_aux_streams: Optional[int] = _defaults.MAX_AUX_STREAMS,
     version_compatible: bool = _defaults.VERSION_COMPATIBLE,
     optimization_level: Optional[int] = _defaults.OPTIMIZATION_LEVEL,
-    use_python_runtime: bool = False,  # Deprecated; setting True emits DeprecationWarning. Kept for backward compatibility.
     use_fast_partitioner: bool = _defaults.USE_FAST_PARTITIONER,
     enable_experimental_decompositions: bool = _defaults.ENABLE_EXPERIMENTAL_DECOMPOSITIONS,
     dryrun: bool = _defaults.DRYRUN,
@@ -2233,6 +2133,7 @@ def convert_exported_program_to_serialized_trt_engine(
     ] = _defaults.DISABLED_CONSTANT_FOLD_EXCLUSIONS,
     attn_bias_is_causal: Union[bool, str] = _defaults.ATTN_BIAS_IS_CAUSAL,
     fold_shared_kv_attention: bool = _defaults.FOLD_SHARED_KV_ATTENTION,
+    store_repeated_constants_once: bool = _defaults.STORE_REPEATED_CONSTANTS_ONCE,
     deduplicate_weights: bool = _defaults.DEDUPLICATE_WEIGHTS,
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
     collapse_high_rank_permutes: bool = _defaults.COLLAPSE_HIGH_RANK_PERMUTES,
@@ -2314,7 +2215,6 @@ def convert_exported_program_to_serialized_trt_engine(
         max_aux_streams (Optional[int]): Maximum streams in the engine
         version_compatible (bool): Build the TensorRT engines compatible with future versions of TensorRT (Restrict to lean runtime operators to provide version forward compatibility for the engines)
         optimization_level: (Optional[int]): Setting a higher optimization level allows TensorRT to spend longer engine building time searching for more optimization options. The resulting engine may have better performance compared to an engine built with a lower optimization level. The default optimization level is 3. Valid values include integers from 0 to the maximum optimization level, which is currently 5. Setting it to be greater than the maximum level results in identical behavior to the maximum level.
-        use_python_runtime: (bool): **Deprecated**. Kept for backward compatibility; emits a ``DeprecationWarning`` when set to ``True``. The Python and C++ runtimes are now merged and the runtime is selected automatically based on whether the C++ Torch-TensorRT runtime is available.
         use_fast_partitioner: (bool): Use the adjacency based partitioning scheme instead of the global partitioner. Adjacency partitioning is faster but may not be optimal. Use the global paritioner (``False``) if looking for best performance
         enable_experimental_decompositions (bool): Use the full set of operator decompositions. These decompositions may not be tested but serve to make the graph easier to convert to TensorRT, potentially increasing the amount of graphs run in TensorRT.
         dryrun (bool): Toggle for "Dryrun" mode, running everything except conversion to TRT and logging outputs
@@ -2352,6 +2252,7 @@ def convert_exported_program_to_serialized_trt_engine(
             Default is empty.
         attn_bias_is_causal (Union[bool, str]): Which attn_bias of efficient SDPA to replace with TensorRT's built-in causal mask, which is faster and more accurate. True: a bias proven causal, one that depends on no graph input and holds 0 on and below the diagonal and -inf (or the dtype's lowest value) above, and also a bias that cannot be proven, such as one built from an input, with a dynamic sequence length, or from a module buffer under torch.compile; you assert that it is causal. "proven": only a bias proven causal, for models whose input-built masks may not be causal, such as masks with padding. A bias that is computed and found not causal is always kept. A mask longer than 4096, or one whose check fails, is not proven: True replaces it and "proven" keeps it. False: never replace. A replaced bias is not read again, so refitting the weights it came from does not change the engine. Default is True.
         fold_shared_kv_attention (bool): For attention where all query heads share one key/value head (multi-query attention), compute it against that one head instead of the copies that Hugging Face models make for each query head. TensorRT then runs two plain matrix products instead of its fused attention kernel, which can be faster or slower depending on the GPU, so measure it. In float16 the result can round differently; use_fp32_acc=True reduces that. Only static shapes are rewritten, and scaled_dot_product_attention also needs decompose_attention=True. Both preserved matmuls and the reshape/bmm form produced by AOT tracing under torch.compile are supported for repeat_kv style graphs. In the bmm form, broadcasting a single KV head with enable_gqa=True is not folded. Default is False.
+        store_repeated_constants_once (bool): Store repeated constant data once, not once per copy. To do this, keep an expand or repeat of a constant out of constant folding when folding it would store over 1 MiB more. The engine then stores the small input once, and TensorRT makes the copies at run time. This shrinks engines that broadcast a constant over the batch, such as an attention mask or bias built from small tables. The size includes the clones, permutes, unsqueezes, expands, repeats and slices after the broadcast, since they only hand it on. Some broadcasts still fold. One that a matmul or a convolution reads folds, and so does the query, key or value of attention, because they run slower on a broadcast. One that a quantization op reads folds, because a kept int8 broadcast reaches it as int32, which TensorRT does not dequantize. So does one that a PT2E quantize or dequantize reads as its scale or zero point, which TensorRT needs as constants. One also folds when its reader has no other input that stays in the graph after folding (a graph input, for example), as with a cast, a reshape or a multiply by a number, because that reader would then run on every copy. With decompose_attention=True the attention mask usually folds for that reason, since the decomposition often inverts it or adds zeros to it first. A complex broadcast also folds when use_complex_decomposition is on, which is its default with PyTorch 2.14 or newer. A folded constant whose values repeat along a dimension, such as one of these broadcasts, is also stored as one slice along that dimension when that saves over 1 MiB, every reader is elementwise and gives an output of the same shape and strides from the slice, and the other inputs of those readers have static shapes. A refittable engine keeps the whole constant, since refitted weights may not repeat. Under torch.compile, weights and buffers are engine inputs, not constants, so this setting does not change their broadcasts. It can change speed either way, so measure it. Default is False.
         deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Default is False.
         fallback_pytorch_plugin_ops (bool): If True, skip converters that insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel), so the engine runs without PyTorch. This function builds one engine for the whole program, so an operator that only such a converter supports fails to convert. An accumulating aten.index_put with one 1-D index then uses TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Default is False.
         collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. This function builds one engine, so without the rewrite such a chain makes the conversion fail. Only static shapes are rewritten. A large engine can need much more time and memory to build and to run, so measure it. Default is False.
@@ -2367,75 +2268,13 @@ def convert_exported_program_to_serialized_trt_engine(
             silently never update.
     """
 
-    if kwargs.get("debug", False):
-        warnings.warn(
-            "`debug` is deprecated. Please use `with torch_tensorrt.dynamo.Debugger(...)` to wrap your compilation call to enable debugging functionality.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-    if "truncate_long_and_double" in kwargs.keys():
-        if truncate_double is not _defaults.TRUNCATE_DOUBLE:
-            raise ValueError(
-                'Provided configuration for "truncate_double" and deprecated API "truncate_long_and_double", please only use "truncate_double"'
-            )
-        else:
-            truncate_double = kwargs["truncate_long_and_double"]
-            warnings.warn(
-                'Compiler option "truncate_long_and_double" is deprecated in favor of "truncate_double" as int64 is now natively supported, this option will be removed in the next version',
-                DeprecationWarning,
-                stacklevel=2,
-            )
-
-    if use_python_runtime:
-        warnings.warn(
-            "`use_python_runtime` is deprecated and has no effect. The Python and C++ "
-            "runtimes have been merged; the runtime is now selected automatically based "
-            "on whether the C++ Torch-TensorRT runtime is available. This argument will "
-            "be removed in a future release.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-
-    if "refit" in kwargs.keys():
-        warnings.warn(
-            "`refit` is deprecated. Please set `immutable_weights=False` to build a refittable engine whose weights can be refitted",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        if immutable_weights:
-            raise ValueError(
-                "Use flag `immutable_weights` only. Flag `refit` is deprecated."
-            )
-        else:
-            immutable_weights = not kwargs["refit"]
-
-    if "make_refittable" in kwargs.keys():
-        warnings.warn(
-            "`make_refittable` is deprecated. Please set `immutable_weights=False` to build a refittable engine whose weights can be refitted",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        if immutable_weights:
-            raise ValueError(
-                "Use flag `immutable_weights` only. Flag `make_refittable` is deprecated."
-            )
-        else:
-            immutable_weights = not kwargs["make_refittable"]
+    validate_compiler_kwargs(kwargs, convert_exported_program_to_serialized_trt_engine)
 
     if refit_identical_engine_weights:
         if immutable_weights:
             raise ValueError(
                 "`immutable_weights` must be False when `refit_identical_engine_weights` is True."
             )
-
-    if (
-        "enable_cross_compile_for_windows" in kwargs.keys()
-        and kwargs["enable_cross_compile_for_windows"]
-    ):
-        raise ValueError(
-            "Please use torch_tensorrt.dynamo.cross_compile_for_windows() if you want to cross compile the module in Linux for inferencing in Windows."
-        )
 
     engine_capability = EngineCapability._from(engine_capability)
 
@@ -2532,6 +2371,7 @@ def convert_exported_program_to_serialized_trt_engine(
         "disabled_constant_fold_exclusions": disabled_constant_fold_exclusions,
         "attn_bias_is_causal": attn_bias_is_causal,
         "fold_shared_kv_attention": fold_shared_kv_attention,
+        "store_repeated_constants_once": store_repeated_constants_once,
         "deduplicate_weights": deduplicate_weights,
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
         "collapse_high_rank_permutes": collapse_high_rank_permutes,
@@ -2727,7 +2567,6 @@ def load_cross_compiled_exported_program(file_path: str = "") -> Any:
 
     try:
         logger.debug(f"Loading the provided file {file_path} using torch.export.load()")
-        # TODO: think about how to handle the torch.jit.load route?
         exp_program = torch.export.load(file_path)
     except Exception as e:
         logger.info(

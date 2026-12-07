@@ -47,7 +47,7 @@
       "cell_type": "markdown",
       "metadata": {},
       "source": [
-        "## Export and compile\nWrap export in exclude_dq_from_constant_folding so inductor does not fold\ndequantize_affine before Torch-TensorRT lowering. Use\nimmutable_weights=True: the converter re-packs int8 qdata into an INT4\nconstant at build time, and engine refit would push unpacked int8 at an INT4\nprototype.\n\n"
+        "## Export and compile\nWrap export in exclude_dq_from_constant_folding so inductor does not fold\ndequantize_affine before Torch-TensorRT lowering. Use\nimmutable_weights=True, so TensorRT can fuse the INT4 dequantize into the\nmatmul.\n\n"
       ]
     },
     {

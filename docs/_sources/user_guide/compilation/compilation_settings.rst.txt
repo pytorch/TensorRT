@@ -184,7 +184,17 @@ numerically sensitive. Enable it with ``enable_autocast=True``.
    * - ``enable_autocast``
      - ``False``
      - Enable graph-aware automatic mixed precision. Analyses op outputs and reduction
-       depths to assign each node to FP32 or low precision.
+       depths to assign each node to FP32 or low precision. An op that reads a floating
+       point weight or a number that becomes ``inf`` in the low precision type, such as
+       a BatchNorm running variance of ``1e6`` in ``torch.float16``, stays in FP32.
+       This needs no calibration data. Numbers inside a ``torch.no_grad()`` block,
+       weights that such a block reads when it writes in place, and the other cases in
+       :ref:`autocast_design` are not covered yet. Refit cannot change these
+       precisions, so it raises a ``RuntimeError`` when new weights need more ops in
+       FP32, or when an op kept for its constants is gone from the new graph; compile
+       the model again then. An engine saved by an earlier version kept no ops in FP32
+       for their constants, so it must be compiled again to refit when its new
+       weights or the numbers in its graph become ``inf`` in the low precision type.
    * - ``autocast_low_precision_type``
      - ``None``
      - The reduced precision to cast down to. Supported: ``torch.float16``,
@@ -207,7 +217,8 @@ numerically sensitive. Enable it with ``enable_autocast=True``.
    * - ``autocast_excluded_ops``
      - ``set()``
      - Set of ``torch.ops`` targets always kept in FP32 regardless of other autocast
-       decisions. Example: ``{torch.ops.aten.softmax.int}``.
+       decisions. Example: ``{torch.ops.aten.softmax.int}``. A ``type_as`` that changes
+       the dtype becomes ``aten.to.other``, and either target matches it.
    * - ``autocast_max_output_threshold``
      - ``512.0``
      - Nodes whose outputs exceed this absolute value are kept in FP32. Guards against
@@ -234,12 +245,70 @@ numerically sensitive. Enable it with ``enable_autocast=True``.
        This can be faster, for example when PyTorch autocast keeps a LayerNorm or a
        softmax in FP32, but it overrides a choice of the model author, so check the
        accuracy. Regions with ``enabled=False``, which a model uses to keep ops in FP32,
-       keep their autocast. So do regions whose values inlining would change, such as
-       one that writes into a buffer in place, and regions inside a ``torch.no_grad()``
-       block when the model is exported with grad mode on. Exported under
-       ``torch.no_grad()``, the block leaves nothing in the graph.
+       keep their autocast. ``"reclassify_all"`` removes theirs too, so that autocast can
+       also run those ops in low precision, and the exclusions and calibration above
+       choose which of them stay in FP32. ``"reclassify_all"`` does not tell apart a
+       region that keeps ops in FP32 for correctness, such as rotary embeddings, and
+       calibration may not catch one either, so add the path of the module that runs
+       such a region, as ``named_modules()`` gives it, to ``autocast_excluded_nodes``
+       as a full match, such as ``^rotary$``. That keeps the ops the module runs
+       directly in FP32, but not those of its submodules, so it works best when the
+       region is the whole ``forward`` of a module. Without the ``$``, the pattern
+       also matches its submodules and any other module whose path starts the same
+       way.
+       With ``"reclassify"`` or ``"reclassify_all"``, regions whose values inlining
+       would change, such as one that writes into a buffer in place, regions inside a
+       ``torch.no_grad()`` block when the model is exported with grad mode on, and
+       regions nested in a region that keeps its autocast, keep their autocast.
+       Exported under ``torch.no_grad()``, the block leaves nothing in the graph.
        ``autocast_excluded_node_names`` also matches the names that ops have in the
-       regions.
+       regions. A write into the output of a region, made after the region, can still
+       be lost when the rules give the op that writes, or a view it writes through, a
+       dtype other than the dtype of that output, as with ``bfloat16`` regions and
+       ``autocast_low_precision_type=torch.float16``. This also happens with
+       ``"keep"``. In a program loaded with ``torch.export.load``, the other two
+       values can also lose a write made in a region or after it, outside a
+       ``torch.no_grad()`` block, when it goes through an op that returns a view of
+       its input though its schema does not say so: ``unsafe_split``, or an eval
+       ``dropout``, ``type_as``, ``einsum``, ``broadcast_tensors`` or a similar op
+       of a tensor with a data-dependent size or of tensors in different floating
+       point dtypes.
+       Autocast logs, at INFO level, some of the regions that another value of
+       ``autocast_model_regions`` could let it choose in: under ``"keep"``, regions
+       with ``enabled=False`` or in a dtype other than ``autocast_low_precision_type``,
+       and under ``"reclassify"``, regions with ``enabled=False`` and those nested in
+       them, where one in another dtype logs as a warning. ``"reclassify_all"`` logs
+       nothing. Regions inside a ``torch.no_grad()`` block do not count.
+   * - ``autocast_model_casts``
+     - ``"keep"``
+     - What autocast does with the casts to FP32 that the model itself writes with a dtype,
+       such as ``x.float()`` or ``x.to(torch.float32)``. ``"keep"`` keeps them. An op that
+       autocast runs in the low precision type still casts its inputs to that type, so such
+       a cast between two of those ops becomes a round trip, for example float16 to FP32 and
+       back. ``"reclassify"`` removes these round trips from the graph: a cast that autocast
+       runs in the low precision type, and whose users all cast their input to that type
+       too, keeps the dtype of its input. This makes the graph and the TensorRT network
+       smaller, but it is not expected to make the engine faster, since TensorRT already
+       removes most of these round trips. With ``autocast_model_regions="reclassify"``
+       or ``"reclassify_all"`` this also covers the casts that inlining adds at the boundary
+       of a region. A reclassified ``to()`` cast that changed the dtype when traced keeps
+       ``copy=True``, so it still makes the copy it made then. Other casts still cast to
+       FP32: an excluded cast, one with a user in FP32, one with a user given a dtype such
+       as ``sum(dtype=torch.float32)`` or that makes only integer or complex values such as
+       ``argmax``, and one that makes an output of the model. A cast from float16 or
+       bfloat16 to FP32 is exact, so the values match ``"keep"``, except where an op writes
+       in place. In an FP32 model, ``x.float()`` returns ``x`` itself, so a write into it
+       also changes ``x``. ``"keep"`` gets that wrong once autocast gives ``x`` the low
+       precision type, since the cast then copies, and ``"reclassify"`` gets it right when
+       it removes the cast. When it leaves such a cast and an op writes in place into ``x``
+       or a view of it after the cast, ``x``, its views and its in-place ops stay in FP32,
+       so the op that makes ``x`` runs in FP32. This does not cover a cast of a piece of
+       ``split``, ``chunk`` or ``unbind``, or of the result of an op such as dropout in eval
+       mode or ``atleast_1d``. A write into a cast that copied, read through a view of the
+       cast, can also give other values than ``"keep"``, where ``"reclassify"`` matches
+       PyTorch. To keep an op in FP32, exclude the op, not the cast. ``x.to(y)`` is such
+       a cast too, since export gives it the dtype of ``y``. A ``type_as`` is not: autocast
+       chooses its precision as for other ops.
 
 ----
 
@@ -305,11 +374,9 @@ Hardware Compatibility
      - ``STANDARD``
      - Restrict kernel selection to safe GPU kernels (``SAFETY``) or safe DLA kernels
        (``DLA_STANDALONE``). Use ``STANDARD`` for normal inference workloads.
-   * - ``enable_cross_compile_for_windows``
-     - ``False``
-     - Build engines on Linux that are deployable on Windows (x86-64). Disables Python
-       runtime, lazy engine init, and engine caching. See
-       :func:`torch_tensorrt.dynamo.cross_compile_for_windows`.
+
+To build Windows-deployable engines on Linux, use the dedicated
+:func:`torch_tensorrt.dynamo.cross_compile_for_windows` API.
 
 ----
 
@@ -410,6 +477,37 @@ Graph Partitioning
        form produced by AOT tracing under ``torch.compile`` are supported for
        ``repeat_kv`` style graphs. In the ``bmm`` form, broadcasting a single KV
        head with ``enable_gqa=True`` is not folded.
+   * - ``store_repeated_constants_once``
+     - ``False``
+     - Store repeated constant data once, not once per copy. To do this, keep
+       an ``expand`` or ``repeat`` of a constant out of constant folding when
+       folding it would store over 1 MiB more. The engine then stores the small
+       input once, and TensorRT makes the copies at run time. This shrinks
+       engines that broadcast a constant over the batch, such as an attention
+       mask or bias built from small tables. The size includes the clones,
+       permutes, unsqueezes, expands, repeats and slices after the broadcast,
+       since they only hand it on. Some broadcasts still fold. One that a
+       matmul or a convolution reads folds, and so does the query, key or value
+       of attention, because they run slower on a broadcast. One that a
+       quantization op reads folds, because a kept int8 broadcast reaches it as
+       int32, which TensorRT does not dequantize. So does one that a PT2E
+       quantize or dequantize reads as its scale or zero point, which TensorRT
+       needs as constants. One also folds when its reader has no other input
+       that stays in the graph after folding (a graph input, for example), as
+       with a cast, a reshape or a multiply by a number, because that reader
+       would then run on every copy. With ``decompose_attention=True`` the
+       attention mask usually folds for that reason, since the decomposition
+       often inverts it or adds zeros to it first. A complex broadcast also
+       folds when ``use_complex_decomposition`` is on, which is its default
+       with PyTorch 2.14 or newer. A folded constant whose values repeat along
+       a dimension, such as one of these broadcasts, is also stored as one
+       slice along that dimension when that saves over 1 MiB, every reader is
+       elementwise and gives an output of the same shape and strides from the
+       slice, and the other inputs of those readers have static shapes. A
+       refittable engine keeps the whole constant, since refitted weights may
+       not repeat. Under ``torch.compile``, weights and buffers are engine
+       inputs, not constants, so this setting does not change their broadcasts.
+       It can change speed either way, so measure it.
    * - ``fallback_pytorch_plugin_ops``
      - ``False``
      - Run operators whose converters insert a TensorRT plugin that runs PyTorch,
@@ -467,9 +565,9 @@ Compilation Workflow
      - Defer TRT engine deserialization until all engines have been built.
        Works around resource contraints and builder overhad but engines
        may be less well tuned to their deployment resource availability
-   * - ``debug``
-     - ``False``
-     - Enable verbose TRT builder logs at ``DEBUG`` level.
+
+Use the :class:`~torch_tensorrt.dynamo.Debugger` context manager for verbose
+compilation logs and graph captures.
 
 ----
 
@@ -546,12 +644,14 @@ rebuilt from scratch:
 ``autocast_excluded_nodes``, ``autocast_excluded_node_names``,
 ``autocast_excluded_ops``, ``autocast_max_output_threshold``,
 ``autocast_max_depth_of_reduction``, ``autocast_model_regions``,
+``autocast_model_casts``,
 ``decompose_attention``,
 ``disabled_constant_fold_exclusions``, ``attn_bias_is_causal``,
-``fold_shared_kv_attention``, ``deduplicate_weights``, ``build_route``,
+``fold_shared_kv_attention``, ``store_repeated_constants_once``,
+``deduplicate_weights``, ``build_route``,
 ``fallback_pytorch_plugin_ops``, ``collapse_high_rank_permutes``,
 ``convert_antialiased_resize``, ``replace_interleave_stack_with_cat``.
 On TensorRT older than 10.14, ``strip_engine_weights`` also invalidates cached engines.
 
-Settings not in this list (e.g., ``debug``, ``dryrun``, ``pass_through_build_failures``)
+Settings not in this list (e.g., ``dryrun`` and ``pass_through_build_failures``)
 can be changed without invalidating the cache.

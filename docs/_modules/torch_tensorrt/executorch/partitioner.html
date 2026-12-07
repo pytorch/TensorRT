@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=af9abc9e"></script>
+    <script src="../../../_static/documentation_options.js?v=c42a3a7b"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -230,13 +230,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -376,13 +369,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
   </ul>
 </nav></div>
           
@@ -517,13 +503,13 @@ document.write(`
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.runtime._TorchTensorRTModule</span><span class="w"> </span><span class="kn">import</span> <span class="n">DEVICE_IDX</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.executorch.backend</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">ZERO_COPY_KV_COMPILE_SPEC_KEY</span><span class="p">,</span>
-    <span class="n">TensorRTBackend</span><span class="p">,</span>
     <span class="n">_external_engine_tag</span><span class="p">,</span>
     <span class="n">_get_engine_info_for_node</span><span class="p">,</span>
     <span class="n">_get_engine_nodes_in</span><span class="p">,</span>
     <span class="n">_get_str</span><span class="p">,</span>
     <span class="n">_parse_device_id</span><span class="p">,</span>
     <span class="n">_serialize_elided_output_names</span><span class="p">,</span>
+    <span class="n">get_backend_id</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.executorch.operator_support</span><span class="w"> </span><span class="kn">import</span> <span class="n">TensorRTOperatorSupport</span>
 
@@ -750,7 +736,7 @@ document.write(`
         <span class="c1"># export() checks this name too, but a caller can lower with this partitioner directly.</span>
         <span class="n">_external_engine_tag</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">compile_specs</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">delegation_spec</span> <span class="o">=</span> <span class="n">DelegationSpec</span><span class="p">(</span>
-            <span class="n">backend_id</span><span class="o">=</span><span class="n">TensorRTBackend</span><span class="o">.</span><span class="vm">__name__</span><span class="p">,</span>
+            <span class="n">backend_id</span><span class="o">=</span><span class="n">get_backend_id</span><span class="p">(),</span>
             <span class="n">compile_specs</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">compile_specs</span><span class="p">,</span>
         <span class="p">)</span>
 
@@ -899,7 +885,7 @@ document.write(`
                         <span class="p">)</span>
                     <span class="p">)</span>
             <span class="n">partition_tags</span><span class="p">[</span><span class="n">tag</span><span class="p">]</span> <span class="o">=</span> <span class="n">DelegationSpec</span><span class="p">(</span>
-                <span class="n">backend_id</span><span class="o">=</span><span class="n">TensorRTBackend</span><span class="o">.</span><span class="vm">__name__</span><span class="p">,</span>
+                <span class="n">backend_id</span><span class="o">=</span><span class="n">get_backend_id</span><span class="p">(),</span>
                 <span class="n">compile_specs</span><span class="o">=</span><span class="n">specs</span><span class="p">,</span>
             <span class="p">)</span>
 

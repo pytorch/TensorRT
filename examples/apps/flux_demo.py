@@ -6,9 +6,9 @@ import os
 import re
 import sys
 import time
+from pathlib import Path
 
 import gradio as gr
-import modelopt.torch.quantization as mtq
 import torch
 import torch_tensorrt
 from accelerate.hooks import remove_hook_from_module
@@ -29,7 +29,10 @@ def compile_model(
         sys.path.append(
             os.path.join(os.path.dirname(__file__), "../../tools/llm/torchtrt_ext")
         )
-        import register_sdpa
+        import register_sdpa  # noqa: F401
+
+    if args.dtype != "fp16":
+        import modelopt.torch.quantization as mtq
 
     if args.dtype == "fp4":
         ptq_config = mtq.NVFP4_DEFAULT_CFG
@@ -146,7 +149,10 @@ def compile_model(
         generator=torch.Generator("cuda").manual_seed(seed),
     ).images
     print(f"generated {len(image)} images")
-    image[0].save("/tmp/forest.png")
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    image[0].save(output)
+    print(f"Saved image to {output.resolve()}")
 
     torch.cuda.empty_cache()
 
@@ -262,6 +268,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="Run Flux quantization with different dtypes"
     )
+    parser.add_argument("--output", type=Path, default=Path("forest.png"))
     parser.add_argument(
         "--model",
         default="black-forest-labs/FLUX.1-dev",

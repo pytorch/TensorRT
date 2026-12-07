@@ -226,6 +226,39 @@ class TestSplitConverterNoDim(DispatchTestCase):
         self.assertFalse(validator(get_split_node(RuntimeSections(), args), None))
         self.assertTrue(validator(get_split_node(LiteralSections(), args), None))
 
+    def test_split_constant_parameter_input(self):
+        class ConstantSplitModule(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.weight = torch.nn.Parameter(torch.randn(1, 6), requires_grad=False)
+
+            def forward(self, x):
+                scale, shift = torch.ops.aten.split.Tensor(self.weight, 3, -1)
+                return x * scale + shift
+
+        self.run_test(
+            ConstantSplitModule(),
+            [torch.randn(2, 3)],
+        )
+
+    def test_split_with_sizes_folded_constant_input(self):
+        class FoldedModulationModule(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.proj = torch.nn.Linear(4, 6)
+                self.register_buffer("cond", torch.randn(1, 4))
+
+            def forward(self, x):
+                mod = self.proj(self.cond)
+                scale, shift = torch.ops.aten.split_with_sizes.default(mod, [3, 3], -1)
+                return x * scale + shift
+
+        self.run_test(
+            FoldedModulationModule(),
+            [torch.randn(2, 3)],
+            use_dynamo_tracer=True,
+        )
+
 
 if __name__ == "__main__":
     run_tests()

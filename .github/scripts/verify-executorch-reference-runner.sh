@@ -45,6 +45,11 @@ set +x
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${repo_root}"
+use_rtx="${TORCH_TENSORRT_EXECUTORCH_USE_RTX:-0}"
+if [[ "${use_rtx}" == 1 ]]; then
+  # Do not accidentally reuse a standard SDK supplied by the compiler environment.
+  TensorRT_ROOT="${TensorRTRTX_ROOT:-}"
+fi
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: $0 PATH_TO_MODEL.pte [--coalesced=PATH_TO_COALESCED.pte]" \
@@ -140,10 +145,10 @@ find_bazel_tensorrt_root() {
 select_tensorrt_archive_repo() {
   case "$(uname -m)" in
     aarch64|arm64)
-      echo "tensorrt_sbsa"
+      if [[ "${use_rtx}" == 1 ]]; then echo "tensorrt_rtx_sbsa"; else echo "tensorrt_sbsa"; fi
       ;;
     x86_64|amd64)
-      echo "tensorrt"
+      if [[ "${use_rtx}" == 1 ]]; then echo "tensorrt_rtx"; else echo "tensorrt"; fi
       ;;
     *)
       return 1
@@ -338,7 +343,11 @@ cmake_args=(
 )
 
 if [[ -n "${TensorRT_ROOT:-}" ]]; then
-  cmake_args+=(-DTensorRT_ROOT="${TensorRT_ROOT}")
+  if [[ "${use_rtx}" == 1 ]]; then
+    cmake_args+=(-DTORCH_TENSORRT_EXECUTORCH_USE_RTX=ON -DTensorRTRTX_ROOT="${TensorRT_ROOT}")
+  else
+    cmake_args+=(-DTensorRT_ROOT="${TensorRT_ROOT}")
+  fi
 fi
 
 cmake "${cmake_args[@]}"

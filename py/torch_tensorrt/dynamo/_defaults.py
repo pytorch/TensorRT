@@ -78,6 +78,7 @@ AUTOCAST_MAX_OUTPUT_THRESHOLD = 512
 AUTOCAST_MAX_DEPTH_OF_REDUCTION = None
 AUTOCAST_CALIBRATION_DATALOADER = None
 AUTOCAST_MODEL_REGIONS = "keep"
+AUTOCAST_MODEL_CASTS = "keep"
 ENABLE_RESOURCE_PARTITIONING = False
 CPU_MEMORY_BUDGET = None
 MAX_PARTITION_SIZE = None
@@ -87,6 +88,7 @@ DECOMPOSE_ATTENTION = False
 DISABLED_CONSTANT_FOLD_EXCLUSIONS = frozenset[str]()
 ATTN_BIAS_IS_CAUSAL = True
 FOLD_SHARED_KV_ATTENTION = False
+STORE_REPEATED_CONSTANTS_ONCE = False
 DEDUPLICATE_WEIGHTS = False
 FALLBACK_DATA_DEPENDENT_OPS = False
 FALLBACK_PYTORCH_PLUGIN_OPS = False
@@ -111,7 +113,11 @@ ACCURACY_RTOL = 1e-5
 if platform.system() == "Linux":
     import pwd
 
-    current_user = pwd.getpwuid(os.getuid())[0]
+    try:
+        current_user = pwd.getpwuid(os.getuid())[0]
+    except KeyError:
+        # A container can run under a uid that has no passwd entry.
+        current_user = str(os.getuid())
 else:
     import getpass
 

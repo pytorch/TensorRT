@@ -44,7 +44,7 @@
 <link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../../_static/documentation_options.js?v=af9abc9e"></script>
+    <script src="../../../../_static/documentation_options.js?v=c42a3a7b"></script>
     <script src="../../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -236,13 +236,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../../../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -381,13 +374,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../../../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -816,7 +802,7 @@ print("eager:", tokenizer.decode(eager_ids[0], skip_special_tokens=True))
 </section>
 <section id="Export-and-compile">
 <h2>Export and compile<a class="headerlink" href="#Export-and-compile" title="Link to this heading">#</a></h2>
-<p>strict=False matches other Torch-TensorRT LLM examples (aotautograd). immutable_weights=True is required for INT4 packed constants.</p>
+<p>strict=False matches other Torch-TensorRT LLM examples (aotautograd). immutable_weights=True lets TensorRT fuse the INT4 dequantize into the matmul.</p>
 <div class="nbinput nblast docutils container">
 <div class="prompt highlight-none notranslate"><div class="highlight"><pre><span></span>[ ]:
 </pre></div>

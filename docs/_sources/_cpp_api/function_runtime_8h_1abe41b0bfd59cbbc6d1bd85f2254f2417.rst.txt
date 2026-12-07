@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1abe41b0bfd59cbbc6d1bd85f2254f2417:
+
+Function torch_tensorrt::core::runtime::serialize_aliased_io
+============================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::serialize_aliased_io(const std::unordered_map<std::string, AliasedIOSpec>&)
+   :project: Torch-TensorRT

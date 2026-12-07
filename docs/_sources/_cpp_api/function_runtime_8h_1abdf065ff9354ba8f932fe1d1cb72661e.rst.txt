@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1abdf065ff9354ba8f932fe1d1cb72661e:
+
+Function torch_tensorrt::core::runtime::set_profile_format
+==========================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::set_profile_format(const std::string&)
+   :project: Torch-TensorRT

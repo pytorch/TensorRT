@@ -1,0 +1,14 @@
+.. _exhale_enum_TRTEngineProfiler_8h_1af8df8116fa1704c408334cae1a511fd0:
+
+Enum TraceFormat
+================
+
+- Defined in :ref:`file_core_runtime_TRTEngineProfiler.h`
+
+
+Enum Documentation
+------------------
+
+
+.. doxygenenum:: torch_tensorrt::core::runtime::TraceFormat
+   :project: Torch-TensorRT

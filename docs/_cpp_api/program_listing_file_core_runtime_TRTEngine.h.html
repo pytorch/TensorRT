@@ -1,0 +1,1101 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Program Listing for File TRTEngine.h &#8212; Torch-TensorRT</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../_static/styles/bootstrap.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+
+  
+  <link href="../_static/vendor/fontawesome/6.5.2/css/all.min.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-solid-900.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-brands-400.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-regular-400.woff2" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=03e43079" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=72e443bf" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery.css?v=61a4c737" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-binder.css?v=f4aeca0c" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-dataframe.css?v=e5fbc548" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
+    <link rel="stylesheet" type="text/css" href="../_static/collapsible-lists/css/tree_view.css?v=a885cde7" />
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/katex@0.10.0-beta/dist/katex.min.css" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=0cb2b9ef" />
+  
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
+  <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+    <script src="../_static/documentation_options.js?v=c42a3a7b"></script>
+    <script src="../_static/doctools.js?v=888ff710"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
+    <script src="../_static/collapsible-lists/js/apply-collapsible-lists.js?v=660e4f45"></script>
+    <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = '_cpp_api/program_listing_file_core_runtime_TRTEngine.h';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.15.4';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://raw.githubusercontent.com/pytorch/TensorRT/refs/heads/main/docs/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'main';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner = false;
+        </script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  </head>
+  
+  
+  <body data-bs-spy="scroll" data-bs-target=".bd-toc-nav" data-offset="180" data-bs-root-margin="0px 0px -60%" data-default-mode="">
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-primary-sidebar-checkbox"/>
+  <label class="overlay overlay-primary" for="pst-primary-sidebar-checkbox"></label>
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-secondary-sidebar-checkbox"/>
+  <label class="overlay overlay-secondary" for="pst-secondary-sidebar-checkbox"></label>
+  
+  <div class="search-button__wrapper">
+    <div class="search-button__overlay"></div>
+    <div class="search-button__search-container">
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         id="search-input"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form></div>
+  </div>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class=" navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Torch-TensorRT</p>
+  
+</a></div>
+    
+      <div class="navbar-item">
+<script>
+document.write(`
+  <div class="version-switcher__container dropdown">
+    <button id="pst-version-switcher-button-2"
+      type="button"
+      class="version-switcher__button btn btn-sm dropdown-toggle"
+      data-bs-toggle="dropdown"
+      aria-haspopup="listbox"
+      aria-controls="pst-version-switcher-list-2"
+      aria-label="Version switcher list"
+    >
+      Choose version  <!-- this text may get changed later by javascript -->
+      <span class="caret"></span>
+    </button>
+    <div id="pst-version-switcher-list-2"
+      class="version-switcher__menu dropdown-menu list-group-flush py-0"
+      role="listbox" aria-labelledby="pst-version-switcher-button-2">
+      <!-- dropdown will be populated by javascript on page load -->
+    </div>
+  </div>
+`);
+</script></div>
+    
+  </div>
+  
+  <div class=" navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+            <li class="nav-item dropdown">
+                <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
+                    More
+                </button>
+                <ul id="pst-nav-more-links" class="dropdown-menu">
+                    
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
+    Contributing
+  </a>
+</li>
+
+                </ul>
+            </li>
+            
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <div class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../contributing.html">
+    Contributing
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Program Listing for File TRTEngine.h</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+  
+  <div id="rtd-footer-container"></div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page">Program...</li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="program-listing-for-file-trtengine-h">
+<span id="program-listing-file-core-runtime-trtengine-h"></span><h1>Program Listing for File TRTEngine.h<a class="headerlink" href="#program-listing-for-file-trtengine-h" title="Link to this heading">#</a></h1>
+<p>↰ <a class="reference internal" href="file_core_runtime_TRTEngine.h.html#file-core-runtime-trtengine-h"><span class="std std-ref">Return to documentation for file</span></a> (<code class="docutils literal notranslate"><span class="pre">core/runtime/TRTEngine.h</span></code>)</p>
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="cm">/*</span>
+<span class="cm"> * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved.</span>
+<span class="cm"> * SPDX-License-Identifier: BSD-3-Clause</span>
+<span class="cm"> */</span>
+
+<span class="cp">#pragma once</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;filesystem&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;fstream&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;list&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;memory&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;mutex&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;string_view&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;unordered_map&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;unordered_set&gt;</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
+
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"ATen/core/function_schema.h"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"ATen/cuda/CUDAGraph.h"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"NvInfer.h"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"NvInferVersion.h"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"c10/cuda/CUDAStream.h"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"torch/custom_class.h"</span>
+
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"core/runtime/RuntimeSettings.h"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"core/runtime/TRTEngineProfiler.h"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"core/runtime/TRTRuntimeConfig.h"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"core/runtime/TensorRTBindingNames.h"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"core/util/prelude.h"</span>
+
+<span class="c1">// Native NCCL collective support is exposed via IExecutionContext::setCommunicator()</span>
+<span class="c1">// together with IDistCollectiveLayer. Two independent release lines ship that API:</span>
+<span class="c1">//</span>
+<span class="c1">//   * TensorRT-RTX 1.5+ -- NvInferVersion.h defines TRT_MAJOR_RTX/TRT_MINOR_RTX and</span>
+<span class="c1">//     then aliases NV_TENSORRT_MAJOR/MINOR to them, so NV_TENSORRT_MAJOR is 1 on RTX</span>
+<span class="c1">//     and the mainline "&gt;= 10.16" comparison below can never match. Detect the RTX</span>
+<span class="c1">//     package first and version-check against its own numbering.</span>
+<span class="c1">//   * TensorRT 10.16+   -- mainline.</span>
+<span class="c1">//</span>
+<span class="c1">// Do not collapse these into a single NV_TENSORRT_MAJOR/MINOR test: the two lines use</span>
+<span class="c1">// incompatible numbering schemes. See is_tensorrt_version_supported() in</span>
+<span class="c1">// py/torch_tensorrt/_utils.py for the Python-side equivalent of the same problem.</span>
+<span class="cp">#if defined(TRT_MAJOR_RTX)</span>
+<span class="cp">#if TRT_MAJOR_RTX &gt; 1 || (TRT_MAJOR_RTX == 1 &amp;&amp; TRT_MINOR_RTX &gt;= 5)</span>
+<span class="cp">#define TRT_HAS_NATIVE_NCCL 1</span>
+<span class="cp">#endif</span>
+<span class="cp">#elif NV_TENSORRT_MAJOR &gt; 10 || (NV_TENSORRT_MAJOR == 10 &amp;&amp; NV_TENSORRT_MINOR &gt;= 16)</span>
+<span class="cp">#define TRT_HAS_NATIVE_NCCL 1</span>
+<span class="cp">#endif</span>
+
+<span class="c1">// Full TRT NCCL collectives support requires both:</span>
+<span class="c1">// 1. PyTorch built with NCCL (USE_C10D_NCCL defined via Bazel)</span>
+<span class="c1">// 2. A TensorRT exposing the native collectives API (TRT_HAS_NATIVE_NCCL above)</span>
+<span class="cp">#if defined(USE_C10D_NCCL) &amp;&amp; defined(TRT_HAS_NATIVE_NCCL)</span>
+<span class="cp">#define ENABLE_TRT_NCCL_COLLECTIVES 1</span>
+<span class="cp">#endif</span>
+
+<span class="k">namespace</span><span class="w"> </span><span class="nn">torch_tensorrt</span><span class="w"> </span><span class="p">{</span>
+
+<span class="k">namespace</span><span class="w"> </span><span class="nn">core</span><span class="w"> </span><span class="p">{</span>
+<span class="k">namespace</span><span class="w"> </span><span class="nn">runtime</span><span class="w"> </span><span class="p">{</span>
+
+<span class="c1">// Origin of an aliased input/output binding pair. KV_CACHE_UPDATE is enforced</span>
+<span class="c1">// by TensorRT itself (via IKVCacheUpdateLayer; reported through</span>
+<span class="c1">// ICudaEngine::getAliasedInputTensor); USER is declared by the Torch-TensorRT</span>
+<span class="c1">// compile flow (TRT doesn't know about it; runtime validates and binds).</span>
+<span class="k">enum</span><span class="w"> </span><span class="k">class</span><span class="w"> </span><span class="nc">AliasKind</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="kt">int8_t</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">kKVCacheUpdate</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">  </span><span class="n">kUser</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span>
+<span class="p">};</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">AliasedIOSpec</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">input_binding_name</span><span class="p">;</span>
+<span class="w">  </span><span class="n">AliasKind</span><span class="w"> </span><span class="n">kind</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="kr">inline</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">alias_kind_to_string</span><span class="p">(</span><span class="n">AliasKind</span><span class="w"> </span><span class="n">k</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">switch</span><span class="w"> </span><span class="p">(</span><span class="n">k</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">case</span><span class="w"> </span><span class="no">AliasKind</span><span class="o">::</span><span class="no">kKVCacheUpdate</span><span class="p">:</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="s">"kv_cache_update"</span><span class="p">;</span>
+<span class="w">    </span><span class="k">case</span><span class="w"> </span><span class="no">AliasKind</span><span class="o">::</span><span class="no">kUser</span><span class="p">:</span>
+<span class="w">      </span><span class="k">return</span><span class="w"> </span><span class="s">"user"</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="s">"unknown"</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="kr">inline</span><span class="w"> </span><span class="n">AliasKind</span><span class="w"> </span><span class="nf">alias_kind_from_string</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">s</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">s</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"kv_cache_update"</span><span class="p">)</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">AliasKind</span><span class="o">::</span><span class="n">kKVCacheUpdate</span><span class="p">;</span>
+<span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">s</span><span class="w"> </span><span class="o">==</span><span class="w"> </span><span class="s">"user"</span><span class="p">)</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">AliasKind</span><span class="o">::</span><span class="n">kUser</span><span class="p">;</span>
+<span class="w">  </span><span class="c1">// Unknown kinds are conservatively treated as KV-cache-update — TRT enforces</span>
+<span class="w">  </span><span class="c1">// those without extra runtime work, so worst case the runtime silently no-ops.</span>
+<span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="n">AliasKind</span><span class="o">::</span><span class="n">kKVCacheUpdate</span><span class="p">;</span>
+<span class="p">}</span>
+
+<span class="k">using</span><span class="w"> </span><span class="n">FlattenedState</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// ABI_VERSION</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// name</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// device</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// engine</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// input binding names</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// output binding names</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// HW compatibility</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// requires_output_allocator</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// serialized metadata</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// Platform</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// Resource Allocation Strategy</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="p">,</span><span class="w"> </span><span class="c1">// requires_native_multidevice</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="c1">// aliased_io</span>
+<span class="w">    </span><span class="o">&gt;</span><span class="p">;</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">TorchTRTRuntimeStates</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">// Indicates whether CUDAGraphs were enabled in the previous execute_engine</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">old_cudagraphs</span><span class="p">;</span>
+<span class="w">  </span><span class="c1">// Indicates whether pre-allocated output was enabled in the previous execute_engine</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">old_pre_allocated_outputs</span><span class="p">;</span>
+<span class="w">  </span><span class="c1">// Indicates whether context has changed</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">context_changed</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// Evaluates whether certain conditions are met to enable CUDA Graph recording/reset or to reuse pre-allocated outputs</span>
+<span class="w">  </span><span class="c1">// based on the current and previous states, as well as input shape has changed</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">tuple</span><span class="o">&lt;</span><span class="kt">bool</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="p">,</span><span class="w"> </span><span class="kt">bool</span><span class="o">&gt;</span><span class="w"> </span><span class="n">set_runtime_states</span><span class="p">(</span>
+<span class="w">      </span><span class="kt">bool</span><span class="w"> </span><span class="n">new_cudagraphs</span><span class="p">,</span>
+<span class="w">      </span><span class="kt">bool</span><span class="w"> </span><span class="n">new_pre_allocated_output</span><span class="p">,</span>
+<span class="w">      </span><span class="kt">bool</span><span class="w"> </span><span class="n">shape_changed</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">bool</span><span class="w"> </span><span class="n">need_cudagraphs_record</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">bool</span><span class="w"> </span><span class="n">can_use_pre_allocated_outputs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">bool</span><span class="w"> </span><span class="n">need_cudagraphs_reset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+
+<span class="w">    </span><span class="c1">// Cudagraphs record is required if cudagraphs_enabled is switched to True regardless of shape change</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">new_cudagraphs</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">old_cudagraphs</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">shape_changed</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">context_changed</span><span class="p">))</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">need_cudagraphs_record</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="c1">// Pre-allocated output can be used when previous and current state are true without shape change.</span>
+<span class="w">    </span><span class="c1">// Note: engines with aliased I/O disable pre-allocation entirely; that gating lives in</span>
+<span class="w">    </span><span class="c1">// execute_engine (which has access to the engine's aliased_io map) rather than here.</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="n">old_pre_allocated_outputs</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="n">new_pre_allocated_output</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="o">!</span><span class="n">shape_changed</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">can_use_pre_allocated_outputs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+<span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="o">!</span><span class="n">new_cudagraphs</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">shape_changed</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="n">context_changed</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="n">need_cudagraphs_reset</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="w">    </span><span class="p">}</span>
+
+<span class="w">    </span><span class="n">old_cudagraphs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">new_cudagraphs</span><span class="p">;</span>
+<span class="w">    </span><span class="n">old_pre_allocated_outputs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">new_pre_allocated_output</span><span class="p">;</span>
+<span class="w">    </span><span class="c1">// Reset flag</span>
+<span class="w">    </span><span class="n">context_changed</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="p">{</span><span class="n">need_cudagraphs_record</span><span class="p">,</span><span class="w"> </span><span class="n">can_use_pre_allocated_outputs</span><span class="p">,</span><span class="w"> </span><span class="n">need_cudagraphs_reset</span><span class="p">};</span>
+<span class="w">  </span><span class="p">}</span>
+<span class="p">};</span>
+
+<span class="k">class</span><span class="w"> </span><span class="nc">DynamicOutputAllocator</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="k">public</span><span class="w"> </span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">IOutputAllocator</span><span class="w"> </span><span class="p">{</span>
+<span class="w"> </span><span class="k">public</span><span class="o">:</span>
+<span class="w">  </span><span class="n">DynamicOutputAllocator</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">at</span><span class="o">::</span><span class="n">ScalarType</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">output_dtypes</span><span class="p">);</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="o">*</span><span class="w"> </span><span class="nf">reallocateOutputAsync</span><span class="p">(</span>
+<span class="w">      </span><span class="kt">char</span><span class="w"> </span><span class="k">const</span><span class="o">*</span><span class="w"> </span><span class="n">tensorName</span><span class="p">,</span>
+<span class="w">      </span><span class="kt">void</span><span class="o">*</span><span class="w"> </span><span class="n">currentMemory</span><span class="p">,</span>
+<span class="w">      </span><span class="kt">uint64_t</span><span class="w"> </span><span class="n">size</span><span class="p">,</span>
+<span class="w">      </span><span class="kt">uint64_t</span><span class="w"> </span><span class="n">alignment</span><span class="p">,</span>
+<span class="w">      </span><span class="n">cudaStream_t</span><span class="w"> </span><span class="n">stream</span><span class="p">)</span><span class="w"> </span><span class="k">override</span><span class="p">;</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">notifyShape</span><span class="p">(</span><span class="kt">char</span><span class="w"> </span><span class="k">const</span><span class="o">*</span><span class="w"> </span><span class="n">tensorName</span><span class="p">,</span><span class="w"> </span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">Dims</span><span class="w"> </span><span class="k">const</span><span class="o">&amp;</span><span class="w"> </span><span class="n">dims</span><span class="p">)</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="k">override</span><span class="p">;</span>
+
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">getBuffers</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">buffers</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">Dims</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">getShapes</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">shapes</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">at</span><span class="o">::</span><span class="n">ScalarType</span><span class="o">&gt;</span><span class="w"> </span><span class="n">dtypes</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="o">&gt;</span><span class="w"> </span><span class="n">buffers</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">Dims</span><span class="o">&gt;</span><span class="w"> </span><span class="n">shapes</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="k">struct</span><span class="w"> </span><span class="nc">TRTEngine</span><span class="w"> </span><span class="o">:</span><span class="w"> </span><span class="n">torch</span><span class="o">::</span><span class="n">CustomClassHolder</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="k">typedef</span><span class="w"> </span><span class="k">enum</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">kStatic</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span><span class="w"> </span><span class="n">kDynamic</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="n">ResourceAllocationStrategy</span><span class="p">;</span>
+<span class="w">  </span><span class="c1">// Each engine needs it's own runtime object</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">shared_ptr</span><span class="o">&lt;</span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">IRuntime</span><span class="o">&gt;</span><span class="w"> </span><span class="n">rt</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">shared_ptr</span><span class="o">&lt;</span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">ICudaEngine</span><span class="o">&gt;</span><span class="w"> </span><span class="n">cuda_engine</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="kt">uint64_t</span><span class="p">,</span><span class="w"> </span><span class="kt">uint64_t</span><span class="o">&gt;</span><span class="w"> </span><span class="n">num_io</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">output_tensors_are_unowned</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name</span><span class="p">;</span>
+<span class="w">  </span><span class="n">RTDevice</span><span class="w"> </span><span class="n">device_info</span><span class="p">;</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">profile_path_prefix</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">filesystem</span><span class="o">::</span><span class="n">temp_directory_path</span><span class="p">().</span><span class="n">string</span><span class="p">();</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="kt">uint64_t</span><span class="p">,</span><span class="w"> </span><span class="kt">uint64_t</span><span class="o">&gt;</span><span class="w"> </span><span class="n">in_binding_map</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span><span class="w"> </span><span class="c1">// TRT IDX -&gt; PYT IDX</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="kt">uint64_t</span><span class="p">,</span><span class="w"> </span><span class="kt">uint64_t</span><span class="o">&gt;</span><span class="w"> </span><span class="n">out_binding_map</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span><span class="w"> </span><span class="c1">// TRT IDX -&gt; PYT IDX</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">in_binding_names</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span><span class="w"> </span><span class="c1">// ITO: PYT IDX</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">out_binding_names</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span><span class="w"> </span><span class="c1">// ITO: PYT IDX</span>
+
+<span class="w">  </span><span class="c1">// For each output binding name that aliases an input binding, the alias spec.</span>
+<span class="w">  </span><span class="c1">// Populated either by build-time conversion records (forwarded from</span>
+<span class="w">  </span><span class="c1">// TRTInterpreterResult) or by reconciliation against the engine's own</span>
+<span class="w">  </span><span class="c1">// ICudaEngine::getAliasedInputTensor at construction time. The runtime</span>
+<span class="w">  </span><span class="c1">// consults this map in the output-binding loop to skip allocation and bind</span>
+<span class="w">  </span><span class="c1">// the same device pointer as the source input.</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">AliasedIOSpec</span><span class="o">&gt;</span><span class="w"> </span><span class="n">aliased_io</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span>
+
+<span class="w">  </span><span class="c1">// The set of input binding names that are the alias source of some output.</span>
+<span class="w">  </span><span class="c1">// Derived once from aliased_io at construction so the per-call input-setup</span>
+<span class="w">  </span><span class="c1">// loop can test membership in O(1) instead of scanning aliased_io on every</span>
+<span class="w">  </span><span class="c1">// input, every execution.</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_set</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">aliased_input_binding_names</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span>
+
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">hardware_compatible</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span><span class="w"> </span><span class="c1">// Whether the engine was compiled in hardware compatible mode</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">serialized_metadata</span><span class="p">;</span><span class="w"> </span><span class="c1">// This is a base64 encoded pkl object used to store metadata such as settings used</span>
+<span class="w">                                   </span><span class="c1">// in compilation</span>
+<span class="w">  </span><span class="n">Platform</span><span class="w"> </span><span class="n">target_platform</span><span class="p">;</span>
+
+<span class="w">  </span><span class="o">~</span><span class="n">TRTEngine</span><span class="p">();</span>
+<span class="w">  </span><span class="n">TRTEngine</span><span class="p">(</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">serialized_engine</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">RTDevice</span><span class="o">&amp;</span><span class="w"> </span><span class="n">cuda_device</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">in_binding_names</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">out_binding_names</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">Platform</span><span class="o">&amp;</span><span class="w"> </span><span class="n">target_platform</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">get_current_platform</span><span class="p">(),</span>
+<span class="w">      </span><span class="kt">bool</span><span class="w"> </span><span class="n">hardware_compatible</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">,</span>
+<span class="w">      </span><span class="kt">bool</span><span class="w"> </span><span class="n">requires_output_allocator</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">serialized_metadata</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">""</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">TRTEngine</span><span class="o">::</span><span class="n">ResourceAllocationStrategy</span><span class="w"> </span><span class="n">resource_allocation_strategy</span><span class="w"> </span><span class="o">=</span>
+<span class="w">          </span><span class="n">TRTEngine</span><span class="o">::</span><span class="n">ResourceAllocationStrategy</span><span class="o">::</span><span class="n">kStatic</span><span class="p">,</span>
+<span class="w">      </span><span class="n">RuntimeSettings</span><span class="w"> </span><span class="n">runtime_settings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">RuntimeSettings</span><span class="p">{},</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">AliasedIOSpec</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">aliased_io</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{});</span>
+
+<span class="w">  </span><span class="n">TRTEngine</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">serialized_info</span><span class="p">);</span>
+<span class="w">  </span><span class="c1">// Same as above, but the TensorRT plan comes from serialized_engine and</span>
+<span class="w">  </span><span class="c1">// serialized_info[ENGINE_IDX] is ignored. Lets callers hand over a plan they already</span>
+<span class="w">  </span><span class="c1">// hold (e.g. a Python bytes object) without copying it into a std::string.</span>
+<span class="w">  </span><span class="n">TRTEngine</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">serialized_info</span><span class="p">,</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string_view</span><span class="w"> </span><span class="n">serialized_engine</span><span class="p">);</span>
+
+<span class="w">  </span><span class="c1">// serialized_engine is only read during construction, so it may point into a buffer</span>
+<span class="w">  </span><span class="c1">// the caller owns.</span>
+<span class="w">  </span><span class="n">TRTEngine</span><span class="p">(</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">mod_name</span><span class="p">,</span>
+<span class="w">      </span><span class="n">std</span><span class="o">::</span><span class="n">string_view</span><span class="w"> </span><span class="n">serialized_engine</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">RTDevice</span><span class="o">&amp;</span><span class="w"> </span><span class="n">cuda_device</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">in_binding_names</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">out_binding_names</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">Platform</span><span class="o">&amp;</span><span class="w"> </span><span class="n">target_platform</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">get_current_platform</span><span class="p">(),</span>
+<span class="w">      </span><span class="kt">bool</span><span class="w"> </span><span class="n">hardware_compatible</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">,</span>
+<span class="w">      </span><span class="kt">bool</span><span class="w"> </span><span class="n">requires_output_allocator</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">serialized_metadata</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">""</span><span class="p">,</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">TRTEngine</span><span class="o">::</span><span class="n">ResourceAllocationStrategy</span><span class="w"> </span><span class="n">resource_allocation_strategy</span><span class="w"> </span><span class="o">=</span>
+<span class="w">          </span><span class="n">TRTEngine</span><span class="o">::</span><span class="n">ResourceAllocationStrategy</span><span class="o">::</span><span class="n">kStatic</span><span class="p">,</span>
+<span class="w">      </span><span class="n">RuntimeSettings</span><span class="w"> </span><span class="n">runtime_settings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">RuntimeSettings</span><span class="p">{},</span>
+<span class="w">      </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">unordered_map</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="p">,</span><span class="w"> </span><span class="n">AliasedIOSpec</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">aliased_io</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{});</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">to_str</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="kt">void</span><span class="w"> </span><span class="nf">verify_serialization_fmt</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">serialized_info</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">enable_profiling</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_profile_format</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">profile_format</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">disable_profiling</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">get_profile_path_prefix</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_profile_path_prefix</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">path</span><span class="p">);</span>
+<span class="w">  </span><span class="c1">// Apply process-global profiling settings when their generation changes.</span>
+<span class="w">  </span><span class="c1">// Called under ``mu`` before execution or a local profiling change.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">sync_global_profiling_state</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">get_engine_layer_info</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="nf">get_serialized_metadata</span><span class="p">();</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">dump_engine_layer_info_to_file</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&amp;</span><span class="w"> </span><span class="n">path</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">dump_engine_layer_info</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">int64_t</span><span class="w"> </span><span class="nf">get_device_memory_budget</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="nf">set_device_memory_budget</span><span class="p">(</span><span class="kt">int64_t</span><span class="w"> </span><span class="n">budget</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">int64_t</span><span class="w"> </span><span class="nf">get_streamable_device_memory_budget</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">int64_t</span><span class="w"> </span><span class="nf">get_automatic_device_memory_budget</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="o">&gt;</span><span class="w"> </span><span class="n">infer_outputs</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int64_t</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">input_shapes</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_output_tensors_as_unowned</span><span class="p">(</span><span class="kt">bool</span><span class="w"> </span><span class="n">enable</span><span class="p">);</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="nf">are_output_tensors_unowned</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">clear_active_input_tensors</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">reset_active_input_tensors</span><span class="p">();</span>
+<span class="w">  </span><span class="c1">// Mark active input tensor allocations as used by a CUDA stream so the CUDA</span>
+<span class="w">  </span><span class="c1">// caching allocator does not recycle their storage while that stream may still</span>
+<span class="w">  </span><span class="c1">// access it.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">record_active_input_tensor_stream_usage</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">c10</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">CUDAStream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">stream</span><span class="p">);</span>
+<span class="w">  </span><span class="n">TorchTRTRuntimeStates</span><span class="w"> </span><span class="n">runtime_states</span><span class="p">;</span>
+<span class="w">  </span><span class="k">friend</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="k">operator</span><span class="o">&lt;&lt;</span><span class="p">(</span><span class="n">std</span><span class="o">::</span><span class="n">ostream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">os</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">TRTEngine</span><span class="o">&amp;</span><span class="w"> </span><span class="n">engine</span><span class="p">);</span>
+<span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="k">constexpr</span><span class="w"> </span><span class="kt">char</span><span class="w"> </span><span class="n">BINDING_DELIM</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">kBindingNameDelimiter</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// Serde re-export functionality</span>
+<span class="w">  </span><span class="n">FlattenedState</span><span class="w"> </span><span class="nf">__obj_flatten__</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">serialize</span><span class="p">();</span>
+<span class="w">  </span><span class="c1">// serialize() packs both the metadata and the engine into one vector of strings,</span>
+<span class="w">  </span><span class="c1">// which forces the engine through base64. A caller that wants only metadata pays</span>
+<span class="w">  </span><span class="c1">// that encode for nothing; a caller that wants the engine pays it and then decodes</span>
+<span class="w">  </span><span class="c1">// it back. These expose each half on its own. serialize() still returns the full</span>
+<span class="w">  </span><span class="c1">// base64 record, so serialized engines and .pte artifacts are unaffected.</span>
+<span class="w">  </span><span class="c1">//</span>
+<span class="w">  </span><span class="c1">// The returned record is SERIALIZATION_LEN long with a valid ABI tag and an empty</span>
+<span class="w">  </span><span class="c1">// engine slot, so verify_serialization_fmt accepts it: passing it back to</span>
+<span class="w">  </span><span class="c1">// TRTEngine(std::vector&lt;std::string&gt;) constructs an engine from zero bytes rather</span>
+<span class="w">  </span><span class="c1">// than failing. It is for reading metadata, not for round-tripping.</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="o">&gt;</span><span class="w"> </span><span class="n">serialize_metadata_only</span><span class="p">();</span>
+<span class="w">  </span><span class="c1">// Returns uint8 tensor, not std::string: TorchScript maps std::string to a</span>
+<span class="w">  </span><span class="c1">// Python str and engine bytes are not valid UTF-8. A tensor is also the shape</span>
+<span class="w">  </span><span class="c1">// consumers want, so they need not rebuild one from decoded bytes.</span>
+<span class="w">  </span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="w"> </span><span class="nf">serialized_engine_tensor</span><span class="p">();</span>
+
+<span class="w">  </span><span class="c1">// CUDAGraph-Related Functionality</span>
+<span class="w">  </span><span class="c1">// Keep the captured graph so its executable can be instantiated explicitly.</span>
+<span class="w">  </span><span class="c1">// PyTorch builds differ on whether capture_end() instantiates automatically;</span>
+<span class="w">  </span><span class="c1">// explicit ownership makes capture/replay behavior consistent across x86-64</span>
+<span class="w">  </span><span class="c1">// and AArch64.</span>
+<span class="w">  </span><span class="n">at</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">CUDAGraph</span><span class="w"> </span><span class="n">cudagraph</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="nb">true</span><span class="p">};</span>
+<span class="w">  </span><span class="c1">// Dynamically allocated workspace that ``cudagraph`` replays write to, kept for as long as the graph.</span>
+<span class="w">  </span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="w"> </span><span class="n">cudagraph_workspace</span><span class="p">;</span>
+<span class="w">  </span><span class="n">at</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">CUDAStream</span><span class="w"> </span><span class="n">engine_stream</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">c10</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">getDefaultCUDAStream</span><span class="p">();</span>
+<span class="w">  </span><span class="n">at</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">CUDAStream</span><span class="w"> </span><span class="n">caller_stream</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">c10</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">getDefaultCUDAStream</span><span class="p">();</span>
+<span class="w">  </span><span class="n">at</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">CUDAStream</span><span class="w"> </span><span class="n">default_stream</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">c10</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">getDefaultCUDAStream</span><span class="p">();</span>
+<span class="w">  </span><span class="n">at</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">CUDAStream</span><span class="w"> </span><span class="n">owned_pool_stream</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">c10</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">getDefaultCUDAStream</span><span class="p">();</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="o">&gt;</span><span class="w"> </span><span class="n">cudagraph_input_staging_buffers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="o">&gt;</span><span class="w"> </span><span class="n">cudagraph_output_staging_buffers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span>
+
+<span class="w">  </span><span class="c1">// Per-call formatted input buffers. In standard mode these are bound</span>
+<span class="w">  </span><span class="c1">// directly to TRT; in CUDA graph mode they are async-copy sources for</span>
+<span class="w">  </span><span class="c1">// persistent CUDA graph input staging buffers.</span>
+<span class="w">  </span><span class="k">struct</span><span class="w"> </span><span class="nc">InputBindingInfo</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">name</span><span class="p">;</span>
+<span class="w">    </span><span class="n">at</span><span class="o">::</span><span class="n">ScalarType</span><span class="w"> </span><span class="n">expected_type</span><span class="p">;</span>
+<span class="w">    </span><span class="kt">bool</span><span class="w"> </span><span class="n">is_shape_tensor</span><span class="p">;</span>
+<span class="w">    </span><span class="c1">// True when this input is the alias source of some output binding. Precomputed</span>
+<span class="w">    </span><span class="c1">// here so the per-call input-setup loop avoids an aliased_input_binding_names</span>
+<span class="w">    </span><span class="c1">// lookup on every input, every execution.</span>
+<span class="w">    </span><span class="kt">bool</span><span class="w"> </span><span class="n">is_aliased_input</span><span class="p">;</span>
+<span class="w">  </span><span class="p">};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">InputBindingInfo</span><span class="o">&gt;</span><span class="w"> </span><span class="n">input_binding_infos</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="o">&gt;</span><span class="w"> </span><span class="n">active_input_tensors</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">list</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">int64_t</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">active_shape_tensor_values</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{};</span>
+
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">shape_key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">"None"</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">use_pre_allocated_outputs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="o">&gt;</span><span class="w"> </span><span class="n">pre_allocated_outputs</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// --- Multiple optimization profiles ---</span>
+<span class="w">  </span><span class="c1">// State and helpers mirror the Python runtime (TRTEngine in _TRTEngine.py) so</span>
+<span class="w">  </span><span class="c1">// the C++ and Python runtimes are interchangeable: the same attribute and</span>
+<span class="w">  </span><span class="c1">// method names are exposed via torchbind in register_jit_hooks.cpp</span>
+<span class="w">  </span><span class="c1">// (``num_optimization_profiles``, ``_active_profile_index``,</span>
+<span class="w">  </span><span class="c1">// ``_auto_select_profiles``, ``set_active_profile``). Index validation lives</span>
+<span class="w">  </span><span class="c1">// in the runtime-agnostic TorchTensorRTModule.set_optimization_profile.</span>
+<span class="w">  </span><span class="kt">int64_t</span><span class="w"> </span><span class="n">num_optimization_profiles</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span><span class="w"> </span><span class="c1">// cuda_engine-&gt;getNbOptimizationProfiles()</span>
+<span class="w">  </span><span class="kt">int64_t</span><span class="w"> </span><span class="n">active_profile_index</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span><span class="w"> </span><span class="c1">// profile currently loaded in exec_ctx</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">auto_select_profiles</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span><span class="w"> </span><span class="c1">// opt-in shape-based selection (per call)</span>
+<span class="w">  </span><span class="c1">// A single input dimension whose extent varies across or within optimization</span>
+<span class="w">  </span><span class="c1">// profiles, paired with its [min, max] range for each profile index. Dims that</span>
+<span class="w">  </span><span class="c1">// are a fixed identical extent in every profile are NOT stored, so selection</span>
+<span class="w">  </span><span class="c1">// only inspects dims that can actually distinguish profiles.</span>
+<span class="w">  </span><span class="k">struct</span><span class="w"> </span><span class="nc">DynamicProfileDim</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="kt">int32_t</span><span class="w"> </span><span class="n">dim_index</span><span class="p">;</span>
+<span class="w">    </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">pair</span><span class="o">&lt;</span><span class="kt">int64_t</span><span class="p">,</span><span class="w"> </span><span class="kt">int64_t</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">profile_ranges</span><span class="p">;</span><span class="w"> </span><span class="c1">// indexed by profile index</span>
+<span class="w">  </span><span class="p">};</span>
+<span class="w">  </span><span class="c1">// Indexed by input binding position (parallel to ``in_binding_names``, so it</span>
+<span class="w">  </span><span class="c1">// reuses the same positional input -&gt; binding mapping the rest of the runtime</span>
+<span class="w">  </span><span class="c1">// relies on). Each entry holds only that input's dynamic dims; shape-inference</span>
+<span class="w">  </span><span class="c1">// IO and all-static inputs get an empty list. Built once in</span>
+<span class="w">  </span><span class="c1">// setup_optimization_profiles so auto-selection does no per-call string</span>
+<span class="w">  </span><span class="c1">// lookups.</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">DynamicProfileDim</span><span class="o">&gt;&gt;</span><span class="w"> </span><span class="n">profile_dynamic_dims</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// Cache profile count + per-profile dim ranges purely from the TRT API</span>
+<span class="w">  </span><span class="c1">// (getNbOptimizationProfiles / getProfileShape) so selection works for any</span>
+<span class="w">  </span><span class="c1">// loaded engine with no extra serialized metadata.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">setup_input_binding_infos</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">setup_optimization_profiles</span><span class="p">();</span>
+<span class="w">  </span><span class="c1">// Switch the active TRT optimization profile (idempotent). Manual-pin /</span>
+<span class="w">  </span><span class="c1">// torchbind entry point: runs outside execute_engine's stream setup, so it</span>
+<span class="w">  </span><span class="c1">// resolves the current stream and fully synchronizes (rare, not perf-critical).</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_active_profile</span><span class="p">(</span><span class="kt">int64_t</span><span class="w"> </span><span class="n">profile_index</span><span class="p">);</span>
+<span class="w">  </span><span class="c1">// Core switch issued on ``stream`` with no host synchronize: the caller must</span>
+<span class="w">  </span><span class="c1">// guarantee a happens-before to the enqueue (e.g. issue on the enqueue stream).</span>
+<span class="w">  </span><span class="c1">// Used by auto-selection, which switches on engine_stream before enqueueV3.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_active_profile_with_stream</span><span class="p">(</span><span class="kt">int64_t</span><span class="w"> </span><span class="n">profile_index</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">c10</span><span class="o">::</span><span class="n">cuda</span><span class="o">::</span><span class="n">CUDAStream</span><span class="o">&amp;</span><span class="w"> </span><span class="n">stream</span><span class="p">);</span>
+<span class="w">  </span><span class="c1">// True if every input's dynamic dims fit profile ``profile_index``'s [min, max]</span>
+<span class="w">  </span><span class="c1">// ranges (positional inputs[i] &lt;-&gt; in_binding_names[i]; static / shape-inference</span>
+<span class="w">  </span><span class="c1">// IO inputs are skipped).</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="nf">profile_fits</span><span class="p">(</span><span class="kt">int64_t</span><span class="w"> </span><span class="n">profile_index</span><span class="p">,</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">inputs</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+<span class="w">  </span><span class="c1">// Select and activate the optimization profile for ``inputs`` and return its</span>
+<span class="w">  </span><span class="c1">// index. Keeps the currently active profile when it still fits (no switch, no</span>
+<span class="w">  </span><span class="c1">// thrashing); otherwise switches to the first fitting profile. Owns the switch</span>
+<span class="w">  </span><span class="c1">// so callers need no follow-up. Called internally from the execute_engine run</span>
+<span class="w">  </span><span class="c1">// paths (guarded by num_optimization_profiles &gt; 1 &amp;&amp; auto_select_profiles);</span>
+<span class="w">  </span><span class="c1">// manual pins are applied eagerly via set_active_profile.</span>
+<span class="w">  </span><span class="kt">int64_t</span><span class="w"> </span><span class="nf">auto_select_profile</span><span class="p">(</span><span class="k">const</span><span class="w"> </span><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="n">at</span><span class="o">::</span><span class="n">Tensor</span><span class="o">&gt;&amp;</span><span class="w"> </span><span class="n">inputs</span><span class="p">);</span>
+
+<span class="w">  </span><span class="c1">// Single placeholder buffer for empty tensor bindings (allocated once, reused)</span>
+<span class="w">  </span><span class="kt">void</span><span class="o">*</span><span class="w"> </span><span class="n">empty_tensor_placeholder</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">nullptr</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// Output Allocator-Related Functionality</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">requires_output_allocator</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span><span class="w"> </span><span class="c1">// engine requires output allocator</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">use_output_allocator_outputs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span><span class="w"> </span><span class="c1">// users specify to use output allocator</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">shared_ptr</span><span class="o">&lt;</span><span class="n">DynamicOutputAllocator</span><span class="o">&gt;</span><span class="w"> </span><span class="n">output_allocator</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// Member variables for distributed inference</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">requires_native_multidevice</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span><span class="w"> </span><span class="c1">// compile-time flag: engine contains NCCL collectives</span>
+<span class="w">  </span><span class="kt">int64_t</span><span class="w"> </span><span class="n">rank</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span><span class="w"> </span><span class="c1">// populated at runtime by setup_nccl_comm()</span>
+<span class="w">  </span><span class="kt">int64_t</span><span class="w"> </span><span class="n">world_size</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">-1</span><span class="p">;</span><span class="w"> </span><span class="c1">// populated at runtime by setup_nccl_comm()</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">group_name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">""</span><span class="p">;</span><span class="w"> </span><span class="c1">// c10d registry name; "" = default world group</span>
+
+<span class="cp">#ifdef ENABLE_TRT_NCCL_COLLECTIVES</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">_native_nccl_support</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span><span class="w"> </span><span class="c1">// Support value that is mostly here to back the torchbind hooks</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">nccl_initialized</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span><span class="w"> </span><span class="c1">// guards lazy one-shot NCCL setup in execute_engine</span>
+
+<span class="w">  </span><span class="c1">// Resolve ProcessGroup via group_name, fetch the NCCL comm from PyTorch,</span>
+<span class="w">  </span><span class="c1">// and bind it to exec_ctx.  Returns true on success.  Returns false (without</span>
+<span class="w">  </span><span class="c1">// throwing) when the process group or NCCL communicator is not yet available</span>
+<span class="w">  </span><span class="c1">// so callers can retry later.  Throws on hard misconfiguration (wrong backend).</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="nf">bind_nccl_comm</span><span class="p">();</span>
+
+<span class="w">  </span><span class="c1">// Detach the NCCL communicator from the execution context by recreating it.</span>
+<span class="w">  </span><span class="c1">// After this call the process group can be safely destroyed without causing a</span>
+<span class="w">  </span><span class="c1">// use-after-free in the TRT engine destructor.  If the engine is used again</span>
+<span class="w">  </span><span class="c1">// later (with a new PG), execute_engine() will see nccl_initialized=false</span>
+<span class="w">  </span><span class="c1">// and re-bind automatically.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">release_nccl_comm</span><span class="p">();</span>
+<span class="cp">#else</span>
+<span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">_native_nccl_support</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="cp">#endif</span>
+
+<span class="w">  </span><span class="c1">// TODO: Implement a call method</span>
+<span class="w">  </span><span class="c1">// c10::List&lt;at::Tensor&gt; Run(c10::List&lt;at::Tensor&gt; inputs);</span>
+
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_profiling_paths</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">reset_captured_graph</span><span class="p">();</span>
+<span class="cp">#ifndef NDEBUG</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">profile_execution</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span>
+<span class="cp">#else</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">profile_execution</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+<span class="cp">#endif</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">device_profile_path</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">input_profile_path</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">output_profile_path</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">enqueue_profile_path</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">trt_engine_profile_path</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">string</span><span class="w"> </span><span class="n">cuda_graph_debug_path</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">uint64_t</span><span class="w"> </span><span class="n">applied_global_profiling_generation</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">mutex</span><span class="w"> </span><span class="n">mu</span><span class="p">;</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">unique_ptr</span><span class="o">&lt;</span><span class="n">TRTEngineProfiler</span><span class="o">&gt;</span><span class="w"> </span><span class="n">trt_engine_profiler</span><span class="p">;</span>
+<span class="w">  </span><span class="n">ResourceAllocationStrategy</span><span class="w"> </span><span class="n">resource_allocation_strategy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">kStatic</span><span class="p">;</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_resource_allocation_strategy</span><span class="p">(</span><span class="n">ResourceAllocationStrategy</span><span class="w"> </span><span class="n">new_strategy</span><span class="p">);</span>
+<span class="w">  </span><span class="n">ResourceAllocationStrategy</span><span class="w"> </span><span class="nf">get_resource_allocation_strategy</span><span class="p">();</span>
+
+<span class="w">  </span><span class="c1">// Owns the canonical `RuntimeSettings` plus the live `IRuntimeConfig` derived</span>
+<span class="w">  </span><span class="c1">// from them.</span>
+<span class="w">  </span><span class="n">TRTRuntimeConfig</span><span class="w"> </span><span class="n">runtime_cfg</span><span class="p">;</span>
+
+<span class="w">  </span><span class="p">[[</span><span class="na">nodiscard</span><span class="p">]]</span><span class="w"> </span><span class="n">RuntimeSettings</span><span class="w"> </span><span class="k">const</span><span class="o">&amp;</span><span class="w"> </span><span class="n">runtime_settings</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">runtime_cfg</span><span class="p">.</span><span class="n">settings</span><span class="p">();</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w">  </span><span class="c1">// Setter. Returns true iff the settings actually changed -- consumers can</span>
+<span class="w">  </span><span class="c1">// read the diff result to decide whether to invalidate dependent state. On</span>
+<span class="w">  </span><span class="c1">// change, invalidates the live ``IRuntimeConfig`` (the next ``exec_ctx()``</span>
+<span class="w">  </span><span class="c1">// getter call rebuilds with the new settings).</span>
+<span class="w">  </span><span class="p">[[</span><span class="na">nodiscard</span><span class="p">]]</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">runtime_settings</span><span class="p">(</span><span class="n">RuntimeSettings</span><span class="w"> </span><span class="n">new_settings</span><span class="p">);</span>
+
+<span class="w">  </span><span class="c1">// Whether the engine has any input binding with a dynamic dimension. Computed</span>
+<span class="w">  </span><span class="c1">// once during construction; used by `is_monolithic_capturable`.</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">has_dynamic_inputs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// Monolithic-capturability check used when this engine is wrapped by an outer whole-graph</span>
+<span class="w">  </span><span class="c1">// capture (e.g. CudaGraphsTorchTensorRTModule). Non-RTX builds always return true.</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="nf">is_monolithic_capturable</span><span class="p">(</span><span class="n">cudaStream_t</span><span class="w"> </span><span class="n">stream</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// Disable TensorRT-RTX native CUDA graph capture on this engine (one-shot, invoked when</span>
+<span class="w">  </span><span class="c1">// an outer stream capture is detected around execute_engine). No-op on non-RTX or when</span>
+<span class="w">  </span><span class="c1">// already disabled.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">disable_rtx_native_cudagraphs</span><span class="p">();</span>
+
+<span class="w">  </span><span class="c1">// Obtains the execution context. Materializes it lazily on first call using</span>
+<span class="w">  </span><span class="c1">// the current settings from ``runtime_cfg`` and subsequent calls return the</span>
+<span class="w">  </span><span class="c1">// cached instance until invalidated.</span>
+<span class="w">  </span><span class="c1">// Returns a raw pointer owned by the internal ``shared_ptr``; do not store</span>
+<span class="w">  </span><span class="c1">// across an invalidate. Returned pointer is never null (the underlying</span>
+<span class="w">  </span><span class="c1">// factory throws if creation fails).</span>
+<span class="w">  </span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">IExecutionContext</span><span class="o">*</span><span class="w"> </span><span class="nf">exec_ctx</span><span class="p">();</span>
+
+<span class="w">  </span><span class="c1">// Drop the live execution context, and this engine's own CUDA graph captured</span>
+<span class="w">  </span><span class="c1">// on it with its workspace, without recreating. The next ``exec_ctx()`` call</span>
+<span class="w">  </span><span class="c1">// rebuilds from the current ``runtime_cfg`` settings. If CUDA graphs mode is</span>
+<span class="w">  </span><span class="c1">// on, the next execution records a new graph.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">invalidate_exec_ctx</span><span class="p">()</span><span class="w"> </span><span class="k">noexcept</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// True iff the execution context has been materialized. Probes WITHOUT</span>
+<span class="w">  </span><span class="c1">// triggering creation; for tests/introspection.</span>
+<span class="w">  </span><span class="p">[[</span><span class="na">nodiscard</span><span class="p">]]</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">has_exec_ctx</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">noexcept</span><span class="p">;</span>
+
+<span class="w">  </span><span class="p">[[</span><span class="na">nodiscard</span><span class="p">]]</span><span class="w"> </span><span class="kt">int64_t</span><span class="w"> </span><span class="n">num_execution_contexts_created</span><span class="p">()</span><span class="w"> </span><span class="k">const</span><span class="w"> </span><span class="k">noexcept</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="k">return</span><span class="w"> </span><span class="n">num_execution_contexts_created_</span><span class="p">;</span>
+<span class="w">  </span><span class="p">}</span>
+
+<span class="w"> </span><span class="k">private</span><span class="o">:</span>
+<span class="w">  </span><span class="c1">// These apply state without locking or synchronizing. Callers must hold mu,</span>
+<span class="w">  </span><span class="c1">// except during construction or an existing internal context rebuild.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="n">enable_profiling_impl</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">disable_profiling_impl</span><span class="p">();</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">set_profile_format_impl</span><span class="p">(</span><span class="n">TraceFormat</span><span class="w"> </span><span class="n">format</span><span class="p">);</span>
+<span class="w">  </span><span class="c1">// Retain the selected format while the profiler is disabled or recreated.</span>
+<span class="w">  </span><span class="n">TraceFormat</span><span class="w"> </span><span class="n">profile_format_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">TraceFormat</span><span class="o">::</span><span class="n">kPERFETTO</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// Backing storage for the execution context. External code reaches it only</span>
+<span class="w">  </span><span class="c1">// through ``exec_ctx()`` / ``invalidate_exec_ctx()`` / ``has_exec_ctx()``.</span>
+<span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">shared_ptr</span><span class="o">&lt;</span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">IExecutionContext</span><span class="o">&gt;</span><span class="w"> </span><span class="n">exec_ctx_</span><span class="p">;</span>
+
+<span class="w">  </span><span class="c1">// Single entry point that (re)creates exec_ctx_ via runtime_cfg.create_execution_context.</span>
+<span class="w">  </span><span class="c1">// Bumps ``num_execution_contexts_created_``. Called from ``exec_ctx()`` when</span>
+<span class="w">  </span><span class="c1">// the cached context is null.</span>
+<span class="w">  </span><span class="kt">void</span><span class="w"> </span><span class="nf">recreate_execution_context</span><span class="p">();</span>
+
+<span class="w">  </span><span class="kt">int64_t</span><span class="w"> </span><span class="n">num_execution_contexts_created_</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">0</span><span class="p">;</span>
+<span class="p">};</span>
+
+<span class="p">}</span><span class="w"> </span><span class="c1">// namespace runtime</span>
+<span class="p">}</span><span class="w"> </span><span class="c1">// namespace core</span>
+<span class="p">}</span><span class="w"> </span><span class="c1">// namespace torch_tensorrt</span>
+</pre></div>
+</div>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <div class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+
+  
+  <div class="tocsection editthispage">
+    <a href="https://github.com/pytorch/TensorRT/edit/main/docsrc/_cpp_api/program_listing_file_core_runtime_TRTEngine.h.rst">
+      <i class="fa-solid fa-pencil"></i>
+      
+      
+        
+          Edit on GitHub
+        
+      
+    </a>
+  </div>
+</div>
+
+  <div class="sidebar-secondary-item">
+
+  <div class="tocsection sourcelink">
+    <a href="../_sources/_cpp_api/program_listing_file_core_runtime_TRTEngine.h.rst.txt">
+      <i class="fa-solid fa-file-lines"></i> Show Source
+    </a>
+  </div>
+</div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script src="../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b"></script>
+<script src="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2024, NVIDIA Corporation.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>

@@ -1,0 +1,14 @@
+.. _exhale_function_Platform_8h_1a3577bf59d73f9af14d24c00f6b0e8219:
+
+Function torch_tensorrt::core::runtime::is_supported_on_current_platform
+========================================================================
+
+- Defined in :ref:`file_core_runtime_Platform.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::is_supported_on_current_platform(Platform)
+   :project: Torch-TensorRT

@@ -14,7 +14,8 @@ a CUDA tensor back.
 Note the program carries more delegate *entries* than backends: TensorRT claims
 the operators on either side of ``erfinv``, so the graph splits into two TensorRT
 engines around one CUDA region and the delegate list reads
-``['TensorRTBackend', 'CudaBackend', 'TensorRTBackend']``. The check below is
+``['TensorRTBackend', 'CudaBackend', 'TensorRTBackend']`` (using
+``TensorRTRTXBackend`` for TensorRT-RTX). The check below is
 therefore a membership test, not a count.
 
 By default ExecuTorch inserts ``et_copy._h2d_copy`` before a delegate that
@@ -66,6 +67,7 @@ from executorch.exir._serialize._program import deserialize_pte_binary
 from executorch.exir.passes.memory_planning_pass import MemoryPlanningPass
 from executorch.exir.passes.propagate_device_pass import PropagateDeviceConfig
 from executorch.exir.schema import DeviceType, Tensor
+from torch_tensorrt.executorch.backend import get_backend_id
 
 SHAPE = (64, 64)
 
@@ -105,7 +107,6 @@ def main() -> None:
             exported_program,
             arg_inputs=example_input,
             min_block_size=1,
-            truncate_double=True,
         )
         # Write beside the target and move it into place only after the checks below pass. Saving
         # straight over the target would let a rejected export replace a good program, and leave
@@ -144,7 +145,9 @@ def main() -> None:
         # testing something else entirely.
         delegates = [d.id for plan in program.execution_plan for d in plan.delegates]
         missing = [
-            name for name in ("TensorRTBackend", "CudaBackend") if name not in delegates
+            name
+            for name in (get_backend_id(), CudaBackend.__name__)
+            if name not in delegates
         ]
         if missing:
             staged_path.unlink(missing_ok=True)

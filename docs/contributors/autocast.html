@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=af9abc9e"></script>
+    <script src="../_static/documentation_options.js?v=c42a3a7b"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -233,13 +233,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
                 </ul>
             </li>
             
@@ -381,13 +374,6 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
-  </a>
-</li>
-
   </ul>
 </nav></div>
           
@@ -457,7 +443,6 @@ document.write(`
 </details></li>
 <li class="toctree-l1"><a class="reference internal" href="lowering_passes.html">Built-in Dynamo Lowering Passes</a></li>
 <li class="toctree-l1"><a class="reference internal" href="observer.html">Observer / Callback System</a></li>
-<li class="toctree-l1"><a class="reference internal" href="ts_converters.html">Writing TorchScript Converters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="useful_links.html">Useful Links for Torch-TensorRT Development</a></li>
 </ul>
 <p aria-level="2" class="caption" role="heading"><span class="caption-text">Feature Design</span></p>
@@ -606,6 +591,10 @@ following rules fire:</p>
 <li><p>It performs a reduction over a large domain (<code class="docutils literal notranslate"><span class="pre">max_depth_of_reduction</span></code> heuristic).</p></li>
 <li><p>The maximum data value flowing through it exceeds <code class="docutils literal notranslate"><span class="pre">data_max</span></code> (guards against
 overflow in fp16).</p></li>
+<li><p>It reads a floating point weight or a number such as the <code class="docutils literal notranslate"><span class="pre">1e6</span></code> of <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">/</span> <span class="pre">1e6</span></code>,
+with a finite value that becomes <code class="docutils literal notranslate"><span class="pre">inf</span></code> in the low precision type, such as a
+BatchNorm running variance of <code class="docutils literal notranslate"><span class="pre">1e6</span></code> in fp16. See
+<a class="reference internal" href="#autocast-constant-range"><span class="std std-ref">Constants Out of the Low Precision Range</span></a>.</p></li>
 <li><p>It is an <code class="docutils literal notranslate"><span class="pre">operator.getitem</span></code> node (output unpacking).</p></li>
 </ul>
 <p>All other nodes are assigned the <code class="docutils literal notranslate"><span class="pre">low_precision_type</span></code>.</p>
@@ -614,6 +603,100 @@ overflow in fp16).</p></li>
 High Precision: conv2d  (matches nodes_to_exclude="^conv2d$")
 </pre></div>
 </div>
+</section>
+<section id="constants-out-of-the-low-precision-range">
+<span id="autocast-constant-range"></span><h3>Constants Out of the Low Precision Range<a class="headerlink" href="#constants-out-of-the-low-precision-range" title="Link to this heading">#</a></h3>
+<p><strong>What counts.</strong> <code class="docutils literal notranslate"><span class="pre">NaN</span></code> and <code class="docutils literal notranslate"><span class="pre">inf</span></code> constants stay as they are, so they do
+not count. A value that the graph computes from constants alone, with an input
+or a number above the float16 range, is a constant too, such as the
+<code class="docutils literal notranslate"><span class="pre">(running_var</span> <span class="pre">+</span> <span class="pre">eps).rsqrt()</span></code> of a frozen BatchNorm, and so is
+<code class="docutils literal notranslate"><span class="pre">torch.full_like(x,</span> <span class="pre">1e6)</span></code>, which reads only the shape of <code class="docutils literal notranslate"><span class="pre">x</span></code>.</p>
+<p><strong>Masks.</strong> A mask tensor whose largest finite magnitude is the limit of its
+type, such as <code class="docutils literal notranslate"><span class="pre">torch.finfo(torch.float32).min</span></code>, does not count when an op
+only places it in its output, as <code class="docutils literal notranslate"><span class="pre">torch.where</span></code>, <code class="docutils literal notranslate"><span class="pre">masked_fill</span></code>,
+<code class="docutils literal notranslate"><span class="pre">index_put</span></code> without <code class="docutils literal notranslate"><span class="pre">accumulate=True</span></code>, <code class="docutils literal notranslate"><span class="pre">fill_</span></code> and <code class="docutils literal notranslate"><span class="pre">copy_</span></code> do, or when
+<code class="docutils literal notranslate"><span class="pre">scaled_dot_product_attention</span></code> adds it to its scores as <code class="docutils literal notranslate"><span class="pre">attn_mask</span></code>: such
+a value stands for infinity and becomes <code class="docutils literal notranslate"><span class="pre">-inf</span></code>, as it does without this
+rule. So a row where every value is masked holds only <code class="docutils literal notranslate"><span class="pre">-inf</span></code>, also as
+without this rule. For a row of only <code class="docutils literal notranslate"><span class="pre">-inf</span></code>, eager
+<code class="docutils literal notranslate"><span class="pre">scaled_dot_product_attention</span></code> gives 0 on CPU and CUDA, and a softmax gives
+<code class="docutils literal notranslate"><span class="pre">NaN</span></code>, also with <code class="docutils literal notranslate"><span class="pre">dtype=torch.float32</span></code>. For a row of only
+<code class="docutils literal notranslate"><span class="pre">torch.finfo(torch.float32).min</span></code>, as in the fp32 model, it averages the
+values of all keys on CPU and gives 0 on CUDA by default, and a softmax gives
+a uniform row. When an op that reads the placed values runs in fp32, such as
+<code class="docutils literal notranslate"><span class="pre">softmax(dtype=torch.float32)</span></code>, an excluded op, a <code class="docutils literal notranslate"><span class="pre">torch.autocast</span></code> region
+of the model or an op that this rule keeps for its own constants, the value
+counts, so the op that places it runs in fp32 and such a row stays
+finite, as in the fp32 model.</p>
+<p>The other finite values of that tensor still count, so a buffer that holds
+both the mask value and <code class="docutils literal notranslate"><span class="pre">1e6</span></code> keeps the op in fp32. A placed tensor with a
+smaller largest magnitude, such as a weight of <code class="docutils literal notranslate"><span class="pre">1e6</span></code>, still counts. A placed
+weight that holds <code class="docutils literal notranslate"><span class="pre">torch.finfo(torch.float32).max</span></code> as a real value becomes
+<code class="docutils literal notranslate"><span class="pre">inf</span></code> before a low precision op, but not in <code class="docutils literal notranslate"><span class="pre">torch.where(c,</span> <span class="pre">w,</span> <span class="pre">x)</span> <span class="pre">/</span> <span class="pre">w</span></code>,
+whose div reads <code class="docutils literal notranslate"><span class="pre">w</span></code> itself and so runs in fp32. A number
+given to <code class="docutils literal notranslate"><span class="pre">masked_fill</span></code> still counts: in fp16, <code class="docutils literal notranslate"><span class="pre">masked_fill(mask,</span> <span class="pre">-1e9)</span></code>
+does not compile otherwise. An additive mask, as in <code class="docutils literal notranslate"><span class="pre">scores</span> <span class="pre">+</span> <span class="pre">mask</span></code>, also
+counts, so the add runs in fp32 and the scores are cast twice; pass the mask
+as <code class="docutils literal notranslate"><span class="pre">attn_mask</span></code> to avoid that.</p>
+<p><strong>In-place writes.</strong> A view or an in-place op on a tensor that this rule keeps
+runs in fp32 with it, since a cast would make an in-place op write into a
+copy. So a constant that an in-place op reads, such as the <code class="docutils literal notranslate"><span class="pre">1e6</span></code> of
+<code class="docutils literal notranslate"><span class="pre">h.add_(1e6)</span></code>, keeps the op that made <code class="docutils literal notranslate"><span class="pre">h</span></code> in fp32 when another op also
+reads <code class="docutils literal notranslate"><span class="pre">h</span></code>, such as a view of it taken before. When the only readers of <code class="docutils literal notranslate"><span class="pre">h</span></code>
+are in-place ops on it, as for <code class="docutils literal notranslate"><span class="pre">scores.masked_fill_(mask,</span> <span class="pre">-1e9)</span></code> after
+<code class="docutils literal notranslate"><span class="pre">scores</span> <span class="pre">=</span> <span class="pre">q</span> <span class="pre">&#64;</span> <span class="pre">k.transpose(-2,</span> <span class="pre">-1)</span></code>, the matmul stays in fp16, and
+<code class="docutils literal notranslate"><span class="pre">masked_fill_</span></code> runs in fp32 on a copy that the ops after it read.</p>
+<p>A constant that an in-place op computes with, such as the <code class="docutils literal notranslate"><span class="pre">1e6</span></code> of
+<code class="docutils literal notranslate"><span class="pre">s.mul_(1e6)</span></code>, also counts for the ops that read <code class="docutils literal notranslate"><span class="pre">s</span></code>, such as <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">/</span> <span class="pre">s</span></code>.
+A value that it only places, such as the <code class="docutils literal notranslate"><span class="pre">-1e9</span></code> of <code class="docutils literal notranslate"><span class="pre">masked_fill_</span></code>, does
+not, and neither does the value it writes over, so a causal mask that
+<code class="docutils literal notranslate"><span class="pre">masked_fill_</span></code> writes into a <code class="docutils literal notranslate"><span class="pre">torch.full</span></code> of
+<code class="docutils literal notranslate"><span class="pre">torch.finfo(torch.float32).min</span></code> stays a mask.</p>
+<p>A weight, buffer or graph input is not an op, so the in-place ops on it run in
+fp32 when one of them reads such a constant, as <code class="docutils literal notranslate"><span class="pre">buffer.add_(w)</span></code> does for a
+weight <code class="docutils literal notranslate"><span class="pre">w</span></code> of <code class="docutils literal notranslate"><span class="pre">1e6</span></code>. So do the in-place ops on another tensor that this
+rule cannot keep, such as the output of <code class="docutils literal notranslate"><span class="pre">torch.full</span></code>, of an op given a dtype
+such as <code class="docutils literal notranslate"><span class="pre">x.float()</span></code>, or of an op that another rule keeps in fp32. On one of
+another floating type, they compute in fp32 and write the result in that type,
+rounded as in eager for float16 and bfloat16, and its views see the write. A
+float64 buffer written this way needs <code class="docutils literal notranslate"><span class="pre">truncate_double=True</span></code>, as without
+autocast.</p>
+<p>An op that writes another tensor it takes, such as the <code class="docutils literal notranslate"><span class="pre">out=</span></code> of
+<code class="docutils literal notranslate"><span class="pre">torch.add</span></code>, even one that it also reads, writes into a cast copy of it,
+which is rounded and written back, as in eager, also when the op resizes it,
+though <code class="docutils literal notranslate"><span class="pre">resize_as_</span></code> has no converter, so that write-back runs in PyTorch. A
+list writer such as <code class="docutils literal notranslate"><span class="pre">_foreach_add_</span></code> writes each tensor in its own type, as
+in eager, so the constants it reads count for each tensor it writes, and it
+gets each source in the type of its tensor, or in the type the source was
+traced with when that differs, as eager computes <code class="docutils literal notranslate"><span class="pre">_foreach_mul_</span></code> of a
+float32 source into a float16 tensor in float32. A <code class="docutils literal notranslate"><span class="pre">torch.no_grad()</span></code> block
+runs in one type for all the tensors it takes, so it runs in fp32 when this
+rule keeps one that it may write into, and it gets the others as cast copies,
+of which those that its body writes are written back after it. When it writes
+a tensor of another type that keeps its type, such as a float16 buffer, it
+gets every tensor in the type it was traced with instead, as in eager, so a
+view of that tensor that it returns sees the writes after it.</p>
+<p><strong>Not covered yet.</strong></p>
+<ul class="simple">
+<li><p>An integer weight, such as an int64 buffer of <code class="docutils literal notranslate"><span class="pre">100000</span></code>.</p></li>
+<li><p>A value computed from constants that all fit, such as <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">/</span> <span class="pre">w.sum()</span></code> with
+1000 weights of <code class="docutils literal notranslate"><span class="pre">100</span></code>, or <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">/</span> <span class="pre">w.exp()</span></code> with a weight of <code class="docutils literal notranslate"><span class="pre">12</span></code>.</p></li>
+<li><p>A value computed from a chunk of a constant, such as <code class="docutils literal notranslate"><span class="pre">(var</span> <span class="pre">+</span> <span class="pre">eps).rsqrt()</span></code>
+after <code class="docutils literal notranslate"><span class="pre">mean,</span> <span class="pre">var</span> <span class="pre">=</span> <span class="pre">stats.unbind(0)</span></code>, or from a fill that reads a tensor or
+a dynamic size, such as <code class="docutils literal notranslate"><span class="pre">torch.full_like(x,</span> <span class="pre">1e6)</span> <span class="pre">+</span> <span class="pre">1</span></code>.</p></li>
+<li><p>A number or a computed value used inside a <code class="docutils literal notranslate"><span class="pre">torch.no_grad()</span></code> block, which
+export keeps as one node, and a weight that such a block reads when it writes
+in place, such as <code class="docutils literal notranslate"><span class="pre">w</span></code> in <code class="docutils literal notranslate"><span class="pre">y.div_(w)</span></code>: the block counts as writing every
+tensor it takes.</p></li>
+<li><p>A view of an op that another rule keeps in fp32.</p></li>
+<li><p>A list of numbers, such as the <code class="docutils literal notranslate"><span class="pre">[1e6,</span> <span class="pre">1.0]</span></code> of
+<code class="docutils literal notranslate"><span class="pre">_foreach_add_(tensors,</span> <span class="pre">[1e6,</span> <span class="pre">1.0])</span></code>, or a number the graph reads with
+<code class="docutils literal notranslate"><span class="pre">item()</span></code>.</p></li>
+<li><p>The users of an op kept for a constant that it only places or gathers, such
+as <code class="docutils literal notranslate"><span class="pre">torch.where(c,</span> <span class="pre">x,</span> <span class="pre">w)</span></code>, <code class="docutils literal notranslate"><span class="pre">torch.cat([x,</span> <span class="pre">w])</span></code>, <code class="docutils literal notranslate"><span class="pre">index_select</span></code>,
+<code class="docutils literal notranslate"><span class="pre">gather</span></code> or <code class="docutils literal notranslate"><span class="pre">embedding</span></code> with a weight <code class="docutils literal notranslate"><span class="pre">w</span></code> of <code class="docutils literal notranslate"><span class="pre">1e6</span></code>: they read its
+large values in the low precision type.</p></li>
+</ul>
 </section>
 <section id="stage-2-graph-modification-pre-lowering-pass">
 <h3>Stage 2 — Graph Modification (Pre-Lowering Pass)<a class="headerlink" href="#stage-2-graph-modification-pre-lowering-pass" title="Link to this heading">#</a></h3>
@@ -708,6 +791,7 @@ The classifier detects this and marks all ops inside the context as high-precisi
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#user-api">User API</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#internal-implementation">Internal Implementation</a><ul class="visible nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#stage-1-rule-based-node-classifier">Stage 1 — Rule-Based Node Classifier</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#constants-out-of-the-low-precision-range">Constants Out of the Low Precision Range</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#stage-2-graph-modification-pre-lowering-pass">Stage 2 — Graph Modification (Pre-Lowering Pass)</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#interaction-with-torch-autocast">Interaction with <code class="docutils literal notranslate"><span class="pre">torch.autocast</span></code></a></li>
 </ul>

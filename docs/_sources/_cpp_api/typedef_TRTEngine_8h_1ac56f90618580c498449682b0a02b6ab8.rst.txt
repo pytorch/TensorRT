@@ -1,0 +1,14 @@
+.. _exhale_typedef_TRTEngine_8h_1ac56f90618580c498449682b0a02b6ab8:
+
+Typedef torch_tensorrt::core::runtime::FlattenedState
+=====================================================
+
+- Defined in :ref:`file_core_runtime_TRTEngine.h`
+
+
+Typedef Documentation
+---------------------
+
+
+.. doxygentypedef:: torch_tensorrt::core::runtime::FlattenedState
+   :project: Torch-TensorRT

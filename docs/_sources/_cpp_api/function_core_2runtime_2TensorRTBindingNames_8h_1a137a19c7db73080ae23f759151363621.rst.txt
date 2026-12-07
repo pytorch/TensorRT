@@ -1,0 +1,14 @@
+.. _exhale_function_core_2runtime_2TensorRTBindingNames_8h_1a137a19c7db73080ae23f759151363621:
+
+Function torch_tensorrt::core::runtime::append_binding_name
+===========================================================
+
+- Defined in :ref:`file_core_runtime_TensorRTBindingNames.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::append_binding_name(std::vector<std::string>&, const std::string&)
+   :project: Torch-TensorRT
