@@ -488,12 +488,12 @@ def dequantize_affine(
 ) -> TRTTensor:
     """Map torchao.dequantize_affine to TensorRT IDequantizeLayer.
 
-    Used by TorchAO weight-only quantization (FP8/INT8/INT4). The quantized
-    weight stays a low-precision constant and is dequantized at the GEMM
-    boundary so Myelin can fuse DQ into the matmul prologue instead of
-    folding it into a dense high-precision weight. An INT8 weight is the
-    exception: TensorRT folds it back into a high-precision weight unless the
-    matmul's activations are INT8 too.
+    Used by TorchAO weight-only quantization (FP8/INT8/INT4). The converter
+    gives TensorRT a low-precision constant and a dequantization layer at
+    the GEMM boundary. Whether TensorRT retains the constant at low
+    precision depends on the TensorRT build and selected tactic. For INT8
+    with BF16 activations, a build without INT8 weight-only GEMM support
+    may fold the dequantization into a dense BF16 weight.
 
     Group-wise INT4 WOQ unpacks to int8 in the PyTorch graph; this converter
     re-packs those nibbles into a trt.DataType.INT4 constant. Nonzero
