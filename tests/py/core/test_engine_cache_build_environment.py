@@ -13,6 +13,7 @@ These are pure blob tests: no GPU, no TensorRT engine, so they run in the fast l
 """
 
 import pickle
+import shutil
 import tempfile
 import unittest
 
@@ -44,7 +45,9 @@ def _blob(settings=None, **environment_overrides):
 
 class TestBuildEnvironmentValidation(unittest.TestCase):
     def setUp(self):
-        self.cache = DiskEngineCache(tempfile.mkdtemp(), 1 << 30)
+        cache_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, cache_dir, ignore_errors=True)
+        self.cache = DiskEngineCache(cache_dir, 1 << 30)
 
     def _check(self, blob):
         self.cache.save("entry", blob)
@@ -75,6 +78,17 @@ class TestBuildEnvironmentValidation(unittest.TestCase):
 
     def test_hardware_compatible_entry_built_for_another_gpu_is_reused(self):
         settings = CompilationSettings(hardware_compatible=True)
+        self.assertIsNotNone(self._check(_blob(settings, compute_capability=(0, 0))))
+
+    @unittest.skipIf(
+        _build_environment()["compute_capability"] is None, "needs a CUDA device"
+    )
+    def test_entry_built_for_a_listed_target_gpu_is_reused(self):
+        """A TensorRT-RTX engine built for several targets runs on each of them."""
+        current = _build_environment()["compute_capability"]
+        settings = CompilationSettings()
+        # Set after construction: validation rejects targets on standard TensorRT.
+        settings.target_compute_capabilities = [(0, 0), current]
         self.assertIsNotNone(self._check(_blob(settings, compute_capability=(0, 0))))
 
     def test_check_rejects_an_entry_written_before_the_environment_was_cached(self):

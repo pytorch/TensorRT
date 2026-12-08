@@ -1217,7 +1217,12 @@ class TestUnusableCacheEntriesAreRebuilt(TestCase):
     failure came before the rebuilt engine could overwrite it.
     """
 
-    def _compile_and_find_entry(self, engine_cache_dir):
+    def _cache_dir(self):
+        engine_cache_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, engine_cache_dir, ignore_errors=True)
+        return engine_cache_dir
+
+    def _compile_and_find_entry(self, engine_cache_dir, strip_engine_weights=False):
         model = torch.nn.Sequential(torch.nn.Conv2d(3, 8, 3), torch.nn.ReLU())
         model = model.eval().cuda()
         x = torch.randn(1, 3, 32, 32, device="cuda")
@@ -1226,12 +1231,15 @@ class TestUnusableCacheEntriesAreRebuilt(TestCase):
             inputs=[x],
             min_block_size=1,
             immutable_weights=False,
+            strip_engine_weights=strip_engine_weights,
             cache_built_engines=True,
             reuse_cached_engines=True,
             engine_cache_dir=engine_cache_dir,
         )
-        cos_sim = cosine_similarity(model(x), trt_gm(x))
-        self.assertTrue(cos_sim > COSINE_THRESHOLD, msg=f"cosine sim {cos_sim}")
+        # A weight-stripped engine has no weights to compare against eager.
+        if not strip_engine_weights:
+            cos_sim = cosine_similarity(model(x), trt_gm(x))
+            self.assertTrue(cos_sim > COSINE_THRESHOLD, msg=f"cosine sim {cos_sim}")
         (entry,) = os.listdir(engine_cache_dir)
         return os.path.join(engine_cache_dir, entry, "blob.bin")
 
@@ -1246,12 +1254,26 @@ class TestUnusableCacheEntriesAreRebuilt(TestCase):
         with open(blob_path, "rb") as f:
             return pickle.loads(f.read())
 
+    def _assert_unreadable_entry_is_rebuilt(self, strip_engine_weights):
+        engine_cache_dir = self._cache_dir()
+        blob_path = self._compile_and_find_entry(engine_cache_dir, strip_engine_weights)
+        self._rewrite(
+            blob_path, lambda blob: blob.update(serialized_engine=b"not a plan")
+        )
+
+        self.assertEqual(
+            self._compile_and_find_entry(engine_cache_dir, strip_engine_weights),
+            blob_path,
+        )
+        self.assertNotEqual(self._read(blob_path)["serialized_engine"], b"not a plan")
+
+    @pytest.mark.critical
     @unittest.skipIf(
         not torch_trt.ENABLED_FEATURES.refit,
         "Engine caching requires refit feature that is not supported in Python 3.13 or higher",
     )
     def test_entry_from_another_tensorrt_version_is_rebuilt(self):
-        engine_cache_dir = tempfile.mkdtemp()
+        engine_cache_dir = self._cache_dir()
         blob_path = self._compile_and_find_entry(engine_cache_dir)
         self._rewrite(
             blob_path,
@@ -1263,16 +1285,19 @@ class TestUnusableCacheEntriesAreRebuilt(TestCase):
             self._read(blob_path)["build_environment"], _build_environment()
         )
 
+    @pytest.mark.critical
     @unittest.skipIf(
         not torch_trt.ENABLED_FEATURES.refit,
         "Engine caching requires refit feature that is not supported in Python 3.13 or higher",
     )
     def test_entry_that_does_not_deserialize_is_rebuilt(self):
-        engine_cache_dir = tempfile.mkdtemp()
-        blob_path = self._compile_and_find_entry(engine_cache_dir)
-        self._rewrite(
-            blob_path, lambda blob: blob.update(serialized_engine=b"not a plan")
-        )
+        self._assert_unreadable_entry_is_rebuilt(strip_engine_weights=False)
 
-        self.assertEqual(self._compile_and_find_entry(engine_cache_dir), blob_path)
-        self.assertNotEqual(self._read(blob_path)["serialized_engine"], b"not a plan")
+    @pytest.mark.critical
+    @unittest.skipIf(
+        not torch_trt.ENABLED_FEATURES.refit,
+        "Engine caching requires refit feature that is not supported in Python 3.13 or higher",
+    )
+    def test_weight_stripped_entry_that_does_not_deserialize_is_rebuilt(self):
+        """The plan is not refit here, so it was first deserialized at module load."""
+        self._assert_unreadable_entry_is_rebuilt(strip_engine_weights=True)

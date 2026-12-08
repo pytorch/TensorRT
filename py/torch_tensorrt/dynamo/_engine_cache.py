@@ -83,7 +83,15 @@ def _build_environment_mismatches(unpacked: Dict[str, Any]) -> List[str]:
     # it still rejects a plan outside those bounds at deserialization.
     if not getattr(settings, "version_compatible", False):
         fields.append("tensorrt_version")
-    if not getattr(settings, "hardware_compatible", False):
+    # An engine built for explicit targets (TensorRT-RTX) runs on each of them.
+    targets = getattr(settings, "target_compute_capabilities", None) or []
+    built_for_current_gpu = current["compute_capability"] in [
+        tuple(target) for target in targets
+    ]
+    if (
+        not getattr(settings, "hardware_compatible", False)
+        and not built_for_current_gpu
+    ):
         fields.append("compute_capability")
 
     return [
@@ -464,8 +472,6 @@ class DiskEngineCache(BaseEngineCache):
             self.clear_cache(blob_size)
 
         if self.has_available_cache_size(blob_size):
-            DiskEngineCache.dir2hash2size_map[self.engine_cache_dir][hash] = blob_size
-            self.available_engine_cache_size -= blob_size
             directory = os.path.join(self.engine_cache_dir, hash)
             if not os.path.exists(directory):
                 os.makedirs(directory, exist_ok=True)
@@ -474,6 +480,12 @@ class DiskEngineCache(BaseEngineCache):
                 directory,
                 "blob.bin",
             )
+            # An entry rebuilt for a new environment overwrites the old blob, whose
+            # space is freed. Read it from disk: it may predate this process's map.
+            if os.path.exists(blob_path):
+                self.available_engine_cache_size += os.path.getsize(blob_path)
+            DiskEngineCache.dir2hash2size_map[self.engine_cache_dir][hash] = blob_size
+            self.available_engine_cache_size -= blob_size
             try:
                 with open(blob_path, "wb") as f:
                     f.write(blob)
