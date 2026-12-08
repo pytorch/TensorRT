@@ -331,7 +331,11 @@ class TestQuantizeScale(TestCase):
             torch.ops.aten.mul.Tensor,
             (graph.placeholder("w"), graph.placeholder("amax"), 4, 0),
         )
-        self.assertFalse(aten_ops_converters.quantize_op_validator(node))
+        # On Turing, the validator sends all INT4 to PyTorch before this check.
+        with mock.patch.object(
+            aten_ops_converters, "trt_rtx_targets_turing", return_value=False
+        ):
+            self.assertFalse(aten_ops_converters.quantize_op_validator(node))
 
     def test_quantize_the_converter_cannot_build_runs_in_pytorch(self):
         # The converter builds only INT8, FP8 and INT4, and reads these arguments by
@@ -365,7 +369,10 @@ class TestQuantizeScale(TestCase):
         args = node.args
         for unsigned_args, kwargs in (((True,), {}), ((), {"unsigned": True})):
             node.args, node.kwargs = args + unsigned_args, kwargs
-            self.assertFalse(aten_ops_converters.quantize_op_validator(node))
+            with mock.patch.object(
+                aten_ops_converters, "trt_rtx_targets_turing", return_value=False
+            ):
+                self.assertFalse(aten_ops_converters.quantize_op_validator(node))
 
     def test_fp8_run_time_amax_with_float64_default_dtype(self):
         # TensorRT has no float64, so the constants must not follow the default dtype.
@@ -408,17 +415,22 @@ class TestQuantizeScale(TestCase):
             with FakeTensorMode(allow_non_fake_inputs=True):
                 return aten_ops_converters.torchao_dequantize_affine_validator(node)
 
-        for values in (range(-32, 32), [8], [-9]):
-            self.assertFalse(supported(*values))
-        self.assertTrue(supported(-8, 7))
-        self.assertFalse(supported(-8, 7, keywords=True))
-        # TensorRT rejects a nonzero zero-point; a zero one still converts.
-        self.assertFalse(supported(-8, 7, zero_point=1))
-        self.assertTrue(supported(-8, 7, zero_point=0))
-        # Per-row int8 weights are not packed into INT4.
-        self.assertTrue(supported(-128, 127, block_size=(1, 256)))
-        # Their dequantize ignores the zero-point.
-        self.assertFalse(supported(-128, 127, block_size=(1, 256), zero_point=3))
+        # These cases are for a GPU other than Turing. On Turing, the validator sends
+        # all group-wise INT4 to PyTorch before these checks.
+        with mock.patch.object(
+            aten_ops_converters, "trt_rtx_targets_turing", return_value=False
+        ):
+            for values in (range(-32, 32), [8], [-9]):
+                self.assertFalse(supported(*values))
+            self.assertTrue(supported(-8, 7))
+            self.assertFalse(supported(-8, 7, keywords=True))
+            # TensorRT rejects a nonzero zero-point; a zero one still converts.
+            self.assertFalse(supported(-8, 7, zero_point=1))
+            self.assertTrue(supported(-8, 7, zero_point=0))
+            # Per-row int8 weights are not packed into INT4.
+            self.assertTrue(supported(-128, 127, block_size=(1, 256)))
+            # Their dequantize ignores the zero-point.
+            self.assertFalse(supported(-128, 127, block_size=(1, 256), zero_point=3))
         # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing.
         with mock.patch.object(
             aten_ops_converters, "trt_rtx_targets_turing", return_value=True
