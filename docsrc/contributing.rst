@@ -13,6 +13,7 @@ understanding the system architecture, and managing resources.
    contributors/lowering_passes
    contributors/observer
    contributors/useful_links
+   contributors/infra
 
 .. toctree::
    :maxdepth: 1
