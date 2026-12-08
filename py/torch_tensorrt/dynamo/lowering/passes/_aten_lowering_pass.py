@@ -58,6 +58,7 @@ from .repair_input_as_output import repair_input_as_output
 from .replace_fused_rms_norm import replace_fused_rms_norm
 from .replace_interleave_stack_with_cat import replace_interleave_stack_with_cat
 from .replace_max_pool_with_indices import replace_max_pool_with_indices
+from .reroll_loops import reroll_loops
 from .reset_folded_constructors import reset_folded_constructors
 from .rule_based_autocast import rule_based_autocast
 from .split_sequence_first_attention_heads import split_sequence_first_attention_heads
@@ -225,6 +226,9 @@ def post_lowering(
         for name, module in list(gm.named_modules(remove_duplicate=False)):
             if module is branch:
                 gm.set_submodule(name, lowered)
+
+    if settings.reroll_loops:
+        gm = reroll_loops(gm, settings)
 
     return gm
 
