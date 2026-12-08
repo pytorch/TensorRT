@@ -4,6 +4,7 @@
 # type: ignore
 import importlib
 import os
+import pickle
 import shutil
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ from torch.testing._internal.common_utils import TestCase
 from torch_tensorrt.dynamo._defaults import TIMING_CACHE_PATH
 from torch_tensorrt.dynamo._engine_cache import (
     BaseEngineCache,
+    _build_environment,
     _canonicalize_setting_value,
 )
 from torch_tensorrt.dynamo._settings import CompilationSettings
@@ -1206,3 +1208,71 @@ class TestAliasedIOCacheRoundTrip(TestCase):
         n_fresh = len(fresh_out) if isinstance(fresh_out, tuple) else 1
         n_cached = len(cached_out) if isinstance(cached_out, tuple) else 1
         self.assertEqual(n_cached, n_fresh)
+
+
+class TestUnusableCacheEntriesAreRebuilt(TestCase):
+    """An entry this environment cannot use must be rebuilt, not fail the compile.
+
+    Before, such an entry failed every compile of the same graph, because the
+    failure came before the rebuilt engine could overwrite it.
+    """
+
+    def _compile_and_find_entry(self, engine_cache_dir):
+        model = torch.nn.Sequential(torch.nn.Conv2d(3, 8, 3), torch.nn.ReLU())
+        model = model.eval().cuda()
+        x = torch.randn(1, 3, 32, 32, device="cuda")
+        trt_gm = torch_trt.dynamo.compile(
+            torch.export.export(model, (x,)),
+            inputs=[x],
+            min_block_size=1,
+            immutable_weights=False,
+            cache_built_engines=True,
+            reuse_cached_engines=True,
+            engine_cache_dir=engine_cache_dir,
+        )
+        cos_sim = cosine_similarity(model(x), trt_gm(x))
+        self.assertTrue(cos_sim > COSINE_THRESHOLD, msg=f"cosine sim {cos_sim}")
+        (entry,) = os.listdir(engine_cache_dir)
+        return os.path.join(engine_cache_dir, entry, "blob.bin")
+
+    def _rewrite(self, blob_path, edit):
+        with open(blob_path, "rb") as f:
+            blob = pickle.loads(f.read())
+        edit(blob)
+        with open(blob_path, "wb") as f:
+            f.write(pickle.dumps(blob))
+
+    def _read(self, blob_path):
+        with open(blob_path, "rb") as f:
+            return pickle.loads(f.read())
+
+    @unittest.skipIf(
+        not torch_trt.ENABLED_FEATURES.refit,
+        "Engine caching requires refit feature that is not supported in Python 3.13 or higher",
+    )
+    def test_entry_from_another_tensorrt_version_is_rebuilt(self):
+        engine_cache_dir = tempfile.mkdtemp()
+        blob_path = self._compile_and_find_entry(engine_cache_dir)
+        self._rewrite(
+            blob_path,
+            lambda blob: blob["build_environment"].update(tensorrt_version="0.0.0"),
+        )
+
+        self.assertEqual(self._compile_and_find_entry(engine_cache_dir), blob_path)
+        self.assertEqual(
+            self._read(blob_path)["build_environment"], _build_environment()
+        )
+
+    @unittest.skipIf(
+        not torch_trt.ENABLED_FEATURES.refit,
+        "Engine caching requires refit feature that is not supported in Python 3.13 or higher",
+    )
+    def test_entry_that_does_not_deserialize_is_rebuilt(self):
+        engine_cache_dir = tempfile.mkdtemp()
+        blob_path = self._compile_and_find_entry(engine_cache_dir)
+        self._rewrite(
+            blob_path, lambda blob: blob.update(serialized_engine=b"not a plan")
+        )
+
+        self.assertEqual(self._compile_and_find_entry(engine_cache_dir), blob_path)
+        self.assertNotEqual(self._read(blob_path)["serialized_engine"], b"not a plan")

@@ -178,6 +178,13 @@ def pull_cached_engine(
             engine = runtime.deserialize_cuda_engine(
                 serialized_engine
             )  # weight-stripped engine
+            # Rebuilding lets insert_engine_to_cache overwrite the unusable entry;
+            # failing here would leave it to fail every later compile too.
+            if engine is None:
+                logger.warning(
+                    f"The cached engine with hash {hash_val} could not be deserialized by this TensorRT runtime. It will be rebuilt."
+                )
+                return None
 
             from torch_tensorrt.dynamo._refit import (
                 _refit_single_trt_engine_with_gm,
