@@ -353,9 +353,10 @@ def tensorrt_rtx_cannot_run_int4_dequantize(
 ) -> bool:
     """True when TensorRT-RTX builds this INT4 dequantize into an engine that it cannot run.
 
-    TensorRT-RTX fuses an INT4 dequantize with a constant scale and a float32 output
-    into the matmul that reads it. The engine builds, but TensorRT-RTX cannot create
-    its execution context. TensorRT has no float64, so a float64 output is float32.
+    For a dequantize with more than one block in a row: TensorRT-RTX fuses it into the
+    matmul that reads it when the scale is a constant and the output is float32. The
+    engine builds, but TensorRT-RTX cannot create its execution context. The caller
+    checks the blocks. TensorRT has no float64, so a float64 output is float32.
     """
     return (
         ENABLED_FEATURES.tensorrt_rtx
