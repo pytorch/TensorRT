@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=c42a3a7b"></script>
+    <script src="../../../_static/documentation_options.js?v=d8320461"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -537,8 +537,6 @@ document.write(`
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.debug._DebuggerConfig</span><span class="w"> </span><span class="kn">import</span> <span class="n">DebuggerConfig</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.debug._supports_debugger</span><span class="w"> </span><span class="kn">import</span> <span class="n">fn_supports_debugger</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.lowering</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
-    <span class="n">filter_decomposition_table</span><span class="p">,</span>
-    <span class="n">get_decompositions</span><span class="p">,</span>
     <span class="n">post_lowering</span><span class="p">,</span>
     <span class="n">pre_export_lowering</span><span class="p">,</span>
     <span class="n">remove_alias_from_exported_program</span><span class="p">,</span>
@@ -551,6 +549,9 @@ document.write(`
     <span class="n">hide_copyback_outputs</span><span class="p">,</span>
     <span class="n">inline_lifted_buffers_into_gm</span><span class="p">,</span>
     <span class="n">lift_mutated_buffers</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.lowering._export_with_decomps</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">maybe_run_decompositions</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.lowering.passes.reset_folded_constructors</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">reset_folded_constructors</span><span class="p">,</span>
@@ -891,17 +892,7 @@ document.write(`
     <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Compilation Settings: </span><span class="si">%s</span><span class="se">\n</span><span class="s2">"</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
     <span class="n">stage_start</span><span class="p">(</span><span class="n">Stage</span><span class="o">.</span><span class="n">LOWERING</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">pre_export_lowering</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
-    <span class="n">exported_program</span> <span class="o">=</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">run_decompositions</span><span class="p">(</span>
-        <span class="n">filter_decomposition_table</span><span class="p">(</span>
-            <span class="n">get_decompositions</span><span class="p">(</span>
-                <span class="n">enable_experimental_decompositions</span><span class="p">,</span>
-                <span class="n">decompose_attention</span><span class="p">,</span>
-                <span class="n">use_distributed_mode_trace</span><span class="p">,</span>
-                <span class="n">use_fp32_acc</span><span class="o">=</span><span class="n">use_fp32_acc</span><span class="p">,</span>
-            <span class="p">),</span>
-            <span class="n">exported_program</span><span class="o">.</span><span class="n">graph_module</span><span class="p">,</span>
-        <span class="p">)</span>
-    <span class="p">)</span>
+    <span class="n">exported_program</span> <span class="o">=</span> <span class="n">maybe_run_decompositions</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">remove_alias_from_exported_program</span><span class="p">(</span><span class="n">exported_program</span><span class="p">)</span>
 
     <span class="n">gm</span> <span class="o">=</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">module</span><span class="p">()</span>
@@ -1336,17 +1327,7 @@ document.write(`
     <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Compilation Settings: </span><span class="si">%s</span><span class="se">\n</span><span class="s2">"</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
     <span class="n">stage_start</span><span class="p">(</span><span class="n">Stage</span><span class="o">.</span><span class="n">LOWERING</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">pre_export_lowering</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
-    <span class="n">exported_program</span> <span class="o">=</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">run_decompositions</span><span class="p">(</span>
-        <span class="n">filter_decomposition_table</span><span class="p">(</span>
-            <span class="n">get_decompositions</span><span class="p">(</span>
-                <span class="n">enable_experimental_decompositions</span><span class="p">,</span>
-                <span class="n">decompose_attention</span><span class="p">,</span>
-                <span class="n">use_distributed_mode_trace</span><span class="p">,</span>
-                <span class="n">use_fp32_acc</span><span class="o">=</span><span class="n">use_fp32_acc</span><span class="p">,</span>
-            <span class="p">),</span>
-            <span class="n">exported_program</span><span class="o">.</span><span class="n">graph_module</span><span class="p">,</span>
-        <span class="p">)</span>
-    <span class="p">)</span>
+    <span class="n">exported_program</span> <span class="o">=</span> <span class="n">maybe_run_decompositions</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">remove_alias_from_exported_program</span><span class="p">(</span><span class="n">exported_program</span><span class="p">)</span>
 
     <span class="n">gm</span> <span class="o">=</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">module</span><span class="p">()</span>
@@ -1866,6 +1847,9 @@ document.write(`
             <span class="n">gm</span><span class="p">,</span> <span class="n">settings</span><span class="o">.</span><span class="n">torch_executed_ops</span><span class="p">,</span> <span class="n">settings</span><span class="o">.</span><span class="n">torch_executed_modules</span>
         <span class="p">)</span>
     <span class="p">)</span>
+    <span class="n">skip_conversion_validation</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="n">settings</span><span class="o">.</span><span class="n">require_full_compilation</span> <span class="ow">and</span> <span class="n">num_supported_ops</span> <span class="o">==</span> <span class="n">total_ops</span>
+    <span class="p">)</span>
 
     <span class="n">dryrun_tracker</span><span class="o">.</span><span class="n">total_ops_in_graph</span> <span class="o">=</span> <span class="n">total_ops</span>
     <span class="n">dryrun_tracker</span><span class="o">.</span><span class="n">supported_ops_in_graph</span> <span class="o">=</span> <span class="n">num_supported_ops</span>
@@ -2027,6 +2011,7 @@ document.write(`
                 <span class="n">settings</span><span class="o">=</span><span class="n">settings</span><span class="p">,</span>
                 <span class="n">name</span><span class="o">=</span><span class="s2">"_run_on_acc_0"</span><span class="p">,</span>
                 <span class="n">engine_cache</span><span class="o">=</span><span class="n">engine_cache</span><span class="p">,</span>
+                <span class="n">skip_conversion_validation</span><span class="o">=</span><span class="n">skip_conversion_validation</span><span class="p">,</span>
             <span class="p">)</span>
         <span class="k">if</span> <span class="p">(</span>
             <span class="n">weight_releaser</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
@@ -2302,6 +2287,7 @@ document.write(`
                     <span class="n">settings</span><span class="o">=</span><span class="n">settings</span><span class="p">,</span>
                     <span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">,</span>
                     <span class="n">engine_cache</span><span class="o">=</span><span class="n">engine_cache</span><span class="p">,</span>
+                    <span class="n">skip_conversion_validation</span><span class="o">=</span><span class="n">skip_conversion_validation</span><span class="p">,</span>
                 <span class="p">)</span>
 
             <span class="k">if</span> <span class="p">(</span>
@@ -2885,17 +2871,7 @@ document.write(`
     <span class="n">settings</span> <span class="o">=</span> <span class="n">CompilationSettings</span><span class="p">(</span><span class="o">**</span><span class="n">compilation_options</span><span class="p">)</span>
     <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Compilation Settings: </span><span class="si">%s</span><span class="se">\n</span><span class="s2">"</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">pre_export_lowering</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
-    <span class="n">exported_program</span> <span class="o">=</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">run_decompositions</span><span class="p">(</span>
-        <span class="n">filter_decomposition_table</span><span class="p">(</span>
-            <span class="n">get_decompositions</span><span class="p">(</span>
-                <span class="n">enable_experimental_decompositions</span><span class="p">,</span>
-                <span class="n">decompose_attention</span><span class="p">,</span>
-                <span class="n">use_distributed_mode_trace</span><span class="p">,</span>
-                <span class="n">use_fp32_acc</span><span class="o">=</span><span class="n">use_fp32_acc</span><span class="p">,</span>
-            <span class="p">),</span>
-            <span class="n">exported_program</span><span class="o">.</span><span class="n">graph_module</span><span class="p">,</span>
-        <span class="p">)</span>
-    <span class="p">)</span>
+    <span class="n">exported_program</span> <span class="o">=</span> <span class="n">maybe_run_decompositions</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">remove_alias_from_exported_program</span><span class="p">(</span><span class="n">exported_program</span><span class="p">)</span>
 
     <span class="n">gm</span> <span class="o">=</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">module</span><span class="p">()</span>

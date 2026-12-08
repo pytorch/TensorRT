@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=c42a3a7b"></script>
+    <script src="../../../_static/documentation_options.js?v=d8320461"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -486,9 +486,13 @@ document.write(`
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">,</span> <span class="n">Union</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">torch.export</span><span class="w"> </span><span class="kn">import</span> <span class="n">Dim</span><span class="p">,</span> <span class="n">export</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch.export</span><span class="w"> </span><span class="kn">import</span> <span class="n">Dim</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt._Input</span><span class="w"> </span><span class="kn">import</span> <span class="n">Input</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._defaults</span><span class="w"> </span><span class="kn">import</span> <span class="n">default_device</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.lowering._export_with_decomps</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">export_with_tensorrt_decomps</span><span class="p">,</span>
+    <span class="n">settings_from_kwargs</span><span class="p">,</span>
+<span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.utils</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">get_torch_inputs</span><span class="p">,</span>
     <span class="n">is_quantized_by_modelopt</span><span class="p">,</span>
@@ -510,8 +514,10 @@ document.write(`
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">ExportedProgram</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Exports a ``torch.export.ExportedProgram`` from a ``torch.nn.Module`` or ``torch.fx.GraphModule`` specifically targeting being compiled with Torch-TensorRT</span>
 
-<span class="sd">    Exports a ``torch.export.ExportedProgram`` from either a ``torch.nn.Module`` or torch.fx.GraphModule``. Runs specific operator decompositions geared towards</span>
-<span class="sd">    compilation by Torch-TensorRT's dynamo frontend.</span>
+<span class="sd">    Exports a ``torch.export.ExportedProgram`` from either a ``torch.nn.Module`` or torch.fx.GraphModule``. Applies Torch-TensorRT operator decompositions during</span>
+<span class="sd">    that export so ``dynamo.compile`` can skip a second AOT retrace when the decomp table matches.</span>
+<span class="sd">    Ops that ``compile``'s pre-export lowering passes need to see under the given settings are</span>
+<span class="sd">    left undecomposed, and with ``enable_autocast=True`` the whole graph is.</span>
 
 <span class="sd">    Arguments:</span>
 <span class="sd">        mod (torch.nn.Module | torch.fx.GraphModule): Source module to later be compiled by Torch-TensorRT's dynamo fronted</span>
@@ -582,12 +588,13 @@ document.write(`
         <span class="n">export_context</span> <span class="o">=</span> <span class="n">export_torch_mode</span><span class="p">()</span>
 
     <span class="k">with</span> <span class="n">export_context</span><span class="p">:</span>
-        <span class="n">exp_program</span> <span class="o">=</span> <span class="n">export</span><span class="p">(</span>
+        <span class="n">exp_program</span> <span class="o">=</span> <span class="n">export_with_tensorrt_decomps</span><span class="p">(</span>
             <span class="n">mod</span><span class="p">,</span>
-            <span class="nb">tuple</span><span class="p">(</span><span class="n">torch_arg_inputs</span><span class="p">),</span>
+            <span class="n">args</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span><span class="n">torch_arg_inputs</span><span class="p">),</span>
             <span class="n">kwargs</span><span class="o">=</span><span class="n">torch_kwarg_inputs</span><span class="p">,</span>
             <span class="n">dynamic_shapes</span><span class="o">=</span><span class="n">dynamic_shapes</span><span class="p">,</span>
             <span class="n">strict</span><span class="o">=</span><span class="n">kwargs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"strict"</span><span class="p">,</span> <span class="kc">False</span><span class="p">),</span>
+            <span class="n">settings</span><span class="o">=</span><span class="n">settings_from_kwargs</span><span class="p">(</span><span class="n">kwargs</span><span class="p">),</span>
         <span class="p">)</span>
 
     <span class="k">return</span> <span class="n">exp_program</span></div>
