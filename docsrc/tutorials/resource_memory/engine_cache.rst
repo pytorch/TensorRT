@@ -73,6 +73,8 @@ Each cache entry stores:
 * The original input specs (for verification on reload).
 * The weight name map (for refit support).
 * Whether the engine requires an output allocator (data-dependent shape ops).
+* The build environment: TensorRT version, Torch-TensorRT version and GPU compute
+  capability.
 
 Cache entries are stored as ``{cache_dir}/{hash}/blob.bin``.
 
@@ -95,6 +97,18 @@ The following changes always require a cache miss (engine rebuild):
 
 Changes to ``min_block_size``, ``torch_executed_ops``, ``dryrun``,
 ``pass_through_build_failures``, etc. do **not** invalidate cached engines.
+
+An entry built under a different environment is also a cache miss: it is rebuilt and
+the entry overwritten. This covers a cache that outlives a TensorRT or Torch-TensorRT
+upgrade, and one shared between machines with different GPUs. Engines built with
+``version_compatible=True`` skip the TensorRT version check, and engines built with
+``hardware_compatible=True`` skip the compute capability check, since TensorRT accepts
+those across versions or GPUs. An entry that TensorRT still cannot deserialize is
+rebuilt as well, so a stale entry never needs to be deleted by hand.
+
+Because these values are checked on load rather than included in the hash, an entry
+holds the engine for the most recent environment that built it. Machines with different
+environments sharing one cache directory overwrite each other's entry.
 
 ----
 

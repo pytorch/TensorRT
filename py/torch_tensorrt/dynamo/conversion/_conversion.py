@@ -87,7 +87,8 @@ def insert_engine_to_cache(
         return False
 
     # Cache the weight-stripped engine regardless of the `strip_engine_weights` setting
-    if engine_cache.check(hash_val) is not None:
+    # load, not check: check would log again why a stale entry is being replaced.
+    if engine_cache.load(hash_val):
         logger.info(
             f"Detected that the engine with hash: {hash_val} exists in cache. It will be refreshed"
         )
