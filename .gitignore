@@ -99,3 +99,7 @@ build-executorch/
 py/torch-tensorrt-executorch-runtime/build/
 py/torch-tensorrt-executorch-runtime/torch_tensorrt_executorch_runtime/lib/
 py/torch-tensorrt-executorch-runtime/dist/
+
+# Local Hugging Face benchmark output
+tools/hf/bench_results/
+bench_results/
