@@ -10,6 +10,8 @@ import tensorrt as trt
 import torch
 from torch_tensorrt.logging import TRT_LOGGER
 
+from ..testing_utilities import convertible_gemm_dtype
+
 
 def test_capture_errors_collects_only_errors_reported_inside_it():
     TRT_LOGGER.log(trt.ILogger.Severity.ERROR, "before")
@@ -40,8 +42,9 @@ def test_a_refused_build_raises_tensorrt_s_own_reason(version_compatible):
         )
         return None
 
-    model = torch.nn.Linear(8, 8).eval().cuda()
-    inputs = (torch.randn(2, 8, device="cuda"),)
+    dtype = convertible_gemm_dtype()
+    model = torch.nn.Linear(8, 8).eval().cuda().to(dtype)
+    inputs = (torch.randn(2, 8, device="cuda", dtype=dtype),)
     program = torch.export.export(model, inputs)
     # Both build calls: version-compatible and TensorRT-RTX builds use the second, and an RTX
     # Builder may not have the first.

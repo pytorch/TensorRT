@@ -28,6 +28,8 @@ from torch_tensorrt.dynamo.lowering import (
 )
 from torch_tensorrt.logging import TRT_LOGGER
 
+from ..testing_utilities import convertible_gemm_dtype
+
 pytestmark = [pytest.mark.trt_api]
 
 assertions = unittest.TestCase()
@@ -961,21 +963,25 @@ def test_refit_one_engine_python_runtime_without_weightmap():
 )
 @pytest.mark.unit
 def test_refit_rejects_weights_of_another_shape():
-    inputs = (torch.randn(4, 8, device="cuda"),)
+    dtype = convertible_gemm_dtype()
+    weight_dtype = trt.DataType.HALF if dtype == torch.float16 else trt.DataType.FLOAT
+    inputs = (torch.randn(4, 8, device="cuda", dtype=dtype),)
     trt_gm = torchtrt.dynamo.compile(
-        torch.export.export(torch.nn.Linear(8, 16, bias=False).cuda(), inputs),
+        torch.export.export(
+            torch.nn.Linear(8, 16, bias=False).cuda().to(dtype), inputs
+        ),
         inputs,
         min_block_size=1,
         immutable_weights=False,
     )
     with pytest.raises(
         AssertionError,
-        match="holds 128 DataType.FLOAT, the new weight is 256 DataType.FLOAT",
+        match=f"holds 128 {weight_dtype}, the new weight is 256 {weight_dtype}",
     ):
         refit_module_weights(
             compiled_module=trt_gm,
             new_weight_module=torch.export.export(
-                torch.nn.Linear(8, 32, bias=False).cuda(), inputs
+                torch.nn.Linear(8, 32, bias=False).cuda().to(dtype), inputs
             ),
             arg_inputs=inputs,
         )

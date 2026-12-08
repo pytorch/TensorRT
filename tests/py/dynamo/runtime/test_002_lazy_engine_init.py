@@ -19,6 +19,8 @@ from torch_tensorrt.dynamo.utils import (
 )
 from torch_tensorrt.runtime import TorchTensorRTModule
 
+from ..testing_utilities import convertible_gemm_dtype
+
 assertions = unittest.TestCase()
 
 if importlib.util.find_spec("torchvision"):
@@ -44,11 +46,13 @@ def assert_close(outputs, ref_outputs):
             else:
                 ref = torch.tensor([ref])
         ref = ref.cpu()  # to_dtype test has cases with gpu output
+        # Near 1.0, one FP16 step is about 1e-3, so FP16 needs a wider tolerance.
+        tolerance = 1e-02 if ref.dtype == torch.float16 else 1e-03
         torch.testing.assert_close(
             out.cpu(),
             ref.cpu(),
-            rtol=1e-03,
-            atol=1e-03,
+            rtol=tolerance,
+            atol=tolerance,
             equal_nan=True,
             check_dtype=True,
         )
@@ -407,10 +411,14 @@ class TestLazyEngineInit(TestCase):
     def test_lazy_engine_init_require_full_compilation(self):
         """require_full_compilation converts a fully supported graph into one engine, without partitioning,
         and returns that engine's module."""
+        dtype = convertible_gemm_dtype()
         model = (
-            torch.nn.Sequential(torch.nn.Linear(64, 64), torch.nn.ReLU()).eval().cuda()
+            torch.nn.Sequential(torch.nn.Linear(64, 64), torch.nn.ReLU())
+            .eval()
+            .cuda()
+            .to(dtype)
         )
-        x = torch.randn(4, 64, device="cuda")
+        x = torch.randn(4, 64, device="cuda", dtype=dtype)
         trt_mod = torchtrt.dynamo.compile(
             torch.export.export(model, (x,)),
             arg_inputs=[x],
@@ -425,10 +433,14 @@ class TestLazyEngineInit(TestCase):
 
     def test_lazy_engine_init_with_layer_info(self):
         """The debugger reads each engine's layers as soon as it is built, so that engine is set up then."""
+        dtype = convertible_gemm_dtype()
         model = (
-            torch.nn.Sequential(torch.nn.Linear(64, 64), torch.nn.ReLU()).eval().cuda()
+            torch.nn.Sequential(torch.nn.Linear(64, 64), torch.nn.ReLU())
+            .eval()
+            .cuda()
+            .to(dtype)
         )
-        x = torch.randn(4, 64, device="cuda")
+        x = torch.randn(4, 64, device="cuda", dtype=dtype)
         with torchtrt.dynamo.Debugger(
             save_layer_info=True, logging_dir=tempfile.mkdtemp()
         ):
