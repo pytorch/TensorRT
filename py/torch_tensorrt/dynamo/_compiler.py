@@ -58,6 +58,9 @@ from torch_tensorrt.dynamo.conversion import (
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     DYNAMO_CONVERTERS as CONVERTERS,
 )
+from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+    with_new_validator_state,
+)
 from torch_tensorrt.dynamo.debug._DebuggerConfig import DebuggerConfig
 from torch_tensorrt.dynamo.debug._supports_debugger import fn_supports_debugger
 from torch_tensorrt.dynamo.lowering import (
@@ -119,6 +122,7 @@ def validate_compiler_kwargs(kwargs: Dict[str, Any], api: Any) -> None:
 
 @needs_cross_compile  # type: ignore[misc]
 @with_compiler_lock  # type: ignore[misc]
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def cross_compile_for_windows(
     exported_program: ExportedProgram,
     inputs: Optional[Sequence[Sequence[Any]]] = None,
@@ -181,6 +185,7 @@ def cross_compile_for_windows(
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
     collapse_high_rank_permutes: bool = _defaults.COLLAPSE_HIGH_RANK_PERMUTES,
     convert_antialiased_resize: bool = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    grouped_mm_dense_max_macs: Optional[int] = _defaults.GROUPED_MM_DENSE_MAX_MACS,
     replace_interleave_stack_with_cat: bool = _defaults.REPLACE_INTERLEAVE_STACK_WITH_CAT,
     **kwargs: Any,
 ) -> torch.fx.GraphModule:
@@ -280,6 +285,7 @@ def cross_compile_for_windows(
         fallback_pytorch_plugin_ops (bool): If True, operators whose converters insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel) run in PyTorch instead of being lowered into a TensorRT engine. An accumulating aten.index_put with one 1-D index then stays in TensorRT through TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Otherwise the operator runs in PyTorch. Use it for runtimes without PyTorch, such as the ExecuTorch TensorRT runtime. Default is False.
         collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Only static shapes are rewritten. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
         convert_antialiased_resize (bool): Run antialiased bilinear and bicubic resize (F.interpolate with antialias=True) in TensorRT instead of PyTorch, so it does not split the graph. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
+        grouped_mm_dense_max_macs (Optional[int]): Leave aten._grouped_mm, the grouped matrix multiply of mixture-of-experts layers, to PyTorch when its TensorRT lowering would do more than this many multiply-adds (groups * rows * K * N). That lowering multiplies every row by every group's weight, while PyTorch computes only each row's own group. None turns the limit off. The limit does not apply to an op with one group or under require_full_compilation=True. torch.compile turns require_full_compilation off, so there only None keeps the op in TensorRT. The lowering handles static shapes only, so it never takes an op with a dynamic row count, whatever this is: the op then runs in PyTorch, or the compile fails where no operator can be left to PyTorch. Keep None where the op cannot run outside TensorRT: an ExecuTorch save without a partitioner that takes aten._grouped_mm (such as the CUDA partitioner) stops with a missing out variant, and where PyTorch has no fast kernel for it (such as float32, or bfloat16 on an A100) it copies the group offsets to the host, so a module that runs it cannot be captured whole by CUDA graphs. Default is None. Above 2**38 the dense lowering was slower than PyTorch in every case measured on H100 and A100.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
         **kwargs: Any,
     Returns:
@@ -393,6 +399,7 @@ def cross_compile_for_windows(
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
         "collapse_high_rank_permutes": collapse_high_rank_permutes,
         "convert_antialiased_resize": convert_antialiased_resize,
+        "grouped_mm_dense_max_macs": grouped_mm_dense_max_macs,
         "replace_interleave_stack_with_cat": replace_interleave_stack_with_cat,
     }
 
@@ -455,6 +462,7 @@ def cross_compile_for_windows(
 
 
 @with_compiler_lock  # type: ignore[misc]
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def compile(
     exported_program: ExportedProgram,
     inputs: Optional[Sequence[Sequence[Any]]] = None,
@@ -539,6 +547,9 @@ def compile(
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
     collapse_high_rank_permutes: bool = _defaults.COLLAPSE_HIGH_RANK_PERMUTES,
     convert_antialiased_resize: bool = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    grouped_mm_kernel: bool = _defaults.GROUPED_MM_KERNEL,
+    grouped_mm_dense_max_macs: Optional[int] = _defaults.GROUPED_MM_DENSE_MAX_MACS,
+    decode_attention_kernel: bool = _defaults.DECODE_ATTENTION_KERNEL,
     replace_interleave_stack_with_cat: bool = _defaults.REPLACE_INTERLEAVE_STACK_WITH_CAT,
     build_route: Optional[str] = _defaults.BUILD_ROUTE,
     tune_build_routes: Optional[str] = _defaults.TUNE_BUILD_ROUTES,
@@ -671,6 +682,9 @@ def compile(
         fallback_pytorch_plugin_ops (bool): If True, operators whose converters insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel) run in PyTorch instead of being lowered into a TensorRT engine. An accumulating aten.index_put with one 1-D index then stays in TensorRT through TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Otherwise the operator runs in PyTorch. Use it for runtimes without PyTorch, such as the ExecuTorch TensorRT runtime. Default is False.
         collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Only static shapes are rewritten. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
         convert_antialiased_resize (bool): Run antialiased bilinear and bicubic resize (F.interpolate with antialias=True) in TensorRT instead of PyTorch, so it does not split the graph. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
+        grouped_mm_kernel (bool): Run aten._grouped_mm, the grouped matrix multiply of mixture-of-experts layers, in TensorRT with a grouped GEMM kernel that computes only each row's own group. Large layers then skip the dense lowering's extra work, and a dynamic row count stays in TensorRT instead of splitting the graph, so a mixture-of-experts program can build as one engine. The cost: the kernel is a TensorRT plugin compiled with Triton when the engine is built, and its PTX is stored in the engine, so the engine needs a CUDA driver at least as new as the build machine's. It takes ops with bfloat16 or float16 matrices, int32 offsets, no bias, out_dtype unset or equal to the input dtype, static K, N and group count, and K and N that are multiples of 8, on GPUs with compute capability 8.0 or newer, with TensorRT plugins, Triton 3.5 or newer (3.7 or newer at compute capability 11.0, Jetson Thor, whose code the ptxas of older releases cannot build) and cuda-python installed (cuda-python reads the driver's PTX limit). It is not used for hardware-compatible engines or when cross-compiling for Windows. When the GPU, the installed packages or these settings rule it out, a warning says why. Refitting such a program converts it again, so it needs Triton and cuda-python, as the build does. On GPUs with compute capability 9.0 or newer it uses sm_80 instructions, the same code as on A100. On any GPU, A100 included, it can be slower than PyTorch's grouped matrix multiply at large row counts, so measure it. Other ops use the dense lowering and grouped_mm_dense_max_macs. Default is False.
+        grouped_mm_dense_max_macs (Optional[int]): Leave aten._grouped_mm, the grouped matrix multiply of mixture-of-experts layers, to PyTorch when its TensorRT lowering would do more than this many multiply-adds (groups * rows * K * N). That lowering multiplies every row by every group's weight, while PyTorch computes only each row's own group. It applies only to ops the grouped GEMM kernel does not take (see grouped_mm_kernel). None turns the limit off. The limit does not apply to an op with one group or under require_full_compilation=True. torch.compile turns require_full_compilation off, so there only None keeps such an op in TensorRT. The dense lowering handles static shapes only, so it never takes such an op with a dynamic row count, whatever this is: the op then runs in PyTorch, or the compile fails where no operator can be left to PyTorch. Keep None where the op cannot run outside TensorRT: an ExecuTorch save without a partitioner that takes aten._grouped_mm (such as the CUDA partitioner) stops with a missing out variant, and where PyTorch has no fast kernel for it (such as float32, or bfloat16 on an A100) it copies the group offsets to the host, so a module that runs it cannot be captured whole by CUDA graphs. Default is None. Above 2**38 the dense lowering was slower than PyTorch in every case measured on H100 and A100.
+        decode_attention_kernel (bool): Run aten.scaled_dot_product_attention with a single query row, the attention of a decoding step, with a split attention kernel. It reads the key and value cache once, in parallel chunks, and skips cache rows that the mask sets to -inf for every query head, such as the empty end of a static cache. For one query row on an A100 it measured about 2.5 times faster than TensorRT's attention layer. The cost: the kernel is a pair of TensorRT plugins compiled with Triton when the engine is built, and their PTX is stored in the engine, so the engine needs a CUDA driver at least as new as the build machine's. It takes ops with a static query length of 1, bfloat16 or float16 query, key and value, static head counts and head size, no dropout, is_causal=False, and no mask, a bool mask (True keeps a key, as in PyTorch) or a float32, float16 or bfloat16 additive mask, broadcast at most over the batch and the query heads (the batch and the cache length may be dynamic), on GPUs with compute capability 8.0 or newer, with TensorRT plugins, Triton 3.5 or newer (3.7 or newer at compute capability 11.0, Jetson Thor) and cuda-python installed. It is not used for hardware-compatible engines or when cross-compiling for Windows. When the GPU, the installed packages or these settings rule it out, a warning says why. Other attention ops are converted as before. Default is False.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
         build_route (Optional[str]): TensorRT Global Performance Tuning build route string (space-separated "-knob=value" tokens). None uses the default route. This feature requires TensorRT with Global Performance Tuning enabled; currently unavailable on TensorRT-RTX / Windows.
         tune_build_routes (Optional[str]): Build-route expression for an autotuning sweep that runs each candidate in a spawned child process (e.g. "-slice_fusion=[on|off] -kgen:codegen:cuda_tile=[0|1|2|3]"). None disables tuning.
@@ -826,6 +840,9 @@ def compile(
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
         "collapse_high_rank_permutes": collapse_high_rank_permutes,
         "convert_antialiased_resize": convert_antialiased_resize,
+        "grouped_mm_kernel": grouped_mm_kernel,
+        "grouped_mm_dense_max_macs": grouped_mm_dense_max_macs,
+        "decode_attention_kernel": decode_attention_kernel,
         "replace_interleave_stack_with_cat": replace_interleave_stack_with_cat,
         "build_route": build_route,
         "tune_build_routes": tune_build_routes,
@@ -1301,6 +1318,7 @@ def _placeholders_are_engine_bindings(gm: torch.fx.GraphModule) -> bool:
 
 
 @with_compiler_lock  # type: ignore[misc]
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 # Register the original function so Debugger can update its keyword defaults.
 @fn_supports_debugger  # type: ignore[misc]
 def compile_module(
@@ -2083,6 +2101,7 @@ def _resolve_pytree_binding_names(
 
 
 @with_compiler_lock  # type: ignore[misc]
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def convert_exported_program_to_serialized_trt_engine(
     exported_program: ExportedProgram,
     inputs: Optional[Sequence[Sequence[Any]]] = None,
@@ -2143,6 +2162,8 @@ def convert_exported_program_to_serialized_trt_engine(
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
     collapse_high_rank_permutes: bool = _defaults.COLLAPSE_HIGH_RANK_PERMUTES,
     convert_antialiased_resize: bool = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    grouped_mm_kernel: bool = _defaults.GROUPED_MM_KERNEL,
+    decode_attention_kernel: bool = _defaults.DECODE_ATTENTION_KERNEL,
     replace_interleave_stack_with_cat: bool = _defaults.REPLACE_INTERLEAVE_STACK_WITH_CAT,
     lift_mutable_buffers: bool = False,
     arg_input_binding_names: Any = None,
@@ -2262,6 +2283,8 @@ def convert_exported_program_to_serialized_trt_engine(
         fallback_pytorch_plugin_ops (bool): If True, skip converters that insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel), so the engine runs without PyTorch. This function builds one engine for the whole program, so an operator that only such a converter supports fails to convert. An accumulating aten.index_put with one 1-D index then uses TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Default is False.
         collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. This function builds one engine, so without the rewrite such a chain makes the conversion fail. Only static shapes are rewritten. A large engine can need much more time and memory to build and to run, so measure it. Default is False.
         convert_antialiased_resize (bool): Convert antialiased bilinear and bicubic resize (F.interpolate with antialias=True) to TensorRT. This function builds one engine, so without this setting such a resize makes the conversion fail. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
+        grouped_mm_kernel (bool): Run aten._grouped_mm with the grouped GEMM kernel where it applies (see compile). This function builds one engine, so an op with a dynamic row count that the kernel declines makes the conversion fail. Default is False.
+        decode_attention_kernel (bool): Run single-query aten.scaled_dot_product_attention with the decode attention kernel where it applies (see compile). Default is False.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
         **kwargs: Any,
     Returns:
@@ -2381,6 +2404,8 @@ def convert_exported_program_to_serialized_trt_engine(
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
         "collapse_high_rank_permutes": collapse_high_rank_permutes,
         "convert_antialiased_resize": convert_antialiased_resize,
+        "grouped_mm_kernel": grouped_mm_kernel,
+        "decode_attention_kernel": decode_attention_kernel,
         "replace_interleave_stack_with_cat": replace_interleave_stack_with_cat,
     }
 
