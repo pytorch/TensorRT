@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import functools
 import logging
+import weakref
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import (
@@ -31,6 +33,54 @@ from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContex
 from torch_tensorrt.dynamo.partitioning.common import node_in_torch_executed_module
 
 logger = logging.getLogger(__name__)
+
+# What capability validators remember for one compile or refit, such as a kernel that
+# did not build or a warning already given. The registry runs validators on every
+# lookup, including once per subgraph, so a compile is not one validator call.
+_validator_state: ContextVar[Optional[Dict[str, Any]]] = ContextVar(
+    "converter_validator_state", default=None
+)
+_graph_validator_state: "weakref.WeakKeyDictionary[torch.fx.Graph, Dict[str, Any]]" = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def validator_state(node: Node, key: str, empty: Callable[[], Any]) -> Any:
+    """The value a validator keeps under key for this compile, created by empty.
+
+    Every entry point that runs capability validators, such as a compile or a refit,
+    must be wrapped in with_new_validator_state, so the value lasts for that one call.
+    Outside one, such as in a direct registry lookup or the converter test harness,
+    the value is kept as long as node's graph, so a remembered failure is not retried.
+    All validators share the keys, so start each key with the validator's name.
+    """
+    state = _validator_state.get()
+    if state is None:
+        state = _graph_validator_state.setdefault(node.graph, {})
+    if key not in state:
+        state[key] = empty()
+    return state[key]
+
+
+def with_new_validator_state(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Run fn, a compile or refit entry point, with its own validator state.
+
+    An entry point called by another, such as compile_module by compile, shares the
+    caller's state, so lowering and conversion remember the same things.
+    """
+
+    @functools.wraps(fn)
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        if _validator_state.get() is not None:
+            return fn(*args, **kwargs)
+        token = _validator_state.set({})
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _validator_state.reset(token)
+
+    return wrapped
+
 
 LegacyConverterImplSignature = Callable[
     [
