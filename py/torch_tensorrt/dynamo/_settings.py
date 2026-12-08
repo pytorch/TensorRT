@@ -27,6 +27,7 @@ from torch_tensorrt.dynamo._defaults import (
     AUTOCAST_MODEL_REGIONS,
     BUILD_ROUTE,
     CACHE_BUILT_ENGINES,
+    CACHE_LOWERED_GRAPHS,
     COLLAPSE_HIGH_RANK_PERMUTES,
     CONVERT_ANTIALIASED_RESIZE,
     CPU_MEMORY_BUDGET,
@@ -64,8 +65,9 @@ from torch_tensorrt.dynamo._defaults import (
     REPLACE_INTERLEAVE_STACK_WITH_CAT,
     REQUIRE_FULL_COMPILATION,
     REUSE_CACHED_ENGINES,
-    STORE_REPEATED_CONSTANTS_ONCE,
+    REUSE_CACHED_LOWERED_GRAPHS,
     SPARSE_WEIGHTS,
+    STORE_REPEATED_CONSTANTS_ONCE,
     STRIP_ENGINE_WEIGHTS,
     TARGET_COMPUTE_CAPABILITIES,
     TILING_OPTIMIZATION_LEVEL,
@@ -259,6 +261,8 @@ class CompilationSettings:
     lazy_engine_init: bool = LAZY_ENGINE_INIT
     cache_built_engines: bool = CACHE_BUILT_ENGINES
     reuse_cached_engines: bool = REUSE_CACHED_ENGINES
+    cache_lowered_graphs: bool = CACHE_LOWERED_GRAPHS
+    reuse_cached_lowered_graphs: bool = REUSE_CACHED_LOWERED_GRAPHS
     use_fp32_acc: bool = USE_FP32_ACC
     refit_identical_engine_weights: bool = REFIT_IDENTICAL_ENGINE_WEIGHTS
     strip_engine_weights: bool = STRIP_ENGINE_WEIGHTS
@@ -435,6 +439,8 @@ class CompilationSettings:
         state.setdefault("accuracy_algorithm", ACCURACY_ALGORITHM)
         state.setdefault("accuracy_atol", ACCURACY_ATOL)
         state.setdefault("accuracy_rtol", ACCURACY_RTOL)
+        state.setdefault("cache_lowered_graphs", CACHE_LOWERED_GRAPHS)
+        state.setdefault("reuse_cached_lowered_graphs", REUSE_CACHED_LOWERED_GRAPHS)
         state.setdefault("max_partition_size", MAX_PARTITION_SIZE)
         state.setdefault("autocast_excluded_node_names", AUTOCAST_EXCLUDED_NODE_NAMES)
         state.setdefault("autocast_model_regions", AUTOCAST_MODEL_REGIONS)
