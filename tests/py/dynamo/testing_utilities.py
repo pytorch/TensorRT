@@ -10,6 +10,7 @@ import torch
 from torch._dynamo.utils import detect_fake_mode
 from torch._functorch.aot_autograd import aot_export_joint_simple
 from torch_tensorrt._features import ENABLED_FEATURES
+from torch_tensorrt._utils import trt_rtx_targets_turing
 from torch_tensorrt.dynamo import partitioning
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.conversion._TRTInterpreter import (
@@ -67,6 +68,16 @@ def builder_config_for_current_gpu(builder: Any) -> Any:
     if ENABLED_FEATURES.tensorrt_rtx:
         set_rtx_compute_capabilities(config, None)
     return config
+
+
+def convertible_gemm_dtype() -> torch.dtype:
+    """Return the dtype for a test GEMM (nn.Linear, matmul) that must convert.
+
+    TensorRT-RTX has no FP32 GEMM on Turing (SM 7.5), so an FP32 GEMM does not convert
+    there: it runs in PyTorch, or the converter test harness rejects it. A test that is
+    not about FP32 uses FP16 on Turing instead.
+    """
+    return torch.float16 if trt_rtx_targets_turing() else torch.float32
 
 
 def fx_dynamo_testing_backend(

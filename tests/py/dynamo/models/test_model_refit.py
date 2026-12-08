@@ -28,6 +28,8 @@ from torch_tensorrt.dynamo.lowering import (
 )
 from torch_tensorrt.logging import TRT_LOGGER
 
+from ..testing_utilities import convertible_gemm_dtype
+
 pytestmark = [pytest.mark.trt_api]
 
 assertions = unittest.TestCase()
@@ -283,9 +285,10 @@ def test_refit_full_compilation_below_min_block_size(saved, tmpdir):
     # min_block_size is larger, so refit has to update that engine, in place or in
     # a saved program. Resource partitioning keeps the engine in a submodule, which
     # refit and save need.
-    model = nn.Linear(8, 8).eval().to("cuda")
-    model2 = nn.Linear(8, 8).eval().to("cuda")
-    inputs = [torch.randn((2, 8)).to("cuda")]
+    dtype = convertible_gemm_dtype()
+    model = nn.Linear(8, 8).eval().to("cuda", dtype)
+    model2 = nn.Linear(8, 8).eval().to("cuda", dtype)
+    inputs = [torch.randn((2, 8), dtype=dtype).to("cuda")]
     trt_gm = torchtrt.dynamo.compile(
         torch.export.export(model, tuple(inputs)),
         tuple(inputs),
@@ -329,14 +332,15 @@ def test_refit_with_too_few_ops_in_tensorrt():
                 x = torch.relu(x)
             return x
 
-    inputs = [torch.randn((2, 8)).to("cuda")]
+    dtype = convertible_gemm_dtype()
+    inputs = [torch.randn((2, 8), dtype=dtype).to("cuda")]
     trt_gm = torchtrt.dynamo.compile(
-        torch.export.export(MatMul(2).eval().to("cuda"), tuple(inputs)),
+        torch.export.export(MatMul(2).eval().to("cuda", dtype), tuple(inputs)),
         tuple(inputs),
         min_block_size=3,
         immutable_weights=False,
     )
-    new_model = MatMul(0).eval().to("cuda")
+    new_model = MatMul(0).eval().to("cuda", dtype)
     new_weights = torch.export.export(new_model, tuple(inputs))
     with pytest.raises(AssertionError, match=r"fewer than min_block_size \(3\)"):
         refit_module_weights(trt_gm, new_weights, in_place=True)
@@ -1034,21 +1038,25 @@ def test_refit_one_engine_python_runtime_without_weightmap():
 )
 @pytest.mark.unit
 def test_refit_rejects_weights_of_another_shape():
-    inputs = (torch.randn(4, 8, device="cuda"),)
+    dtype = convertible_gemm_dtype()
+    weight_dtype = trt.DataType.HALF if dtype == torch.float16 else trt.DataType.FLOAT
+    inputs = (torch.randn(4, 8, device="cuda", dtype=dtype),)
     trt_gm = torchtrt.dynamo.compile(
-        torch.export.export(torch.nn.Linear(8, 16, bias=False).cuda(), inputs),
+        torch.export.export(
+            torch.nn.Linear(8, 16, bias=False).cuda().to(dtype), inputs
+        ),
         inputs,
         min_block_size=1,
         immutable_weights=False,
     )
     with pytest.raises(
         AssertionError,
-        match="holds 128 DataType.FLOAT, the new weight is 256 DataType.FLOAT",
+        match=f"holds 128 {weight_dtype}, the new weight is 256 {weight_dtype}",
     ):
         refit_module_weights(
             compiled_module=trt_gm,
             new_weight_module=torch.export.export(
-                torch.nn.Linear(8, 32, bias=False).cuda(), inputs
+                torch.nn.Linear(8, 32, bias=False).cuda().to(dtype), inputs
             ),
             arg_inputs=inputs,
         )
