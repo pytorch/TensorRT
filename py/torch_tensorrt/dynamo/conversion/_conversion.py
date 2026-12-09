@@ -87,11 +87,6 @@ def insert_engine_to_cache(
         return False
 
     # Cache the weight-stripped engine regardless of the `strip_engine_weights` setting
-    if engine_cache.check(hash_val) is not None:
-        logger.info(
-            f"Detected that the engine with hash: {hash_val} exists in cache. It will be refreshed"
-        )
-
     serialization_config = interpreter_result.engine.create_serialization_config()
     # for TensorRT >= 10.14, we save weight-stripped engine in cache
     if hasattr(trt.SerializationFlag, "INCLUDE_REFIT"):
@@ -168,17 +163,22 @@ def pull_cached_engine(
                 e
             ), f"Attempted to refit a cached engine built for a different input size (input: {i}, cached size: {cached_engine_inputs[i]}, new size: {inputs[i]}"
 
-        logger.info(
-            f"Found the cached engine with hash {hash_val} that corresponds to this graph. It is directly loaded."
-        )
+        runtime = trt.Runtime(TRT_LOGGER)
+        engine = runtime.deserialize_cuda_engine(
+            serialized_engine
+        )  # weight-stripped engine
+        # Rebuilding lets insert_engine_to_cache overwrite the unusable entry;
+        # failing here would leave it to fail every later compile too. This runs
+        # with strip_engine_weights too, where the plan would otherwise first be
+        # deserialized only when the runtime module loads it.
+        if engine is None:
+            logger.warning(
+                f"The cached engine with hash {hash_val} could not be deserialized by this TensorRT runtime. It will be rebuilt."
+            )
+            return None
 
         # refit the cached engine with the new graph module
         if not settings.strip_engine_weights:
-            runtime = trt.Runtime(TRT_LOGGER)
-            engine = runtime.deserialize_cuda_engine(
-                serialized_engine
-            )  # weight-stripped engine
-
             from torch_tensorrt.dynamo._refit import (
                 _refit_single_trt_engine_with_gm,
             )
@@ -198,7 +198,12 @@ def pull_cached_engine(
                 serialization_config.set_flag(trt.SerializationFlag.INCLUDE_REFIT)
             serialized_engine = engine.serialize_with_config(serialization_config)
             # The serialization config keeps its engine alive, so free both.
-            del engine, serialization_config
+            del serialization_config
+        del engine
+
+        logger.info(
+            f"Found the cached engine with hash {hash_val} that corresponds to this graph. It is directly loaded."
+        )
 
         serialized_interpreter_result = SerializedInterpreterResult(
             serialized_engine=serialized_engine,

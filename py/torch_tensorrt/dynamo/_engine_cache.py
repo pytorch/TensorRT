@@ -12,6 +12,7 @@ import shutil
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+import tensorrt as trt
 import torch
 from torch._inductor.codecache import sha256_hash
 from torch_tensorrt._Input import Input
@@ -46,6 +47,58 @@ def _canonicalize_setting_value(value: Any) -> str:
     if isinstance(value, (set, frozenset)):
         return str(sorted(str(element) for element in value))
     return str(value)
+
+
+def _build_environment() -> Dict[str, Any]:
+    """What a serialized engine depends on beyond the graph and the settings.
+
+    A TensorRT plan only deserializes on the TensorRT version and GPU architecture
+    it was built for, unless it was built version- or hardware-compatible. None of
+    these are part of the cache key, so an entry written under another environment
+    (a cache that outlives a TensorRT upgrade, or one shared between machines with
+    different GPUs) is recorded here and rejected by ``check``.
+    """
+    from torch_tensorrt._version import __version__ as torch_tensorrt_version
+
+    return {
+        "tensorrt_version": trt.__version__,
+        "torch_tensorrt_version": torch_tensorrt_version,
+        # TensorRT builds for the current CUDA device, as does compilation.
+        "compute_capability": (
+            tuple(torch.cuda.get_device_capability())
+            if torch.cuda.is_available()
+            else None
+        ),
+    }
+
+
+def _build_environment_mismatches(unpacked: Dict[str, Any]) -> List[str]:
+    """Describe how a blob's build environment differs from the current one."""
+    cached = unpacked["build_environment"]
+    current = _build_environment()
+    settings = unpacked["compilation_settings"]
+
+    fields = ["torch_tensorrt_version"]
+    # Compatibility modes let TensorRT accept plans from other versions or GPUs, and
+    # it still rejects a plan outside those bounds at deserialization.
+    if not getattr(settings, "version_compatible", False):
+        fields.append("tensorrt_version")
+    # An engine built for explicit targets (TensorRT-RTX) runs on each of them.
+    targets = getattr(settings, "target_compute_capabilities", None) or []
+    built_for_current_gpu = current["compute_capability"] in [
+        tuple(target) for target in targets
+    ]
+    if (
+        not getattr(settings, "hardware_compatible", False)
+        and not built_for_current_gpu
+    ):
+        fields.append("compute_capability")
+
+    return [
+        f"{field} (cached: {cached.get(field)}, current: {current[field]})"
+        for field in fields
+        if cached.get(field) != current[field]
+    ]
 
 
 class BaseEngineCache(ABC):
@@ -180,6 +233,7 @@ class BaseEngineCache(ABC):
                 "requires_native_multidevice": requires_native_multidevice,
                 "aliased_io": aliased_io,
                 "pytorch_plugin_ops": pytorch_plugin_ops,
+                "build_environment": _build_environment(),
             }
         )
 
@@ -272,6 +326,23 @@ class BaseEngineCache(ABC):
                 "Ignoring engine cache entry %s: written before "
                 "pytorch_plugin_ops was cached. It will be rebuilt.",
                 hash,
+            )
+            return None
+        if "build_environment" not in unpacked:
+            _LOGGER.info(
+                "Ignoring engine cache entry %s: written before the build "
+                "environment was cached, so its TensorRT version and GPU are "
+                "unknown. It will be rebuilt.",
+                hash,
+            )
+            return None
+        mismatches = _build_environment_mismatches(unpacked)
+        if mismatches:
+            _LOGGER.info(
+                "Ignoring engine cache entry %s: built for a different environment "
+                "(%s). It will be rebuilt.",
+                hash,
+                ", ".join(mismatches),
             )
             return None
 
@@ -401,8 +472,6 @@ class DiskEngineCache(BaseEngineCache):
             self.clear_cache(blob_size)
 
         if self.has_available_cache_size(blob_size):
-            DiskEngineCache.dir2hash2size_map[self.engine_cache_dir][hash] = blob_size
-            self.available_engine_cache_size -= blob_size
             directory = os.path.join(self.engine_cache_dir, hash)
             if not os.path.exists(directory):
                 os.makedirs(directory, exist_ok=True)
@@ -411,6 +480,12 @@ class DiskEngineCache(BaseEngineCache):
                 directory,
                 "blob.bin",
             )
+            # An entry rebuilt for a new environment overwrites the old blob, whose
+            # space is freed. Read it from disk: it may predate this process's map.
+            if os.path.exists(blob_path):
+                self.available_engine_cache_size += os.path.getsize(blob_path)
+            DiskEngineCache.dir2hash2size_map[self.engine_cache_dir][hash] = blob_size
+            self.available_engine_cache_size -= blob_size
             try:
                 with open(blob_path, "wb") as f:
                     f.write(blob)
