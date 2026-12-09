@@ -182,6 +182,13 @@ _L0: list[Suite] = [
         jobs=_HEAVY,
     ),
     Suite(
+        "dynamo-regions",
+        tier="l0",
+        lanes=("fast", "full", "nightly"),
+        paths=("regions/",),
+        jobs=_HEAVY,
+    ),
+    Suite(
         "py-core",
         tier="l0",
         lanes=("fast", "full", "nightly"),
@@ -511,6 +518,13 @@ _PYTHON_ONLY: list[Suite] = [
         jobs=_HEAVY,
         # Runs for BOTH backends: the PYTHON_ONLY=1 wheel is validated against
         # standard TensorRT and TensorRT-RTX (variants default to both).
+    ),
+    Suite(
+        "python-only-regions",
+        tier="l1",
+        lanes=("python-only",),
+        paths=("regions/",),
+        jobs=_HEAVY,
     ),
     Suite(
         "python-only-executorch-export",
