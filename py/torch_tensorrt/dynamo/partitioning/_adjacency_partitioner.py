@@ -84,7 +84,16 @@ class OpSupportTester(ops.OperatorSupportBase):  # type: ignore
     def _is_node_supported(
         self, submodules: Dict[str, torch.nn.Module], node: torch.fx.Node
     ) -> bool:
+        from torch_tensorrt.dynamo.region_compilation import is_torch_region_node
+
         node_name = ConverterRegistry.qualified_name_or_str(node.target)
+
+        if is_torch_region_node(submodules, node):
+            self.unsupported_operators[node_name] = (
+                self.unsupported_operators.get(node_name, 0) + 1
+            )
+            self._record_fallback(node, node_name, "explicit execute_in_torch region")
+            return False
 
         settings = CONVERTERS.compilation_settings
         if (

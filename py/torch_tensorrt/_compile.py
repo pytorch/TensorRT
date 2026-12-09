@@ -126,6 +126,37 @@ class _ModuleType(Enum):
     ep = 3
 
 
+def _trace_with_regions(
+    module: torch.nn.Module,
+    arg_inputs: Any,
+    kwarg_inputs: Any,
+    options: dict[str, Any],
+) -> tuple[torch.export.ExportedProgram, Any]:
+    """Trace a model for the Dynamo frontend, recording what its regions need.
+
+    Returns the program and the ``regions`` rules of ``options`` matched
+    against the model, which knows subclasses and every name of a shared module.
+    """
+    from torch_tensorrt.dynamo.region_compilation import (
+        resolve_rules,
+        validate_model_mode,
+    )
+
+    rules = options.get("regions")
+    trace_options = {key: value for key, value in options.items() if key != "regions"}
+    if rules:
+        validate_model_mode(module)
+        rules, replaced = resolve_rules(module, rules)
+        # Rules select modules in the program as torch.export records it.
+        trace_options["undecomposed"] = True
+        # A rule that replaces a module call binds its tensors by call order.
+        trace_options["preserve_module_call_signature"] = replaced
+    exp_program = dynamo_trace(
+        module, arg_inputs, kwarg_inputs=kwarg_inputs, **trace_options
+    )
+    return exp_program, rules
+
+
 def _parse_module_type(module: Any) -> _ModuleType:
     if isinstance(module, torch.fx.GraphModule):
         return _ModuleType.fx
@@ -225,6 +256,7 @@ def compile(
         kwarg_inputs (dict[Any, ...]): Optional, kwarg inputs to the module forward function.
         enabled_precisions (Optional[Set[Union[torch.dtype, torch_tensorrt.dtype]]]): Removed option. Dynamo and ``torch_compile`` reject this option; express precision in the model or use the Dynamo autocast options instead.
         ir (str): The requested strategy to compile. (Options: default - Let Torch-TensorRT decide, dynamo - torch.export, torch_compile - torch.compile)
+        regions (Mapping): With ``ir="dynamo"`` or ``ir="torch_compile"``, rules that place whole submodules in regions without editing their source, such as ``{"encoder.layers.*.mlp": torch_tensorrt.region.ExecuteInTorch()}``. See ``torch_tensorrt.dynamo.compile``.
         **kwargs: Additional settings for the specific requested strategy (See submodules for more info)
 
     Returns:
@@ -269,20 +301,26 @@ def compile(
             kwarg_inputs, disable_memory_format_check=True
         )
 
+        from torch_tensorrt.dynamo.region_compilation import TRACED_MODEL
+
         if module_type == _ModuleType.ep:
             exp_program = module
         else:
-            exp_program = dynamo_trace(
-                module,
-                torchtrt_arg_inputs,
-                kwarg_inputs=torchtrt_kwarg_inputs,
-                **kwargs,
+            exp_program, rules = _trace_with_regions(
+                module, torchtrt_arg_inputs, torchtrt_kwarg_inputs, kwargs
             )
-        trt_graph_module = dynamo_compile(
-            exp_program,
-            arg_inputs=torchtrt_arg_inputs,
-            **compiler_kwargs,
-        )
+            if rules:
+                compiler_kwargs = {**compiler_kwargs, "regions": rules}
+        # Regions require eval mode, which the model says better than its trace.
+        token = TRACED_MODEL.set(None if module_type == _ModuleType.ep else module)
+        try:
+            trt_graph_module = dynamo_compile(
+                exp_program,
+                arg_inputs=torchtrt_arg_inputs,
+                **compiler_kwargs,
+            )
+        finally:
+            TRACED_MODEL.reset(token)
         return trt_graph_module
     elif target_ir == _IRType.torch_compile:
         _reject_enabled_precisions_for_dynamo(enabled_precisions)
@@ -377,6 +415,7 @@ def cross_compile_for_windows(
         kwarg_inputs, disable_memory_format_check=True
     )
 
+    # The compile call below rejects scopes that the trace records.
     exp_program = dynamo_trace(
         module, torchtrt_arg_inputs, kwarg_inputs=torchtrt_kwarg_inputs, **kwargs
     )
@@ -400,6 +439,17 @@ def torch_compile(module: torch.nn.Module, **kwargs: Any) -> Any:
     sample inputs to compile the model to TRT.
     """
     from torch_tensorrt.dynamo.backend import torch_tensorrt_backend
+
+    if kwargs.get("regions"):
+        from torch_tensorrt.dynamo.region_compilation import (
+            bind_rules,
+            validate_model_mode,
+        )
+
+        # torch.compile traces at the first call: match the rules against the
+        # model now, so that a rule that selects nothing is reported here.
+        validate_model_mode(module)
+        kwargs["regions"] = bind_rules(module, kwargs["regions"])
 
     # TODO: Remove dynamic=False when SymInt Dynamic shape support is ready
     boxed_fn = torch.compile(
@@ -494,6 +544,7 @@ def convert_method_to_trt_engine(
             kwarg_inputs, disable_memory_format_check=True
         )
 
+        # The conversion call below rejects scopes that the trace records.
         exp_program = dynamo_trace(
             module, torchtrt_arg_inputs, kwarg_inputs=torchtrt_kwarg_inputs, **kwargs
         )
@@ -805,6 +856,11 @@ def save(
         # Match torch_tensorrt.executorch.export, which lowers a compiled GraphModule as it
         # is, so writing a .pte needs no example inputs.
         retrace = output_format != "executorch"
+    # No saved format preserves regions yet.
+    if getattr(module, "meta", {}).get("torch_tensorrt_regions"):
+        from torch_tensorrt.region import RegionError
+
+        raise RegionError("Saving a model compiled with regions is not supported yet")
     module_type = _parse_module_type(module)
     accepted_formats = {"exported_program", "aot_inductor", "executorch"}
     if arg_inputs is not None and not all(
