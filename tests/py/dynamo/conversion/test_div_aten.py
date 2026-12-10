@@ -8,7 +8,7 @@ from parameterized import parameterized
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt import Input
 
-from .harness import DispatchTestCase
+from .harness import DispatchTestCase, skip_if_trt_rtx_turing
 
 
 class TestDivConverter(DispatchTestCase):
@@ -156,6 +156,284 @@ class TestDivConverter(DispatchTestCase):
         ]
         self.run_test(div(), inputs)
 
+    @parameterized.expand(
+        [
+            ("int32", torch.tensor([2**20, -(2**20), 7, -7], dtype=torch.int32), 2048),
+            (
+                "int32_minimum",
+                torch.tensor([-(2**31), 2**31 - 1, -7], dtype=torch.int32),
+                3,
+            ),
+            ("float", torch.tensor([3.5e-30, -3.5e-30, 7.0, -7.0]), 1e-30),
+            ("float_zero_divisor", torch.tensor([1.0, -1.0]), 0.0),
+            ("int32_float_divisor", torch.tensor([7, -7, 5], dtype=torch.int32), 2.5),
+            (
+                "float16_int_divisor",
+                torch.tensor([3590.0, -3590.0], dtype=torch.float16),
+                7,
+            ),
+            (
+                "bfloat16_int_divisor",
+                torch.tensor([900.0, -900.0], dtype=torch.bfloat16),
+                7,
+            ),
+            (
+                "float16_inexact_divisor",
+                torch.tensor([70.0, -70.0], dtype=torch.float16),
+                0.7,
+            ),
+            ("bool_int_divisor", torch.tensor([True, False, True]), 2),
+        ]
+    )
+    def test_trunc_div_keeps_sign(self, _, x, divisor):
+        # The large values times the divisor overflow int32 or round to 0 in float32, and
+        # the absolute value of the int32 minimum overflows. A zero divisor gives an
+        # infinity with the sign of the value. A float divisor of an int32 tensor gives a
+        # float32 quotient, so 2.5 does not become 2. A float16 or bfloat16 quotient is
+        # not rounded up to 513 or 129 before the truncation, and the number is not
+        # rounded to float16 first, so 70 / 0.7 gives 100. A bool tensor divided by 2
+        # gives 0, not the mask.
+        if x.dtype == torch.bfloat16:
+            skip_if_trt_rtx_turing(self, "bfloat16")
+
+        class div(nn.Module):
+            def forward(self, x):
+                return torch.ops.aten.div.Tensor_mode(x, divisor, rounding_mode="trunc")
+
+        self.run_test(div(), [x], rtol=0, atol=0)
+
+    @parameterized.expand(
+        [
+            ("int32", torch.tensor([7, -7, 5], dtype=torch.int32), 2.5),
+            ("float16", torch.tensor([3590.0, -3590.0], dtype=torch.float16), 7.0),
+            ("bfloat16", torch.tensor([900.0, -900.0], dtype=torch.bfloat16), 7.0),
+        ]
+    )
+    def test_trunc_div_by_float_buffer(self, _, x, divisor):
+        # The quotient is float32, so 2.5 does not become 2, and a float16 or bfloat16
+        # value is not rounded to 513 or 129 before the division.
+        if x.dtype == torch.bfloat16:
+            skip_if_trt_rtx_turing(self, "bfloat16")
+
+        class div(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("divisor", torch.full(x.shape, divisor))
+
+            def forward(self, x):
+                return torch.ops.aten.div.Tensor_mode(
+                    x, self.divisor, rounding_mode="trunc"
+                )
+
+        self.run_test(div(), [x], rtol=0, atol=0)
+
+    @parameterized.expand([("int32", torch.int32), ("float32", torch.float32)])
+    def test_trunc_div_by_float64_buffer_needs_truncate_double(self, _, dtype):
+        # float32 would round the divisor, so a float64 one is refused, as elsewhere,
+        # and runs in float32 with truncate_double.
+        class div(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("divisor", torch.full((3,), 2.5).double())
+
+            def forward(self, x):
+                return torch.ops.aten.div.Tensor_mode(
+                    x, self.divisor, rounding_mode="trunc"
+                )
+
+        x = torch.tensor([2049.7, -7, 5], device="cuda").to(dtype)
+        exported = torch.export.export(div().cuda(), (x,))
+        with self.assertRaisesRegex(RuntimeError, "truncate_double"):
+            torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine(
+                exported, inputs=[x], min_block_size=1
+            )
+        compiled = torch_tensorrt.dynamo.compile(
+            exported, arg_inputs=[x], min_block_size=1, truncate_double=True
+        )
+        torch.testing.assert_close(compiled(x), div().cuda()(x), rtol=0, atol=0)
+
+    @parameterized.expand(
+        [
+            ("by_number", 1),
+            ("by_0d_int64", torch.tensor(1)),
+            ("by_int32_tensor", torch.ones(2, dtype=torch.int32)),
+        ]
+    )
+    def test_trunc_div_of_bool_is_promoted(self, _, divisor):
+        # In PyTorch the quotient is int64 next to a number or an int64 tensor, so the
+        # product past 2**31 does not wrap before the division, and int32 next to an
+        # int32 tensor, where it wraps.
+        class div(nn.Module):
+            def forward(self, x):
+                quotient = torch.ops.aten.div.Tensor_mode(
+                    x, divisor, rounding_mode="trunc"
+                )
+                return quotient * 2**30 * 3 // 2
+
+        self.run_test(div(), [torch.tensor([True, False])], rtol=0, atol=0)
+
+    @parameterized.expand([("made_in_forward", False), ("engine_input", True)])
+    def test_trunc_div_half_by_cpu_scalar_tensor(self, _, is_input):
+        # A 0-d tensor made in forward stays on the CPU, and PyTorch divides by it as
+        # by a number, in float32, so 3590 / 7 gives 512 and not 513. Such a tensor can
+        # also be an engine input.
+        class div(nn.Module):
+            def forward(self, x, divisor):
+                return torch.ops.aten.div.Tensor_mode(x, divisor, rounding_mode="trunc")
+
+        class div_by_constant(nn.Module):
+            def forward(self, x):
+                return div()(x, torch.tensor(7.0))
+
+        model = (div() if is_input else div_by_constant()).eval().cuda()
+        x = torch.tensor([3590.0, -3590.0], dtype=torch.float16, device="cuda")
+        inputs = (x, torch.tensor(7.0)) if is_input else (x,)
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, inputs),
+            arg_inputs=list(inputs),
+            min_block_size=1,
+            require_full_compilation=True,
+        )
+        torch.testing.assert_close(compiled(*inputs), model(*inputs), rtol=0, atol=0)
+
+    @parameterized.expand(
+        [
+            (
+                "trunc",
+                lambda x, d: torch.ops.aten.div.Tensor_mode(
+                    x, d, rounding_mode="trunc"
+                ),
+            ),
+            ("fmod", torch.ops.aten.fmod.Tensor),
+            ("remainder", torch.ops.aten.remainder.Tensor),
+        ]
+    )
+    def test_int32_by_0d_int64_tensor_wraps_the_divisor(self, _, op):
+        # A 0-d int64 tensor does not widen an int32 one, so PyTorch divides by 3.
+        class div(nn.Module):
+            def forward(self, x):
+                return op(x, torch.tensor(2**32 + 3))
+
+        inputs = [torch.tensor([7, -7], dtype=torch.int32)]
+        self.run_test(div(), inputs, rtol=0, atol=0)
+
+    def test_trunc_div_of_bool_by_argmax(self):
+        # The engine holds the int64 argmax in int32, and the quotient is still int64,
+        # so the product past 2**31 does not wrap before the division.
+        class div(nn.Module):
+            def forward(self, x, y):
+                quotient = torch.ops.aten.div.Tensor_mode(
+                    x, y.argmax(-1), rounding_mode="trunc"
+                )
+                return quotient * 2**30 * 3 // 2
+
+        inputs = [torch.tensor([True, False]), torch.tensor([[0.0, 1.0], [0.0, 1.0]])]
+        self.run_test(div(), inputs, rtol=0, atol=0, use_dynamo_tracer=True)
+
+    def test_trunc_div_of_bool_buffer_by_argmax(self):
+        # A bool constant is divided as an integer too, so the quotient is int64 like
+        # the argmax, and the product past 2**31 does not wrap.
+        class div(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("mask", torch.tensor([True, False]))
+
+            def forward(self, y):
+                quotient = torch.ops.aten.div.Tensor_mode(
+                    self.mask, y.argmax(-1), rounding_mode="trunc"
+                )
+                return quotient * 2**30 * 3 // 2
+
+        inputs = [torch.tensor([[0.0, 1.0], [0.0, 1.0]])]
+        self.run_test(div(), inputs, rtol=0, atol=0, use_dynamo_tracer=True)
+
+    def test_trunc_div_by_int64_buffer(self):
+        # The quotient of an int32 tensor by an int64 buffer is int64, so times 9 it
+        # does not wrap at 2**31.
+        class div(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("divisor", torch.tensor([1, -1]))
+
+            def forward(self, x):
+                quotient = torch.ops.aten.div.Tensor_mode(
+                    x, self.divisor, rounding_mode="trunc"
+                )
+                return quotient * 9
+
+        inputs = [torch.full((2,), 2**30, dtype=torch.int32)]
+        self.run_test(div(), inputs, rtol=0, atol=0, use_dynamo_tracer=True)
+
+    @parameterized.expand(
+        [
+            ("float16", torch.float16, [3590.0, -3590.0]),
+            ("bfloat16", torch.bfloat16, [900.0, -900.0]),
+        ]
+    )
+    def test_trunc_div_half_by_tensor(self, _, dtype, values):
+        # Unlike a number, a 16-bit tensor divisor gives a quotient rounded to the dtype
+        # before the truncation, so 3590 / 7 gives 513 and 900 / 7 gives 129.
+        if dtype == torch.bfloat16:
+            skip_if_trt_rtx_turing(self, "bfloat16")
+
+        class div(nn.Module):
+            def forward(self, x, y):
+                return torch.ops.aten.div.Tensor_mode(x, y, rounding_mode="trunc")
+
+        x = torch.tensor(values, dtype=dtype)
+        self.run_test(div(), [x, torch.full_like(x, 7)], rtol=0, atol=0)
+
+    def test_trunc_div_keeps_sign_of_zero(self):
+        # -1e-30 / 1e30 rounds to -0.0, -0.0 / 1e30 is -0.0, and the reciprocal shows the
+        # sign of the zero.
+        class div(nn.Module):
+            def forward(self, x):
+                quotient = torch.ops.aten.div.Tensor_mode(
+                    x, 1e30, rounding_mode="trunc"
+                )
+                return torch.ops.aten.reciprocal.default(quotient)
+
+        self.run_test(
+            div(), [torch.tensor([-1e-30, 1e-30, -0.5, -0.0])], rtol=0, atol=0
+        )
+
+    def test_trunc_div_half_by_dynamic_size(self):
+        class div(nn.Module):
+            def forward(self, x):
+                return torch.ops.aten.div.Tensor_mode(
+                    x * 0 + 3590, x.shape[0], rounding_mode="trunc"
+                )
+
+        # The harness runs the max shape, and PyTorch divides by the size 7 in float32,
+        # so 3590 / 7 gives 512 and not 513.
+        input_specs = [
+            Input(min_shape=(2,), opt_shape=(4,), max_shape=(7,), dtype=torch.half),
+        ]
+        self.run_test_with_dynamic_shape(
+            div(), input_specs, rtol=0, atol=0, use_dynamo_tracer=True
+        )
+
+    def test_trunc_div_half_buffer_by_dynamic_size(self):
+        # As with a computed value, PyTorch divides the float16 buffer by the size 7 in
+        # float32, so 3590 / 7 gives 512 and not 513.
+        class div(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("dividend", torch.full((2,), 3590.0).half())
+
+            def forward(self, x):
+                quotient = torch.ops.aten.div.Tensor_mode(
+                    self.dividend, x.shape[0], rounding_mode="trunc"
+                )
+                return quotient + x[:2] * 0
+
+        input_specs = [
+            Input(min_shape=(2,), opt_shape=(4,), max_shape=(7,), dtype=torch.half),
+        ]
+        self.run_test_with_dynamic_shape(
+            div(), input_specs, rtol=0, atol=0, use_dynamo_tracer=True
+        )
+
     def test_div_odd_dynamic_size_gives_float(self):
         class div(nn.Module):
             def forward(self, x):
@@ -166,6 +444,31 @@ class TestDivConverter(DispatchTestCase):
             Input(min_shape=(2, 3), opt_shape=(8, 3), max_shape=(15, 3)),
         ]
         self.run_test_with_dynamic_shape(div(), input_specs, use_dynamo_tracer=True)
+
+    @parameterized.expand(
+        [
+            ("slice", lambda x: x[: x.shape[0] - x.shape[0] % 4]),
+            ("new_ones", lambda x: x.new_ones(x.shape[0] % 4 + 1)),
+        ]
+    )
+    def test_dynamic_size_modulo_a_number_in_a_shape(self, _, compute):
+        # A size modulo a number keeps the shape of a size, so a shape can use it.
+        class mod(nn.Module):
+            def forward(self, x):
+                return compute(x)
+
+        x = torch.randn(10, 3, device="cuda")
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(
+                mod(), (x,), dynamic_shapes=({0: torch.export.Dim.DYNAMIC},)
+            ),
+            arg_inputs=[Input(min_shape=(2, 3), opt_shape=(10, 3), max_shape=(13, 3))],
+            min_block_size=1,
+            require_full_compilation=True,
+        )
+        for n in (10, 7, 13):
+            x = torch.randn(n, 3, device="cuda")
+            torch.testing.assert_close(compiled(x), mod()(x), rtol=0, atol=0)
 
     def test_div_dynamic_size_keeps_half(self):
         class div(nn.Module):
