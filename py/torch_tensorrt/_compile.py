@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import collections.abc
+import contextlib
 import gc
 import importlib
 import inspect
+import keyword
 import logging
+import operator
 import os
 import platform
 import warnings
@@ -16,6 +19,7 @@ from typing import (
     Any,
     Callable,
     Dict,
+    List,
     Literal,
     Optional,
     Sequence,
@@ -26,7 +30,9 @@ from typing import (
 )
 
 import torch
+import torch.utils._pytree as pytree
 from torch.export import ExportedProgram
+from torch.fx.graph import _PyTreeCodeGen, _PyTreeInfo
 from torch_tensorrt._enums import dtype
 from torch_tensorrt._features import ENABLED_FEATURES, needs_cross_compile
 from torch_tensorrt._Input import Input
@@ -61,7 +67,9 @@ if ENABLED_FEATURES.dynamo_frontend:
     from torch_tensorrt.dynamo._tracer import trace as dynamo_trace
     from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
     from torch_tensorrt.dynamo.runtime._offloaded_engines import (
+        offload_engines_for_save,
         offload_engines_to_disk,
+        prepare_engine_offload_dir,
     )
     from torch_tensorrt.dynamo.utils import get_torch_inputs
 
@@ -664,6 +672,69 @@ def load(
         ) from e
 
 
+def _engine_module_as_graph_module(
+    module: "TorchTensorRTModule",
+) -> torch.fx.GraphModule:
+    """Wrap one engine module in a GraphModule shaped like the one partitioning returns, which gives
+    back the model's output structure."""
+    names = list(module.input_binding_names)
+    # FX writes placeholder names into the Python source of forward(), so a binding name such as
+    # "input.1" would not compile, and a crafted one would run as code.
+    if not all(
+        name.isidentifier() and not keyword.iskeyword(name) and name != "self"
+        for name in names
+    ):
+        names = [f"input_{i}" for i in range(len(names))]
+    graph = torch.fx.Graph()
+    engine_inputs = [graph.placeholder(name) for name in names]
+    outputs = graph.call_module("_run_on_acc_0", tuple(engine_inputs))
+    out_spec = getattr(module, "_out_spec", None)
+    if out_spec is None:
+        graph.output(outputs)
+    else:
+        # The engine returns a single output bare and several as a tuple, so (y,) or a dict would be lost.
+        leaves = (
+            [outputs]
+            if out_spec.num_leaves == 1
+            else [
+                graph.call_function(operator.getitem, (outputs, index))
+                for index in range(out_spec.num_leaves)
+            ]
+        )
+        graph.output(tuple(leaves))
+        in_spec = pytree.tree_structure((tuple(names), {}))
+        graph._codegen = _PyTreeCodeGen(_PyTreeInfo(names, in_spec, out_spec))
+    return torch.fx.GraphModule({"_run_on_acc_0": module}, graph)
+
+
+def _dims_marked_dynamic(spec: Any) -> Set[int]:
+    """The dimensions one input's dynamic_shapes entry marks dynamic. None, an int and
+    Dim.STATIC mark a dimension static; static torch_tensorrt.Input objects give empty dicts.
+    """
+    if isinstance(spec, dict):
+        dims = list(spec.items())
+    elif isinstance(spec, (list, tuple)):
+        dims = list(enumerate(spec))
+    else:
+        return set()
+    return {
+        dim
+        for dim, size in dims
+        if not (
+            size is None or isinstance(size, int) or size is torch.export.Dim.STATIC
+        )
+    }
+
+
+def _input_spec(dynamic_shapes: Any, index: int, name: str) -> Any:
+    """The dynamic_shapes entry of one input, keyed by its name or by its position."""
+    if isinstance(dynamic_shapes, dict):
+        return dynamic_shapes.get(name)
+    if isinstance(dynamic_shapes, (list, tuple)) and index < len(dynamic_shapes):
+        return dynamic_shapes[index]
+    return None
+
+
 # The keyword arguments save() consumes only for output_format="executorch",
 # including explicit keyword-only parameters, with their defaults. Keep the
 # unexpected-keyword error's supported set in sync with the accepted options.
@@ -679,6 +750,7 @@ _EXECUTORCH_SAVE_OPTIONS: Dict[str, Any] = {
     "use_cuda_graphs": None,
     "zero_copy_kv": False,
     "external_engine_data": None,
+    "engine_offload_dir": None,
 }
 
 
@@ -704,7 +776,7 @@ def save(
     Save the model to disk in the specified output format.
 
     Arguments:
-        module (Optional(torch.export.ExportedProgram | torch.fx.GraphModule | CudaGraphsTorchTensorRTModule)): Compiled Torch-TensorRT module
+        module (Optional(torch.export.ExportedProgram | torch.fx.GraphModule | TorchTensorRTModule | CudaGraphsTorchTensorRTModule)): Compiled Torch-TensorRT module
         inputs (Union[torch.Tensor, torch_tensorrt.Input]): Torch input tensors or Input specifications
         arg_inputs (Tuple[Union[torch.Tensor, torch_tensorrt.Input], ...]): Same as inputs. Alias for better understanding with kwarg_inputs.
         kwarg_inputs (dict[str, Union[torch.Tensor, torch_tensorrt.Input]]): Optional, kwarg inputs to the module forward function.
@@ -713,6 +785,9 @@ def save(
 
                 Defaults to True, except for ``output_format="executorch"``, where it defaults to False:
                 the compiled graph is lowered as it is, so no example inputs are needed.
+                A single TensorRT engine module, as ``compile(require_full_compilation=True)``
+                returns for a fully supported graph, is always retraced, so it needs example inputs.
+                Give ``torch_tensorrt.Input`` ranges or ``dynamic_shapes`` to keep its shape range.
 
                 For TRT-compiled modules with dynamic shapes, both retrace=True and retrace=False are supported:
 
@@ -790,8 +865,8 @@ def save(
         kwargs: Additional format-specific kwargs. ``partitioners=``,
                 ``compile_specs=``, ``backend_config=``, ``constant_methods=``,
                 ``transform_passes=``, ``compile_config=``, ``generate_etrecord=``,
-                ``weight_streaming_budget_per_engine=``, ``zero_copy_kv=`` and
-                ``external_engine_data=`` are
+                ``weight_streaming_budget_per_engine=``, ``zero_copy_kv=``,
+                ``external_engine_data=`` and ``engine_offload_dir=`` are
                 only used with ``output_format="executorch"``; otherwise they are
                 ignored with a warning. A ``CompileSpec("target_device", ...)`` in
                 ``compile_specs=`` only labels the delegate's inputs and outputs; each
@@ -849,9 +924,51 @@ def save(
                 has a CUDA backend part needs its own directory and
                 ``external_engine_data="aoti_cuda_blob"`` instead. See
                 :func:`torch_tensorrt.executorch.export`.
+                ``engine_offload_dir=`` (default ``None``, Linux only) takes a folder (``~`` is
+                expanded), created if missing but not its parents. Each TensorRT engine is written to a file in a
+                private ``torch_tensorrt_engines_*`` directory inside it and streamed into the
+                program from there. Each engine still passes through host memory once while it
+                is written to its file, but with the C++ runtime the save no longer keeps a
+                copy of every engine.
+                The folder needs room for every engine at once and should be on a disk. The
+                folder and every folder above it must belong to you or root, and others must not
+                be able to write to them unless they have the sticky bit, as ``/tmp`` does.
+                Otherwise the folder is refused, since another user could replace an engine file
+                before the save copies it.
+                The private directory is removed when the save returns or raises, and the folder and
+                its other files stay; a process killed during the save can leave the directory
+                behind. With ``None``, each engine is copied in memory.
     """
     if isinstance(module, CudaGraphsTorchTensorRTModule):
         module = module.compiled_module
+    engine_dynamic_dims: Dict[int, List[int]] = {}
+    if isinstance(module, TorchTensorRTModule):
+        # compile(require_full_compilation=True) returns a fully supported graph as one
+        # engine module. It keeps no graph to save as it is, so it is retraced.
+        if retrace is False:
+            raise ValueError(
+                "This module is a single TensorRT engine, as compile(require_full_compilation=True) "
+                "returns. It has no graph to save without retracing, so leave retrace unset or "
+                "pass retrace=True, and give arg_inputs."
+            )
+        if inputs is None and not arg_inputs and not kwarg_inputs:
+            raise ValueError(
+                "This module is a single TensorRT engine, as compile(require_full_compilation=True) "
+                "returns. save() retraces it, so it needs example inputs: pass arg_inputs as "
+                "torch.Tensor or torch_tensorrt.Input objects."
+            )
+        for index, info in enumerate(
+            (module.symbolic_shape_expressions or {}).get("inputs", [])
+        ):
+            dims = [
+                dim
+                for dim, size in enumerate(info.get("shape_exprs", []))
+                if not isinstance(size, int)
+            ]
+            if dims:
+                engine_dynamic_dims[index] = dims
+        module = _engine_module_as_graph_module(module)
+        retrace = True
     if retrace is None:
         # Match torch_tensorrt.executorch.export, which lowers a compiled GraphModule as it
         # is, so writing a .pte needs no example inputs.
@@ -898,6 +1015,7 @@ def save(
     ]
     executorch_zero_copy_kv = executorch_options["zero_copy_kv"]
     executorch_external_engine_data = executorch_options["external_engine_data"]
+    executorch_engine_offload_dir = executorch_options["engine_offload_dir"]
 
     if output_format not in accepted_formats:
         raise ValueError(
@@ -949,6 +1067,10 @@ def save(
                 "program's data files as <name>.ptd beside it, so one of them could replace "
                 "the program. Use the .pte extension."
             )
+        # The same check the save runs when it lowers, so a folder it cannot use fails before
+        # the export or retrace. Windows ignores the folder.
+        if executorch_engine_offload_dir and platform.system() != "Windows":
+            prepare_engine_offload_dir(executorch_engine_offload_dir)
 
     def _all_are_input_objects(obj: Any) -> bool:
         """Recursively check if all elements in nested collections are Input objects."""
@@ -1053,6 +1175,27 @@ def save(
             _extract_tensor(kwarg_inputs) if kwarg_inputs is not None else {}
         )
 
+    fixed_dims: List[str] = []
+    if engine_dynamic_dims:
+        names = [node.target for node in module.graph.nodes if node.op == "placeholder"]
+        for index, dims in engine_dynamic_dims.items():
+            marked = _dims_marked_dynamic(
+                _input_spec(dynamic_shapes, index, names[index])
+            )
+            fixed_dims += [
+                f"dimension {dim} of {names[index]!r}"
+                for dim in dims
+                if dim not in marked
+            ]
+    if fixed_dims:
+        logger.warning(
+            "This TensorRT engine was built for a range of input shapes, but these dimensions "
+            f"are not marked dynamic: {', '.join(fixed_dims)}. The saved program takes only their "
+            "example sizes. Pass dynamic_shapes, or pass every input in arg_inputs as "
+            "torch_tensorrt.Input(min_shape=..., opt_shape=..., max_shape=...), to keep the range. "
+            "Input ranges are used only when all inputs are torch_tensorrt.Input objects."
+        )
+
     # Extract tensors from Input objects for actual execution
     # When inferring dynamic shapes, use different sizes for args vs kwargs to avoid
     # torch.export detecting spurious equality constraints
@@ -1115,6 +1258,11 @@ def save(
         logger.warning(
             "zero_copy_kv= is only used with output_format='executorch' and will "
             f"be ignored for output_format='{output_format}'."
+        )
+    if executorch_engine_offload_dir and output_format != "executorch":
+        logger.warning(
+            "engine_offload_dir= is only used with output_format='executorch' and "
+            f"will be ignored for output_format='{output_format}'."
         )
     if output_format == "aot_inductor" and platform.system() != "Linux":
         raise ValueError(
@@ -1192,6 +1340,7 @@ def save(
                 use_cuda_graphs=use_cuda_graphs,
                 zero_copy_kv=executorch_zero_copy_kv,
                 external_engine_data=executorch_external_engine_data,
+                engine_offload_dir=executorch_engine_offload_dir,
             )
         else:
             raise RuntimeError(
@@ -1308,6 +1457,7 @@ def save(
                     use_cuda_graphs=use_cuda_graphs,
                     zero_copy_kv=executorch_zero_copy_kv,
                     external_engine_data=executorch_external_engine_data,
+                    engine_offload_dir=executorch_engine_offload_dir,
                 )
             else:
                 raise RuntimeError(
@@ -1434,6 +1584,7 @@ def save(
                     use_cuda_graphs=use_cuda_graphs,
                     zero_copy_kv=executorch_zero_copy_kv,
                     external_engine_data=executorch_external_engine_data,
+                    engine_offload_dir=executorch_engine_offload_dir,
                 )
             else:
                 raise RuntimeError(
@@ -1451,6 +1602,7 @@ def compile_and_save(
     arg_inputs: Optional[Sequence[Input | torch.Tensor]] = None,
     kwarg_inputs: Optional[Dict[str, Any]] = None,
     save_options: Optional[Dict[str, Any]] = None,
+    engine_offload_dir: Optional[Union[str, os.PathLike[str]]] = None,
     **kwargs: Any,
 ) -> None:
     """Compile an ExportedProgram with TensorRT and save it, keeping each engine on disk instead of in
@@ -1464,15 +1616,17 @@ def compile_and_save(
         torch_tensorrt.save(trt_gm, file_path, output_format=output_format, **save_options)
 
     but each engine is written to a file as soon as it is built, so no built engine is held on the GPU
-    or in host memory while the next ones build. With ``output_format="executorch"`` no engine is ever
-    loaded: the save streams each file into the ``.pte`` (or the ``.ptd`` with ``external_engine_data``).
+    or in host memory while the next ones build. With ``output_format="executorch"`` the save streams
+    each file into the ``.pte`` (or the ``.ptd`` with ``external_engine_data``). It loads only an engine
+    marked as needing an output allocator, one at a time, to ask TensorRT whether its outputs have
+    fixed shapes.
     The other formats save each engine from a loaded one, so their engines are loaded once all of them
     are built, and their save needs as much memory as after ``compile``.
 
-    The files go to Torch-TensorRT's cache directory, ``torch_tensorrt_<user>/offloaded_engines`` in the
-    system temporary directory (``TMPDIR``), and are deleted when the call returns. It needs room for
-    every engine at once, and must be on a disk: on a RAM-backed ``tmpfs`` the files take the memory this
-    saves. Linux only, since Windows can't delete a file while it is memory-mapped.
+    The files go to a private directory, made in ``engine_offload_dir`` or by default in the system
+    temporary directory (``TMPDIR``). Only that directory is removed, when the call returns or raises. It
+    needs room for every engine at once, and must be on a disk: on a RAM-backed ``tmpfs`` the files take
+    the memory this saves. Linux only, since Windows can't delete a file while it is memory-mapped.
 
     Arguments:
         exported_program (torch.export.ExportedProgram): The program to compile
@@ -1486,6 +1640,13 @@ def compile_and_save(
         kwarg_inputs (dict[str, Any]): The program's keyword inputs, passed on like ``arg_inputs``
         save_options (dict[str, Any]): Keyword arguments for :func:`torch_tensorrt.save`, such as
             ``external_engine_data`` or ``retrace``
+        engine_offload_dir (Union[str, os.PathLike]): The folder for the engine files (``~`` is expanded),
+            created if missing, but not its parents, and checked before the first build. The files go to
+            a private ``torch_tensorrt_engines_*`` directory inside it, removed when the call returns or
+            raises; a process killed during the call can leave it behind. The folder and anything else
+            in it stay. The folder and every folder above it must belong to you or root, and others must
+            not be able to write to them unless they have the sticky bit, as ``/tmp`` does. Otherwise the
+            folder is refused, since another user could replace an engine file before the program copies it.
         **kwargs: Compilation settings for :func:`torch_tensorrt.dynamo.compile`
     """
     if output_format not in ("exported_program", "aot_inductor", "executorch"):
@@ -1498,22 +1659,38 @@ def compile_and_save(
             "use torch_tensorrt.dynamo.compile and torch_tensorrt.save instead."
         )
     save_kwargs = dict(save_options or {})
+    # The engines are in files from their builds on, so a folder given for the save is the folder for
+    # the whole call. Left in save_options, the save would open a second block, which is refused.
+    save_folder = save_kwargs.pop("engine_offload_dir", None)
+    if save_folder and engine_offload_dir:
+        raise ValueError(
+            "Pass engine_offload_dir to compile_and_save or in save_options, not both."
+        )
+    folder = engine_offload_dir or save_folder
     if output_format != "executorch":
         # These saves re-export the compiled module, so they need its inputs too.
         save_kwargs.setdefault("arg_inputs", arg_inputs)
         save_kwargs.setdefault("kwarg_inputs", kwarg_inputs)
 
-    with offload_engines_to_disk():
+    with offload_engines_to_disk(folder):
         trt_gm = dynamo_compile(
             exported_program, arg_inputs=arg_inputs, kwarg_inputs=kwarg_inputs, **kwargs
         )
-        if output_format != "executorch":
-            # Only an ExecuTorch save streams an engine from its file. The other formats save each
-            # engine from a loaded one.
-            for module in trt_gm.modules():
-                if isinstance(module, TorchTensorRTModule):
-                    module.setup_engine()
-        save(trt_gm, os.fspath(file_path), output_format=output_format, **save_kwargs)
+        try:
+            if output_format != "executorch":
+                # Only an ExecuTorch save streams an engine from its file. The other formats save each
+                # engine from a loaded one.
+                for module in trt_gm.modules():
+                    if isinstance(module, TorchTensorRTModule):
+                        module.setup_engine()
+            save(
+                trt_gm, os.fspath(file_path), output_format=output_format, **save_kwargs
+            )
+        finally:
+            # Its engine modules map the files, which the block removes when it ends. A file deleted
+            # while mapped stays on NFS and keeps the directory from being removed.
+            del trt_gm
+            gc.collect()
 
 
 def _write_external_tensor_data(executorch_program: Any, file_path: str) -> None:
@@ -1600,10 +1777,27 @@ def _save_as_executorch(exp_program: Any, file_path: str, **kwargs: Any) -> None
             "Windows x86-64. "
             "Setup: " + executorch_install_command()
         )
-    try:
-        _lower_and_write_executorch(exp_program, file_path, **kwargs)
-    finally:
-        _release_lowering_caches(exp_program)
+    engine_offload_dir = kwargs.pop("engine_offload_dir", None)
+    # With a folder, each engine goes to a file there and is streamed into the program, so the
+    # save does not keep a copy of every engine. The program must be written before the block
+    # ends, since the files are deleted then.
+    if engine_offload_dir and platform.system() == "Windows":
+        logger.warning(
+            "engine_offload_dir= is ignored on Windows, which can't delete a mapped "
+            "file; each engine is copied in memory."
+        )
+        engine_offload_dir = None
+    keep_engines_in_files = (
+        offload_engines_for_save(engine_offload_dir)
+        if engine_offload_dir
+        else contextlib.nullcontext()
+    )
+    with keep_engines_in_files:
+        # Inside the block, so the engines' mappings are dropped before their files are removed.
+        try:
+            _lower_and_write_executorch(exp_program, file_path, **kwargs)
+        finally:
+            _release_lowering_caches(exp_program)
 
 
 def _lower_and_write_executorch(
