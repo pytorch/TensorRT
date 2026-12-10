@@ -63,7 +63,6 @@ from torch_tensorrt.dynamo._defaults import (
     RELEASE_WEIGHTS_AFTER_BUILD,
     REPLACE_INTERLEAVE_STACK_WITH_CAT,
     REQUIRE_FULL_COMPILATION,
-    REROLL_LOOPS,
     REUSE_CACHED_ENGINES,
     SPARSE_WEIGHTS,
     STRIP_ENGINE_WEIGHTS,
@@ -214,7 +213,6 @@ class CompilationSettings:
         collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Only static shapes are rewritten. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
         convert_antialiased_resize (bool): Run antialiased bilinear and bicubic resize (F.interpolate with antialias=True) in TensorRT instead of PyTorch, so it does not split the graph. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
-        reroll_loops (bool): Detect consecutive isomorphic carry-chained iterations of an unrolled Python ``for`` loop whose body is fully TensorRT-convertible and roll them back into a ``torch.ops.higher_order.scan`` node, which converts to a TensorRT ``ILoop``. Useful for models with unrolled weight-sharing loops (such as flow-matching or diffusion denoising loops) where building one engine for all unrolled steps duplicates the layers and increases build memory and time. Only static shapes are rewritten, and distinct-weight layers are never rolled. Loops containing ``scaled_dot_product_attention`` require ``decompose_attention=True`` because TensorRT does not support fused ``IAttention`` inside an ``ILoop``. Default is False.
         build_route (Optional[str]): TensorRT Global Performance Tuning build route string (space-separated "-knob=value" tokens). None uses the default route. This feature requires TensorRT with Global Performance Tuning enabled; currently unavailable on TensorRT-RTX / Windows.
         tune_build_routes (Optional[str]): Build-route expression for an autotuning sweep that runs each candidate in a spawned child process (e.g. "-slice_fusion=[on|off] -kgen:codegen:cuda_tile=[0|1|2|3]"). None disables tuning.
         tune_build_route_file (Optional[str]): Path to a file with one route token per line (same as "tune_build_routes"). Mutually exclusive with "tune_build_routes".
@@ -319,7 +317,6 @@ class CompilationSettings:
     collapse_high_rank_permutes: bool = COLLAPSE_HIGH_RANK_PERMUTES
     convert_antialiased_resize: bool = CONVERT_ANTIALIASED_RESIZE
     replace_interleave_stack_with_cat: bool = REPLACE_INTERLEAVE_STACK_WITH_CAT
-    reroll_loops: bool = REROLL_LOOPS
     build_route: Optional[str] = BUILD_ROUTE
     tune_build_routes: Optional[str] = TUNE_BUILD_ROUTES
     tune_build_route_file: Optional[str] = TUNE_BUILD_ROUTE_FILE
@@ -419,7 +416,6 @@ class CompilationSettings:
         state.setdefault(
             "replace_interleave_stack_with_cat", REPLACE_INTERLEAVE_STACK_WITH_CAT
         )
-        state.setdefault("reroll_loops", REROLL_LOOPS)
         state.setdefault("fold_shared_kv_attention", FOLD_SHARED_KV_ATTENTION)
         state.setdefault("release_weights_after_build", RELEASE_WEIGHTS_AFTER_BUILD)
         state.setdefault("deduplicate_weights", DEDUPLICATE_WEIGHTS)
@@ -478,7 +474,6 @@ _SETTINGS_TO_BE_ENGINE_INVARIANT = {
     "collapse_high_rank_permutes",
     "convert_antialiased_resize",
     "replace_interleave_stack_with_cat",
-    "reroll_loops",
 }
 
 

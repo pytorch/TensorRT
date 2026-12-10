@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
-from typing import Any, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 import numpy as np
 import tensorrt as trt
@@ -14,6 +14,56 @@ from torch_tensorrt.dynamo.conversion.converter_utils import (
     get_trt_tensor,
     set_layer_name,
 )
+
+
+def _recurrences(
+    ctx: ConversionContext,
+    loop: trt.ILoop,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    init: Sequence[Any],
+) -> List[trt.IRecurrenceLayer]:
+    recurrences = []
+    for i, value in enumerate(init):
+        tensor = get_trt_tensor(ctx, value, f"{name}_init_{i}", min_rank=0)
+        recurrence = loop.add_recurrence(tensor)
+        set_layer_name(recurrence, target, f"{name}_carry_{i}", source_ir)
+        recurrences.append(recurrence)
+    return recurrences
+
+
+def _invariants(ctx: ConversionContext, name: str, inputs: Sequence[Any]) -> List[Any]:
+    # Invariant tensors may be constants in the outer graph but converters in the
+    # loop body can still require ITensors.
+    return [
+        (
+            get_trt_tensor(ctx, value, f"{name}_input_{i}", min_rank=0)
+            if isinstance(value, torch.Tensor)
+            else value
+        )
+        for i, value in enumerate(inputs)
+    ]
+
+
+def _last_values(
+    ctx: ConversionContext,
+    loop: trt.ILoop,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    recurrences: Sequence[trt.IRecurrenceLayer],
+    next_values: Sequence[Any],
+) -> List[TRTTensor]:
+    results = []
+    for i, (recurrence, value) in enumerate(zip(recurrences, next_values, strict=True)):
+        tensor = get_trt_tensor(ctx, value, f"{name}_next_carry_{i}", min_rank=0)
+        recurrence.set_input(1, tensor)
+        # LAST_VALUE must read a recurrence output, including at zero iterations.
+        last = loop.add_loop_output(recurrence.get_output(0), trt.LoopOutput.LAST_VALUE)
+        set_layer_name(last, target, f"{name}_last_{i}", source_ir)
+        results.append(last.get_output(0))
+    return results
 
 
 def scan(
@@ -43,13 +93,7 @@ def scan(
     loop = ctx.net.add_loop()
     loop.add_trip_limit(trip_limit, trt.TripLimit.COUNT)
 
-    recurrences = []
-    for i, value in enumerate(init):
-        if not isinstance(value, TRTTensor):
-            value = get_trt_tensor(ctx, value, f"{name}_init_{i}")
-        recurrence = loop.add_recurrence(value)
-        set_layer_name(recurrence, target, f"{name}_carry_{i}", source_ir)
-        recurrences.append(recurrence)
+    recurrences = _recurrences(ctx, loop, target, source_ir, name, init)
     rows = []
     for i, value in enumerate(xs):
         if not isinstance(value, TRTTensor):
@@ -61,30 +105,15 @@ def scan(
     from torch_tensorrt.dynamo.conversion._SubgraphInterpreter import convert_subgraph
 
     carries = [recurrence.get_output(0) for recurrence in recurrences]
-    # A converter in the body may take only tensors of the network, such as for a constant the main graph
-    # would have folded but the body reads as an input.
-    invariants = [
-        (
-            value
-            if isinstance(value, TRTTensor) or not isinstance(value, torch.Tensor)
-            else get_trt_tensor(ctx, value, f"{name}_input_{i}")
-        )
-        for i, value in enumerate(additional_inputs)
-    ]
+    invariants = _invariants(ctx, name, additional_inputs)
     outputs = convert_subgraph(
         ctx, combine_fn, [*carries, *rows, *invariants], f"{name}_body"
     )
     next_carries, ys = outputs[: len(carries)], outputs[len(carries) :]
 
-    results = []
-    for i, (recurrence, value) in enumerate(zip(recurrences, next_carries)):
-        if not isinstance(value, TRTTensor):
-            value = get_trt_tensor(ctx, value, f"{name}_next_carry_{i}")
-        recurrence.set_input(1, value)
-        # TensorRT takes a last value only from a recurrence, which ends holding the last step's carry.
-        last = loop.add_loop_output(recurrence.get_output(0), trt.LoopOutput.LAST_VALUE)
-        set_layer_name(last, target, f"{name}_last_{i}", source_ir)
-        results.append(last.get_output(0))
+    results = _last_values(
+        ctx, loop, target, source_ir, name, recurrences, next_carries
+    )
     for i, value in enumerate(ys):
         if not isinstance(value, TRTTensor):
             value = get_trt_tensor(ctx, value, f"{name}_y_{i}")
@@ -93,3 +122,31 @@ def scan(
         set_layer_name(stacked, target, f"{name}_ys_{i}", source_ir)
         results.append(stacked.get_output(0))
     return tuple(results)
+
+
+def while_loop(
+    ctx: ConversionContext,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    cond_fn: torch.fx.GraphModule,
+    body_fn: torch.fx.GraphModule,
+    init: Sequence[Any],
+    additional_inputs: Sequence[Any],
+) -> Tuple[TRTTensor, ...]:
+    """Evaluate the scalar condition on the current carries before each body execution."""
+    from torch_tensorrt.dynamo.conversion._SubgraphInterpreter import convert_subgraph
+
+    loop = ctx.net.add_loop()
+    recurrences = _recurrences(ctx, loop, target, source_ir, name, init)
+    operands = [
+        *(r.get_output(0) for r in recurrences),
+        *_invariants(ctx, name, additional_inputs),
+    ]
+    (condition,) = convert_subgraph(ctx, cond_fn, operands, f"{name}_cond")
+    predicate = get_trt_tensor(ctx, condition, f"{name}_predicate", min_rank=0)
+    loop.add_trip_limit(predicate, trt.TripLimit.WHILE)
+    next_values = convert_subgraph(ctx, body_fn, operands, f"{name}_body")
+    return tuple(
+        _last_values(ctx, loop, target, source_ir, name, recurrences, next_values)
+    )

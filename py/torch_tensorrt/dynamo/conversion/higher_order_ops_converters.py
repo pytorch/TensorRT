@@ -26,13 +26,14 @@ def _fetch_attr(mod: torch.nn.Module, target: str) -> Any:
     return cur
 
 
-def _branch_modules(node: Node) -> Optional[List[torch.fx.GraphModule]]:
-    """Return the true/false GraphModules captured on a higher_order.cond node."""
+def _subgraph_modules(
+    node: Node, start: int, end: int
+) -> Optional[List[torch.fx.GraphModule]]:
     gm = node.graph.owning_module
-    if gm is None or len(node.args) < 3:
+    if gm is None or len(node.args) < end:
         return None
     branches: List[torch.fx.GraphModule] = []
-    for arg in node.args[1:3]:
+    for arg in node.args[start:end]:
         if not isinstance(arg, Node) or arg.op != "get_attr":
             return None
         try:
@@ -133,7 +134,7 @@ def cond_capability_validator(
 ) -> bool:
     """Support cond only when both branch graphs are fully TRT-convertible."""
     del settings
-    branches = _branch_modules(node)
+    branches = _subgraph_modules(node, 1, 3)
     if not branches:
         return False
     return all(_subgraph_is_supported(branch) for branch in branches)
@@ -144,15 +145,8 @@ def scan_capability_validator(
 ) -> bool:
     """Support scan when its body is fully TRT-convertible and it runs a fixed, nonzero number of steps."""
     del settings
-    gm = node.graph.owning_module
-    combine = node.args[0] if node.args else None
-    if gm is None or not isinstance(combine, Node) or combine.op != "get_attr":
-        return False
-    try:
-        body = _fetch_attr(gm, str(combine.target))
-    except AttributeError:
-        return False
-    if not isinstance(body, torch.fx.GraphModule) or not _subgraph_is_supported(body):
+    bodies = _subgraph_modules(node, 0, 1)
+    if not bodies or not _subgraph_is_supported(bodies[0]):
         return False
     xs = node.args[2]
     if not isinstance(xs, (list, tuple)) or not xs:
@@ -187,6 +181,53 @@ def higher_order_ops_scan(
         init=args[1],
         xs=args[2],
         additional_inputs=args[3] if len(args) > 3 else (),
+    )
+
+
+def while_loop_capability_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    """Support a scalar Boolean condition and tensor-only carried state."""
+    del settings
+    subgraphs = _subgraph_modules(node, 0, 2)
+    if not subgraphs or len(node.args) != 4:
+        return False
+    carries = node.args[2]
+    if (
+        not isinstance(carries, (tuple, list))
+        or not carries
+        or not all(
+            isinstance(x, Node) and isinstance(x.meta.get("val"), torch.Tensor)
+            for x in carries
+        )
+    ):
+        return False
+    condition = next(n for n in subgraphs[0].graph.nodes if n.op == "output").args[0]
+    if isinstance(condition, (tuple, list)) and len(condition) == 1:
+        condition = condition[0]
+    pred = condition.meta.get("val") if isinstance(condition, Node) else None
+    return (
+        isinstance(pred, torch.Tensor)
+        and pred.dtype == torch.bool
+        and pred.ndim == 0
+        and all(_subgraph_is_supported(graph) for graph in subgraphs)
+    )
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.higher_order.while_loop,
+    capability_validator=while_loop_capability_validator,
+)
+def higher_order_ops_while_loop(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    del kwargs
+    return impl.loop.while_loop(
+        ctx, target, SourceIR.UNKNOWN, name, args[0], args[1], args[2], args[3]
     )
 
 

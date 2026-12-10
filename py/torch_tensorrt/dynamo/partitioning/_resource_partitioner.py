@@ -200,7 +200,14 @@ class ResourcePartitioner(_SplitterBase):  # type: ignore
                 nodes.append(node)
                 # A loop starts an engine: TensorRT can fail to build a loop in the same engine as the
                 # layers that make its inputs (MyelinCheckException in ssa_validation).
-                if node.target is torch.ops.higher_order.scan and subgraphs[-1].nodes:
+                if (
+                    node.target
+                    in (
+                        torch.ops.higher_order.scan,
+                        torch.ops.higher_order.while_loop,
+                    )
+                    and subgraphs[-1].nodes
+                ):
                     subgraphs.append(Subgraph(is_acc=True, nodes=[]))
                 subgraphs[-1].nodes.append(node)
         self.fusion_patterns = get_node_in_fusion_pattern(self.module.graph)

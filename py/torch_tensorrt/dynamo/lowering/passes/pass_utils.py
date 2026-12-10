@@ -97,7 +97,7 @@ def clean_up_graph_after_modifications(
 def iter_control_flow_subgraphs(
     gm: torch.fx.GraphModule,
 ) -> List[torch.fx.GraphModule]:
-    """Return GraphModules used as torch.cond true/false branches and as scan bodies.
+    """Return GraphModules used by conditionals, scans, and while loops.
 
     Nested subgraphs are not flattened here; callers that recurse (e.g.
     post_lowering) will visit them when processing each returned module.
@@ -109,6 +109,7 @@ def iter_control_flow_subgraphs(
         for op, positions in (
             (getattr(higher_order, "cond", None), slice(1, 3)),
             (getattr(higher_order, "scan", None), slice(0, 1)),
+            (getattr(higher_order, "while_loop", None), slice(0, 2)),
         )
         if op is not None
     }

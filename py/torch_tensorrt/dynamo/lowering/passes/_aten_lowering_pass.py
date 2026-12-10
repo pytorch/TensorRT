@@ -58,7 +58,6 @@ from .repair_input_as_output import repair_input_as_output
 from .replace_fused_rms_norm import replace_fused_rms_norm
 from .replace_interleave_stack_with_cat import replace_interleave_stack_with_cat
 from .replace_max_pool_with_indices import replace_max_pool_with_indices
-from .reroll_loops import reroll_loops
 from .reset_folded_constructors import reset_folded_constructors
 from .rule_based_autocast import rule_based_autocast
 from .split_sequence_first_attention_heads import split_sequence_first_attention_heads
@@ -227,9 +226,6 @@ def post_lowering(
             if module is branch:
                 gm.set_submodule(name, lowered)
 
-    if settings.reroll_loops:
-        gm = reroll_loops(gm, settings)
-
     return gm
 
 
@@ -374,7 +370,7 @@ def pre_export_lowering(
             settings._autocast_refit = refit
         if iter_control_flow_subgraphs(ep.graph_module):
             raise RuntimeError(
-                "Autocast does not support models with torch.cond or scan yet: it would cast every "
+                "Autocast does not support models with torch.cond, scan, or while_loop yet: it would cast every "
                 "operand of the op, integers included, to the low precision type, and "
                 "calibration records values only in the main graph."
             )
@@ -394,35 +390,46 @@ def pre_export_lowering(
         _construct_empty_constants(sub)
         # run_decompositions retraces the subgraph's code, not its graph.
         sub.recompile()
-    _lift_scan_constants(ep)
+    _lift_loop_constants(ep)
     return ep
 
 
-def _lift_scan_constants(ep: torch.export.ExportedProgram) -> None:
-    """Pass each tensor constant of a scan body to the scan as an input, from a constant of the program.
+def _lift_loop_constants(ep: torch.export.ExportedProgram) -> None:
+    """Pass tensor constants in loop subgraphs as additional inputs.
 
-    run_decompositions can't functionalize a tensor constant in a scan body, but it lifts the program's own.
+    run_decompositions can't functionalize tensor constants in loop subgraphs.
+    A while loop's condition and body must both accept the same input list.
     """
-    scan_op = getattr(getattr(torch.ops, "higher_order", None), "scan", None)
+    subgraph_count = {
+        torch.ops.higher_order.scan: 1,
+        torch.ops.higher_order.while_loop: 2,
+    }
     gm = ep.graph_module
     specs = ep.graph_signature.input_specs
-    if scan_op is None:
-        return
-    for node in [n for n in gm.graph.nodes if n.target is scan_op]:
-        body = gm.get_submodule(str(node.args[0].target))
+    for node in [n for n in gm.graph.nodes if n.target in subgraph_count]:
+        bodies = []
+        for arg in node.args[: subgraph_count[node.target]]:
+            assert isinstance(arg, torch.fx.Node) and arg.op == "get_attr"
+            body = gm.get_submodule(str(arg.target))
+            assert isinstance(body, torch.fx.GraphModule)
+            bodies.append(body)
         constants = [
-            n
+            (i, n)
+            for i, body in enumerate(bodies)
             for n in body.graph.nodes
             if n.op == "get_attr"
             and isinstance(getattr(body, str(n.target), None), torch.Tensor)
         ]
         if not constants:
             continue
-        last_input = [n for n in body.graph.nodes if n.op == "placeholder"][-1]
+        last_inputs = [
+            [n for n in body.graph.nodes if n.op == "placeholder"][-1]
+            for body in bodies
+        ]
         lifted = []
-        for constant in constants:
-            value = getattr(body, str(constant.target))
-            target = f"{node.name}_{constant.target}"
+        for owner, constant in constants:
+            value = getattr(bodies[owner], str(constant.target))
+            target = f"{node.name}_{owner}_{constant.target}"
             # The program's constants come before its user inputs, in the graph as in the signature.
             index = next(
                 (i for i, s in enumerate(specs) if s.kind == InputKind.USER_INPUT),
@@ -443,16 +450,21 @@ def _lift_scan_constants(ep: torch.export.ExportedProgram) -> None:
                 ),
             )
             ep.constants[target] = value
-            with body.graph.inserting_after(last_input):
-                inner = body.graph.placeholder(f"lifted_{constant.target}")
-            inner.meta = dict(constant.meta)
-            last_input = inner
-            constant.replace_all_uses_with(inner)
-            body.graph.erase_node(constant)
-            _delete_unread_attr(body, str(constant.target))
+            for i, body in enumerate(bodies):
+                with body.graph.inserting_after(last_inputs[i]):
+                    inner = body.graph.placeholder(f"lifted_{target}")
+                inner.meta = dict(constant.meta)
+                last_inputs[i] = inner
+                if i == owner:
+                    constant.replace_all_uses_with(inner)
+                    body.graph.erase_node(constant)
+                    _delete_unread_attr(body, str(constant.target))
             lifted.append(outer)
-        node.args = (*node.args[:3], (*node.args[3], *lifted))
-        body.recompile()
+        additional = node.args[3]
+        assert isinstance(additional, (tuple, list))
+        node.args = (*node.args[:3], (*additional, *lifted))
+        for body in bodies:
+            body.recompile()
     gm.recompile()
 
 
