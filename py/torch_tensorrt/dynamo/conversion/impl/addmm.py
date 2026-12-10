@@ -29,6 +29,9 @@ def addmm(
         mm = impl.elementwise.mul(
             ctx, target, SourceIR.ATEN, f"{name}_mul_alpha", mm, alpha
         )
+    # PyTorch ignores the input at beta=0, so inf or NaN in it must not reach the sum.
+    if beta == 0:
+        return mm
     if beta != 1:
         input = impl.elementwise.mul(
             ctx, target, SourceIR.ATEN, f"{name}_mul_beta", input, beta

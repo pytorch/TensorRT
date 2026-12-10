@@ -528,11 +528,37 @@ Graph Partitioning
        engine boundary. Only static shapes are rewritten. Fewer, larger engines can
        need much more time and memory to build and to run, so measure it.
    * - ``convert_antialiased_resize``
-     - ``False``
-     - Run antialiased bilinear and bicubic resize (``F.interpolate`` with
-       ``antialias=True``) in TensorRT instead of PyTorch, so it does not split the
-       graph. Only static input and output heights and widths and floating-point
-       inputs are converted. Some sizes run slower than in PyTorch, so measure it.
+     - ``None``
+     - Which antialiased resizes (``F.interpolate`` with ``antialias=True``) run in
+       TensorRT instead of PyTorch, so they do not split the graph. ``None`` converts
+       float32 bilinear downscales with at most 6 input pixels per output pixel along
+       each axis (up to about 3x), except one that depends on another antialiased
+       resize that converts with no convolution or ``torch.matmul`` between them, since
+       TensorRT can fuse the two into one kernel that builds and runs slowly. It also
+       keeps a resize in PyTorch when its output, directly or through pointwise
+       operations, is read by anything other than the graph output, a convolution,
+       another resize of the same kind, a Linear over the channels after
+       ``permute(0, 2, 3, 1)`` or a matrix multiply along the height that takes the
+       resize after ``permute(0, 1, 3, 2)`` as its left operand, since TensorRT can
+       fuse it into a matrix multiply along the width and round differently. It
+       converts no upscales, nothing on TensorRT-RTX, in hardware-compatible,
+       version-compatible or Windows cross-compiled engines, or with
+       ``optimization_level``, ``tiling_optimization_level``, ``l2_limit_for_tiling``,
+       ``build_route``, ``tune_build_routes`` or ``tune_build_route_file`` changed from
+       their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs
+       other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson
+       Orin and H100), where it logs that once. Its output matched PyTorch's CUDA
+       kernel bit for bit on H100, A10G and Jetson AGX Orin. ``True`` converts every
+       bilinear and bicubic resize, float64 ones only with ``truncate_double=True``,
+       and computes in float32. float32 inputs can then differ from PyTorch by a few
+       float32 roundings, enough to change a value that is rounded to an integer
+       afterwards, and float16 and bfloat16 inputs can differ at their own precision,
+       since PyTorch's kernel rounds its weights and its first pass to the input dtype.
+       ``False`` keeps them all in PyTorch, as does listing the operator, such as
+       ``torch.ops.aten._upsample_bilinear2d_aa.default``, in ``torch_executed_ops``;
+       use either to get PyTorch's exact output, for example before rounding to uint8.
+       Only static input and output heights and widths and floating-point inputs are
+       converted. Some sizes run slower than in PyTorch, so measure it.
    * - ``replace_interleave_stack_with_cat``
      - ``False``
      - Write a stack whose only user is a reshape that merges the new axis into a

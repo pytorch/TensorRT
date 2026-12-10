@@ -32,6 +32,7 @@ from torch_tensorrt._utils import (
     is_tensorrt_version_supported,
     trt_rtx_targets_turing,
 )
+from torch_tensorrt.dynamo import _defaults
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion import impl
@@ -5053,26 +5054,20 @@ def aten_ops_adaptive_max_poolNd(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    input, output_size = args[0], args[1]
-    spatial_rank = len(output_size)
-    # The bins come from the static spatial sizes the validator checked. TensorRT can
-    # still see -1 for a size it cannot infer, such as a crop with a dynamic start.
-    if any(size == -1 for size in input.shape[-spatial_rank:]):
-        spatial_size = ctx.current_node.args[0].meta["val"].shape[-spatial_rank:]
-        input = impl.shuffle.reshape(
-            ctx,
-            target,
-            SourceIR.ATEN,
-            f"{name}_static_spatial_size",
-            input,
-            [0] * (len(input.shape) - spatial_rank) + list(spatial_size),
-        )
+    output_size = args[1]
     output = impl.pool.adaptive_max_poolNd(
         ctx,
         target,
         source_ir=SourceIR.ATEN,
         name=name,
-        input=input,
+        input=impl.shuffle.check_static_size_and_reshape(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            name,
+            args[0],
+            ctx.current_node.args[0].meta["val"].shape[-len(output_size) :],
+        ),
         output_size=output_size,
     )
     return output, None
@@ -5366,6 +5361,66 @@ def aten_ops_addmm(
     )
 
 
+def addmm_activation_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    input_val, mat1_val, mat2_val = (
+        arg.meta.get("val", arg.meta.get("tensor_meta")) for arg in node.args[:3]
+    )
+    if input_val is None or mat1_val is None or mat2_val is None:
+        return False
+    # Without truncate_double, a float64 engine input does not match the graph.
+    if input_val.dtype == torch.float64 and not (settings and settings.truncate_double):
+        return False
+    # The addmm helper cannot build an empty product, and with an empty inner dimension
+    # PyTorch's CUDA op returns the bias without the activation. A symbolic inner
+    # dimension, such as one from a boolean mask, can be 0 at run time.
+    if not isinstance(mat1_val.shape[1], int) or any(
+        isinstance(size, int) and size == 0
+        for size in (*mat1_val.shape, *mat2_val.shape)
+    ):
+        return False
+    return gemm_capability_validator(node, settings)
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten._addmm_activation.default,
+    capability_validator=addmm_activation_validator,
+    supports_dynamic_shapes=True,
+)
+@enforce_tensor_types(
+    {
+        0: (TRTTensor,),
+        1: (np.ndarray, torch.Tensor, TRTTensor),
+        2: (np.ndarray, torch.Tensor, TRTTensor),
+    }
+)
+def aten_ops_addmm_activation(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    out = impl.addmm.addmm(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        f"{name}_addmm",
+        args[0],
+        args[1],
+        args[2],
+        beta=kwargs.get("beta", 1),
+        alpha=kwargs.get("alpha", 1),
+    )
+    if kwargs.get("use_gelu", False):
+        # PyTorch's CUDA op applies the tanh approximation of GELU at every beta.
+        return impl.activation.gelu(
+            ctx, target, SourceIR.ATEN, f"{name}_gelu", out, "tanh"
+        )
+    return impl.activation.relu(ctx, target, SourceIR.ATEN, f"{name}_relu", out)
+
+
 @dynamo_tensorrt_converter(
     torch.ops.aten.constant_pad_nd.default, supports_dynamic_shapes=True
 )
@@ -5600,13 +5655,116 @@ def aten_ops_upsample_bicubic2d(
     )
 
 
-def antialiased_upsample_validator(
-    node: Node, settings: Optional[CompilationSettings] = None
+def _feeds_on_converted_antialiased_resize(
+    node: Node, converted: Dict[Node, bool]
 ) -> bool:
-    # Opt-in: PyTorch's kernel is correct too, and faster for some sizes.
-    if settings is None or not settings.convert_antialiased_resize:
+    seen: set[Node] = set()
+    pending = list(node.all_input_nodes)
+    while pending:
+        source = pending.pop()
+        if source in seen:
+            continue
+        seen.add(source)
+        if source.target in (
+            torch.ops.aten.convolution.default,
+            torch.ops.aten.matmul.default,
+        ):
+            continue
+        if source in converted:
+            if converted[source]:
+                return True
+            # A resize kept in PyTorch splits the graph, so nothing before it can fuse.
+            continue
+        pending.extend(source.all_input_nodes)
+    return False
+
+
+def _depends_on_converted_antialiased_resize(
+    node: Node, settings: Optional[CompilationSettings]
+) -> bool:
+    # Each earlier resize is decided once, in graph order, from the decisions before it.
+    # Validating it again from every later resize takes exponential time and recursion.
+    converted: Dict[Node, bool] = {}
+    for earlier in node.graph.nodes:
+        if earlier is node:
+            break
+        if getattr(earlier.target, "overloadpacket", None) in (
+            torch.ops.aten._upsample_bilinear2d_aa,
+            torch.ops.aten._upsample_bicubic2d_aa,
+        ):
+            converted[earlier] = _antialiased_resize_converts_alone(
+                earlier, settings
+            ) and not _feeds_on_converted_antialiased_resize(earlier, converted)
+    return _feeds_on_converted_antialiased_resize(node, converted)
+
+
+def antialias_default_supported() -> bool:
+    """Returns whether convert_antialiased_resize=None can convert here: with TensorRT,
+    not TensorRT-RTX, of a major and minor version in
+    DEFAULT_ANTIALIAS_TENSORRT_VERSIONS, on a GPU of a compute capability in
+    DEFAULT_ANTIALIAS_COMPUTE_CAPABILITIES. Its output was measured to match PyTorch's
+    only there.
+    """
+    import tensorrt as trt
+
+    return (
+        not ENABLED_FEATURES.tensorrt_rtx
+        and ".".join(trt.__version__.split(".")[:2])
+        in impl.upsample.DEFAULT_ANTIALIAS_TENSORRT_VERSIONS
+        and torch.cuda.is_available()
+        and torch.cuda.get_device_capability()
+        in impl.upsample.DEFAULT_ANTIALIAS_COMPUTE_CAPABILITIES
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _log_antialias_default_unsupported() -> None:
+    import tensorrt as trt
+
+    capability = (
+        torch.cuda.get_device_capability() if torch.cuda.is_available() else None
+    )
+    rtx = "-RTX" if ENABLED_FEATURES.tensorrt_rtx else ""
+    _LOGGER.info(
+        "convert_antialiased_resize=None keeps antialiased resizes in PyTorch with "
+        f"TensorRT{rtx} {trt.__version__} on compute capability {capability}, where "
+        "its output was not measured. Set it to True to convert them."
+    )
+
+
+def _antialiased_resize_converts_alone(
+    node: Node, settings: Optional[CompilationSettings]
+) -> bool:
+    convert = None if settings is None else settings.convert_antialiased_resize
+    if convert is not None and not convert:
         _LOGGER.debug(
-            "antialiased resize runs in PyTorch unless convert_antialiased_resize=True"
+            "antialiased resize runs in PyTorch with convert_antialiased_resize=False"
+        )
+        return False
+    if convert is None and not antialias_default_supported():
+        _log_antialias_default_unsupported()
+        return False
+    # These engines can run on other GPUs or TensorRT versions, and these build settings
+    # can pick other kernels, where the default's output was not measured.
+    if (
+        convert is None
+        and settings is not None
+        and (
+            settings.hardware_compatible
+            or settings.version_compatible
+            or settings.enable_cross_compile_for_windows
+            or settings.optimization_level != _defaults.OPTIMIZATION_LEVEL
+            or settings.tiling_optimization_level != _defaults.TILING_OPTIMIZATION_LEVEL
+            or settings.l2_limit_for_tiling != _defaults.L2_LIMIT_FOR_TILING
+            or settings.build_route != _defaults.BUILD_ROUTE
+            or settings.tune_build_routes != _defaults.TUNE_BUILD_ROUTES
+            or settings.tune_build_route_file != _defaults.TUNE_BUILD_ROUTE_FILE
+        )
+    ):
+        _LOGGER.debug(
+            "antialiased resize runs in PyTorch in hardware-compatible, "
+            "version-compatible and Windows engines and with non-default build "
+            "settings unless convert_antialiased_resize=True"
         )
         return False
     meta = node.args[0].meta
@@ -5620,7 +5778,19 @@ def antialiased_upsample_validator(
             "antialiased resize of an integer input is not supported, falling back"
         )
         return False
-    if input_val.dtype == torch.float64 and not settings.truncate_double:
+    # Half-precision inputs round differently from the kernel, and bicubic stays opt-in.
+    if convert is None and (
+        node.target != torch.ops.aten._upsample_bilinear2d_aa.default
+        or input_val.dtype != torch.float32
+    ):
+        _LOGGER.debug(
+            "antialiased resize other than float32 bilinear runs in PyTorch unless "
+            "convert_antialiased_resize=True"
+        )
+        return False
+    if input_val.dtype == torch.float64 and not (
+        settings is not None and settings.truncate_double
+    ):
         _LOGGER.debug(
             "antialiased resize of a float64 input needs truncate_double=True, "
             "falling back"
@@ -5631,6 +5801,84 @@ def antialiased_upsample_validator(
         _LOGGER.debug(
             "antialiased resize needs a static height, width and output size, "
             "falling back"
+        )
+        return False
+    if convert is None:
+        scales = (args_bounds_check(node.args, 3), args_bounds_check(node.args, 4))
+        for n, out, scale in zip(input_val.shape[-2:], node.args[1], scales):
+            if not impl.upsample.antialias_converts_by_default(
+                n, out, node.args[2], scale
+            ):
+                _LOGGER.debug(
+                    "antialiased bilinear upscale, or downscale with more than "
+                    f"{impl.upsample.DEFAULT_MAX_ANTIALIAS_TAPS} taps per output pixel, "
+                    "runs in PyTorch unless convert_antialiased_resize=True"
+                )
+                return False
+    # TensorRT can fuse the resize into what reads it and round differently, as into a
+    # matmul along the width, also through a pointwise op such as relu. So by default
+    # each reader, past pointwise ops, must be of a kind measured exact: an output, a
+    # resize, a convolution, or, after a permute, a Linear over the channels or a matmul
+    # along the height. The check runs again on the engine's own graph, where a reader
+    # left in PyTorch is an output, so the permute may feed an output too.
+    readers, seen = list(node.users), set()
+    while convert is None and readers:
+        user = readers.pop()
+        if user in seen:
+            continue
+        seen.add(user)
+        if torch.Tag.pointwise in getattr(user.target, "tags", ()):
+            readers.extend(user.users)
+        elif not (
+            user.op == "output"
+            or user.target in (node.target, torch.ops.aten.convolution.default)
+            or (
+                user.target == torch.ops.aten.permute.default
+                and (
+                    (
+                        list(user.args[1]) == [0, 2, 3, 1]
+                        and all(
+                            u.op == "output"
+                            or u.target == torch.ops.aten.linear.default
+                            for u in user.users
+                        )
+                    )
+                    or (
+                        list(user.args[1]) == [0, 1, 3, 2]
+                        and all(
+                            u.op == "output"
+                            or (
+                                u.target == torch.ops.aten.matmul.default
+                                and u.args[0] is user
+                            )
+                            for u in user.users
+                        )
+                    )
+                )
+            )
+        ):
+            _LOGGER.debug(
+                "antialiased resize read by an operation not measured to keep its "
+                "output exact runs in PyTorch unless convert_antialiased_resize=True"
+            )
+            return False
+    return True
+
+
+def antialiased_upsample_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    if not _antialiased_resize_converts_alone(node, settings):
+        return False
+    # TensorRT can fuse a resize with an earlier one it depends on into one kernel that
+    # builds and runs slowly, also across pointwise operations. Across a convolution or
+    # a matrix multiply it does not, so the check does not look past those.
+    if (
+        settings is None or settings.convert_antialiased_resize is None
+    ) and _depends_on_converted_antialiased_resize(node, settings):
+        _LOGGER.debug(
+            "antialiased resize that depends on another converted antialiased "
+            "resize runs in PyTorch unless convert_antialiased_resize=True"
         )
         return False
     return True
@@ -5658,12 +5906,16 @@ def aten_ops_upsample_antialias(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    meta = ctx.current_node.args[0].meta
+    input_val = meta.get("val", meta.get("tensor_meta"))
     return impl.upsample.upsample_antialias(
         ctx,
         target,
         SourceIR.ATEN,
         name,
-        args[0],
+        impl.shuffle.check_static_size_and_reshape(
+            ctx, target, SourceIR.ATEN, name, args[0], input_val.shape[-2:]
+        ),
         size=args[1],
         align_corners=args[2],
         scales=(args_bounds_check(args, 3), args_bounds_check(args, 4)),
@@ -5672,6 +5924,9 @@ def aten_ops_upsample_antialias(
             if target == torch.ops.aten._upsample_bilinear2d_aa.default
             else "bicubic"
         ),
+        # A float64 input arrives here truncated to float32, but ATen computes its
+        # weights in float64.
+        float64_weights=input_val.dtype == torch.float64,
     )
 
 
