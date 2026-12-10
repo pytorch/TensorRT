@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=b8a5975c"></script>
+    <script src="../../_static/documentation_options.js?v=631eb3b4"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -1158,11 +1158,37 @@ engine boundary. Only static shapes are rewritten. Fewer, larger engines can
 need much more time and memory to build and to run, so measure it.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
-<td><p>Run antialiased bilinear and bicubic resize (<code class="docutils literal notranslate"><span class="pre">F.interpolate</span></code> with
-<code class="docutils literal notranslate"><span class="pre">antialias=True</span></code>) in TensorRT instead of PyTorch, so it does not split the
-graph. Only static input and output heights and widths and floating-point
-inputs are converted. Some sizes run slower than in PyTorch, so measure it.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p>Which antialiased resizes (<code class="docutils literal notranslate"><span class="pre">F.interpolate</span></code> with <code class="docutils literal notranslate"><span class="pre">antialias=True</span></code>) run in
+TensorRT instead of PyTorch, so they do not split the graph. <code class="docutils literal notranslate"><span class="pre">None</span></code> converts
+float32 bilinear downscales with at most 6 input pixels per output pixel along
+each axis (up to about 3x), except one that depends on another antialiased
+resize that converts with no convolution or <code class="docutils literal notranslate"><span class="pre">torch.matmul</span></code> between them, since
+TensorRT can fuse the two into one kernel that builds and runs slowly. It also
+keeps a resize in PyTorch when its output, directly or through pointwise
+operations, is read by anything other than the graph output, a convolution,
+another resize of the same kind, a Linear over the channels after
+<code class="docutils literal notranslate"><span class="pre">permute(0,</span> <span class="pre">2,</span> <span class="pre">3,</span> <span class="pre">1)</span></code> or a matrix multiply along the height that takes the
+resize after <code class="docutils literal notranslate"><span class="pre">permute(0,</span> <span class="pre">1,</span> <span class="pre">3,</span> <span class="pre">2)</span></code> as its left operand, since TensorRT can
+fuse it into a matrix multiply along the width and round differently. It
+converts no upscales, nothing on TensorRT-RTX, in hardware-compatible,
+version-compatible or Windows cross-compiled engines, or with
+<code class="docutils literal notranslate"><span class="pre">optimization_level</span></code>, <code class="docutils literal notranslate"><span class="pre">tiling_optimization_level</span></code>, <code class="docutils literal notranslate"><span class="pre">l2_limit_for_tiling</span></code>,
+<code class="docutils literal notranslate"><span class="pre">build_route</span></code>, <code class="docutils literal notranslate"><span class="pre">tune_build_routes</span></code> or <code class="docutils literal notranslate"><span class="pre">tune_build_route_file</span></code> changed from
+their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs
+other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson
+Orin and H100), where it logs that once. Its output matched PyTorch’s CUDA
+kernel bit for bit on H100, A10G and Jetson AGX Orin. <code class="docutils literal notranslate"><span class="pre">True</span></code> converts every
+bilinear and bicubic resize, float64 ones only with <code class="docutils literal notranslate"><span class="pre">truncate_double=True</span></code>,
+and computes in float32. float32 inputs can then differ from PyTorch by a few
+float32 roundings, enough to change a value that is rounded to an integer
+afterwards, and float16 and bfloat16 inputs can differ at their own precision,
+since PyTorch’s kernel rounds its weights and its first pass to the input dtype.
+<code class="docutils literal notranslate"><span class="pre">False</span></code> keeps them all in PyTorch, as does listing the operator, such as
+<code class="docutils literal notranslate"><span class="pre">torch.ops.aten._upsample_bilinear2d_aa.default</span></code>, in <code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code>;
+use either to get PyTorch’s exact output, for example before rounding to uint8.
+Only static input and output heights and widths and floating-point inputs are
+converted. Some sizes run slower than in PyTorch, so measure it.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">replace_interleave_stack_with_cat</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
