@@ -41,6 +41,11 @@ Model Zoo
 * :ref:`torch_export_3d_rope`: Compiling a 3D RoPE video-transformer block with complex numerics support
 * :ref:`engine_converter_binding_names`: Naming input / output bindings when emitting a raw serialized TRT engine
 * :ref:`cutedsl_op`: Registering a CuTe DSL kernel as an AOT TensorRT plugin with dynamic shapes
+* :ref:`execute_in_torch_example`: Run annotated operations with PyTorch eager or Inductor while keeping surrounding operations in TensorRT
+* :ref:`fused_op_example`: Replace a region with an existing custom operator that executes in PyTorch
+* :ref:`fused_kernel_example`: Use ``fused_kernel`` to register a supplied Triton kernel automatically inside TensorRT
+* :ref:`region_rules_example`: Place submodules in regions with ``regions=`` rules, for a module, an exported program, and ``torch.compile``
+* :ref:`agentic_region_kernel_generation_example`: Generate and evaluate a Triton, cuTile, CUDA C++, or CuTe DSL kernel for an annotated region during compilation
 
 
 
@@ -170,6 +175,23 @@ Model Zoo
 
 .. raw:: html
 
+    <div class="sphx-glr-thumbcontainer" tooltip="Run from the repository root with CUDA, Torch-TensorRT, and Triton support for CUDA Inductor in...">
+
+.. only:: html
+
+  .. image:: /tutorials/_rendered_examples/dynamo/images/thumb/sphx_glr_execute_in_torch_thumb.png
+    :alt:
+
+  :ref:`sphx_glr_tutorials__rendered_examples_dynamo_execute_in_torch.py`
+
+.. raw:: html
+
+      <div class="sphx-glr-thumbnail-title">Run an annotated region with PyTorch eager or Inductor</div>
+    </div>
+
+
+.. raw:: html
+
     <div class="sphx-glr-thumbcontainer" tooltip="This example illustrates the state of the art model GPT2 optimized using torch.compile frontend...">
 
 .. only:: html
@@ -199,6 +221,23 @@ Model Zoo
 .. raw:: html
 
       <div class="sphx-glr-thumbnail-title">Compiling Models with Dynamic Input Shapes</div>
+    </div>
+
+
+.. raw:: html
+
+    <div class="sphx-glr-thumbcontainer" tooltip="Run with CUDA and Torch-TensorRT::">
+
+.. only:: html
+
+  .. image:: /tutorials/_rendered_examples/dynamo/images/thumb/sphx_glr_fused_op_thumb.png
+    :alt:
+
+  :ref:`sphx_glr_tutorials__rendered_examples_dynamo_fused_op.py`
+
+.. raw:: html
+
+      <div class="sphx-glr-thumbnail-title">Replace an annotated region with a PyTorch custom operator</div>
     </div>
 
 
@@ -425,6 +464,23 @@ Model Zoo
 
 .. raw:: html
 
+    <div class="sphx-glr-thumbcontainer" tooltip="Run with CUDA, Triton &gt;=3.5, and TensorRT QDP support::">
+
+.. only:: html
+
+  .. image:: /tutorials/_rendered_examples/dynamo/images/thumb/sphx_glr_fused_kernel_thumb.png
+    :alt:
+
+  :ref:`sphx_glr_tutorials__rendered_examples_dynamo_fused_kernel.py`
+
+.. raw:: html
+
+      <div class="sphx-glr-thumbnail-title">Replace annotated operations with a custom kernel inside TensorRT</div>
+    </div>
+
+
+.. raw:: html
+
     <div class="sphx-glr-thumbcontainer" tooltip="We are going to demonstrate how to automatically generate a converter for a custom kernel using...">
 
 .. only:: html
@@ -612,6 +668,23 @@ Model Zoo
 
 .. raw:: html
 
+    <div class="sphx-glr-thumbcontainer" tooltip="Run with CUDA and Torch-TensorRT::">
+
+.. only:: html
+
+  .. image:: /tutorials/_rendered_examples/dynamo/images/thumb/sphx_glr_region_rules_thumb.png
+    :alt:
+
+  :ref:`sphx_glr_tutorials__rendered_examples_dynamo_region_rules.py`
+
+.. raw:: html
+
+      <div class="sphx-glr-thumbnail-title">Place submodules in regions with rules</div>
+    </div>
+
+
+.. raw:: html
+
     <div class="sphx-glr-thumbcontainer" tooltip="Basic example on how to use the hierarchical adjacency partitioner function and manually compil...">
 
 .. only:: html
@@ -709,6 +782,23 @@ Model Zoo
 .. raw:: html
 
       <div class="sphx-glr-thumbnail-title">Deploy Quantized Models using Torch-TensorRT</div>
+    </div>
+
+
+.. raw:: html
+
+    <div class="sphx-glr-thumbcontainer" tooltip="During compilation, an agent authors a kernel for a submodule that a regions= rule selects, and...">
+
+.. only:: html
+
+  .. image:: /tutorials/_rendered_examples/dynamo/images/thumb/sphx_glr_agentic_region_kernel_generation_thumb.png
+    :alt:
+
+  :ref:`sphx_glr_tutorials__rendered_examples_dynamo_agentic_region_kernel_generation.py`
+
+.. raw:: html
+
+      <div class="sphx-glr-thumbnail-title">Generate a region kernel with an agent and run it inside TensorRT</div>
     </div>
 
 
@@ -863,8 +953,10 @@ Model Zoo
    /tutorials/_rendered_examples/dynamo/refit_engine_example
    /tutorials/_rendered_examples/dynamo/cross_runtime_compilation_for_windows
    /tutorials/_rendered_examples/dynamo/torch_compile_transformers_example
+   /tutorials/_rendered_examples/dynamo/execute_in_torch
    /tutorials/_rendered_examples/dynamo/torch_compile_gpt2
    /tutorials/_rendered_examples/dynamo/compile_with_dynamic_inputs
+   /tutorials/_rendered_examples/dynamo/fused_op
    /tutorials/_rendered_examples/dynamo/torch_compile_advanced_usage
    /tutorials/_rendered_examples/dynamo/cutedsl_op
    /tutorials/_rendered_examples/dynamo/aliased_io_buffers
@@ -878,6 +970,7 @@ Model Zoo
    /tutorials/_rendered_examples/dynamo/shared_dynamic_dims_example
    /tutorials/_rendered_examples/dynamo/autocast_example
    /tutorials/_rendered_examples/dynamo/torch_export_flux_dev
+   /tutorials/_rendered_examples/dynamo/fused_kernel
    /tutorials/_rendered_examples/dynamo/auto_generate_converters
    /tutorials/_rendered_examples/dynamo/compile_from_mapped_weights
    /tutorials/_rendered_examples/dynamo/aliased_io_kv_attention
@@ -889,12 +982,14 @@ Model Zoo
    /tutorials/_rendered_examples/dynamo/global_perf_tuning_attention_example
    /tutorials/_rendered_examples/dynamo/multi_optimization_profiles
    /tutorials/_rendered_examples/dynamo/ptx_op
+   /tutorials/_rendered_examples/dynamo/region_rules
    /tutorials/_rendered_examples/dynamo/hierarchical_partitioner_example
    /tutorials/_rendered_examples/dynamo/mutable_torchtrt_module_example
    /tutorials/_rendered_examples/dynamo/weight_streaming_example
    /tutorials/_rendered_examples/dynamo/torch_export_sam2
    /tutorials/_rendered_examples/dynamo/packed_varlen_attention
    /tutorials/_rendered_examples/dynamo/vgg16_ptq
+   /tutorials/_rendered_examples/dynamo/agentic_region_kernel_generation
    /tutorials/_rendered_examples/dynamo/engine_caching_example
    /tutorials/_rendered_examples/dynamo/engine_converter_binding_names
    /tutorials/_rendered_examples/dynamo/quantize_vit_fp8

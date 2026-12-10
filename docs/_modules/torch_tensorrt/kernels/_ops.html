@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=16bb67e3"></script>
+    <script src="../../../_static/documentation_options.js?v=6d65bd33"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -684,6 +684,7 @@ document.write(`
     <span class="n">priority</span><span class="p">:</span> <span class="n">ConverterPriority</span> <span class="o">=</span> <span class="n">ConverterPriority</span><span class="o">.</span><span class="n">STANDARD</span><span class="p">,</span>
     <span class="n">capability_validator</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">schema</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">pointer_alignment</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Register a ``@triton.jit`` kernel as a TensorRT AOT QDP plugin.</span>
 
@@ -737,12 +738,28 @@ document.write(`
 <span class="sd">            must pass for the op to be lowered to the plugin.</span>
 <span class="sd">        schema: optional explicit Tensor-only Torch schema. Use this when</span>
 <span class="sd">            ``meta_fn`` cannot carry complete resolvable type annotations.</span>
+<span class="sd">        pointer_alignment: byte alignment the kernel may assume for every</span>
+<span class="sd">            tensor pointer, a power of two from 1 to 256, or None (the default)</span>
+<span class="sd">            for no assumption beyond each pointer's element alignment. Triton</span>
+<span class="sd">            specializes pointers only on 16-byte alignment, so 16 or more</span>
+<span class="sd">            compiles them as 16-byte aligned, letting Triton vectorize loads</span>
+<span class="sd">            and stores as its JIT does for aligned tensors, and smaller values</span>
+<span class="sd">            change nothing. TensorRT allocations are aligned, but an engine can</span>
+<span class="sd">            pass a plugin a view at an odd offset of a fused buffer, such as</span>
+<span class="sd">            one input of an eliminated concatenation; leave this unset unless</span>
+<span class="sd">            the graph rules that out.</span>
+
+<span class="sd">    ``i32`` extras whose values are constants at engine build time, as static</span>
+<span class="sd">    shapes make them, and are multiples of 16 are compiled with that fact, as</span>
+<span class="sd">    Triton's JIT specializes such arguments. The PTX carries no source line</span>
+<span class="sd">    information, which shortens TensorRT's per-enqueue module load.</span>
 
 <span class="sd">    Raises:</span>
 <span class="sd">        ValueError: if ``signature`` does not exactly match the kernel's runtime</span>
 <span class="sd">            declaration order, does not follow the calling convention, has an</span>
 <span class="sd">            unsupported type, disagrees with ``meta_fn``'s tensor arity, or has</span>
-<span class="sd">            no source for its scalar arguments.</span>
+<span class="sd">            no source for its scalar arguments, or if the kernel needs more</span>
+<span class="sd">            shared memory than a TensorRT plugin launch provides.</span>
 <span class="sd">        RuntimeError: if Triton's compiled launch metadata is incomplete or</span>
 <span class="sd">            requires a feature the TensorRT AOT path cannot reproduce.</span>
 
@@ -798,29 +815,55 @@ document.write(`
         <span class="n">extra_args_fn</span><span class="p">,</span>
     <span class="p">)</span>
 
+    <span class="k">if</span> <span class="n">pointer_alignment</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">_common</span><span class="o">.</span><span class="n">validate_pointer_alignment</span><span class="p">(</span>
+            <span class="n">op_name</span><span class="p">,</span> <span class="n">pointer_alignment</span><span class="p">,</span> <span class="n">frontend</span><span class="o">=</span><span class="s2">"triton_op"</span>
+        <span class="p">)</span>
     <span class="n">artifact</span> <span class="o">=</span> <span class="n">_triton</span><span class="o">.</span><span class="n">compile_triton_to_ptx</span><span class="p">(</span>
-        <span class="n">kernel</span><span class="p">,</span> <span class="n">signature</span><span class="p">,</span> <span class="n">constexprs</span><span class="p">,</span> <span class="n">num_warps</span><span class="o">=</span><span class="n">num_warps</span><span class="p">,</span> <span class="n">num_stages</span><span class="o">=</span><span class="n">num_stages</span>
+        <span class="n">kernel</span><span class="p">,</span>
+        <span class="n">signature</span><span class="p">,</span>
+        <span class="n">constexprs</span><span class="p">,</span>
+        <span class="n">num_warps</span><span class="o">=</span><span class="n">num_warps</span><span class="p">,</span>
+        <span class="n">num_stages</span><span class="o">=</span><span class="n">num_stages</span><span class="p">,</span>
+        <span class="n">pointer_alignment</span><span class="o">=</span><span class="n">pointer_alignment</span><span class="p">,</span>
     <span class="p">)</span>
+    <span class="n">_triton</span><span class="o">.</span><span class="n">check_plugin_shared_memory</span><span class="p">(</span><span class="n">op_name</span><span class="p">,</span> <span class="n">artifact</span><span class="p">)</span>
 
     <span class="n">final_validator</span> <span class="o">=</span> <span class="n">_triton</span><span class="o">.</span><span class="n">make_dtype_capability_validator</span><span class="p">(</span>
         <span class="n">op_name</span><span class="p">,</span> <span class="n">layout</span><span class="p">,</span> <span class="n">capability_validator</span><span class="p">,</span> <span class="n">artifact</span><span class="o">=</span><span class="n">artifact</span>
     <span class="p">)</span>
+    <span class="n">aot_fn</span> <span class="o">=</span> <span class="n">_common</span><span class="o">.</span><span class="n">make_pointer_aot_fn</span><span class="p">(</span>
+        <span class="n">op_name</span><span class="p">,</span>
+        <span class="n">layout</span><span class="p">,</span>
+        <span class="n">grid</span><span class="p">,</span>
+        <span class="c1"># Triton reports occupancy in warps; TRT wants threads per block.</span>
+        <span class="p">(</span><span class="n">artifact</span><span class="o">.</span><span class="n">num_warps</span> <span class="o">*</span> <span class="mi">32</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span>
+        <span class="n">artifact</span><span class="o">.</span><span class="n">shared_mem</span><span class="p">,</span>
+        <span class="n">extra_args_fn</span><span class="p">,</span>
+        <span class="k">lambda</span><span class="p">:</span> <span class="n">_triton</span><span class="o">.</span><span class="n">validate_target</span><span class="p">(</span><span class="n">artifact</span><span class="p">),</span>
+        <span class="n">frontend</span><span class="o">=</span><span class="s2">"triton_op"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="k">if</span> <span class="n">layout</span><span class="o">.</span><span class="n">scalars</span><span class="p">:</span>
+        <span class="n">aot_fn</span> <span class="o">=</span> <span class="n">_triton</span><span class="o">.</span><span class="n">specialize_on_constant_extras</span><span class="p">(</span>
+            <span class="n">aot_fn</span><span class="p">,</span>
+            <span class="n">layout</span><span class="p">,</span>
+            <span class="n">_triton</span><span class="o">.</span><span class="n">specialization_compiler</span><span class="p">(</span>
+                <span class="n">op_name</span><span class="p">,</span>
+                <span class="n">kernel</span><span class="p">,</span>
+                <span class="n">signature</span><span class="p">,</span>
+                <span class="n">constexprs</span><span class="p">,</span>
+                <span class="n">artifact</span><span class="p">,</span>
+                <span class="n">num_warps</span><span class="o">=</span><span class="n">num_warps</span><span class="p">,</span>
+                <span class="n">num_stages</span><span class="o">=</span><span class="n">num_stages</span><span class="p">,</span>
+                <span class="n">pointer_alignment</span><span class="o">=</span><span class="n">pointer_alignment</span><span class="p">,</span>
+            <span class="p">),</span>
+        <span class="p">)</span>
 
     <span class="n">register_precompiled_qdp_plugin</span><span class="p">(</span>
         <span class="n">op_name</span><span class="o">=</span><span class="n">op_name</span><span class="p">,</span>
         <span class="n">ptx</span><span class="o">=</span><span class="n">artifact</span><span class="o">.</span><span class="n">ptx</span><span class="p">,</span>
         <span class="n">kernel_name</span><span class="o">=</span><span class="n">artifact</span><span class="o">.</span><span class="n">kernel_name</span><span class="p">,</span>
-        <span class="n">aot_fn</span><span class="o">=</span><span class="n">_common</span><span class="o">.</span><span class="n">make_pointer_aot_fn</span><span class="p">(</span>
-            <span class="n">op_name</span><span class="p">,</span>
-            <span class="n">layout</span><span class="p">,</span>
-            <span class="n">grid</span><span class="p">,</span>
-            <span class="c1"># Triton reports occupancy in warps; TRT wants threads per block.</span>
-            <span class="p">(</span><span class="n">artifact</span><span class="o">.</span><span class="n">num_warps</span> <span class="o">*</span> <span class="mi">32</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span>
-            <span class="n">artifact</span><span class="o">.</span><span class="n">shared_mem</span><span class="p">,</span>
-            <span class="n">extra_args_fn</span><span class="p">,</span>
-            <span class="k">lambda</span><span class="p">:</span> <span class="n">_triton</span><span class="o">.</span><span class="n">validate_target</span><span class="p">(</span><span class="n">artifact</span><span class="p">),</span>
-            <span class="n">frontend</span><span class="o">=</span><span class="s2">"triton_op"</span><span class="p">,</span>
-        <span class="p">),</span>
+        <span class="n">aot_fn</span><span class="o">=</span><span class="n">aot_fn</span><span class="p">,</span>
         <span class="n">eager_fn</span><span class="o">=</span><span class="n">eager_fn</span><span class="p">,</span>
         <span class="n">meta_fn</span><span class="o">=</span><span class="n">meta_fn</span><span class="p">,</span>
         <span class="n">supports_dynamic_shapes</span><span class="o">=</span><span class="n">supports_dynamic_shapes</span><span class="p">,</span>
@@ -855,6 +898,8 @@ document.write(`
     <span class="n">eager_fn</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">arch_override</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">max_ptx_version</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">pointer_alignment</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">static_shapes</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">int</span><span class="p">]]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">supports_dynamic_shapes</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
     <span class="n">requires_output_allocator</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
     <span class="n">priority</span><span class="p">:</span> <span class="n">ConverterPriority</span> <span class="o">=</span> <span class="n">ConverterPriority</span><span class="o">.</span><span class="n">STANDARD</span><span class="p">,</span>
@@ -924,6 +969,19 @@ document.write(`
 <span class="sd">            ``92``-style int (``.version 9.2``), minimum 92. It does not bypass</span>
 <span class="sd">            the CUDA 13.2+ driver/toolkit requirements. The compiler's header is left</span>
 <span class="sd">            unchanged by default. A capped candidate is verified by the driver.</span>
+<span class="sd">        pointer_alignment: byte alignment cuTile may assume for every array's</span>
+<span class="sd">            base address, a power of two from 1 to 256. The default, None,</span>
+<span class="sd">            like 1, assumes nothing beyond each array's element alignment.</span>
+<span class="sd">            16 or more lets cuTile emit 128-bit loads and stores, but the</span>
+<span class="sd">            caller must guarantee it: TensorRT can bind a plugin to a</span>
+<span class="sd">            sub-buffer view at a smaller offset, and a violated assumption</span>
+<span class="sd">            faults or reads wrong data. Such a kernel is compiled without TMA,</span>
+<span class="sd">            whose descriptors the AOT launch cannot pass.</span>
+<span class="sd">        static_shapes: the exact shape of each array's tensor, keyed by</span>
+<span class="sd">            ``signature`` name, for an op that only runs at those shapes. It</span>
+<span class="sd">            requires ``supports_dynamic_shapes=False`` and the derived ``grid``</span>
+<span class="sd">            launch. cuTile then also assumes the divisibility of every extent</span>
+<span class="sd">            and stride, and conversion declines tensors of other shapes.</span>
 <span class="sd">        capability_validator: optional extra predicate gating conversion. It is</span>
 <span class="sd">            combined with the dtype check derived from ``signature`` — both must</span>
 <span class="sd">            pass for the op to be lowered to the plugin.</span>
@@ -985,9 +1043,27 @@ document.write(`
                 <span class="sa">f</span><span class="s2">"cutile_op '</span><span class="si">{</span><span class="n">op_name</span><span class="si">}</span><span class="s2">' block_size is only used with the derived "</span>
                 <span class="s2">"grid launch and would be ignored by the custom aot_fn."</span>
             <span class="p">)</span>
+    <span class="k">if</span> <span class="n">static_shapes</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">supports_dynamic_shapes</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"cutile_op '</span><span class="si">{</span><span class="n">op_name</span><span class="si">}</span><span class="s2">' static_shapes requires "</span>
+            <span class="s2">"supports_dynamic_shapes=False, since the kernel assumes those shapes."</span>
+        <span class="p">)</span>
+    <span class="n">array_facts</span> <span class="o">=</span> <span class="n">_cutile</span><span class="o">.</span><span class="n">array_layout_facts</span><span class="p">(</span>
+        <span class="n">op_name</span><span class="p">,</span>
+        <span class="n">layout</span><span class="p">,</span>
+        <span class="n">pointer_alignment</span><span class="o">=</span><span class="n">pointer_alignment</span><span class="p">,</span>
+        <span class="n">static_shapes</span><span class="o">=</span><span class="n">static_shapes</span><span class="p">,</span>
+        <span class="n">derived_launch</span><span class="o">=</span><span class="n">aot_fn</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span>
 
     <span class="n">ptx</span><span class="p">,</span> <span class="n">kernel_name</span><span class="p">,</span> <span class="n">reqntid</span> <span class="o">=</span> <span class="n">_cutile</span><span class="o">.</span><span class="n">compile_cutile_to_ptx</span><span class="p">(</span>
-        <span class="n">op_name</span><span class="p">,</span> <span class="n">kernel</span><span class="p">,</span> <span class="n">layout</span><span class="p">,</span> <span class="n">constants_dict</span><span class="p">,</span> <span class="n">arch_override</span><span class="p">,</span> <span class="n">max_ptx_version</span>
+        <span class="n">op_name</span><span class="p">,</span>
+        <span class="n">kernel</span><span class="p">,</span>
+        <span class="n">layout</span><span class="p">,</span>
+        <span class="n">constants_dict</span><span class="p">,</span>
+        <span class="n">arch_override</span><span class="p">,</span>
+        <span class="n">max_ptx_version</span><span class="p">,</span>
+        <span class="n">array_facts</span><span class="p">,</span>
     <span class="p">)</span>
 
     <span class="k">if</span> <span class="n">aot_fn</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
@@ -1026,7 +1102,7 @@ document.write(`
         <span class="n">requires_output_allocator</span><span class="o">=</span><span class="n">requires_output_allocator</span><span class="p">,</span>
         <span class="n">priority</span><span class="o">=</span><span class="n">priority</span><span class="p">,</span>
         <span class="n">capability_validator</span><span class="o">=</span><span class="n">_cutile</span><span class="o">.</span><span class="n">make_dtype_capability_validator</span><span class="p">(</span>
-            <span class="n">op_name</span><span class="p">,</span> <span class="n">layout</span><span class="p">,</span> <span class="n">capability_validator</span>
+            <span class="n">op_name</span><span class="p">,</span> <span class="n">layout</span><span class="p">,</span> <span class="n">capability_validator</span><span class="p">,</span> <span class="n">static_shapes</span>
         <span class="p">),</span>
         <span class="n">schema</span><span class="o">=</span><span class="n">schema_info</span><span class="o">.</span><span class="n">schema</span><span class="p">,</span>
     <span class="p">)</span>
@@ -1048,7 +1124,7 @@ document.write(`
     <span class="n">extra_args_fn</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">eager_fn</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">shared_mem</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
-    <span class="n">pointer_alignment</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
+    <span class="n">pointer_alignment</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">supports_dynamic_shapes</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
     <span class="n">priority</span><span class="p">:</span> <span class="n">ConverterPriority</span> <span class="o">=</span> <span class="n">ConverterPriority</span><span class="o">.</span><span class="n">STANDARD</span><span class="p">,</span>
     <span class="n">capability_validator</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -1070,10 +1146,14 @@ document.write(`
 <span class="sd">    the op's CUDA implementation outside TensorRT.</span>
 
 <span class="sd">    ``pointer_alignment`` is the byte alignment CuTe may assume for every tensor</span>
-<span class="sd">    pointer, or a mapping from pointer names to alignments (unlisted pointers</span>
-<span class="sd">    use 1). The default of 1 is always safe; declaring 16 lets CuTe emit 128-bit</span>
-<span class="sd">    vectorized loads and stores, but the caller must guarantee every bound</span>
-<span class="sd">    buffer meets it, since a misaligned pointer faults at runtime.</span>
+<span class="sd">    pointer, a power of two from 1 to 256, or a mapping from pointer names to</span>
+<span class="sd">    alignments. The default, None, and a mapping's unlisted pointers assume</span>
+<span class="sd">    each pointer's element size, which every tensor of that dtype meets</span>
+<span class="sd">    (CuTe's vectorized copies need at least that).</span>
+<span class="sd">    Declaring 16 lets CuTe emit 128-bit vectorized loads and stores, but the</span>
+<span class="sd">    caller must guarantee every bound buffer meets it, since a misaligned</span>
+<span class="sd">    pointer faults at runtime; TensorRT can bind sub-buffer views at smaller</span>
+<span class="sd">    offsets.</span>
 
 <span class="sd">    Compilation targets the current CUDA device with fixed pointer dtypes.</span>
 <span class="sd">    Kernels may construct CuTe tensors from their pointers, but descriptor</span>

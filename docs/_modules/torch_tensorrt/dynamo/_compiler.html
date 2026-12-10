@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=16bb67e3"></script>
+    <script src="../../../_static/documentation_options.js?v=6d65bd33"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -890,6 +890,9 @@ document.write(`
 
     <span class="n">settings</span> <span class="o">=</span> <span class="n">CompilationSettings</span><span class="p">(</span><span class="o">**</span><span class="n">compilation_options</span><span class="p">)</span>
     <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Compilation Settings: </span><span class="si">%s</span><span class="se">\n</span><span class="s2">"</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.region_compilation._capture</span><span class="w"> </span><span class="kn">import</span> <span class="n">reject_region_capture</span>
+
+    <span class="n">reject_region_capture</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="s2">"cross-compilation"</span><span class="p">)</span>
     <span class="n">stage_start</span><span class="p">(</span><span class="n">Stage</span><span class="o">.</span><span class="n">LOWERING</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">pre_export_lowering</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">maybe_run_decompositions</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
@@ -1033,6 +1036,7 @@ document.write(`
     <span class="n">accuracy_algorithm</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">_defaults</span><span class="o">.</span><span class="n">ACCURACY_ALGORITHM</span><span class="p">,</span>
     <span class="n">accuracy_atol</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">_defaults</span><span class="o">.</span><span class="n">ACCURACY_ATOL</span><span class="p">,</span>
     <span class="n">accuracy_rtol</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="n">_defaults</span><span class="o">.</span><span class="n">ACCURACY_RTOL</span><span class="p">,</span>
+    <span class="n">regions</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">collections</span><span class="o">.</span><span class="n">abc</span><span class="o">.</span><span class="n">Mapping</span><span class="p">[</span><span class="n">Any</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">GraphModule</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Compile an ExportedProgram module for NVIDIA GPUs using TensorRT</span>
@@ -1165,6 +1169,7 @@ document.write(`
 <span class="sd">        accuracy_algorithm (str): Loss metric: "l0", "l1", "l2", "lInf", or "cos" (lower is better).</span>
 <span class="sd">        accuracy_atol (float): Absolute tolerance for "accuracy_algorithm="l0"".</span>
 <span class="sd">        accuracy_rtol (float): Relative tolerance for "accuracy_algorithm="l0"".</span>
+<span class="sd">        regions (Optional[Mapping]): Rules that place whole submodules in regions without editing their source, keyed by module path (``"encoder.layers.*.mlp"``; ``*`` matches one name and ``**`` any number) or by module class. Each value is a ``torch_tensorrt.region.ExecuteInTorch``, ``FusedOp`` or ``FusedKernel`` rule. The program's own ``torch_tensorrt.region`` scopes are honored with or without rules. Default is None.</span>
 <span class="sd">        **kwargs: Any,</span>
 <span class="sd">    Returns:</span>
 <span class="sd">        torch.fx.GraphModule: Compiled FX Module, when run it will execute via TensorRT</span>
@@ -1325,12 +1330,46 @@ document.write(`
     <span class="n">settings</span> <span class="o">=</span> <span class="n">CompilationSettings</span><span class="p">(</span><span class="o">**</span><span class="n">compilation_options</span><span class="p">)</span>
 
     <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Compilation Settings: </span><span class="si">%s</span><span class="se">\n</span><span class="s2">"</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.region_compilation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+        <span class="n">check_decomposed_regions</span><span class="p">,</span>
+        <span class="n">configure_region_backends</span><span class="p">,</span>
+        <span class="n">has_region_markers</span><span class="p">,</span>
+        <span class="n">materialize_regions</span><span class="p">,</span>
+        <span class="n">select_exported_regions</span><span class="p">,</span>
+        <span class="n">validate_eval_mode</span><span class="p">,</span>
+    <span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">regions</span> <span class="ow">or</span> <span class="n">has_region_markers</span><span class="p">(</span><span class="n">exported_program</span><span class="o">.</span><span class="n">graph_module</span><span class="p">):</span>
+        <span class="c1"># Capture rewrites the graph: keep the caller's program as it was traced,</span>
+        <span class="c1"># so that it can be saved or compiled again, with other rules.</span>
+        <span class="n">exported_program</span> <span class="o">=</span> <span class="n">_copy_program_graph</span><span class="p">(</span><span class="n">exported_program</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">regions</span><span class="p">:</span>
+            <span class="n">select_exported_regions</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">regions</span><span class="p">)</span>
+        <span class="c1"># Capture renames the values that recorded submodule calls refer to.</span>
+        <span class="k">for</span> <span class="n">entry</span> <span class="ow">in</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">module_call_graph</span><span class="p">:</span>
+            <span class="k">if</span> <span class="n">entry</span><span class="o">.</span><span class="n">fqn</span><span class="p">:</span>
+                <span class="n">entry</span><span class="o">.</span><span class="n">signature</span> <span class="o">=</span> <span class="kc">None</span>
     <span class="n">stage_start</span><span class="p">(</span><span class="n">Stage</span><span class="o">.</span><span class="n">LOWERING</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">pre_export_lowering</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
+    <span class="n">validate_eval_mode</span><span class="p">(</span><span class="n">exported_program</span><span class="o">.</span><span class="n">graph_module</span><span class="p">)</span>
+
+    <span class="n">captured</span> <span class="o">=</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">graph_module</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">maybe_run_decompositions</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">remove_alias_from_exported_program</span><span class="p">(</span><span class="n">exported_program</span><span class="p">)</span>
 
-    <span class="n">gm</span> <span class="o">=</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">module</span><span class="p">()</span>
+    <span class="n">check_decomposed_regions</span><span class="p">(</span><span class="n">captured</span><span class="p">,</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">graph_module</span><span class="p">)</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.region_compilation._validation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+        <span class="n">validate_region_mutations</span><span class="p">,</span>
+    <span class="p">)</span>
+
+    <span class="n">validate_region_mutations</span><span class="p">(</span><span class="n">exported_program</span><span class="p">)</span>
+    <span class="n">gm</span> <span class="o">=</span> <span class="n">materialize_regions</span><span class="p">(</span>
+        <span class="n">exported_program</span><span class="o">.</span><span class="n">module</span><span class="p">(),</span>
+        <span class="n">captured</span><span class="p">,</span>
+        <span class="n">settings</span><span class="p">,</span>
+        <span class="c1"># A generated kernel is validated on the tensors these give its region.</span>
+        <span class="n">example_inputs</span><span class="o">=</span><span class="p">(</span><span class="n">arg_inputs</span><span class="p">,</span> <span class="n">kwarg_inputs</span><span class="p">),</span>
+    <span class="p">)</span>
     <span class="c1"># Move the weights in the state_dict to CPU</span>
     <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"Input graph: "</span> <span class="o">+</span> <span class="nb">str</span><span class="p">(</span><span class="n">gm</span><span class="o">.</span><span class="n">graph</span><span class="p">))</span>
 
@@ -1426,6 +1465,8 @@ document.write(`
     <span class="c1"># mutation the caller cannot act on, so the compiled module keeps the arity of</span>
     <span class="c1"># the model it was compiled from.</span>
     <span class="n">hide_copyback_outputs</span><span class="p">(</span><span class="n">trt_gm</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">_copyback_mutation_buffers</span><span class="p">))</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">settings</span><span class="o">.</span><span class="n">dryrun</span><span class="p">:</span>
+        <span class="n">configure_region_backends</span><span class="p">(</span><span class="n">trt_gm</span><span class="p">)</span>
     <span class="k">return</span> <span class="n">trt_gm</span></div>
 
 
@@ -1782,6 +1823,25 @@ document.write(`
     <span class="k">return</span> <span class="kc">True</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_copy_program_graph</span><span class="p">(</span><span class="n">exported_program</span><span class="p">:</span> <span class="n">ExportedProgram</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ExportedProgram</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Copy a program's graph and signature; the copy shares the weights."""</span>
+    <span class="n">graph_module</span> <span class="o">=</span> <span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="n">exported_program</span><span class="o">.</span><span class="n">graph_module</span><span class="p">)</span>
+    <span class="c1"># Copying renames a node called like a builtin, such as the ``input`` of</span>
+    <span class="c1"># nn.Sequential, and the signature refers to nodes by name.</span>
+    <span class="n">renamed</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="k">for</span> <span class="n">original</span><span class="p">,</span> <span class="n">copied</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">exported_program</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span><span class="p">,</span> <span class="n">graph_module</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">copied</span><span class="o">.</span><span class="n">name</span> <span class="o">!=</span> <span class="n">original</span><span class="o">.</span><span class="n">name</span><span class="p">:</span>
+            <span class="n">copied</span><span class="o">.</span><span class="n">name</span> <span class="o">=</span> <span class="n">original</span><span class="o">.</span><span class="n">name</span>
+            <span class="k">if</span> <span class="n">copied</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"placeholder"</span><span class="p">:</span>
+                <span class="n">copied</span><span class="o">.</span><span class="n">target</span> <span class="o">=</span> <span class="n">original</span><span class="o">.</span><span class="n">target</span>
+            <span class="n">renamed</span> <span class="o">=</span> <span class="kc">True</span>
+    <span class="k">if</span> <span class="n">renamed</span><span class="p">:</span>
+        <span class="n">graph_module</span><span class="o">.</span><span class="n">recompile</span><span class="p">()</span>
+    <span class="k">return</span> <span class="n">exported_program</span><span class="o">.</span><span class="n">_update</span><span class="p">(</span>
+        <span class="n">graph_module</span><span class="p">,</span> <span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="n">exported_program</span><span class="o">.</span><span class="n">graph_signature</span><span class="p">)</span>
+    <span class="p">)</span>
+
+
 <span class="nd">@with_compiler_lock</span>  <span class="c1"># type: ignore[misc]</span>
 <span class="c1"># Register the original function so Debugger can update its keyword defaults.</span>
 <span class="nd">@fn_supports_debugger</span>  <span class="c1"># type: ignore[misc]</span>
@@ -1808,6 +1868,18 @@ document.write(`
 <span class="sd">    Returns:</span>
 <span class="sd">        Compiled FX GraphModule</span>
 <span class="sd">    """</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.region_compilation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+        <span class="n">assert_no_unresolved_regions</span><span class="p">,</span>
+        <span class="n">attach_region_records</span><span class="p">,</span>
+        <span class="n">audit_region_placement</span><span class="p">,</span>
+        <span class="n">get_region_records</span><span class="p">,</span>
+        <span class="n">is_torch_region_node</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.region_compilation._types</span><span class="w"> </span><span class="kn">import</span> <span class="n">REGION_META_KEY</span>
+
+    <span class="n">assert_no_unresolved_regions</span><span class="p">(</span><span class="n">gm</span><span class="p">)</span>
+    <span class="n">region_records</span> <span class="o">=</span> <span class="n">get_region_records</span><span class="p">(</span><span class="n">gm</span><span class="p">)</span>
+
     <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="n">v</span><span class="o">.</span><span class="n">requires_grad</span> <span class="k">for</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">gm</span><span class="o">.</span><span class="n">state_dict</span><span class="p">()</span><span class="o">.</span><span class="n">values</span><span class="p">()):</span>
         <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
             <span class="s2">"The model may be in training mode, which may affect the performance of the compiled model!"</span>
@@ -1908,6 +1980,9 @@ document.write(`
         <span class="k">if</span> <span class="n">settings</span><span class="o">.</span><span class="n">offload_module_to_cpu</span><span class="p">:</span>
             <span class="n">pin_torch_executed_state</span><span class="p">(</span><span class="n">gm</span><span class="p">,</span> <span class="n">to_torch_device</span><span class="p">(</span><span class="n">settings</span><span class="o">.</span><span class="n">device</span><span class="p">))</span>
         <span class="n">restore_reshape</span><span class="p">(</span><span class="n">gm</span><span class="p">)</span>
+        <span class="n">audit_region_placement</span><span class="p">(</span>
+            <span class="n">gm</span><span class="p">,</span> <span class="n">region_records</span><span class="p">,</span> <span class="n">require_plugins_in_trt</span><span class="o">=</span><span class="ow">not</span> <span class="n">settings</span><span class="o">.</span><span class="n">dryrun</span>
+        <span class="p">)</span>
         <span class="k">return</span> <span class="n">gm</span>
     <span class="k">else</span><span class="p">:</span>
         <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span>
@@ -1951,7 +2026,9 @@ document.write(`
 
     <span class="c1"># Every computational op is TRT-legal: skip AccNodesFinder / tag / split and</span>
     <span class="c1"># convert the lowered graph as a single engine. Mixed graphs still partition, and so does</span>
-    <span class="c1"># compile_and_save, since save() takes the partitioned GraphModule, not a bare engine module.</span>
+    <span class="c1"># compile_and_save, for every format, since the compile does not know the format: its</span>
+    <span class="c1"># ExecuTorch save lowers the GraphModule as it is, with no example inputs, while save() can</span>
+    <span class="c1"># only retrace a bare engine module from inputs.</span>
     <span class="c1"># Graphs with non-tensor inputs (Flux `return_dict`) also partition, since those inputs</span>
     <span class="c1"># cannot be engine bindings.</span>
     <span class="k">if</span> <span class="p">(</span>
@@ -1960,6 +2037,7 @@ document.write(`
         <span class="ow">and</span> <span class="ow">not</span> <span class="n">settings</span><span class="o">.</span><span class="n">enable_resource_partitioning</span>
         <span class="ow">and</span> <span class="ow">not</span> <span class="n">defer_engine_setup_to_load</span><span class="p">()</span>
         <span class="ow">and</span> <span class="n">_placeholders_are_engine_bindings</span><span class="p">(</span><span class="n">gm</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="ow">not</span> <span class="n">region_records</span>
     <span class="p">):</span>
         <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
             <span class="s2">"require_full_compilation + full operator support: "</span>
@@ -2020,6 +2098,8 @@ document.write(`
             <span class="n">release_host_and_device_memory</span><span class="p">()</span>
         <span class="k">if</span> <span class="n">set_up_deferred_engines</span><span class="p">:</span>
             <span class="n">trt_module</span><span class="o">.</span><span class="n">setup_engine</span><span class="p">()</span>
+        <span class="c1"># save() rebuilds the model's output structure from it, which the engine does not keep.</span>
+        <span class="n">trt_module</span><span class="o">.</span><span class="n">_out_spec</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">gm</span><span class="p">,</span> <span class="s2">"_out_spec"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">trt_module</span>
 
     <span class="c1"># Store the original input spec for later use</span>
@@ -2103,6 +2183,10 @@ document.write(`
             <span class="n">analysis_source</span><span class="p">,</span> <span class="n">partitioned_module</span><span class="p">,</span> <span class="n">op_support</span><span class="p">,</span> <span class="n">settings</span>
         <span class="p">)</span>
     <span class="k">del</span> <span class="n">analysis_source</span>
+    <span class="n">attach_region_records</span><span class="p">(</span><span class="n">partitioned_module</span><span class="p">,</span> <span class="n">region_records</span><span class="p">)</span>
+    <span class="n">audit_region_placement</span><span class="p">(</span>
+        <span class="n">partitioned_module</span><span class="p">,</span> <span class="n">region_records</span><span class="p">,</span> <span class="n">require_plugins_in_trt</span><span class="o">=</span><span class="ow">not</span> <span class="n">settings</span><span class="o">.</span><span class="n">dryrun</span>
+    <span class="p">)</span>
 
     <span class="n">dryrun_tracker</span><span class="o">.</span><span class="n">unsupported_ops</span> <span class="o">=</span> <span class="n">supported_ops</span><span class="o">.</span><span class="n">fallback_operators</span>
 
@@ -2178,14 +2262,23 @@ document.write(`
             <span class="k">if</span> <span class="n">attr</span><span class="o">.</span><span class="n">startswith</span><span class="p">(</span><span class="s2">"_frozen_param"</span><span class="p">)</span> <span class="ow">and</span> <span class="n">attr</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">still_read</span><span class="p">:</span>
                 <span class="nb">delattr</span><span class="p">(</span><span class="n">gm</span><span class="p">,</span> <span class="n">attr</span><span class="p">)</span>
 
+    <span class="n">torch_region_children</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="nb">str</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">target</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">partitioned_module</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span>
+        <span class="k">if</span> <span class="n">is_torch_region_node</span><span class="p">(</span><span class="n">partitioned_module</span><span class="p">,</span> <span class="n">node</span><span class="p">)</span>
+    <span class="p">}</span>
     <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">partitioned_module</span><span class="o">.</span><span class="n">named_children</span><span class="p">():</span>
         <span class="n">submodule</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">partitioned_module</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
         <span class="c1"># filter on the GraphModule</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">submodule</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">graph_module</span><span class="o">.</span><span class="n">GraphModule</span><span class="p">):</span>
             <span class="k">continue</span>
         <span class="c1"># Criteria for a module to be convertible to TRT</span>
-        <span class="k">if</span> <span class="n">settings</span><span class="o">.</span><span class="n">use_fast_partitioner</span> <span class="ow">and</span> <span class="s2">"_run_on_acc"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">name</span><span class="p">:</span>
-            <span class="n">dryrun_tracker</span><span class="o">.</span><span class="n">to_run_in_torch</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">parse_non_trt_nodes</span><span class="p">(</span><span class="n">submodule</span><span class="p">))</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="n">settings</span><span class="o">.</span><span class="n">use_fast_partitioner</span> <span class="ow">and</span> <span class="s2">"_run_on_acc"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">name</span>
+        <span class="p">)</span> <span class="ow">or</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">torch_region_children</span><span class="p">:</span>
+            <span class="c1"># The global partitioner's parent already reports its region calls.</span>
+            <span class="k">if</span> <span class="n">name</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">torch_region_children</span><span class="p">:</span>
+                <span class="n">dryrun_tracker</span><span class="o">.</span><span class="n">to_run_in_torch</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">parse_non_trt_nodes</span><span class="p">(</span><span class="n">submodule</span><span class="p">))</span>
             <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span>
                 <span class="s2">"Submodule in PyTorch: </span><span class="si">%s</span><span class="se">\n</span><span class="s2"> </span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span>
                 <span class="nb">str</span><span class="p">(</span><span class="n">name</span><span class="p">),</span>
@@ -2306,6 +2399,14 @@ document.write(`
                 <span class="ow">and</span> <span class="n">weight_releaser</span><span class="o">.</span><span class="n">release_storages_after_build</span><span class="p">(</span><span class="n">read</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
             <span class="p">):</span>
                 <span class="n">release_host_and_device_memory</span><span class="p">()</span>
+            <span class="n">plugin_ids</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span>
+                <span class="n">node</span><span class="o">.</span><span class="n">meta</span><span class="p">[</span><span class="n">REGION_META_KEY</span><span class="p">][</span><span class="s2">"id"</span><span class="p">]</span>
+                <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">submodule</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span>
+                <span class="k">if</span> <span class="n">node</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"call_function"</span>
+                <span class="ow">and</span> <span class="n">node</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">REGION_META_KEY</span><span class="p">,</span> <span class="p">{})</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"route"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"plugin"</span>
+            <span class="p">)</span>
+            <span class="k">if</span> <span class="n">plugin_ids</span><span class="p">:</span>
+                <span class="n">trt_module</span><span class="o">.</span><span class="n">_torch_tensorrt_plugin_regions</span> <span class="o">=</span> <span class="n">plugin_ids</span>
 
             <span class="k">if</span> <span class="n">_debugger_config</span><span class="p">:</span>
                 <span class="k">if</span> <span class="n">_debugger_config</span><span class="o">.</span><span class="n">save_engine_profile</span><span class="p">:</span>
@@ -2870,6 +2971,9 @@ document.write(`
 
     <span class="n">settings</span> <span class="o">=</span> <span class="n">CompilationSettings</span><span class="p">(</span><span class="o">**</span><span class="n">compilation_options</span><span class="p">)</span>
     <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">"Compilation Settings: </span><span class="si">%s</span><span class="se">\n</span><span class="s2">"</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.region_compilation._capture</span><span class="w"> </span><span class="kn">import</span> <span class="n">reject_region_capture</span>
+
+    <span class="n">reject_region_capture</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="s2">"serialized-engine-only output"</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">pre_export_lowering</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">maybe_run_decompositions</span><span class="p">(</span><span class="n">exported_program</span><span class="p">,</span> <span class="n">settings</span><span class="p">)</span>
     <span class="n">exported_program</span> <span class="o">=</span> <span class="n">remove_alias_from_exported_program</span><span class="p">(</span><span class="n">exported_program</span><span class="p">)</span>

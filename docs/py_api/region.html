@@ -1,0 +1,1612 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>torch_tensorrt.region &#8212; Torch-TensorRT</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../_static/styles/bootstrap.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+
+  
+  <link href="../_static/vendor/fontawesome/6.5.2/css/all.min.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-solid-900.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-brands-400.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-regular-400.woff2" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=03e43079" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=72e443bf" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery.css?v=61a4c737" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-binder.css?v=f4aeca0c" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-dataframe.css?v=e5fbc548" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
+    <link rel="stylesheet" type="text/css" href="../_static/collapsible-lists/css/tree_view.css?v=a885cde7" />
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/katex@0.10.0-beta/dist/katex.min.css" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=0cb2b9ef" />
+  
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
+  <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+    <script src="../_static/documentation_options.js?v=6d65bd33"></script>
+    <script src="../_static/doctools.js?v=888ff710"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
+    <script src="../_static/collapsible-lists/js/apply-collapsible-lists.js?v=660e4f45"></script>
+    <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'py_api/region';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.15.4';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://raw.githubusercontent.com/pytorch/TensorRT/refs/heads/main/docs/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'main';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner = false;
+        </script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="torch_tensorrt.kernels" href="kernels.html" />
+    <link rel="prev" title="torch_tensorrt.runtime" href="runtime.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  </head>
+  
+  
+  <body data-bs-spy="scroll" data-bs-target=".bd-toc-nav" data-offset="180" data-bs-root-margin="0px 0px -60%" data-default-mode="">
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-primary-sidebar-checkbox"/>
+  <label class="overlay overlay-primary" for="pst-primary-sidebar-checkbox"></label>
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-secondary-sidebar-checkbox"/>
+  <label class="overlay overlay-secondary" for="pst-secondary-sidebar-checkbox"></label>
+  
+  <div class="search-button__wrapper">
+    <div class="search-button__overlay"></div>
+    <div class="search-button__search-container">
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         id="search-input"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form></div>
+  </div>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class=" navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Torch-TensorRT</p>
+  
+</a></div>
+    
+      <div class="navbar-item">
+<script>
+document.write(`
+  <div class="version-switcher__container dropdown">
+    <button id="pst-version-switcher-button-2"
+      type="button"
+      class="version-switcher__button btn btn-sm dropdown-toggle"
+      data-bs-toggle="dropdown"
+      aria-haspopup="listbox"
+      aria-controls="pst-version-switcher-list-2"
+      aria-label="Version switcher list"
+    >
+      Choose version  <!-- this text may get changed later by javascript -->
+      <span class="caret"></span>
+    </button>
+    <div id="pst-version-switcher-list-2"
+      class="version-switcher__menu dropdown-menu list-group-flush py-0"
+      role="listbox" aria-labelledby="pst-version-switcher-button-2">
+      <!-- dropdown will be populated by javascript on page load -->
+    </div>
+  </div>
+`);
+</script></div>
+    
+  </div>
+  
+  <div class=" navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+            <li class="nav-item dropdown">
+                <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
+                    More
+                </button>
+                <ul id="pst-nav-more-links" class="dropdown-menu">
+                    
+<li class=" current active">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
+    Contributing
+  </a>
+</li>
+
+                </ul>
+            </li>
+            
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <div class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../contributing.html">
+    Contributing
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="index.html">Python API</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="torch_tensorrt.html">torch_tensorrt</a></li>
+<li class="toctree-l2"><a class="reference internal" href="dynamo.html">torch_tensorrt.dynamo</a></li>
+<li class="toctree-l2"><a class="reference internal" href="logging.html">torch_tensorrt.logging</a></li>
+<li class="toctree-l2"><a class="reference internal" href="runtime.html">torch_tensorrt.runtime</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">torch_tensorrt.region</a></li>
+<li class="toctree-l2"><a class="reference internal" href="kernels.html">torch_tensorrt.kernels</a></li>
+<li class="toctree-l2"><a class="reference internal" href="executorch.html">torch_tensorrt.executorch</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../indices/supported_ops.html">Operators Supported</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../cpp_api.html">C++ API</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../_cpp_api/torch_tensort_cpp.html">Torch-TensorRT C++ API</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt.html">Namespace torch_tensorrt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__core.html">Namespace torch_tensorrt::core</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__core__runtime.html">Namespace torch_tensorrt::core::runtime</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__executorch_backend.html">Namespace torch_tensorrt::executorch_backend</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__executorch_backend__detail.html">Namespace torch_tensorrt::executorch_backend::detail</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/namespace_torch_tensorrt__logging.html">Namespace torch_tensorrt::logging</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1AliasedIOSpec.html">Struct AliasedIOSpec</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1GlobalProfilingConfig.html">Struct GlobalProfilingConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html">Struct Platform</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html">Struct RTDevice</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings.html">Struct RuntimeSettings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TensorRTBindingNames.html">Struct TensorRTBindingNames</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TorchTRTRuntimeStates.html">Struct TorchTRTRuntimeStates</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html">Struct TRTEngine</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1DynamicProfileDim.html">Struct TRTEngine::DynamicProfileDim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo.html">Struct TRTEngine::InputBindingInfo</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html">Struct TRTEngineProfiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler_1_1Record.html">Struct TRTEngineProfiler::Record</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html">Struct TRTRuntimeConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1AliasedBinding.html">Struct AliasedBinding</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1InputProfileBounds.html">Struct InputProfileBounds</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1OptimizationProfileGuard_1_1AutoTag.html">Struct OptimizationProfileGuard::AutoTag</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1ProfileTable.html">Struct ProfileTable</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1TensorRTBlobHeader.html">Struct TensorRTBlobHeader</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1TRTDeleter.html">Struct TRTDeleter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/structtorch__tensorrt_1_1executorch__backend_1_1WsBudget.html">Struct WsBudget</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html">Class CudaGraphStrategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList.html">Class DeviceList</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator.html">Class DynamicOutputAllocator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html">Class DynamicShapesKernelSpecializationStrategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle.html">Class RuntimeCacheHandle</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1executorch__backend_1_1OptimizationProfileGuard.html">Class OptimizationProfileGuard</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1executorch__backend_1_1TensorRTBackend.html">Class TensorRTBackend</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/classtorch__tensorrt_1_1executorch__backend_1_1TRTLogger.html">Class TRTLogger</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_TRTEngine_8h_1a2c338f8fb4af573ff8161ee9ea027059.html">Enum AliasKind</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_runtime_8h_1ac49bd96b997911a31a2d5820ba00d801.html">Enum CudaGraphsMode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html">Enum SerializedInfoIndex</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_TRTEngineProfiler_8h_1af8df8116fa1704c408334cae1a511fd0.html">Enum TraceFormat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_OptimizationProfileSelection_8h_1a5e828f9e4f3fea51423b5c701d803840.html">Enum ProfileRequest</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_OptimizationProfileSelection_8h_1a327ad4db9a647e041f8c082b069975d8.html">Enum ProfileSelection</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/enum_logging_8h_1a130f65408ad8cbaee060f05e8db69558.html">Enum Level</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_TRTEngine_8h_1a74149dbefaa4824aeddb1116cc68208f.html">Function torch_tensorrt::core::runtime::alias_kind_from_string</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_TRTEngine_8h_1a3367eec1db85e25ba803639214041ef7.html">Function torch_tensorrt::core::runtime::alias_kind_to_string</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1afdc7ed8a56b21411e73d23931982b5a5.html">Function torch_tensorrt::core::runtime::all_binding_names_present</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1a137a19c7db73080ae23f759151363621.html">Function torch_tensorrt::core::runtime::append_binding_name</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a5256b54efb87fcfed49e0610e8e89e6e.html">Function torch_tensorrt::core::runtime::base64_decode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a2ae4191c9b1a9b0d46de3c25554f82c3.html">Function torch_tensorrt::core::runtime::base64_encode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_CUDAGraphUtils_8h_1a9050047326e5a94f790057c399ab4491.html">Template Function torch_tensorrt::core::runtime::capture_cudagraph_safely</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1ac7368439320b9cf5931c9772055960bd.html">Function torch_tensorrt::core::runtime::deserialize_aliased_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a09109991bda0c69d69a52031f3bde76d.html">Function torch_tensorrt::core::runtime::execute_engine</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1aec77b832e84d2e08f8dfb5cac205139d.html">Function torch_tensorrt::core::runtime::find_compatible_devices</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a00d956755e490c96ae12d03b3dd53b62.html">Function torch_tensorrt::core::runtime::get_available_device_list</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a9cd5ed085f1bbdf23de39065f56cf830.html">Function torch_tensorrt::core::runtime::get_cudagraphs_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a69ff48e1e54cb1ef162c7aa6d1e56614.html">Function torch_tensorrt::core::runtime::get_current_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_Platform_8h_1a7699ee49939561a9525a45fe8265e884.html">Function torch_tensorrt::core::runtime::get_current_platform</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a2f122f23ebdd225bde4cae48bdbb26eb.html">Function torch_tensorrt::core::runtime::get_dla_supported_SMs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a6c2e4142559ce1695e0c3dee55c76cb3.html">Function torch_tensorrt::core::runtime::get_global_profiling_config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a443edb93af6f35d4b89eeceaf151addd.html">Function torch_tensorrt::core::runtime::get_global_profiling_generation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1afb26cc2194cd50214ec643dd6077833c.html">Function torch_tensorrt::core::runtime::get_most_compatible_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1aeec9e3dd08308e463e922968fe48891d.html">Function torch_tensorrt::core::runtime::get_multi_device_safe_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_Platform_8h_1a2fb27dd055f5b61853952304070cb66a.html">Function torch_tensorrt::core::runtime::get_platform_name_map</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a708e8b2df3ed2535f9ae66c4dc05317c.html">Function torch_tensorrt::core::runtime::get_profile_execution</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1ac6ea8da223ca02e35466d72aae3a8cce.html">Function torch_tensorrt::core::runtime::get_profile_format</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a09399fdd07a022679641a318a8fe1760.html">Function torch_tensorrt::core::runtime::get_profile_path_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1a2095dbb5d82ae7cd61fea50b277207fc.html">Function torch_tensorrt::core::runtime::infer_engine_binding_names</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_Platform_8h_1a3577bf59d73f9af14d24c00f6b0e8219.html">Function torch_tensorrt::core::runtime::is_supported_on_current_platform</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a57b4510edfc0b879626f9b93ec5cdde7.html">Function torch_tensorrt::core::runtime::multi_gpu_device_check</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_RuntimeSettings_8h_1ab01c7d2f7107e5e11a86c1b7cdfa1718.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, DynamicShapesKernelSpecializationStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_RuntimeSettings_8h_1a55b64157300052885fb8ac60245112a1.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, CudaGraphStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_RuntimeSettings_8h_1aaa9c76c1c9c1fcae925899ad7909943a.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, RuntimeSettings const&amp;)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_TRTRuntimeConfig_8h_1aac5c9dd1b64b80daa11cb63313ebb7bf.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, const TRTRuntimeConfig&amp;)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1aec47a18cf53f0acf0d344ed60ba43edc.html">Function torch_tensorrt::core::runtime::parse_binding_index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1abe41b0bfd59cbbc6d1bd85f2254f2417.html">Function torch_tensorrt::core::runtime::serialize_aliased_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1af321aea3d1463e3a45b8e96a13375100.html">Function torch_tensorrt::core::runtime::serialize_binding_names</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1ada1a55de2e74677bfa0d2e94665b02d5.html">Function torch_tensorrt::core::runtime::serialize_bindings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a6f073a4225696273c0ed6470dbecb770.html">Function torch_tensorrt::core::runtime::set_cudagraphs_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a116a33d44e8e09622ac318a46ce66901.html">Function torch_tensorrt::core::runtime::set_multi_device_safe_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a843b40099bba255daa1f746fe3202b24.html">Function torch_tensorrt::core::runtime::set_profile_execution</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1abdf065ff9354ba8f932fe1d1cb72661e.html">Function torch_tensorrt::core::runtime::set_profile_format</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1a1b326a7153f07df0b47639ff510b5ead.html">Function torch_tensorrt::core::runtime::set_profile_path_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_runtime_8h_1ae2d3db97374f9d79cc1f6dd627dcd1cc.html">Function torch_tensorrt::core::runtime::set_rt_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_core_2runtime_2TensorRTBindingNames_8h_1a4ac28a7de9598a9b662c7039ac921187.html">Function torch_tensorrt::core::runtime::split_serialized_binding_names</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1ae0ca99c9f23e4f9184f1bcd2740308ba.html">Function torch_tensorrt::dump_build_info</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_OptimizationProfileSelection_8h_1a415ea7d183f608f93a9447eac6393135.html">Function torch_tensorrt::executorch_backend::dims_fit</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_WeightStreamingBudget_8h_1ad04b467472f3cbcb8d5d02a35ec73b40.html">Function torch_tensorrt::executorch_backend::parse_weight_streaming_budget</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_OptimizationProfileSelection_8h_1ab53602e32219b5bee50f56c8ac09d47e.html">Function torch_tensorrt::executorch_backend::profile_fits</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_OptimizationProfileSelection_8h_1a611c9746189bfa9db2efa54e2718cb92.html">Function torch_tensorrt::executorch_backend::select_profile</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_OptimizationProfileSelection_8h_1a4f6ab33f9a46a8df5d8e205ebe6cbf3c.html">Template Function torch_tensorrt::executorch_backend::to_profile_index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1a35b113afbad28f19f2e7ed826cf0384b.html">Function torch_tensorrt::get_build_info</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1aeb93445e09adb61f555ce216604f7801.html">Function torch_tensorrt::logging::get_is_colored_output_on</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a8bc52ec4f6241943bc4aae86e824c7b3.html">Function torch_tensorrt::logging::get_logging_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a8d1bf4b1bca2a745764ad3991b5e9719.html">Function torch_tensorrt::logging::get_reportable_log_level</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a454927623b1ed12934c4bcc3122f2b71.html">Function torch_tensorrt::logging::log</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a7bd49a73472520b526d2c17038691560.html">Function torch_tensorrt::logging::set_is_colored_output_on</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1a056f1e908007198b58fac21e695ce69d.html">Function torch_tensorrt::logging::set_logging_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_logging_8h_1af32f6d4ee79ba3ab12837488370677c6.html">Function torch_tensorrt::logging::set_reportable_log_level</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/function_torch__tensorrt_8h_1a796049b2f9f98beb39dbc13ef1f6cadb.html">Function torch_tensorrt::set_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_runtime_8h_1a5b061c0da687a4f674d128d5be41be29.html">Variable torch_tensorrt::core::runtime::ABI_VERSION</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_runtime_8h_1aac34e9336606ec11570fa7c636b9025a.html">Variable torch_tensorrt::core::runtime::CUDAGRAPHS_MODE</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_RTDevice_8h_1aabe91743ee6de77b73d2311c6de73a13.html">Variable torch_tensorrt::core::runtime::DEVICE_INFO_DELIM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_core_2runtime_2TensorRTBindingNames_8h_1a79822c95e00210a54278b66a1832a305.html">Variable torch_tensorrt::core::runtime::kBindingNameDelimiter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_runtime_8h_1a4ac284d95c0ad5edaf812acf613a5fdf.html">Variable torch_tensorrt::core::runtime::kSerializedInfoIndexNames</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_runtime_8h_1af9215f1209fd0f10c9bb837d2cb47536.html">Variable torch_tensorrt::core::runtime::MULTI_DEVICE_SAFE_MODE</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_TensorRTBackend_8h_1a27092406344aaf7c875381e8b55088b0.html">Variable torch_tensorrt::executorch_backend::kCudaGraphsKey</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_TensorRTBackend_8h_1aaa620d42a4544b852fdf716ec5f90954.html">Variable torch_tensorrt::executorch_backend::kSharedActivationScratchKey</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_TensorRTBackend_8h_1a76e2f00695cc5f8173af78f35180e3e9.html">Variable torch_tensorrt::executorch_backend::kSharedEnginesKey</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/variable_WeightStreamingBudget_8h_1ad1ed7a6ead3130000477ab49482906ff.html">Variable torch_tensorrt::executorch_backend::kWeightStreamingBudgetKey</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1a18d295a837ac71add5578860b55e5502.html">Define STR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1a31398a6d4d27e28817afb0f0139e909e.html">Define TORCH_TENSORRT_MAJOR_VERSION</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1a35703561b26b1a9d2738ad7d58b27827.html">Define TORCH_TENSORRT_MINOR_VERSION</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1a282fd3c0b1c3a215148ae372070e1268.html">Define TORCH_TENSORRT_PATCH_VERSION</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1adad592a7b1b7eed529cdf6acd584c883.html">Define TORCH_TENSORRT_VERSION</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1abd1465eb38256d3f22cc1426b23d516b.html">Define TORCHTRT_API</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1ad19939408f7be171a74a89928b36eb59.html">Define TORCHTRT_HIDDEN</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/define_macros_8h_1abe87b341f562fd1cf40b7672e4d759da.html">Define XSTR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/typedef_runtime_8h_1aa04e53ccffbdbc7f8b43452abbe93a65.html">Typedef torch_tensorrt::core::runtime::EngineID</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/typedef_TRTEngine_8h_1ac56f90618580c498449682b0a02b6ab8.html">Typedef torch_tensorrt::core::runtime::FlattenedState</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../_cpp_api/typedef_TensorRTBackend_8h_1acdb398aaccae05cc399de3a885797c13.html">Typedef torch_tensorrt::executorch_backend::TRTUniquePtr</a></li>
+</ul>
+</details></li>
+</ul>
+</details></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+  
+  <div id="rtd-footer-container"></div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="../api_reference.html" class="nav-link">API Reference</a></li>
+    
+    
+    <li class="breadcrumb-item"><a href="index.html" class="nav-link">Python API</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page">torch_tensor...</li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="module-torch_tensorrt.region">
+<span id="torch-tensorrt-region"></span><span id="torch-tensorrt-region-py"></span><h1>torch_tensorrt.region<a class="headerlink" href="#module-torch_tensorrt.region" title="Link to this heading">#</a></h1>
+<p>Placement annotations for Torch-TensorRT’s Dynamo frontend.</p>
+<p>Mark a region in the model’s source with <code class="docutils literal notranslate"><span class="pre">execute_in_torch</span></code>, <code class="docutils literal notranslate"><span class="pre">fused_op</span></code> or
+<code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code>, or select whole submodules at compile time with
+<code class="docutils literal notranslate"><span class="pre">regions={selector:</span> <span class="pre">ExecuteInTorch()</span> <span class="pre">|</span> <span class="pre">FusedOp(...)</span> <span class="pre">|</span> <span class="pre">FusedKernel(...)}</span></code>.
+A <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> region takes a kernel you wrote, or a <code class="docutils literal notranslate"><span class="pre">KernelGenerator</span></code>
+that has an agent write and check one during compilation.</p>
+<p>These experimental APIs let you place a group of model operations yourself:
+keep it in PyTorch, or replace it with a custom operator or a kernel. Mark the
+group with a scope in <code class="docutils literal notranslate"><span class="pre">forward</span></code>, or select whole submodules with <code class="docutils literal notranslate"><span class="pre">regions=</span></code>
+rules when you compile.</p>
+<p><code class="docutils literal notranslate"><span class="pre">torch.export</span></code> records the scopes, with <code class="docutils literal notranslate"><span class="pre">strict=True</span></code> and with the default
+<code class="docutils literal notranslate"><span class="pre">strict=False</span></code>. <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile(...,</span> <span class="pre">ir=&quot;dynamo&quot;)</span></code> honors them, and
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.compile</span></code> honors them in a program you exported
+yourself. So does <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> with <code class="docutils literal notranslate"><span class="pre">backend=&quot;torch_tensorrt&quot;</span></code>. The same
+calls accept rules. Other <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> backends ignore the scopes with a
+warning, and ordinary eager execution runs the body of a scope as ordinary
+code. Regions need static shapes and an eval-mode model.</p>
+<p>See <a class="reference internal" href="../tutorials/execute_in_torch.html#execute-in-torch"><span class="std std-ref">Region annotations: PyTorch, custom operators, and kernels</span></a> for the tutorial, which lists
+<a class="reference internal" href="../tutorials/execute_in_torch.html#region-compile-paths"><span class="std std-ref">the compile paths that honor regions</span></a>,
+<a class="reference internal" href="../tutorials/execute_in_torch.html#region-body"><span class="std std-ref">what the body of a region may contain</span></a>, the supported
+settings, and the limits. Runnable examples cover
+<span class="xref std std-ref">eager and Inductor regions</span>,
+<span class="xref std std-ref">PyTorch custom operators</span>,
+<span class="xref std std-ref">custom-kernel plugins</span>, and
+<span class="xref std std-ref">rules</span>.
+The <span class="xref std std-ref">agent-generated kernel example</span>
+has an agent write and check the kernel of a region during compilation.</p>
+<section id="region-annotations">
+<h2>Region annotations<a class="headerlink" href="#region-annotations" title="Link to this heading">#</a></h2>
+<p>Write these scopes in <code class="docutils literal notranslate"><span class="pre">forward</span></code>.</p>
+<dl class="py function">
+<dt class="sig sig-object py" id="torch_tensorrt.region.execute_in_torch">
+<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">execute_in_torch</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">backend</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'eager'</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Iterator</span><span class="p"><span class="pre">[</span></span><span class="pre">None</span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/region/_context.html#execute_in_torch"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.execute_in_torch" title="Link to this definition">#</a></dt>
+<dd><p>Keep a functional, exportable scope outside TensorRT.</p>
+<p><code class="docutils literal notranslate"><span class="pre">backend=&quot;eager&quot;</span></code> runs the captured PyTorch operations; <code class="docutils literal notranslate"><span class="pre">&quot;inductor&quot;</span></code>
+compiles them on first execution. Nesting and graph breaks are
+unsupported. <code class="docutils literal notranslate"><span class="pre">name</span></code> is a diagnostic label.</p>
+<p><code class="docutils literal notranslate"><span class="pre">torch.export</span></code> records the scope in the exported program, and
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile(...,</span> <span class="pre">ir=&quot;dynamo&quot;)</span></code> and
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.compile</span></code> honor it; so does
+<code class="docutils literal notranslate"><span class="pre">torch.compile(model,</span> <span class="pre">backend=&quot;torch_tensorrt&quot;)</span></code>. Eager execution runs
+the body as ordinary code, and so do other <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> backends,
+which log a warning.</p>
+<p>To place a submodule you cannot edit in a region, pass
+<code class="docutils literal notranslate"><span class="pre">regions={&quot;path.to.module&quot;:</span> <span class="pre">ExecuteInTorch()}</span></code> to the compile call.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="torch_tensorrt.region.fused_op">
+<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">fused_op</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">op</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="pre">Tensor</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Iterator</span><span class="p"><span class="pre">[</span></span><span class="pre">None</span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/region/_context.html#fused_op"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.fused_op" title="Link to this definition">#</a></dt>
+<dd><p>Replace a scope with a registered custom operator that stays in PyTorch.</p>
+<p><code class="docutils literal notranslate"><span class="pre">op</span></code> is a <code class="docutils literal notranslate"><span class="pre">torch.library.custom_op</span></code> function or
+<code class="docutils literal notranslate"><span class="pre">torch.ops.&lt;namespace&gt;.&lt;name&gt;</span></code>, optionally with an explicit overload.
+<code class="docutils literal notranslate"><span class="pre">inputs</span></code> lists every tensor the body reads, including parameters and
+buffers, in operator argument order; it may be omitted only when the body
+reads at most one tensor. Outputs follow production order. The op needs a
+functional Tensor-only schema and a matching fake implementation. Random
+operations are supported.</p>
+<p><code class="docutils literal notranslate"><span class="pre">torch.export</span></code> records the scope in the exported program, and
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile(...,</span> <span class="pre">ir=&quot;dynamo&quot;)</span></code> and
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.compile</span></code> honor it; so does
+<code class="docutils literal notranslate"><span class="pre">torch.compile(model,</span> <span class="pre">backend=&quot;torch_tensorrt&quot;)</span></code>. Eager execution runs
+the body as ordinary code, and so do other <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> backends,
+which log a warning. The exported program records the operator by name, so
+the process that compiles it must have registered the operator.</p>
+<p>To replace a submodule you cannot edit, pass
+<code class="docutils literal notranslate"><span class="pre">regions={&quot;path.to.module&quot;:</span> <span class="pre">FusedOp(op,</span> <span class="pre">inputs=...)}</span></code> to the compile call.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="torch_tensorrt.region.fused_kernel">
+<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">fused_kernel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">generator</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#torch_tensorrt.region.KernelGenerator" title="torch_tensorrt.region._generation.KernelGenerator"><span class="pre">KernelGenerator</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="pre">Tensor</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">signature</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">constexprs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">grid</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">extra_args_fn</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">num_warps</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">num_stages</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Iterator</span><span class="p"><span class="pre">[</span></span><span class="pre">None</span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/region/_context.html#fused_kernel"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.fused_kernel" title="Link to this definition">#</a></dt>
+<dd><p>Replace a functional scope with one TensorRT kernel plugin.</p>
+<p>The body defines the plugin’s inputs and outputs, which must be static,
+contiguous CUDA tensors; outputs follow production order. The Triton
+options follow <code class="docutils literal notranslate"><span class="pre">kernels.triton_op</span></code>; omit them for a CUDA <code class="docutils literal notranslate"><span class="pre">KernelSpec</span></code>,
+which provides its own launch configuration.</p>
+<p>Alternatively, <code class="docutils literal notranslate"><span class="pre">generator</span></code> has an agent write the kernel during
+compilation, checks and times what it writes against the body, and
+supplies the launch configuration. A generated region needs float16,
+bfloat16 or float32 boundaries that are not empty. A dry run checks what
+generation requires and generates no kernel: the body runs where the
+kernel’s plugin would.</p>
+<p><code class="docutils literal notranslate"><span class="pre">torch.export</span></code> records the scope in the exported program, and
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile(...,</span> <span class="pre">ir=&quot;dynamo&quot;)</span></code> and
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.compile</span></code> honor it; so does
+<code class="docutils literal notranslate"><span class="pre">torch.compile(model,</span> <span class="pre">backend=&quot;torch_tensorrt&quot;)</span></code>. Eager execution runs
+the body as ordinary code, and so do other <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> backends,
+which log a warning. The kernel is a Python object: an exported program
+must be compiled in the process that exported it, because saving the
+program does not save the kernel.</p>
+<p>To replace a submodule you cannot edit, pass
+<code class="docutils literal notranslate"><span class="pre">regions={&quot;path.to.module&quot;:</span> <span class="pre">FusedKernel(...)}</span></code> to the compile call.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>kernel</strong> – Function or <code class="docutils literal notranslate"><span class="pre">functools.partial</span></code>, not a method, returning a
+<code class="docutils literal notranslate"><span class="pre">&#64;triton.jit</span></code> kernel or CUDA <code class="docutils literal notranslate"><span class="pre">KernelSpec</span></code>, such as
+<code class="docutils literal notranslate"><span class="pre">lambda:</span> <span class="pre">my_kernel</span></code>. Strict export and <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> call it
+outside the trace, so a lambda written in <code class="docutils literal notranslate"><span class="pre">forward</span></code> must refer
+to globals, not <code class="docutils literal notranslate"><span class="pre">self</span></code> or locals; create other factories before
+compilation, for example in <code class="docutils literal notranslate"><span class="pre">__init__</span></code>.</p></li>
+<li><p><strong>generator</strong> – A <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">KernelGenerator</span></code> to use instead of <code class="docutils literal notranslate"><span class="pre">kernel</span></code>.
+Create it before compilation, for example at module level or in
+<code class="docutils literal notranslate"><span class="pre">__init__</span></code>, not inside the traced <code class="docutils literal notranslate"><span class="pre">forward</span></code>.</p></li>
+<li><p><strong>inputs</strong> – Every tensor the body reads, including parameters and buffers,
+in kernel parameter order. Omit it only when the body reads one
+tensor, or for a <code class="docutils literal notranslate"><span class="pre">generator</span></code>, whose kernel takes the tensors in
+the order the body first reads them.</p></li>
+<li><p><strong>name</strong> – Diagnostic label.</p></li>
+<li><p><strong>signature</strong> – Triton signature; pointer types and <code class="docutils literal notranslate"><span class="pre">i32</span></code> extras are
+inferred when it is omitted.</p></li>
+<li><p><strong>constexprs</strong> – Triton <code class="docutils literal notranslate"><span class="pre">tl.constexpr</span></code> values.</p></li>
+<li><p><strong>grid</strong> – Triton launch grid callback, required for a Triton kernel; the
+rules for <code class="docutils literal notranslate"><span class="pre">kernel</span></code> apply.</p></li>
+<li><p><strong>extra_args_fn</strong> – Triton scalar launch argument callback; the rules for
+<code class="docutils literal notranslate"><span class="pre">kernel</span></code> apply.</p></li>
+<li><p><strong>num_warps</strong> – Triton warps per block.</p></li>
+<li><p><strong>num_stages</strong> – Triton software pipelining depth.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+<section id="region-rules">
+<h2>Region rules<a class="headerlink" href="#region-rules" title="Link to this heading">#</a></h2>
+<p>Pass these to a compile call as <code class="docutils literal notranslate"><span class="pre">regions={selector:</span> <span class="pre">rule}</span></code>. A selector is a
+module path, a module class, or a module object; see <a class="reference internal" href="../tutorials/execute_in_torch.html#region-rules"><span class="std std-ref">Select submodules with rules</span></a>. With
+<code class="docutils literal notranslate"><span class="pre">torch.compile</span></code>, pass them as <code class="docutils literal notranslate"><span class="pre">options={&quot;regions&quot;:</span> <span class="pre">{...}}</span></code>.</p>
+<dl class="py class">
+<dt class="sig sig-object py" id="torch_tensorrt.region.ExecuteInTorch">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">ExecuteInTorch</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">backend</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'eager'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torch_tensorrt/region/_rules.html#ExecuteInTorch"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.ExecuteInTorch" title="Link to this definition">#</a></dt>
+<dd><p>Rule: keep every call of the selected modules outside TensorRT.</p>
+<p>The rule form of <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">execute_in_torch()</span></code>. <code class="docutils literal notranslate"><span class="pre">backend=&quot;eager&quot;</span></code> runs the
+module’s operations in PyTorch; <code class="docutils literal notranslate"><span class="pre">&quot;inductor&quot;</span></code> compiles them on first use.
+<code class="docutils literal notranslate"><span class="pre">name</span></code> labels diagnostics and defaults to the module’s path.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="torch_tensorrt.region.FusedOp">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">FusedOp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">op</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torch_tensorrt/region/_rules.html#FusedOp"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.FusedOp" title="Link to this definition">#</a></dt>
+<dd><p>Rule: replace every call of the selected modules with a custom operator.</p>
+<p>The rule form of <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">fused_op()</span></code>. The operator takes the tensors the
+module reads and returns the tensors the module returns, in the order the
+module returns them. A tensor the module hands through unchanged is not
+one of them.</p>
+<p><code class="docutils literal notranslate"><span class="pre">inputs</span></code> lists the operator’s arguments in order. An integer is a
+position among the tensors the module call receives (positional arguments
+first, then keyword arguments in the order the call passes them); a string
+names a parameter or buffer of the module, such as <code class="docutils literal notranslate"><span class="pre">&quot;weight&quot;</span></code>. Omit
+<code class="docutils literal notranslate"><span class="pre">inputs</span></code> only when the module reads one tensor.</p>
+<p>The order of a call’s tensors is known when <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code>
+traces the <code class="docutils literal notranslate"><span class="pre">nn.Module</span></code> with <code class="docutils literal notranslate"><span class="pre">ir=&quot;dynamo&quot;</span></code>, or when the program was
+exported with <code class="docutils literal notranslate"><span class="pre">preserve_module_call_signature</span></code>. Otherwise, as under
+<code class="docutils literal notranslate"><span class="pre">torch.compile</span></code>, the module must read one tensor from its caller, which
+is position 0, and the program must read one of its results.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="torch_tensorrt.region.FusedKernel">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">FusedKernel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">kernel</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">name</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">signature</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">constexprs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">grid</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">extra_args_fn</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Callable</span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">[</span></span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">num_warps</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">num_stages</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">int</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">generator</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#torch_tensorrt.region.KernelGenerator" title="torch_tensorrt.region._generation.KernelGenerator"><span class="pre">KernelGenerator</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torch_tensorrt/region/_rules.html#FusedKernel"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.FusedKernel" title="Link to this definition">#</a></dt>
+<dd><p>Rule: replace every call of the selected modules with one kernel plugin.</p>
+<p>The rule form of <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">fused_kernel()</span></code>, with the same kernel options.
+<code class="docutils literal notranslate"><span class="pre">inputs</span></code> and the order of the kernel’s outputs follow <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">FusedOp</span></code>.
+Pass <code class="docutils literal notranslate"><span class="pre">generator=KernelGenerator(...)</span></code> instead of <code class="docutils literal notranslate"><span class="pre">kernel</span></code> to have a
+kernel written for each selected module during compilation; <code class="docutils literal notranslate"><span class="pre">inputs</span></code> is
+then not needed.</p>
+</dd></dl>
+
+</section>
+<section id="tracing-without-regions">
+<h2>Tracing without regions<a class="headerlink" href="#tracing-without-regions" title="Link to this heading">#</a></h2>
+<p>Use this block to export a model with scopes for a tool that does not know the
+region markers; see <a class="reference internal" href="../tutorials/execute_in_torch.html#region-ignore"><span class="std std-ref">Export for another tool</span></a>.</p>
+<dl class="py function">
+<dt class="sig sig-object py" id="torch_tensorrt.region.ignore_regions">
+<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">ignore_regions</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Iterator</span><span class="p"><span class="pre">[</span></span><span class="pre">None</span><span class="p"><span class="pre">]</span></span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/region/_context.html#ignore_regions"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.ignore_regions" title="Link to this definition">#</a></dt>
+<dd><p>Trace annotated code as ordinary operations inside this block.</p>
+<p><code class="docutils literal notranslate"><span class="pre">torch.export</span></code> records region annotations in the exported program so that
+Torch-TensorRT can honor them later. Use this block when the program is
+exported for something else, such as <code class="docutils literal notranslate"><span class="pre">torch.onnx.export</span></code>, that does not
+know the region markers.</p>
+<p><code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> traces at the first call of the compiled model, so the
+block must surround that call. The choice stays with the compiled code:
+later calls reuse it, inside or outside the block.</p>
+</dd></dl>
+
+</section>
+<section id="kernel-generation">
+<h2>Kernel generation<a class="headerlink" href="#kernel-generation" title="Link to this heading">#</a></h2>
+<p>Pass <code class="docutils literal notranslate"><span class="pre">generator=KernelGenerator(...)</span></code> instead of <code class="docutils literal notranslate"><span class="pre">kernel</span></code> to have a kernel
+written for a region during compilation. <code class="docutils literal notranslate"><span class="pre">provider</span></code> chooses the author
+(<code class="docutils literal notranslate"><span class="pre">claude</span></code> or <code class="docutils literal notranslate"><span class="pre">codex</span></code> through their logged-in CLIs); <code class="docutils literal notranslate"><span class="pre">backend</span></code>
+independently chooses the kernel language: <code class="docutils literal notranslate"><span class="pre">triton</span></code>, NVIDIA <code class="docutils literal notranslate"><span class="pre">cutile</span></code>,
+<code class="docutils literal notranslate"><span class="pre">cuda_cpp</span></code> (CUDA C++ compiled through CUDA Python’s <code class="docutils literal notranslate"><span class="pre">cuda.core</span></code> and NVRTC),
+or NVIDIA <code class="docutils literal notranslate"><span class="pre">cutedsl</span></code> (CuTe DSL).</p>
+<p>A rule needs no change to the model’s source: it selects a submodule, and the
+kernel replaces every call of it:</p>
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">compiled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">torch_tensorrt</span><span class="p">.</span><span class="n">compile</span><span class="p">(</span>
+<span class="w">    </span><span class="n">model</span><span class="p">,</span>
+<span class="w">    </span><span class="n">inputs</span><span class="o">=</span><span class="n">inputs</span><span class="p">,</span>
+<span class="w">    </span><span class="n">ir</span><span class="o">=</span><span class="s">"dynamo"</span><span class="p">,</span>
+<span class="w">    </span><span class="n">regions</span><span class="o">=</span><span class="p">{</span><span class="s">"layers.*.norm"</span><span class="o">:</span><span class="w"> </span><span class="n">FusedKernel</span><span class="p">(</span><span class="n">generator</span><span class="o">=</span><span class="n">KernelGenerator</span><span class="p">())},</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p>To generate a kernel for a few operations inside a <code class="docutils literal notranslate"><span class="pre">forward</span></code>, write
+<code class="docutils literal notranslate"><span class="pre">with</span> <span class="pre">fused_kernel(generator=generator):</span></code> around them, and create the
+generator outside the traced <code class="docutils literal notranslate"><span class="pre">forward</span></code>, for example at module level. Both
+forms work on every <a class="reference internal" href="../tutorials/execute_in_torch.html#region-compile-paths"><span class="std std-ref">compile path that honors regions</span></a>: <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile(...,</span> <span class="pre">ir=&quot;dynamo&quot;)</span></code>, a program
+you exported yourself, and <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> with the Torch-TensorRT backend.
+Eager and training runs execute the model as written; only compilation
+generates and installs a kernel. A generator is a Python object, like a kernel:
+compile an exported program with a <code class="docutils literal notranslate"><span class="pre">fused_kernel(generator=...)</span></code> scope in the
+process that exported it, or select the module with a rule in another process.</p>
+<p>The author receives the captured graph, its tensor contract, the packaged
+backend guide, any custom instructions, and measured feedback. Torch-TensorRT
+checks each proposal’s outputs and input immutability, rejects writes outside
+its tensors, and measures it, by default launching the kernel directly. The
+selected kernel passes a final check on fresh inputs inside a trial TensorRT
+engine before it is registered, and inference runs it inside the compiled
+engine without an agent:</p>
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">generator</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">KernelGenerator</span><span class="p">(</span>
+<span class="w">    </span><span class="n">provider</span><span class="o">=</span><span class="s">"claude"</span><span class="p">,</span>
+<span class="w">    </span><span class="n">backend</span><span class="o">=</span><span class="s">"cutile"</span><span class="p">,</span>
+<span class="w">    </span><span class="n">instructions</span><span class="o">=</span><span class="s">"Prioritize coalesced loads for the broadcasted inputs."</span><span class="p">,</span>
+<span class="w">    </span><span class="n">instruction_files</span><span class="o">=</span><span class="p">(</span><span class="s">"kernel-guidance.md"</span><span class="p">,),</span>
+<span class="w">    </span><span class="n">objective</span><span class="o">=</span><span class="s">"tensorrt"</span><span class="p">,</span>
+<span class="w">    </span><span class="n">min_speedup</span><span class="o">=</span><span class="mf">1.05</span><span class="p">,</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">SearchPolicy</span></code> controls exploration independently of the provider:</p>
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">generator</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">KernelGenerator</span><span class="p">(</span>
+<span class="w">    </span><span class="n">max_attempts</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span>
+<span class="w">    </span><span class="n">search</span><span class="o">=</span><span class="n">SearchPolicy</span><span class="p">(</span>
+<span class="w">        </span><span class="n">batch_size</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+<span class="w">        </span><span class="n">max_no_improvement</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+<span class="w">        </span><span class="n">finalists</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+<span class="w">        </span><span class="n">resume</span><span class="o">=</span><span class="n">True</span><span class="p">,</span>
+<span class="w">        </span><span class="n">tuning</span><span class="o">=</span><span class="p">{</span><span class="s">"num_warps"</span><span class="o">:</span><span class="w"> </span><span class="p">(</span><span class="mi">4</span><span class="p">,</span><span class="w"> </span><span class="mi">8</span><span class="p">)},</span>
+<span class="w">    </span><span class="p">),</span>
+<span class="w">    </span><span class="n">diagnostics</span><span class="o">=</span><span class="n">True</span><span class="p">,</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p>Each author round proposes up to <code class="docutils literal notranslate"><span class="pre">batch_size</span></code> candidates, and the controller
+expands each into tuning variants, starting from the authored launch settings
+and moving outward through the declared choices. <code class="docutils literal notranslate"><span class="pre">max_candidates</span></code> bounds all
+search evaluations; final validation and cache checks are outside it and have
+time reserved within <code class="docutils literal notranslate"><span class="pre">timeout_s</span></code>. Unfinished searches are checkpointed, and
+<code class="docutils literal notranslate"><span class="pre">resume=True</span></code> remeasures their retained candidates. The class reference below
+describes every option.</p>
+<dl class="py class">
+<dt class="sig sig-object py" id="torch_tensorrt.region.KernelGenerator">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">KernelGenerator</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">provider:</span> <span class="pre">str</span> <span class="pre">=</span> <span class="pre">'claude'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">backend:</span> <span class="pre">str</span> <span class="pre">=</span> <span class="pre">'triton'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">model:</span> <span class="pre">str</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">instructions:</span> <span class="pre">str</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">instruction_files:</span> <span class="pre">tuple[str</span> <span class="pre">|</span> <span class="pre">~pathlib.Path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">...]</span> <span class="pre">=</span> <span class="pre">()</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_attempts:</span> <span class="pre">int</span> <span class="pre">=</span> <span class="pre">4</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">timeout_s:</span> <span class="pre">float</span> <span class="pre">=</span> <span class="pre">1800</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">candidate_timeout_s:</span> <span class="pre">float</span> <span class="pre">=</span> <span class="pre">300</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">author_timeout_s:</span> <span class="pre">float</span> <span class="pre">=</span> <span class="pre">300</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_context_requests:</span> <span class="pre">int</span> <span class="pre">=</span> <span class="pre">4</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_protocol_retries:</span> <span class="pre">int</span> <span class="pre">=</span> <span class="pre">1</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cache_dir:</span> <span class="pre">str</span> <span class="pre">|</span> <span class="pre">~pathlib.Path</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">use_cache:</span> <span class="pre">bool</span> <span class="pre">=</span> <span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">num_tests:</span> <span class="pre">int</span> <span class="pre">=</span> <span class="pre">3</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_iters:</span> <span class="pre">int</span> <span class="pre">=</span> <span class="pre">20</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">check_nonfinite:</span> <span class="pre">bool</span> <span class="pre">=</span> <span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">benchmark_repeats:</span> <span class="pre">int</span> <span class="pre">=</span> <span class="pre">5</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">objective:</span> <span class="pre">str</span> <span class="pre">=</span> <span class="pre">'candidate'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">min_speedup:</span> <span class="pre">float</span> <span class="pre">=</span> <span class="pre">1.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rtol:</span> <span class="pre">float</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">atol:</span> <span class="pre">float</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">fp32_matmul_precision:</span> <span class="pre">str</span> <span class="pre">=</span> <span class="pre">'highest'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">search:</span> <span class="pre">~torch_tensorrt.region._generation.SearchPolicy</span> <span class="pre">=</span> <span class="pre">&lt;factory&gt;</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">diagnostics:</span> <span class="pre">bool</span> <span class="pre">=</span> <span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">aligned_io:</span> <span class="pre">bool</span> <span class="pre">=</span> <span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">allow_generation:</span> <span class="pre">bool</span> <span class="pre">=</span> <span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">validation_inputs:</span> <span class="pre">~collections.abc.Iterable[~typing.Any]</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torch_tensorrt/region/_generation.html#KernelGenerator"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.KernelGenerator" title="Link to this definition">#</a></dt>
+<dd><p>Generate a region kernel during compilation with a logged-in agent CLI.</p>
+<p>Pass it to <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">fused_kernel()</span></code>, creating it outside the traced
+<code class="docutils literal notranslate"><span class="pre">forward</span></code>. The author proposes kernels; worker processes check each
+against the captured PyTorch region and time it, by default launching the
+kernel directly (see <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">SearchPolicy</span></code> <code class="docutils literal notranslate"><span class="pre">screening</span></code>). The selected
+kernel is checked again on fresh inputs inside a trial TensorRT engine
+before it is cached and registered. Model requests include the captured
+graph, and generated source runs locally.</p>
+<p>Compilation first checks every generated region for what generation
+requires, so that an invalid region fails before any search; a dry run
+logs those failures as warnings, lists them in its report, and calls no
+agent.</p>
+<p>A search that ends without an accepted kernel raises <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">RegionError</span></code>
+and fails the compilation: nothing else runs the region. Kernels accepted
+for other regions stay cached. To proceed, compile again with
+<code class="docutils literal notranslate"><span class="pre">SearchPolicy(resume=True)</span></code> to continue the search, or with a larger
+budget, a lower <code class="docutils literal notranslate"><span class="pre">min_speedup</span></code> or <code class="docutils literal notranslate"><span class="pre">objective=&quot;candidate&quot;</span></code>; supply a
+kernel through <code class="docutils literal notranslate"><span class="pre">fused_kernel(kernel=...)</span></code>; or remove the annotation.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>provider</strong> – Author CLI, <code class="docutils literal notranslate"><span class="pre">&quot;claude&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;codex&quot;</span></code>, or a trusted
+<code class="docutils literal notranslate"><span class="pre">module:attribute</span></code> provider adapter.</p></li>
+<li><p><strong>backend</strong> – Kernel language: <code class="docutils literal notranslate"><span class="pre">&quot;triton&quot;</span></code>, NVIDIA <code class="docutils literal notranslate"><span class="pre">&quot;cutile&quot;</span></code>,
+<code class="docutils literal notranslate"><span class="pre">&quot;cuda_cpp&quot;</span></code> (CUDA C++ compiled through CUDA Python), NVIDIA
+<code class="docutils literal notranslate"><span class="pre">&quot;cutedsl&quot;</span></code> (CuTe DSL), or a trusted <code class="docutils literal notranslate"><span class="pre">module:attribute</span></code> backend
+adapter.</p></li>
+<li><p><strong>model</strong> – Model name for the provider; <code class="docutils literal notranslate"><span class="pre">None</span></code> keeps the CLI’s default.</p></li>
+<li><p><strong>instructions</strong> – Guidance added to the packaged backend skill.</p></li>
+<li><p><strong>instruction_files</strong> – Guidance files. They must exist when the generator
+is created and are read again when compilation checks the region,
+before any search, and when each search starts.</p></li>
+<li><p><strong>max_attempts</strong> – Author rounds per search.</p></li>
+<li><p><strong>timeout_s</strong> – Time budget for generating one region, in seconds, covering
+authoring, evaluation and final validation. Each generated region
+has its own budget. The default leaves room for several full author
+turns (<code class="docutils literal notranslate"><span class="pre">author_timeout_s</span></code>) and the evaluation of what they
+propose. When the remaining budget shortens a turn and that turn
+runs out of time, the search stops unless another full turn still
+fits. Waiting for another process that is generating the same
+kernel is bounded separately by the same value.</p></li>
+<li><p><strong>candidate_timeout_s</strong> – Time limit for evaluating one candidate. It
+covers computing the expected outputs of every validation case
+(eager PyTorch, its TF32 re-run under
+<code class="docutils literal notranslate"><span class="pre">fp32_matmul_precision=&quot;high&quot;</span></code>, and the float64 reference), then
+compiling, checking and timing the candidate; large regions take
+minutes. Each author round keeps up to two such limits, and final
+validation one per finalist, out of <code class="docutils literal notranslate"><span class="pre">timeout_s</span></code>.</p></li>
+<li><p><strong>author_timeout_s</strong> – Time limit for one author turn. The first request
+of a round, each evidence read or diagnosis, and each protocol
+retry is a turn with its own limit; the round still stops early
+enough to evaluate its proposals.</p></li>
+<li><p><strong>max_context_requests</strong> – Evidence reads and diagnostic requests allowed
+per author round. A request beyond them breaks the response
+protocol.</p></li>
+<li><p><strong>max_protocol_retries</strong> – Author turns per round that may repair a reply
+breaking the response protocol, such as a proposal with no
+candidates or a reply the schema rejects, before the round fails.
+The retry names the defect and costs no author round.</p></li>
+<li><p><strong>cache_dir</strong> – Directory for prompts, captured reference graphs, generated
+source, feedback, logs, checkpoints and accepted kernels. Defaults
+to <code class="docutils literal notranslate"><span class="pre">$XDG_CACHE_HOME/torch_tensorrt/region_kernels</span></code>, or
+<code class="docutils literal notranslate"><span class="pre">~/.cache/torch_tensorrt/region_kernels</span></code>. When the provider
+reports what an author turn cost, as the <code class="docutils literal notranslate"><span class="pre">claude</span></code> CLI does, the
+run’s <code class="docutils literal notranslate"><span class="pre">search.json</span></code> totals it, and the total is logged.</p></li>
+<li><p><strong>use_cache</strong> – Reuse an accepted kernel after validating it again, and
+publish newly accepted kernels. <code class="docutils literal notranslate"><span class="pre">False</span></code> neither reads nor
+publishes accepted kernels, but still writes run artifacts.</p></li>
+<li><p><strong>num_tests</strong> – Random input sets per correctness check.</p></li>
+<li><p><strong>benchmark_iters</strong> – Kernel launches per timing sample.</p></li>
+<li><p><strong>check_nonfinite</strong> – Also check inputs containing NaN and infinities: cases
+that inject a NaN or an infinity into each input. On them, an
+output that the injected value reaches (one that eager PyTorch
+makes NaN when the injected element is NaN) may be NaN or infinite
+even where eager PyTorch’s is finite, as when ReLU computed as
+<code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">*</span> <span class="pre">(x</span> <span class="pre">&gt;</span> <span class="pre">0)</span></code> turns -inf into NaN instead of 0; a finite value
+there must still be accurate, and outputs that the injected value
+does not reach are checked as on other cases. On every case, any
+value passes wherever eager PyTorch’s output is NaN or infinite.</p></li>
+<li><p><strong>benchmark_repeats</strong> – Interleaved timing samples of each compared
+implementation.</p></li>
+<li><p><strong>objective</strong> – <code class="docutils literal notranslate"><span class="pre">&quot;candidate&quot;</span></code> accepts the fastest correct candidate, even
+one slower than the captured PyTorch region, and then logs a
+warning. <code class="docutils literal notranslate"><span class="pre">&quot;eager&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;tensorrt&quot;</span></code> also require
+<code class="docutils literal notranslate"><span class="pre">min_speedup</span></code> over the captured PyTorch region or over a fully
+TensorRT-compiled version of it.</p></li>
+<li><p><strong>min_speedup</strong> – Required baseline/candidate latency ratio after a
+median-absolute-deviation noise allowance. Values above 1 require
+the <code class="docutils literal notranslate"><span class="pre">&quot;eager&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;tensorrt&quot;</span></code> objective.</p></li>
+<li><p><strong>rtol</strong> – Relative output tolerance, set together with <code class="docutils literal notranslate"><span class="pre">atol</span></code>; outputs
+are then compared with eager PyTorch’s at these tolerances. When
+both are <code class="docutils literal notranslate"><span class="pre">None</span></code>, outputs are compared with a float64 evaluation
+of the reference and may deviate by a small multiple of the error
+of the PyTorch reference itself. If the reference cannot be
+evaluated without rounding, validation fails rather than compare
+with eager PyTorch.</p></li>
+<li><p><strong>atol</strong> – Absolute output tolerance; see <code class="docutils literal notranslate"><span class="pre">rtol</span></code>.</p></li>
+<li><p><strong>fp32_matmul_precision</strong> – How exact float32 matrix multiplication and
+convolution must be, as in <code class="docutils literal notranslate"><span class="pre">torch.set_float32_matmul_precision</span></code>.
+<code class="docutils literal notranslate"><span class="pre">&quot;highest&quot;</span></code> holds candidates to the error of the PyTorch
+reference in IEEE float32, with TF32 off for cuDNN convolutions
+too, although PyTorch’s defaults let them use it. <code class="docutils literal notranslate"><span class="pre">&quot;high&quot;</span></code> also
+allows the error that the reference has with TF32 matmuls and
+convolutions, which TensorRT engines use unless
+<code class="docutils literal notranslate"><span class="pre">disable_tf32=True</span></code>. Has no effect with <code class="docutils literal notranslate"><span class="pre">rtol</span></code> and <code class="docutils literal notranslate"><span class="pre">atol</span></code>.
+Either way, eager PyTorch is timed at PyTorch’s default TF32
+settings.</p></li>
+<li><p><strong>search</strong> – Search budget and launch tuning. Its <code class="docutils literal notranslate"><span class="pre">tuning</span></code> choices are
+part of the kernel cache key; its other settings are not.</p></li>
+<li><p><strong>diagnostics</strong> – Include compiler and execution facts in feedback, and let
+the author request a diagnostic run of the best kernel so far.</p></li>
+<li><p><strong>aligned_io</strong> – Assume every plugin input and output pointer is 16-byte
+aligned, as TensorRT allocations are, so ahead-of-time builds can
+use vector loads and stores. Unsafe if the engine hands the plugin
+a sub-buffer view at an odd offset, as TensorRT can when it fuses a
+concatenation into its inputs’ buffers. It changes the cache key.
+Without it, evaluations launch kernels directly on pointers aligned
+only to their element size, so a kernel that assumes more fails.</p></li>
+<li><p><strong>allow_generation</strong> – Search for a new kernel when no cached kernel passes
+revalidation. <code class="docutils literal notranslate"><span class="pre">False</span></code> only reuses a cached kernel and otherwise
+fails compilation with a <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">RegionError</span></code> before any provider
+call, as CI or production builds may require; setting the
+environment variable <code class="docutils literal notranslate"><span class="pre">TORCH_TENSORRT_REGION_GENERATION=0</span></code> does
+the same for every generator. Requires <code class="docutils literal notranslate"><span class="pre">use_cache=True</span></code>.</p></li>
+<li><p><strong>validation_inputs</strong> – Real model inputs to validate candidates on: a
+reusable iterable of batches, such as a list or a
+<code class="docutils literal notranslate"><span class="pre">torch.utils.data.DataLoader</span></code>. Each batch is a tensor or a tuple
+of tensors for the positional inputs given to
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code>, followed by a dict of the keyword
+inputs if it was given <code class="docutils literal notranslate"><span class="pre">kwarg_inputs</span></code>; a dict alone holds only
+keyword inputs. Compilation runs the model on the first 8 batches,
+or fewer once the region inputs kept from them reach 1 GiB, keeps
+the tensors that reach the region, and checks every candidate on
+them as well as on synthetic inputs derived from them. Batches
+must have the compiled shapes and dtypes and are moved to the
+inputs’ device.
+The kept tensors are saved with the run but are not part of the
+cache key: a cached kernel is reused once it passes a check on
+them, so new weights or other batches need no new search. Failure
+feedback can show the author values from them. <code class="docutils literal notranslate"><span class="pre">None</span></code> uses the
+example inputs given to <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code> as one batch
+when they are tensors rather than <code class="docutils literal notranslate"><span class="pre">Input</span></code> shape specifications
+and the model does not write to its buffers or inputs; if they
+cannot run the model, a warning is logged and candidates are
+validated on synthetic inputs alone. A region whose tensors from
+them would bring those kept past 1 GiB keeps none: a warning is
+logged and it is validated as a region without them.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="torch_tensorrt.region.SearchPolicy">
+<em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">SearchPolicy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">batch_size:</span> <span class="pre">int</span> <span class="pre">=</span> <span class="pre">1</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_candidates:</span> <span class="pre">int</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_no_improvement:</span> <span class="pre">int</span> <span class="pre">|</span> <span class="pre">None</span> <span class="pre">=</span> <span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_variants:</span> <span class="pre">int</span> <span class="pre">=</span> <span class="pre">8</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">finalists:</span> <span class="pre">int</span> <span class="pre">=</span> <span class="pre">1</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">resume:</span> <span class="pre">bool</span> <span class="pre">=</span> <span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tuning:</span> <span class="pre">dict[str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tuple[~typing.Any</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">...]]</span> <span class="pre">=</span> <span class="pre">&lt;factory&gt;</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">screening:</span> <span class="pre">str</span> <span class="pre">=</span> <span class="pre">'launch'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">auto_fit:</span> <span class="pre">bool</span> <span class="pre">=</span> <span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torch_tensorrt/region/_generation.html#SearchPolicy"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.SearchPolicy" title="Link to this definition">#</a></dt>
+<dd><p>Search budget and launch tuning for a <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">KernelGenerator</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>batch_size</strong> – Proposals the author may return per round.</p></li>
+<li><p><strong>max_candidates</strong> – Search evaluations, counting tuning variants, resumed
+candidates and diagnostic runs, but not final validation or cache
+checks. <code class="docutils literal notranslate"><span class="pre">None</span></code> budgets <code class="docutils literal notranslate"><span class="pre">max_attempts</span></code> rounds of <code class="docutils literal notranslate"><span class="pre">batch_size</span></code>
+proposals together with their tuning variants.</p></li>
+<li><p><strong>max_no_improvement</strong> – Stop after this many consecutive author rounds
+without a better correct candidate; <code class="docutils literal notranslate"><span class="pre">None</span></code> does not stop early.</p></li>
+<li><p><strong>max_variants</strong> – Tuning variants evaluated per proposal, at most 128.</p></li>
+<li><p><strong>finalists</strong> – Best candidates eligible for the final validation on fresh
+inputs; if one fails, the next is tried.</p></li>
+<li><p><strong>resume</strong> – Continue the checkpointed search of the same task, validating
+and measuring its retained candidates again.</p></li>
+<li><p><strong>tuning</strong> – Allowed values for backend proposal fields, or for named
+constants as <code class="docutils literal notranslate"><span class="pre">&quot;constants.NAME&quot;</span></code>; for example
+<code class="docutils literal notranslate"><span class="pre">{&quot;num_warps&quot;:</span> <span class="pre">(4,</span> <span class="pre">8)}</span></code>. Each proposal is evaluated with up to
+<code class="docutils literal notranslate"><span class="pre">max_variants</span></code> combinations of these choices. The choices are
+copied as read-only JSON data, with arrays as tuples. Unlike the
+other settings here, they are part of the kernel cache key: a
+kernel cached under different choices is not reused, even if its
+own values are among them.</p></li>
+<li><p><strong>screening</strong> – How search evaluations run candidates and tuning variants.
+<code class="docutils literal notranslate"><span class="pre">&quot;launch&quot;</span></code> registers each candidate as the plugin an engine
+would embed, which applies the plugin’s own compilation and checks,
+then launches the kernel directly through the backend, checks it
+on the same inputs and times those launches, without building a
+TensorRT engine; <code class="docutils literal notranslate"><span class="pre">&quot;engine&quot;</span></code> builds a trial engine for every
+evaluation. Either way, finalists, cached kernels and final
+validation run inside a trial engine, and only those engine
+measurements decide the <code class="docutils literal notranslate"><span class="pre">&quot;eager&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;tensorrt&quot;</span></code>
+objectives. Under <code class="docutils literal notranslate"><span class="pre">&quot;tensorrt&quot;</span></code>, screens build the TensorRT
+baseline until one search evaluation has built it, so a region
+TensorRT cannot build stops the search at once. Backends without a
+<code class="docutils literal notranslate"><span class="pre">launch</span></code> method always build engines.</p></li>
+<li><p><strong>auto_fit</strong> – When a search candidate needs more shared memory than a
+TensorRT plugin launch allows, let the evaluator compile smaller
+variants of it (one pipeline stage, then halved <code class="docutils literal notranslate"><span class="pre">tl.arange</span></code> tile
+constants), and check and time the first that fits within the same
+evaluation instead of rejecting it. The fitted variant passes every
+check an authored candidate does, and it is the kernel recorded
+and accepted. Backends without a fitting method ignore it.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<section id="validating-on-real-inputs">
+<h3>Validating on real inputs<a class="headerlink" href="#validating-on-real-inputs" title="Link to this heading">#</a></h3>
+<p>Synthetic inputs cannot cover every value a model produces, such as the
+<code class="docutils literal notranslate"><span class="pre">-inf</span></code> entries of masked attention scores, so candidates are also checked on
+the inputs that real model data gives each region. By default, that data is
+the example inputs given to <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code>, as one batch, when they
+are tensors rather than <code class="docutils literal notranslate"><span class="pre">Input</span></code> shape specifications and the model does not
+write to its buffers or inputs; if they cannot run the model, compilation logs
+a warning and validates on synthetic inputs alone. Under <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code>,
+they are the inputs of the call that compiles the model. The tensors they give the
+regions are kept within the 1 GiB limit described below: a region whose
+tensors would go past it keeps none and logs a warning that gives their size
+and the limit; a kernel searched for it is then checked on synthetic inputs
+only, and an identical region’s kernel is reused for it without a check.
+<code class="docutils literal notranslate"><span class="pre">validation_inputs</span></code> replaces them with your own data: a reusable iterable of
+model input batches.
+Each batch is a tensor or a tuple of tensors for the positional inputs given
+to <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code>, followed by a dict of the keyword inputs if it
+was given <code class="docutils literal notranslate"><span class="pre">kwarg_inputs</span></code>; a dict alone holds only keyword inputs. A
+<code class="docutils literal notranslate"><span class="pre">DataLoader</span></code> works:</p>
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">loader</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">torch</span><span class="p">.</span><span class="n">utils</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">DataLoader</span><span class="p">(</span><span class="n">dataset</span><span class="p">,</span><span class="w"> </span><span class="n">batch_size</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span><span class="w"> </span><span class="n">drop_last</span><span class="o">=</span><span class="n">True</span><span class="p">)</span>
+<span class="n">generator</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">KernelGenerator</span><span class="p">(</span><span class="n">validation_inputs</span><span class="o">=</span><span class="n">loader</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Compilation runs the model, with its own weights, on the first 8 batches, or
+fewer once the tensors kept from them reach 1 GiB, and keeps the tensors that
+reach each generated region. Every candidate, final validation, and cache
+check is then also checked on them, as cases named <code class="docutils literal notranslate"><span class="pre">sample</span> <span class="pre">1</span></code>, <code class="docutils literal notranslate"><span class="pre">sample</span> <span class="pre">2</span></code>,
+and so on, and the synthetic cases are derived from them, as described under
+Acceptance below. Regions are compiled for static shapes, so a batch must
+match the compiled input shapes and dtypes (a <code class="docutils literal notranslate"><span class="pre">DataLoader</span></code> may need
+<code class="docutils literal notranslate"><span class="pre">drop_last=True</span></code>); otherwise compilation fails before any agent call.
+Batches are moved to the compiled inputs’ device.</p>
+<p>Each run saves the kept tensors as <code class="docutils literal notranslate"><span class="pre">samples.pt</span></code>, a list with one list of
+region input tensors per batch, which loads with
+<code class="docutils literal notranslate"><span class="pre">torch.load(weights_only=True)</span></code>; a run that reuses a cached kernel deletes
+it after the check. The tensors are not part of the cache key: a cached
+kernel, or the kernel of an identical region in the same compilation, is
+reused once it passes a check on the current tensors, so new weights or other
+batches do not by themselves start a search. For an identical region that
+check covers correctness only, since the shared kernel already met the
+objective in this compilation. It is skipped when the region has no tensors,
+when the kernel already passed the same tensors, or when they come from the
+example inputs and the kernel’s checks already covered each of the region’s
+inputs: the input’s finite values lie within the finite range that the input
+had in one set of tensors the kernel passed, or within overlapping such
+ranges, but never in a gap between them; the ranges of integer-valued inputs,
+such as positions, cover integers only; and an input with at most two
+distinct values, such as a 0/1 or an additive mask, must equal one the kernel
+passed. These are the ranges of the tensors themselves: the magnitude cases
+described under Acceptance do not widen them. Once the kernel passes a
+region’s check, that region’s ranges count as covered too. A region whose
+tensors fail it searches again, on its own tensors and those of the identical
+regions before it, and every identical region then uses the new kernel.
+Failure feedback sent to the author can include values from these tensors.</p>
+<p>Runs that search, and refused cache-only runs, keep their <code class="docutils literal notranslate"><span class="pre">samples.pt</span></code>, and
+runs are never pruned. To reclaim space, delete a task directory’s <code class="docutils literal notranslate"><span class="pre">run-*</span></code>
+directories other than the one its <code class="docutils literal notranslate"><span class="pre">accepted.json</span></code> names (all of them for a
+task compiled with <code class="docutils literal notranslate"><span class="pre">use_cache=False</span></code>), while no compilation from that cache is
+running.</p>
+</section>
+<section id="acceptance">
+<h3>Acceptance<a class="headerlink" href="#acceptance" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">objective=&quot;candidate&quot;</span></code> (default) selects the fastest correct candidate,
+even one slower than the captured PyTorch region, and then logs a warning.
+<code class="docutils literal notranslate"><span class="pre">&quot;eager&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;tensorrt&quot;</span></code> also require <code class="docutils literal notranslate"><span class="pre">min_speedup</span></code> over the captured
+PyTorch region or a TensorRT engine built from it with your engine build
+settings, after allowing for measured timing noise.</p></li>
+<li><p>Search evaluations screen candidates and tuning variants
+(<code class="docutils literal notranslate"><span class="pre">SearchPolicy(screening=&quot;launch&quot;)</span></code>, the default): each candidate is
+compiled and registered as the plugin an engine would embed, which applies
+the plugin’s own checks, such as the shared memory a TensorRT plugin launch
+allows a Triton kernel, and is then launched directly, which saves a
+TensorRT engine build per evaluation. A Triton candidate that needs more
+shared memory than that is evaluated as the first smaller variant that fits,
+if any, trying one pipeline stage and then halved tile constants, unless
+<code class="docutils literal notranslate"><span class="pre">SearchPolicy(auto_fit=False)</span></code>. Finalists and cached kernels are
+always checked again as plugins inside a trial engine, and only those engine
+measurements decide <code class="docutils literal notranslate"><span class="pre">&quot;eager&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;tensorrt&quot;</span></code>; screened timings only
+rank candidates. A problem that only an engine build reveals therefore
+surfaces in final validation, which tries up to <code class="docutils literal notranslate"><span class="pre">finalists</span></code> candidates.
+Under <code class="docutils literal notranslate"><span class="pre">&quot;tensorrt&quot;</span></code>, screens still build the TensorRT baseline until one
+search evaluation has built it, so a region that TensorRT cannot build stops
+the search after its first evaluation. <code class="docutils literal notranslate"><span class="pre">screening=&quot;engine&quot;</span></code> builds an
+engine, and for <code class="docutils literal notranslate"><span class="pre">&quot;tensorrt&quot;</span></code> a baseline engine, for every evaluation.</p></li>
+<li><p>A kernel is also launched directly on tensors inside sentinel padding, which
+rejects writes outside its tensors. Without <code class="docutils literal notranslate"><span class="pre">aligned_io=True</span></code>, these
+launches, and every screened launch, timed ones included, pass pointers
+aligned only to their element size, as an engine can give a plugin: a kernel
+that assumes more alignment, such as with <code class="docutils literal notranslate"><span class="pre">float4</span></code> loads, fails, and
+Triton’s and cuTile’s own launchers, which compile for the alignment of the
+pointers they are given, run the code that the plugin runs. Trial engines
+keep TensorRT’s aligned buffers.</p></li>
+<li><p>Without explicit <code class="docutils literal notranslate"><span class="pre">rtol</span></code>/<code class="docutils literal notranslate"><span class="pre">atol</span></code>, outputs are compared with the exact
+result: the reference evaluated in float64, on the GPU or, when the GPU lacks
+the memory or a float64 kernel, on the CPU, and never with TF32 (a region
+whose inputs and outputs are all float16 or bfloat16 may use float32
+instead). Each element may deviate from it by the output dtype’s default
+<code class="docutils literal notranslate"><span class="pre">torch.testing.assert_close</span></code> tolerance plus a small multiple of eager
+PyTorch’s own error, and the error over each whole output may be at most
+twice eager PyTorch’s, or twice a small floor, whichever is larger.
+Reductions and matrix products therefore need not reproduce PyTorch’s
+summation order, while elementwise results stay tight. Eager PyTorch’s own
+error is measured with TF32 off, for cuDNN convolutions too, although
+PyTorch’s defaults let them use it: under the default
+<code class="docutils literal notranslate"><span class="pre">fp32_matmul_precision=&quot;highest&quot;</span></code>, float32 matrix products and
+convolutions are held to IEEE float32 accuracy.
+<code class="docutils literal notranslate"><span class="pre">fp32_matmul_precision=&quot;high&quot;</span></code> also allows the error that TF32 matrix
+multiplication and convolution give eager PyTorch. A reference that cannot
+be evaluated without rounding fails the evaluation instead of falling back
+to eager PyTorch. With <code class="docutils literal notranslate"><span class="pre">rtol</span></code> and <code class="docutils literal notranslate"><span class="pre">atol</span></code> set, outputs are compared at
+those tolerances with eager PyTorch’s, run at PyTorch’s default TF32
+settings, instead.</p></li>
+<li><p>Each correctness check runs <code class="docutils literal notranslate"><span class="pre">num_tests</span></code> random cases; magnitude cases,
+which scale the inputs by 0.001 and 100 or offset them by +100 and -100;
+constant cases, which set them to 0, -1 and 1; with <code class="docutils literal notranslate"><span class="pre">check_nonfinite</span></code>,
+cases that inject a NaN or an infinity into each input; and then the
+samples. With samples, every synthetic case starts from one: random cases
+keep continuous values within the sampled range, magnitude and constant
+cases keep each input’s sign, and magnitude cases do not scale
+integer-valued inputs, such as positions. The cases scaled by 100 or offset
+then leave the sampled range: they are robustness checks, which require
+finite outputs wherever eager PyTorch’s are finite but allow a larger error.
+Without samples, random inputs are standard normal, and if eager PyTorch’s
+outputs are mostly NaN or infinite on every random case, the evaluation
+fails and asks for real example tensors or <code class="docutils literal notranslate"><span class="pre">validation_inputs</span></code>. Wherever
+eager PyTorch’s output is NaN or infinite, any candidate value passes. On the
+cases that inject a NaN or an infinity, an output that the injected value
+reaches (one that eager PyTorch makes NaN when the injected element is NaN)
+may also be NaN or infinite where eager PyTorch’s is finite, as when ReLU
+computed as <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">*</span> <span class="pre">(x</span> <span class="pre">&gt;</span> <span class="pre">0)</span></code> turns -inf into NaN instead of 0; a finite value
+there must still be accurate, and outputs that the injected value does not
+reach are checked as on the other cases. The <code class="docutils literal notranslate"><span class="pre">instructions</span></code> command below
+prints the exact rules that the author receives.</p></li>
+<li><p>Timings are interleaved CUDA graph samples of the isolated region. Eager
+PyTorch is timed at PyTorch’s default TF32 settings, under which cuDNN
+convolutions may use TF32 and matmuls do not. Timings do not establish a
+whole-model speedup, and passing checks do not prove correctness for every
+input.</p></li>
+</ul>
+<p>The persistent cache, under <code class="docutils literal notranslate"><span class="pre">$XDG_CACHE_HOME/torch_tensorrt/region_kernels</span></code> by
+default, keys accepted kernels by the captured computation, tensor contract,
+backend toolchain, code-generation options such as <code class="docutils literal notranslate"><span class="pre">aligned_io</span></code>, instruction
+contents, compilation settings, evaluation policy, and <code class="docutils literal notranslate"><span class="pre">SearchPolicy</span></code>
+<code class="docutils literal notranslate"><span class="pre">tuning</span></code> choices; budgets and the other search settings are not part of the
+key. A kernel cached under different tuning choices is therefore not reused,
+even if its own values are among the new ones. A cached kernel is
+revalidated before reuse, and identical regions in one compilation all use one
+kernel.</p>
+<p>Generation requires a POSIX host; static, contiguous, nonempty float16,
+bfloat16, or float32 CUDA tensor boundaries; and a TensorRT build with Quick
+Deployable Plugin (QDP) support, since the kernel runs in the engine as a
+plugin: TensorRT 10.7 or later, other than 10.14.x, and not TensorRT-RTX. Each
+region becomes one kernel.
+Generated code and extension adapters run locally. Worker subprocesses contain
+timeouts and crashes; they are not a sandbox for hostile code. If the compiling
+process is killed without a chance to clean up, as by <code class="docutils literal notranslate"><span class="pre">SIGKILL</span></code> or a
+<code class="docutils literal notranslate"><span class="pre">SIGTERM</span></code> it does not handle, evaluation workers and provider adapters end
+on their own, normally within a second, but an author CLI that is already
+running finishes its request first.</p>
+<p>A generated region must draw no random numbers. PyTorch tags attention,
+dropout and RNN operators as random by name, but attention with
+<code class="docutils literal notranslate"><span class="pre">dropout_p=0</span></code>, eval-mode dropout and RNNs draw none and are generated like
+other operations: <code class="docutils literal notranslate"><span class="pre">F.scaled_dot_product_attention</span></code> reaches the author as
+<code class="docutils literal notranslate"><span class="pre">aten.scaled_dot_product_attention</span></code>, or, with <code class="docutils literal notranslate"><span class="pre">decompose_attention=True</span></code>,
+as matrix multiplications and a softmax. Like every boundary of a generated
+region, their outputs must be contiguous, and some are not: PyTorch’s
+memory-efficient attention kernel, which it usually picks for float32 inputs
+or an <code class="docutils literal notranslate"><span class="pre">attn_mask</span></code>, and RNNs with <code class="docutils literal notranslate"><span class="pre">batch_first=True</span></code> return non-contiguous
+outputs, so such a region is refused before any agent call by an error that
+names the operation. Return <code class="docutils literal notranslate"><span class="pre">.contiguous()</span></code> of the output inside the region,
+which costs nothing where the output is contiguous already;
+<code class="docutils literal notranslate"><span class="pre">decompose_attention=True</span></code> does not change the output’s layout, because
+compilation captures regions before it decomposes attention. Inputs must be
+contiguous too: where a module transposes the query, key and value before
+calling attention, call <code class="docutils literal notranslate"><span class="pre">.contiguous()</span></code> on them before the region or move the
+transposes into it. Calls that draw
+random numbers, such as dropout with <code class="docutils literal notranslate"><span class="pre">training=True</span></code>, and other operators
+that PyTorch tags as random, including fused attention operators such as
+<code class="docutils literal notranslate"><span class="pre">aten._scaled_dot_product_flash_attention</span></code>, are refused before any agent
+call by an error that names the operator.</p>
+</section>
+<section id="when-generation-fails">
+<h3>When generation fails<a class="headerlink" href="#when-generation-fails" title="Link to this heading">#</a></h3>
+<p>Before the first search, compilation checks every generated region for what
+generation requires and no agent can change: the requirements above, its
+reference graph (ATen operators, none of the random operators refused above,
+and tensor constants only as inputs), the backend’s toolchain, and whether
+generation is allowed (see Cache-only compilation below). A region that fails raises
+<code class="docutils literal notranslate"><span class="pre">RegionError</span></code> naming it, before any agent call. These checks also read the
+generator’s instruction files and check its <code class="docutils literal notranslate"><span class="pre">SearchPolicy</span></code> tuning choices
+against the backend.</p>
+<p>A search that ends without an accepted kernel also raises <code class="docutils literal notranslate"><span class="pre">RegionError</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code> fails: nothing falls back to running the region’s
+PyTorch code or to TensorRT’s own conversion of it. A search ends that way when
+none of its candidates passes the checks and then meets <code class="docutils literal notranslate"><span class="pre">objective</span></code> and
+<code class="docutils literal notranslate"><span class="pre">min_speedup</span></code> in final validation: for example, when every proposal is wrong,
+when correct kernels are too slow, or when the provider fails (its CLI is
+missing or not logged in, or the model API stays unavailable) or <code class="docutils literal notranslate"><span class="pre">timeout_s</span></code>
+runs out before any kernel passes. The error gives the reason and the run’s
+artifacts. Kernels already accepted for other regions stay cached (with
+<code class="docutils literal notranslate"><span class="pre">use_cache=True</span></code>, the default), so compiling again revalidates them rather
+than searching again. To proceed:</p>
+<ul class="simple">
+<li><p>compile again with <code class="docutils literal notranslate"><span class="pre">SearchPolicy(resume=True)</span></code>, which continues the
+checkpointed search and remeasures its retained candidates, or with a larger
+budget (<code class="docutils literal notranslate"><span class="pre">max_attempts</span></code>, <code class="docutils literal notranslate"><span class="pre">timeout_s</span></code>, or <code class="docutils literal notranslate"><span class="pre">max_candidates</span></code>);</p></li>
+<li><p>lower <code class="docutils literal notranslate"><span class="pre">min_speedup</span></code>, or choose <code class="docutils literal notranslate"><span class="pre">objective=&quot;candidate&quot;</span></code>, if correct
+kernels were too slow;</p></li>
+<li><p>supply a kernel with <code class="docutils literal notranslate"><span class="pre">fused_kernel(kernel=...)</span></code>; or</p></li>
+<li><p>remove the annotation, so that TensorRT compiles the operations as usual.</p></li>
+</ul>
+<p>A dry run (<code class="docutils literal notranslate"><span class="pre">dryrun=True</span></code>) makes the same checks and raises the same errors,
+but calls no agent: an operator that runs the region’s PyTorch reference stands
+in for the kernel, and partitioning places it as it would place the kernel’s
+plugin, so the report shows whether the region would run inside a TensorRT
+engine, as compiling requires. A dry run cannot tell whether a search will find
+a kernel or whether a cache-only build has one cached, and it runs neither
+<code class="docutils literal notranslate"><span class="pre">validation_inputs</span></code> nor the example inputs.</p>
+</section>
+<section id="cache-only-compilation">
+<h3>Cache-only compilation<a class="headerlink" href="#cache-only-compilation" title="Link to this heading">#</a></h3>
+<p>CI and production builds can forbid generation, so that compilation never
+calls an agent: pass <code class="docutils literal notranslate"><span class="pre">allow_generation=False</span></code>, or set the environment
+variable <code class="docutils literal notranslate"><span class="pre">TORCH_TENSORRT_REGION_GENERATION=0</span></code> to apply it to every generator
+without code changes (any value other than <code class="docutils literal notranslate"><span class="pre">0</span></code> or <code class="docutils literal notranslate"><span class="pre">1</span></code> is an error).
+Compilation then reuses a cached kernel after revalidating it, and a cache
+miss or a failed revalidation raises <code class="docutils literal notranslate"><span class="pre">RegionError</span></code> without calling the
+provider. Generate the kernel first by compiling once with generation allowed,
+on the same GPU type with the same toolchain and settings,
+and give the cache-only build that <code class="docutils literal notranslate"><span class="pre">cache_dir</span></code>.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">cache_dir</span></code> must exist, and it must be owned by and writable by the user
+that compiles: every compilation records a run there, even one that reuses a
+cached kernel, and a directory owned by another user is refused. When you copy
+a cache into an image, <code class="docutils literal notranslate"><span class="pre">chown</span></code> it to the user that runs the build. A
+cache-only build never creates a missing <code class="docutils literal notranslate"><span class="pre">cache_dir</span></code>.</p>
+<p>Revalidation repeats the final check, so under <code class="docutils literal notranslate"><span class="pre">objective=&quot;eager&quot;</span></code> or
+<code class="docutils literal notranslate"><span class="pre">&quot;tensorrt&quot;</span></code> it also remeasures the speedup, which a busy GPU can push below
+<code class="docutils literal notranslate"><span class="pre">min_speedup</span></code>. The error explains a refusal: after a cache miss it names the
+<code class="docutils literal notranslate"><span class="pre">task.json</span></code> fields in which a kernel cached for the same captured computation
+differs, such as <code class="docutils literal notranslate"><span class="pre">target</span></code> after a GPU or toolchain change, or
+<code class="docutils literal notranslate"><span class="pre">search.tuning</span></code> after a change of the tuning choices; after a failed
+revalidation it gives the stage and error, or the remeasured speedup, and the
+run keeps the full report in <code class="docutils literal notranslate"><span class="pre">cache_check.json</span></code>. A revalidation that could
+not complete, at stage <code class="docutils literal notranslate"><span class="pre">budget</span></code>, <code class="docutils literal notranslate"><span class="pre">setup</span></code>, <code class="docutils literal notranslate"><span class="pre">timeout</span></code>, <code class="docutils literal notranslate"><span class="pre">baseline</span></code>, or
+<code class="docutils literal notranslate"><span class="pre">resources</span></code>, does not show that the kernel is wrong: retry it, for example on
+a less busy GPU or with larger <code class="docutils literal notranslate"><span class="pre">timeout_s</span></code> and <code class="docutils literal notranslate"><span class="pre">candidate_timeout_s</span></code>,
+before generating a new kernel. When evaluating again cannot change the
+outcome, as for a reference that cannot be evaluated without rounding, the
+error says to resolve the cause it names instead. A kernel refused only for
+its remeasured speedup is correct, so the error suggests retrying on a less
+busy GPU before searching for a faster one.</p>
+</section>
+<section id="data-and-trust">
+<h3>Data and trust<a class="headerlink" href="#data-and-trust" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>The provider receives the region’s captured graph code, its non-tensor
+constants, tensor shapes and dtypes, the instructions, and measured feedback,
+and runs under your CLI login and account. Tensor values are not sent, except
+that failure feedback can quote values from the validation samples, which
+come from <code class="docutils literal notranslate"><span class="pre">validation_inputs</span></code> or, by default, from the example inputs given
+to <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code>. Provider logs, evaluation worker logs and
+reports, and the evidence pages the provider can read have the values of
+environment variables whose names contain <code class="docutils literal notranslate"><span class="pre">KEY</span></code>, <code class="docutils literal notranslate"><span class="pre">TOKEN</span></code>, <code class="docutils literal notranslate"><span class="pre">SECRET</span></code>,
+<code class="docutils literal notranslate"><span class="pre">PASS</span></code>, <code class="docutils literal notranslate"><span class="pre">AUTH</span></code> or <code class="docutils literal notranslate"><span class="pre">CREDENTIAL</span></code>, and common access-token formats,
+replaced with <code class="docutils literal notranslate"><span class="pre">[redacted]</span></code>. This catches accidental leaks, not a kernel
+written to disguise a value.</p></li>
+<li><p>For the Triton, cuTile and CuTe DSL backends, a provider’s reply is Python
+source, and it runs as Python with your privileges, environment and files:
+evaluation workers import and compile each candidate, the compiling process
+loads the accepted kernel, and so does every later build that reuses it from
+the cache. Running the provider CLI without tools does not change this.
+Before a candidate runs, a source check lets it import only its kernel
+language and use only that language’s functions, types and constants, its
+own helpers, and the builtins <code class="docutils literal notranslate"><span class="pre">abs</span></code>, <code class="docutils literal notranslate"><span class="pre">bool</span></code>, <code class="docutils literal notranslate"><span class="pre">float</span></code>, <code class="docutils literal notranslate"><span class="pre">int</span></code>, <code class="docutils literal notranslate"><span class="pre">len</span></code>,
+<code class="docutils literal notranslate"><span class="pre">max</span></code>, <code class="docutils literal notranslate"><span class="pre">min</span></code>, <code class="docutils literal notranslate"><span class="pre">range</span></code> and <code class="docutils literal notranslate"><span class="pre">tuple</span></code>; it rejects code that rebinds these
+names or reaches other modules through them. The check is a guard against
+mistakes, not a sandbox: a reply written to defeat it can run any code as
+you. Use only providers, models and instructions that you trust.</p></li>
+<li><p>Runs and the cache are created readable only by you. A cache directory owned
+by another user is refused, and one that others can write is reported,
+because a planted kernel would be revalidated and then loaded.</p></li>
+<li><p>Runs store the reference as JSON and validation samples as plain tensors
+that load with <code class="docutils literal notranslate"><span class="pre">torch.load(weights_only=True)</span></code>, so loading a run executes
+no code from it. The reference can call only ATen and prims operators and
+Python’s indexing and arithmetic operators (<code class="docutils literal notranslate"><span class="pre">getitem</span></code>, <code class="docutils literal notranslate"><span class="pre">add</span></code>, <code class="docutils literal notranslate"><span class="pre">sub</span></code>,
+<code class="docutils literal notranslate"><span class="pre">mul</span></code>, <code class="docutils literal notranslate"><span class="pre">truediv</span></code>, <code class="docutils literal notranslate"><span class="pre">floordiv</span></code>, <code class="docutils literal notranslate"><span class="pre">neg</span></code>). Loading refuses operators that
+PyTorch tags as random, except attention, dropout and RNN calls whose
+arguments turn their random numbers off, Inductor’s internal primitives,
+operators that access files, and operators that declare they mutate their
+arguments. Kernel source from a run is validated before it is loaded.</p></li>
+<li><p>These checks are not a sandbox: replaying or evaluating a run still executes
+its reference and kernel source, and PyTorch operators do not check every
+argument that a crafted reference can pass them. Replay a run only if you
+trust its source.</p></li>
+</ul>
+</section>
+<section id="inspecting-and-replaying-runs-experimental">
+<h3>Inspecting and replaying runs (experimental)<a class="headerlink" href="#inspecting-and-replaying-runs-experimental" title="Link to this heading">#</a></h3>
+<p>Generation itself runs inside <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code>. These commands are a
+debugging aid that inspects, re-evaluates, or replays saved runs. Each search
+saves its task, exact instruction snapshot, proposals, and feedback. The
+commands use private module paths that may change:</p>
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">python</span><span class="w"> </span><span class="o">-</span><span class="n">m</span><span class="w"> </span><span class="n">torch_tensorrt</span><span class="p">.</span><span class="n">dynamo</span><span class="p">.</span><span class="n">region_compilation</span><span class="p">.</span><span class="n">_generation</span><span class="w"> </span><span class="n">instructions</span><span class="w"> </span><span class="o">--</span><span class="n">backend</span><span class="w"> </span><span class="n">cuda_cpp</span>
+<span class="n">python</span><span class="w"> </span><span class="o">-</span><span class="n">m</span><span class="w"> </span><span class="n">torch_tensorrt</span><span class="p">.</span><span class="n">dynamo</span><span class="p">.</span><span class="n">region_compilation</span><span class="p">.</span><span class="n">_generation</span><span class="w"> </span><span class="n">inspect</span><span class="w"> </span><span class="n">PATH</span>
+<span class="n">python</span><span class="w"> </span><span class="o">-</span><span class="n">m</span><span class="w"> </span><span class="n">torch_tensorrt</span><span class="p">.</span><span class="n">dynamo</span><span class="p">.</span><span class="n">region_compilation</span><span class="p">.</span><span class="n">_generation</span><span class="w"> </span><span class="n">evaluate</span><span class="w"> </span><span class="n">PATH</span><span class="w"> </span><span class="o">--</span><span class="n">candidate</span><span class="w"> </span><span class="n">CANDIDATE</span><span class="p">.</span><span class="n">json</span>
+<span class="n">python</span><span class="w"> </span><span class="o">-</span><span class="n">m</span><span class="w"> </span><span class="n">torch_tensorrt</span><span class="p">.</span><span class="n">dynamo</span><span class="p">.</span><span class="n">region_compilation</span><span class="p">.</span><span class="n">_generation</span><span class="w"> </span><span class="n">generate</span><span class="w"> </span><span class="n">PATH</span><span class="w"> </span><span class="o">--</span><span class="n">resume</span><span class="w"> </span><span class="o">--</span><span class="n">batch</span><span class="o">-</span><span class="n">size</span><span class="w"> </span><span class="mi">2</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">instructions</span></code> prints the packaged guidance and the backend’s proposal schema
+without a model call. <code class="docutils literal notranslate"><span class="pre">inspect</span></code> accepts a run, an attempt, a cache entry, or
+the artifact path printed in errors. <code class="docutils literal notranslate"><span class="pre">generate</span></code> replays a saved task with its
+recorded search policy, budgets, validation and code-generation settings, and
+exact instruction snapshot unless options override them, and uses the run’s
+own cache root unless <code class="docutils literal notranslate"><span class="pre">--cache-dir</span></code> names another, so an accepted kernel is
+revalidated rather than searched for again; see <code class="docutils literal notranslate"><span class="pre">--help</span></code>. The repository’s
+<code class="docutils literal notranslate"><span class="pre">.claude/skills/torch-tensorrt-kernel/SKILL.md</span></code> drives the same commands from
+Claude Code.</p>
+</section>
+<section id="extension-adapters-experimental">
+<h3>Extension adapters (experimental)<a class="headerlink" href="#extension-adapters-experimental" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">provider</span></code> and <code class="docutils literal notranslate"><span class="pre">backend</span></code> also accept an explicit <code class="docutils literal notranslate"><span class="pre">module:attribute</span></code> path to
+trusted Python code that is importable in worker subprocesses. A provider adapter
+is a callable, an object with <code class="docutils literal notranslate"><span class="pre">propose()</span></code>, or a class constructed without
+arguments. It receives the keyword arguments <code class="docutils literal notranslate"><span class="pre">model</span></code>, <code class="docutils literal notranslate"><span class="pre">prompt</span></code>, <code class="docutils literal notranslate"><span class="pre">workdir</span></code>,
+<code class="docutils literal notranslate"><span class="pre">timeout_s</span></code>, <code class="docutils literal notranslate"><span class="pre">schema</span></code>, and <code class="docutils literal notranslate"><span class="pre">evidence</span></code> and returns a JSON object with
+<code class="docutils literal notranslate"><span class="pre">action</span></code> (<code class="docutils literal notranslate"><span class="pre">propose</span></code>, <code class="docutils literal notranslate"><span class="pre">read</span></code>, <code class="docutils literal notranslate"><span class="pre">diagnose</span></code>, or <code class="docutils literal notranslate"><span class="pre">stop</span></code>), <code class="docutils literal notranslate"><span class="pre">candidates</span></code>,
+<code class="docutils literal notranslate"><span class="pre">resource</span></code>, and <code class="docutils literal notranslate"><span class="pre">offset</span></code>. A reply that breaks this protocol is not used:
+the controller names the defect and asks again, up to <code class="docutils literal notranslate"><span class="pre">max_protocol_retries</span></code>
+times per author round. Raising <code class="docutils literal notranslate"><span class="pre">TimeoutError</span></code> ends only the current author
+round, unless too little search time remains for another; any other exception
+ends the search.</p>
+<p>A backend implements the internal <code class="docutils literal notranslate"><span class="pre">_generation._backends.GenerationBackend</span></code>
+protocol: <code class="docutils literal notranslate"><span class="pre">name</span></code>, <code class="docutils literal notranslate"><span class="pre">version</span></code>, <code class="docutils literal notranslate"><span class="pre">proposal_schema</span></code>, <code class="docutils literal notranslate"><span class="pre">instruction_resources</span></code>,
+<code class="docutils literal notranslate"><span class="pre">target_metadata()</span></code>, <code class="docutils literal notranslate"><span class="pre">validate_candidate()</span></code>, and <code class="docutils literal notranslate"><span class="pre">make_registration()</span></code>,
+which returns a <code class="docutils literal notranslate"><span class="pre">KernelSpec</span></code> or a <code class="docutils literal notranslate"><span class="pre">functools.partial</span></code> of
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.kernels.triton_op</span></code>, <code class="docutils literal notranslate"><span class="pre">cutile_op</span></code>, or <code class="docutils literal notranslate"><span class="pre">ptx_op</span></code>. An optional
+<code class="docutils literal notranslate"><span class="pre">launch()</span></code> method enables the out-of-bounds write check and launch screening,
+which checks and times candidates through it: it must run the kernel its
+plugin runs, with the same launch settings, on tensors that are aligned only
+to their element size unless the generator sets <code class="docutils literal notranslate"><span class="pre">aligned_io</span></code>, and be safe to
+capture in a CUDA graph, and <code class="docutils literal notranslate"><span class="pre">make_registration()</span></code> should reject candidates
+that the launch can run but the plugin cannot. Otherwise use
+<code class="docutils literal notranslate"><span class="pre">SearchPolicy(screening=&quot;engine&quot;)</span></code>.
+A <code class="docutils literal notranslate"><span class="pre">make_registration()</span></code> that declares an <code class="docutils literal notranslate"><span class="pre">options</span></code> parameter receives the
+generator’s code-generation options, currently <code class="docutils literal notranslate"><span class="pre">{&quot;aligned_io&quot;:</span> <span class="pre">bool}</span></code>. An
+optional <code class="docutils literal notranslate"><span class="pre">fit_shared_memory()</span></code> method lets <code class="docutils literal notranslate"><span class="pre">SearchPolicy.auto_fit</span></code>
+evaluate a smaller variant of a candidate whose registration raised
+<code class="docutils literal notranslate"><span class="pre">_generation._backends.SharedMemoryLimitError</span></code>.
+Instruction resources may use <code class="docutils literal notranslate"><span class="pre">package:relative/path.md</span></code> names.
+Natural-language instructions alone cannot add a kernel language.</p>
+</section>
+</section>
+<section id="errors">
+<h2>Errors<a class="headerlink" href="#errors" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">RegionCaptureError</span></code> is a subclass of <code class="docutils literal notranslate"><span class="pre">RegionError</span></code>. <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code>
+wraps both in its own exception types; see <a class="reference internal" href="../tutorials/execute_in_torch.html#region-torch-compile"><span class="std std-ref">Use regions with torch.compile</span></a>.</p>
+<dl class="py exception">
+<dt class="sig sig-object py" id="torch_tensorrt.region.RegionError">
+<em class="property"><span class="pre">exception</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">RegionError</span></span><a class="reference internal" href="../_modules/torch_tensorrt/region/_errors.html#RegionError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.RegionError" title="Link to this definition">#</a></dt>
+<dd><p>An explicit region contract could not be honored.</p>
+</dd></dl>
+
+<dl class="py exception">
+<dt class="sig sig-object py" id="torch_tensorrt.region.RegionCaptureError">
+<em class="property"><span class="pre">exception</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">torch_tensorrt.region.</span></span><span class="sig-name descname"><span class="pre">RegionCaptureError</span></span><a class="reference internal" href="../_modules/torch_tensorrt/region/_errors.html#RegionCaptureError"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.region.RegionCaptureError" title="Link to this definition">#</a></dt>
+<dd><p>An annotated scope could not be captured without ambiguity.</p>
+</dd></dl>
+
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="runtime.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">torch_tensorrt.runtime</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="kernels.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">torch_tensorrt.kernels</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <div class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="visible nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#region-annotations">Region annotations</a><ul class="visible nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.execute_in_torch"><code class="docutils literal notranslate"><span class="pre">execute_in_torch()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.fused_op"><code class="docutils literal notranslate"><span class="pre">fused_op()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.fused_kernel"><code class="docutils literal notranslate"><span class="pre">fused_kernel()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#region-rules">Region rules</a><ul class="visible nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.ExecuteInTorch"><code class="docutils literal notranslate"><span class="pre">ExecuteInTorch</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.FusedOp"><code class="docutils literal notranslate"><span class="pre">FusedOp</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.FusedKernel"><code class="docutils literal notranslate"><span class="pre">FusedKernel</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#tracing-without-regions">Tracing without regions</a><ul class="visible nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.ignore_regions"><code class="docutils literal notranslate"><span class="pre">ignore_regions()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#kernel-generation">Kernel generation</a><ul class="visible nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.KernelGenerator"><code class="docutils literal notranslate"><span class="pre">KernelGenerator</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.SearchPolicy"><code class="docutils literal notranslate"><span class="pre">SearchPolicy</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#validating-on-real-inputs">Validating on real inputs</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#acceptance">Acceptance</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#when-generation-fails">When generation fails</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#cache-only-compilation">Cache-only compilation</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#data-and-trust">Data and trust</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#inspecting-and-replaying-runs-experimental">Inspecting and replaying runs (experimental)</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#extension-adapters-experimental">Extension adapters (experimental)</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#errors">Errors</a><ul class="visible nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.RegionError"><code class="docutils literal notranslate"><span class="pre">RegionError</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.region.RegionCaptureError"><code class="docutils literal notranslate"><span class="pre">RegionCaptureError</span></code></a></li>
+</ul>
+</li>
+</ul>
+  </nav></div>
+
+  <div class="sidebar-secondary-item">
+
+  
+  <div class="tocsection editthispage">
+    <a href="https://github.com/pytorch/TensorRT/edit/main/docsrc/py_api/region.rst">
+      <i class="fa-solid fa-pencil"></i>
+      
+      
+        
+          Edit on GitHub
+        
+      
+    </a>
+  </div>
+</div>
+
+  <div class="sidebar-secondary-item">
+
+  <div class="tocsection sourcelink">
+    <a href="../_sources/py_api/region.rst.txt">
+      <i class="fa-solid fa-file-lines"></i> Show Source
+    </a>
+  </div>
+</div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script src="../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b"></script>
+<script src="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2024, NVIDIA Corporation.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>

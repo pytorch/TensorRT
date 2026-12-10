@@ -1,0 +1,1026 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>torch_tensorrt.region._generation &#8212; Torch-TensorRT</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../../_static/styles/theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../../../_static/styles/bootstrap.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../../../_static/styles/pydata-sphinx-theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+
+  
+  <link href="../../../_static/vendor/fontawesome/6.5.2/css/all.min.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="../../../_static/vendor/fontawesome/6.5.2/webfonts/fa-solid-900.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../../../_static/vendor/fontawesome/6.5.2/webfonts/fa-brands-400.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../../../_static/vendor/fontawesome/6.5.2/webfonts/fa-regular-400.woff2" />
+
+    <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=03e43079" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/css/theme.css?v=72e443bf" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery.css?v=61a4c737" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery-binder.css?v=f4aeca0c" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery-dataframe.css?v=e5fbc548" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/collapsible-lists/css/tree_view.css?v=a885cde7" />
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/katex@0.10.0-beta/dist/katex.min.css" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/css/custom.css?v=0cb2b9ef" />
+  
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
+<link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
+  <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+    <script src="../../../_static/documentation_options.js?v=6d65bd33"></script>
+    <script src="../../../_static/doctools.js?v=888ff710"></script>
+    <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
+    <script src="../../../_static/collapsible-lists/js/apply-collapsible-lists.js?v=660e4f45"></script>
+    <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = '_modules/torch_tensorrt/region/_generation';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.15.4';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://raw.githubusercontent.com/pytorch/TensorRT/refs/heads/main/docs/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'main';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner = false;
+        </script>
+    <link rel="index" title="Index" href="../../../genindex.html" />
+    <link rel="search" title="Search" href="../../../search.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  </head>
+  
+  
+  <body data-bs-spy="scroll" data-bs-target=".bd-toc-nav" data-offset="180" data-bs-root-margin="0px 0px -60%" data-default-mode="">
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-primary-sidebar-checkbox"/>
+  <label class="overlay overlay-primary" for="pst-primary-sidebar-checkbox"></label>
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-secondary-sidebar-checkbox"/>
+  <label class="overlay overlay-secondary" for="pst-secondary-sidebar-checkbox"></label>
+  
+  <div class="search-button__wrapper">
+    <div class="search-button__overlay"></div>
+    <div class="search-button__search-container">
+<form class="bd-search d-flex align-items-center"
+      action="../../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         id="search-input"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form></div>
+  </div>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class=" navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Torch-TensorRT</p>
+  
+</a></div>
+    
+      <div class="navbar-item">
+<script>
+document.write(`
+  <div class="version-switcher__container dropdown">
+    <button id="pst-version-switcher-button-2"
+      type="button"
+      class="version-switcher__button btn btn-sm dropdown-toggle"
+      data-bs-toggle="dropdown"
+      aria-haspopup="listbox"
+      aria-controls="pst-version-switcher-list-2"
+      aria-label="Version switcher list"
+    >
+      Choose version  <!-- this text may get changed later by javascript -->
+      <span class="caret"></span>
+    </button>
+    <div id="pst-version-switcher-list-2"
+      class="version-switcher__menu dropdown-menu list-group-flush py-0"
+      role="listbox" aria-labelledby="pst-version-switcher-button-2">
+      <!-- dropdown will be populated by javascript on page load -->
+    </div>
+  </div>
+`);
+</script></div>
+    
+  </div>
+  
+  <div class=" navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../tutorials/advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../tutorials/model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+            <li class="nav-item dropdown">
+                <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
+                    More
+                </button>
+                <ul id="pst-nav-more-links" class="dropdown-menu">
+                    
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../contributing.html">
+    Contributing
+  </a>
+</li>
+
+                </ul>
+            </li>
+            
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+        
+      
+      <div class="bd-sidebar-primary bd-sidebar hide-on-wide">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../tutorials/advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../tutorials/model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../contributing.html">
+    Contributing
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+  
+  <div id="rtd-footer-container"></div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../../../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="../../index.html" class="nav-link">Module code</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page">torch_tensor...</li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <h1>Source code for torch_tensorrt.region._generation</h1><div class="highlight"><pre>
+<span></span><span class="c1"># SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES.</span>
+<span class="c1"># SPDX-License-Identifier: BSD-3-Clause</span>
+
+<span class="sd">"""Configuration for compile-time, agent-authored region kernels."""</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">collections.abc</span><span class="w"> </span><span class="kn">import</span> <span class="n">Iterable</span><span class="p">,</span> <span class="n">Iterator</span><span class="p">,</span> <span class="n">Mapping</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span><span class="p">,</span> <span class="n">field</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">NoReturn</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+
+<span class="c1">#: The ``module:attribute`` form of an extension ``provider`` or ``backend``.</span>
+<span class="n">IMPORT_PATH</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="sa">r</span><span class="s2">"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*"</span><span class="p">,</span> <span class="n">re</span><span class="o">.</span><span class="n">ASCII</span><span class="p">)</span>
+<span class="n">_PROVIDERS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"claude"</span><span class="p">,</span> <span class="s2">"codex"</span><span class="p">)</span>
+<span class="n">_BACKENDS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"triton"</span><span class="p">,</span> <span class="s2">"cutile"</span><span class="p">,</span> <span class="s2">"cuda_cpp"</span><span class="p">,</span> <span class="s2">"cutedsl"</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">split_import_path</span><span class="p">(</span><span class="n">path</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Split a ``module:attribute`` extension path, rejecting any other form."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">or</span> <span class="n">IMPORT_PATH</span><span class="o">.</span><span class="n">fullmatch</span><span class="p">(</span><span class="n">path</span><span class="p">)</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Expected a 'module:attribute' import path; got </span><span class="si">{</span><span class="n">path</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="n">module</span><span class="p">,</span> <span class="n">_</span><span class="p">,</span> <span class="n">attribute</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">partition</span><span class="p">(</span><span class="s2">":"</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">module</span><span class="p">,</span> <span class="n">attribute</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_check</span><span class="p">(</span>
+    <span class="n">owner</span><span class="p">:</span> <span class="nb">object</span><span class="p">,</span>
+    <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+    <span class="n">kind</span><span class="p">:</span> <span class="nb">type</span><span class="p">,</span>
+    <span class="o">*</span><span class="p">,</span>
+    <span class="n">positive</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+    <span class="n">optional</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Raise TypeError for a field of the wrong type, ValueError for a bad number.</span>
+
+<span class="sd">    Numbers must be finite and positive, or nonnegative when ``positive=False``.</span>
+<span class="sd">    An int given for a float field is stored as a float: settings feed the</span>
+<span class="sd">    task's cache key as JSON, where ``2`` and ``2.0`` differ, and the replay</span>
+<span class="sd">    CLI reads them back as floats.</span>
+<span class="sd">    """</span>
+    <span class="n">value</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">owner</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">optional</span> <span class="ow">and</span> <span class="n">value</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span>
+    <span class="n">sign</span> <span class="o">=</span> <span class="s2">"positive"</span> <span class="k">if</span> <span class="n">positive</span> <span class="k">else</span> <span class="s2">"nonnegative"</span>
+    <span class="n">expected</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="nb">bool</span><span class="p">:</span> <span class="s2">"a bool"</span><span class="p">,</span>
+        <span class="nb">str</span><span class="p">:</span> <span class="s2">"a string"</span><span class="p">,</span>
+        <span class="nb">int</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"a </span><span class="si">{</span><span class="n">sign</span><span class="si">}</span><span class="s2"> integer"</span><span class="p">,</span>
+        <span class="nb">float</span><span class="p">:</span> <span class="sa">f</span><span class="s2">"a finite </span><span class="si">{</span><span class="n">sign</span><span class="si">}</span><span class="s2"> number"</span><span class="p">,</span>
+    <span class="p">}[</span><span class="n">kind</span><span class="p">]</span>
+    <span class="n">message</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">owner</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be </span><span class="si">{</span><span class="n">expected</span><span class="si">}</span><span class="s2">"</span>
+        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="s1">' or None'</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="n">optional</span><span class="w"> </span><span class="k">else</span><span class="w"> </span><span class="s1">''</span><span class="si">}</span><span class="s2">; got </span><span class="si">{</span><span class="n">value</span><span class="si">!r}</span><span class="s2">"</span>
+    <span class="p">)</span>
+    <span class="n">numeric</span> <span class="o">=</span> <span class="n">kind</span> <span class="ow">in</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">)</span>
+    <span class="c1"># bool subclasses int, but True is neither a count nor a duration.</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">)</span> <span class="k">if</span> <span class="n">kind</span> <span class="ow">is</span> <span class="nb">float</span> <span class="k">else</span> <span class="n">kind</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span>
+        <span class="n">numeric</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span>
+    <span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="n">message</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">kind</span> <span class="ow">is</span> <span class="nb">float</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">float</span><span class="p">):</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">value</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">OverflowError</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">message</span><span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
+        <span class="c1"># The dataclasses are frozen.</span>
+        <span class="nb">object</span><span class="o">.</span><span class="fm">__setattr__</span><span class="p">(</span><span class="n">owner</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">value</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">numeric</span> <span class="ow">and</span> <span class="p">(</span><span class="ow">not</span> <span class="n">math</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">or</span> <span class="n">value</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="ow">or</span> <span class="p">(</span><span class="n">positive</span> <span class="ow">and</span> <span class="n">value</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">message</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_snapshot_tuning</span><span class="p">(</span><span class="n">tuning</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">Any</span><span class="p">,</span> <span class="o">...</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""Copy tuning choices as finite JSON; tuples are accepted as arrays."""</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">tuning</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Tuning must be a dict of knob choices; got </span><span class="si">{</span><span class="n">tuning</span><span class="si">!r}</span><span class="s2">"</span><span class="p">)</span>
+    <span class="n">snapshot</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">choices</span> <span class="ow">in</span> <span class="n">tuning</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">choices</span><span class="p">,</span> <span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"Tuning must map knob names to lists of choices; got </span><span class="si">{</span><span class="n">name</span><span class="si">!r}</span><span class="s2">: "</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">choices</span><span class="si">!r}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">name</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">choices</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"Tuning knobs need a nonempty name and choices; got </span><span class="si">{</span><span class="n">name</span><span class="si">!r}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">snapshot</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">loads</span><span class="p">(</span><span class="n">json</span><span class="o">.</span><span class="n">dumps</span><span class="p">(</span><span class="n">choices</span><span class="p">,</span> <span class="n">allow_nan</span><span class="o">=</span><span class="kc">False</span><span class="p">)))</span>
+        <span class="k">except</span> <span class="p">(</span><span class="ne">TypeError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">)</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="nb">type</span><span class="p">(</span><span class="n">error</span><span class="p">)(</span>
+                <span class="sa">f</span><span class="s2">"Tuning choices for </span><span class="si">{</span><span class="n">name</span><span class="si">!r}</span><span class="s2"> must be finite JSON values: </span><span class="si">{</span><span class="n">error</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
+    <span class="k">return</span> <span class="n">snapshot</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">_ReadOnlyDict</span><span class="p">(</span><span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]):</span>
+<span class="w">    </span><span class="sd">"""A dict that refuses changes, so a frozen policy's tuning stays validated.</span>
+
+<span class="sd">    Unlike ``types.MappingProxyType``, it still copies, pickles and serializes</span>
+<span class="sd">    to JSON as a dict does.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_read_only</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="o">**</span><span class="n">kwargs</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">NoReturn</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"SearchPolicy tuning is read-only; create a new SearchPolicy"</span><span class="p">)</span>
+
+    <span class="fm">__setitem__</span> <span class="o">=</span> <span class="fm">__delitem__</span> <span class="o">=</span> <span class="n">clear</span> <span class="o">=</span> <span class="n">popitem</span> <span class="o">=</span> <span class="n">_read_only</span>
+    <span class="c1"># mypy cannot match one signature to these overloaded methods.</span>
+    <span class="fm">__ior__</span> <span class="o">=</span> <span class="n">pop</span> <span class="o">=</span> <span class="n">setdefault</span> <span class="o">=</span> <span class="n">update</span> <span class="o">=</span> <span class="n">_read_only</span>  <span class="c1"># type: ignore[assignment]</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">__reduce__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">Any</span><span class="p">,</span> <span class="o">...</span><span class="p">]:</span>
+        <span class="k">return</span> <span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="p">),</span> <span class="p">(</span><span class="nb">dict</span><span class="p">(</span><span class="bp">self</span><span class="p">),)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_frozen</span><span class="p">(</span><span class="n">value</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Return JSON data with arrays as tuples and objects as read-only dicts."""</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)):</span>
+        <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">_frozen</span><span class="p">(</span><span class="n">item</span><span class="p">)</span> <span class="k">for</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">value</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">_ReadOnlyDict</span><span class="p">({</span><span class="n">key</span><span class="p">:</span> <span class="n">_frozen</span><span class="p">(</span><span class="n">item</span><span class="p">)</span> <span class="k">for</span> <span class="n">key</span><span class="p">,</span> <span class="n">item</span> <span class="ow">in</span> <span class="n">value</span><span class="o">.</span><span class="n">items</span><span class="p">()})</span>
+    <span class="k">return</span> <span class="n">value</span>
+
+
+<div class="viewcode-block" id="SearchPolicy">
+<a class="viewcode-back" href="../../../py_api/region.html#torch_tensorrt.region.SearchPolicy">[docs]</a>
+<span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">kw_only</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">SearchPolicy</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Search budget and launch tuning for a :class:`KernelGenerator`.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        batch_size: Proposals the author may return per round.</span>
+<span class="sd">        max_candidates: Search evaluations, counting tuning variants, resumed</span>
+<span class="sd">            candidates and diagnostic runs, but not final validation or cache</span>
+<span class="sd">            checks. ``None`` budgets ``max_attempts`` rounds of ``batch_size``</span>
+<span class="sd">            proposals together with their tuning variants.</span>
+<span class="sd">        max_no_improvement: Stop after this many consecutive author rounds</span>
+<span class="sd">            without a better correct candidate; ``None`` does not stop early.</span>
+<span class="sd">        max_variants: Tuning variants evaluated per proposal, at most 128.</span>
+<span class="sd">        finalists: Best candidates eligible for the final validation on fresh</span>
+<span class="sd">            inputs; if one fails, the next is tried.</span>
+<span class="sd">        resume: Continue the checkpointed search of the same task, validating</span>
+<span class="sd">            and measuring its retained candidates again.</span>
+<span class="sd">        tuning: Allowed values for backend proposal fields, or for named</span>
+<span class="sd">            constants as ``"constants.NAME"``; for example</span>
+<span class="sd">            ``{"num_warps": (4, 8)}``. Each proposal is evaluated with up to</span>
+<span class="sd">            ``max_variants`` combinations of these choices. The choices are</span>
+<span class="sd">            copied as read-only JSON data, with arrays as tuples. Unlike the</span>
+<span class="sd">            other settings here, they are part of the kernel cache key: a</span>
+<span class="sd">            kernel cached under different choices is not reused, even if its</span>
+<span class="sd">            own values are among them.</span>
+<span class="sd">        screening: How search evaluations run candidates and tuning variants.</span>
+<span class="sd">            ``"launch"`` registers each candidate as the plugin an engine</span>
+<span class="sd">            would embed, which applies the plugin's own compilation and checks,</span>
+<span class="sd">            then launches the kernel directly through the backend, checks it</span>
+<span class="sd">            on the same inputs and times those launches, without building a</span>
+<span class="sd">            TensorRT engine; ``"engine"`` builds a trial engine for every</span>
+<span class="sd">            evaluation. Either way, finalists, cached kernels and final</span>
+<span class="sd">            validation run inside a trial engine, and only those engine</span>
+<span class="sd">            measurements decide the ``"eager"`` and ``"tensorrt"``</span>
+<span class="sd">            objectives. Under ``"tensorrt"``, screens build the TensorRT</span>
+<span class="sd">            baseline until one search evaluation has built it, so a region</span>
+<span class="sd">            TensorRT cannot build stops the search at once. Backends without a</span>
+<span class="sd">            ``launch`` method always build engines.</span>
+<span class="sd">        auto_fit: When a search candidate needs more shared memory than a</span>
+<span class="sd">            TensorRT plugin launch allows, let the evaluator compile smaller</span>
+<span class="sd">            variants of it (one pipeline stage, then halved ``tl.arange`` tile</span>
+<span class="sd">            constants), and check and time the first that fits within the same</span>
+<span class="sd">            evaluation instead of rejecting it. The fitted variant passes every</span>
+<span class="sd">            check an authored candidate does, and it is the kernel recorded</span>
+<span class="sd">            and accepted. Backends without a fitting method ignore it.</span>
+<span class="sd">    """</span>
+
+    <span class="n">batch_size</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span>
+    <span class="n">max_candidates</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">max_no_improvement</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">max_variants</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">8</span>
+    <span class="n">finalists</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span>
+    <span class="n">resume</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="n">tuning</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">Any</span><span class="p">,</span> <span class="o">...</span><span class="p">]]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">dict</span><span class="p">,</span> <span class="nb">hash</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+    <span class="n">screening</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"launch"</span>
+    <span class="n">auto_fit</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">__post_init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"batch_size"</span><span class="p">,</span> <span class="s2">"max_variants"</span><span class="p">,</span> <span class="s2">"finalists"</span><span class="p">):</span>
+            <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"max_candidates"</span><span class="p">,</span> <span class="s2">"max_no_improvement"</span><span class="p">):</span>
+            <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="nb">int</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"resume"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span>
+        <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"auto_fit"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span>
+        <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"screening"</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">screening</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"launch"</span><span class="p">,</span> <span class="s2">"engine"</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"SearchPolicy screening must be 'launch' or 'engine'; got "</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">screening</span><span class="si">!r}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="c1"># Every variant of a proposal is materialized before evaluation.</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">max_variants</span> <span class="o">&gt;</span> <span class="mi">128</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"SearchPolicy max_variants must be at most 128; got </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">max_variants</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="nb">object</span><span class="o">.</span><span class="fm">__setattr__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"tuning"</span><span class="p">,</span> <span class="n">_frozen</span><span class="p">(</span><span class="n">_snapshot_tuning</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">tuning</span><span class="p">)))</span></div>
+
+
+
+<div class="viewcode-block" id="KernelGenerator">
+<a class="viewcode-back" href="../../../py_api/region.html#torch_tensorrt.region.KernelGenerator">[docs]</a>
+<span class="nd">@dataclass</span><span class="p">(</span><span class="n">frozen</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">kw_only</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">KernelGenerator</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Generate a region kernel during compilation with a logged-in agent CLI.</span>
+
+<span class="sd">    Pass it to :func:`fused_kernel`, creating it outside the traced</span>
+<span class="sd">    ``forward``. The author proposes kernels; worker processes check each</span>
+<span class="sd">    against the captured PyTorch region and time it, by default launching the</span>
+<span class="sd">    kernel directly (see :class:`SearchPolicy` ``screening``). The selected</span>
+<span class="sd">    kernel is checked again on fresh inputs inside a trial TensorRT engine</span>
+<span class="sd">    before it is cached and registered. Model requests include the captured</span>
+<span class="sd">    graph, and generated source runs locally.</span>
+
+<span class="sd">    Compilation first checks every generated region for what generation</span>
+<span class="sd">    requires, so that an invalid region fails before any search; a dry run</span>
+<span class="sd">    logs those failures as warnings, lists them in its report, and calls no</span>
+<span class="sd">    agent.</span>
+
+<span class="sd">    A search that ends without an accepted kernel raises :class:`RegionError`</span>
+<span class="sd">    and fails the compilation: nothing else runs the region. Kernels accepted</span>
+<span class="sd">    for other regions stay cached. To proceed, compile again with</span>
+<span class="sd">    ``SearchPolicy(resume=True)`` to continue the search, or with a larger</span>
+<span class="sd">    budget, a lower ``min_speedup`` or ``objective="candidate"``; supply a</span>
+<span class="sd">    kernel through ``fused_kernel(kernel=...)``; or remove the annotation.</span>
+
+<span class="sd">    Args:</span>
+<span class="sd">        provider: Author CLI, ``"claude"`` or ``"codex"``, or a trusted</span>
+<span class="sd">            ``module:attribute`` provider adapter.</span>
+<span class="sd">        backend: Kernel language: ``"triton"``, NVIDIA ``"cutile"``,</span>
+<span class="sd">            ``"cuda_cpp"`` (CUDA C++ compiled through CUDA Python), NVIDIA</span>
+<span class="sd">            ``"cutedsl"`` (CuTe DSL), or a trusted ``module:attribute`` backend</span>
+<span class="sd">            adapter.</span>
+<span class="sd">        model: Model name for the provider; ``None`` keeps the CLI's default.</span>
+<span class="sd">        instructions: Guidance added to the packaged backend skill.</span>
+<span class="sd">        instruction_files: Guidance files. They must exist when the generator</span>
+<span class="sd">            is created and are read again when compilation checks the region,</span>
+<span class="sd">            before any search, and when each search starts.</span>
+<span class="sd">        max_attempts: Author rounds per search.</span>
+<span class="sd">        timeout_s: Time budget for generating one region, in seconds, covering</span>
+<span class="sd">            authoring, evaluation and final validation. Each generated region</span>
+<span class="sd">            has its own budget. The default leaves room for several full author</span>
+<span class="sd">            turns (``author_timeout_s``) and the evaluation of what they</span>
+<span class="sd">            propose. When the remaining budget shortens a turn and that turn</span>
+<span class="sd">            runs out of time, the search stops unless another full turn still</span>
+<span class="sd">            fits. Waiting for another process that is generating the same</span>
+<span class="sd">            kernel is bounded separately by the same value.</span>
+<span class="sd">        candidate_timeout_s: Time limit for evaluating one candidate. It</span>
+<span class="sd">            covers computing the expected outputs of every validation case</span>
+<span class="sd">            (eager PyTorch, its TF32 re-run under</span>
+<span class="sd">            ``fp32_matmul_precision="high"``, and the float64 reference), then</span>
+<span class="sd">            compiling, checking and timing the candidate; large regions take</span>
+<span class="sd">            minutes. Each author round keeps up to two such limits, and final</span>
+<span class="sd">            validation one per finalist, out of ``timeout_s``.</span>
+<span class="sd">        author_timeout_s: Time limit for one author turn. The first request</span>
+<span class="sd">            of a round, each evidence read or diagnosis, and each protocol</span>
+<span class="sd">            retry is a turn with its own limit; the round still stops early</span>
+<span class="sd">            enough to evaluate its proposals.</span>
+<span class="sd">        max_context_requests: Evidence reads and diagnostic requests allowed</span>
+<span class="sd">            per author round. A request beyond them breaks the response</span>
+<span class="sd">            protocol.</span>
+<span class="sd">        max_protocol_retries: Author turns per round that may repair a reply</span>
+<span class="sd">            breaking the response protocol, such as a proposal with no</span>
+<span class="sd">            candidates or a reply the schema rejects, before the round fails.</span>
+<span class="sd">            The retry names the defect and costs no author round.</span>
+<span class="sd">        cache_dir: Directory for prompts, captured reference graphs, generated</span>
+<span class="sd">            source, feedback, logs, checkpoints and accepted kernels. Defaults</span>
+<span class="sd">            to ``$XDG_CACHE_HOME/torch_tensorrt/region_kernels``, or</span>
+<span class="sd">            ``~/.cache/torch_tensorrt/region_kernels``. When the provider</span>
+<span class="sd">            reports what an author turn cost, as the ``claude`` CLI does, the</span>
+<span class="sd">            run's ``search.json`` totals it, and the total is logged.</span>
+<span class="sd">        use_cache: Reuse an accepted kernel after validating it again, and</span>
+<span class="sd">            publish newly accepted kernels. ``False`` neither reads nor</span>
+<span class="sd">            publishes accepted kernels, but still writes run artifacts.</span>
+<span class="sd">        num_tests: Random input sets per correctness check.</span>
+<span class="sd">        benchmark_iters: Kernel launches per timing sample.</span>
+<span class="sd">        check_nonfinite: Also check inputs containing NaN and infinities: cases</span>
+<span class="sd">            that inject a NaN or an infinity into each input. On them, an</span>
+<span class="sd">            output that the injected value reaches (one that eager PyTorch</span>
+<span class="sd">            makes NaN when the injected element is NaN) may be NaN or infinite</span>
+<span class="sd">            even where eager PyTorch's is finite, as when ReLU computed as</span>
+<span class="sd">            ``x * (x &gt; 0)`` turns -inf into NaN instead of 0; a finite value</span>
+<span class="sd">            there must still be accurate, and outputs that the injected value</span>
+<span class="sd">            does not reach are checked as on other cases. On every case, any</span>
+<span class="sd">            value passes wherever eager PyTorch's output is NaN or infinite.</span>
+<span class="sd">        benchmark_repeats: Interleaved timing samples of each compared</span>
+<span class="sd">            implementation.</span>
+<span class="sd">        objective: ``"candidate"`` accepts the fastest correct candidate, even</span>
+<span class="sd">            one slower than the captured PyTorch region, and then logs a</span>
+<span class="sd">            warning. ``"eager"`` and ``"tensorrt"`` also require</span>
+<span class="sd">            ``min_speedup`` over the captured PyTorch region or over a fully</span>
+<span class="sd">            TensorRT-compiled version of it.</span>
+<span class="sd">        min_speedup: Required baseline/candidate latency ratio after a</span>
+<span class="sd">            median-absolute-deviation noise allowance. Values above 1 require</span>
+<span class="sd">            the ``"eager"`` or ``"tensorrt"`` objective.</span>
+<span class="sd">        rtol: Relative output tolerance, set together with ``atol``; outputs</span>
+<span class="sd">            are then compared with eager PyTorch's at these tolerances. When</span>
+<span class="sd">            both are ``None``, outputs are compared with a float64 evaluation</span>
+<span class="sd">            of the reference and may deviate by a small multiple of the error</span>
+<span class="sd">            of the PyTorch reference itself. If the reference cannot be</span>
+<span class="sd">            evaluated without rounding, validation fails rather than compare</span>
+<span class="sd">            with eager PyTorch.</span>
+<span class="sd">        atol: Absolute output tolerance; see ``rtol``.</span>
+<span class="sd">        fp32_matmul_precision: How exact float32 matrix multiplication and</span>
+<span class="sd">            convolution must be, as in ``torch.set_float32_matmul_precision``.</span>
+<span class="sd">            ``"highest"`` holds candidates to the error of the PyTorch</span>
+<span class="sd">            reference in IEEE float32, with TF32 off for cuDNN convolutions</span>
+<span class="sd">            too, although PyTorch's defaults let them use it. ``"high"`` also</span>
+<span class="sd">            allows the error that the reference has with TF32 matmuls and</span>
+<span class="sd">            convolutions, which TensorRT engines use unless</span>
+<span class="sd">            ``disable_tf32=True``. Has no effect with ``rtol`` and ``atol``.</span>
+<span class="sd">            Either way, eager PyTorch is timed at PyTorch's default TF32</span>
+<span class="sd">            settings.</span>
+<span class="sd">        search: Search budget and launch tuning. Its ``tuning`` choices are</span>
+<span class="sd">            part of the kernel cache key; its other settings are not.</span>
+<span class="sd">        diagnostics: Include compiler and execution facts in feedback, and let</span>
+<span class="sd">            the author request a diagnostic run of the best kernel so far.</span>
+<span class="sd">        aligned_io: Assume every plugin input and output pointer is 16-byte</span>
+<span class="sd">            aligned, as TensorRT allocations are, so ahead-of-time builds can</span>
+<span class="sd">            use vector loads and stores. Unsafe if the engine hands the plugin</span>
+<span class="sd">            a sub-buffer view at an odd offset, as TensorRT can when it fuses a</span>
+<span class="sd">            concatenation into its inputs' buffers. It changes the cache key.</span>
+<span class="sd">            Without it, evaluations launch kernels directly on pointers aligned</span>
+<span class="sd">            only to their element size, so a kernel that assumes more fails.</span>
+<span class="sd">        allow_generation: Search for a new kernel when no cached kernel passes</span>
+<span class="sd">            revalidation. ``False`` only reuses a cached kernel and otherwise</span>
+<span class="sd">            fails compilation with a :class:`RegionError` before any provider</span>
+<span class="sd">            call, as CI or production builds may require; setting the</span>
+<span class="sd">            environment variable ``TORCH_TENSORRT_REGION_GENERATION=0`` does</span>
+<span class="sd">            the same for every generator. Requires ``use_cache=True``.</span>
+<span class="sd">        validation_inputs: Real model inputs to validate candidates on: a</span>
+<span class="sd">            reusable iterable of batches, such as a list or a</span>
+<span class="sd">            ``torch.utils.data.DataLoader``. Each batch is a tensor or a tuple</span>
+<span class="sd">            of tensors for the positional inputs given to</span>
+<span class="sd">            ``torch_tensorrt.compile``, followed by a dict of the keyword</span>
+<span class="sd">            inputs if it was given ``kwarg_inputs``; a dict alone holds only</span>
+<span class="sd">            keyword inputs. Compilation runs the model on the first 8 batches,</span>
+<span class="sd">            or fewer once the region inputs kept from them reach 1 GiB, keeps</span>
+<span class="sd">            the tensors that reach the region, and checks every candidate on</span>
+<span class="sd">            them as well as on synthetic inputs derived from them. Batches</span>
+<span class="sd">            must have the compiled shapes and dtypes and are moved to the</span>
+<span class="sd">            inputs' device.</span>
+<span class="sd">            The kept tensors are saved with the run but are not part of the</span>
+<span class="sd">            cache key: a cached kernel is reused once it passes a check on</span>
+<span class="sd">            them, so new weights or other batches need no new search. Failure</span>
+<span class="sd">            feedback can show the author values from them. ``None`` uses the</span>
+<span class="sd">            example inputs given to ``torch_tensorrt.compile`` as one batch</span>
+<span class="sd">            when they are tensors rather than ``Input`` shape specifications</span>
+<span class="sd">            and the model does not write to its buffers or inputs; if they</span>
+<span class="sd">            cannot run the model, a warning is logged and candidates are</span>
+<span class="sd">            validated on synthetic inputs alone. A region whose tensors from</span>
+<span class="sd">            them would bring those kept past 1 GiB keeps none: a warning is</span>
+<span class="sd">            logged and it is validated as a region without them.</span>
+<span class="sd">    """</span>
+
+    <span class="n">provider</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"claude"</span>
+    <span class="n">backend</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"triton"</span>
+    <span class="n">model</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">instructions</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">instruction_files</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span> <span class="o">|</span> <span class="n">Path</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">()</span>
+    <span class="n">max_attempts</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">4</span>
+    <span class="n">timeout_s</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mi">1800</span>
+    <span class="n">candidate_timeout_s</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mi">300</span>
+    <span class="n">author_timeout_s</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mi">300</span>
+    <span class="n">max_context_requests</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">4</span>
+    <span class="n">max_protocol_retries</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span>
+    <span class="n">cache_dir</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">Path</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">use_cache</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+    <span class="n">num_tests</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">3</span>
+    <span class="n">benchmark_iters</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">20</span>
+    <span class="n">check_nonfinite</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+    <span class="n">benchmark_repeats</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">5</span>
+    <span class="n">objective</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"candidate"</span>
+    <span class="n">min_speedup</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">1.0</span>
+    <span class="n">rtol</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">atol</span><span class="p">:</span> <span class="nb">float</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">fp32_matmul_precision</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"highest"</span>
+    <span class="n">search</span><span class="p">:</span> <span class="n">SearchPolicy</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="n">SearchPolicy</span><span class="p">)</span>
+    <span class="n">diagnostics</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="n">aligned_io</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="n">allow_generation</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span>
+    <span class="c1"># Batches are data, not configuration: equality, hashing and the cache key</span>
+    <span class="c1"># ignore them.</span>
+    <span class="n">validation_inputs</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="n">Any</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span>
+        <span class="n">default</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">compare</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="nb">repr</span><span class="o">=</span><span class="kc">False</span>
+    <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">__post_init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"provider"</span><span class="p">,</span> <span class="s2">"backend"</span><span class="p">,</span> <span class="s2">"objective"</span><span class="p">):</span>
+            <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"model"</span><span class="p">,</span> <span class="s2">"instructions"</span><span class="p">):</span>
+            <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="nb">str</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span>
+            <span class="s2">"max_attempts"</span><span class="p">,</span>
+            <span class="s2">"num_tests"</span><span class="p">,</span>
+            <span class="s2">"benchmark_iters"</span><span class="p">,</span>
+            <span class="s2">"benchmark_repeats"</span><span class="p">,</span>
+        <span class="p">):</span>
+            <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="nb">int</span><span class="p">)</span>
+        <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"max_context_requests"</span><span class="p">,</span> <span class="nb">int</span><span class="p">,</span> <span class="n">positive</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+        <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"max_protocol_retries"</span><span class="p">,</span> <span class="nb">int</span><span class="p">,</span> <span class="n">positive</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"timeout_s"</span><span class="p">,</span> <span class="s2">"candidate_timeout_s"</span><span class="p">,</span> <span class="s2">"author_timeout_s"</span><span class="p">):</span>
+            <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="nb">float</span><span class="p">)</span>
+        <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"min_speedup"</span><span class="p">,</span> <span class="nb">float</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"rtol"</span><span class="p">,</span> <span class="s2">"atol"</span><span class="p">):</span>
+            <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="n">positive</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span> <span class="n">optional</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"use_cache"</span><span class="p">,</span> <span class="s2">"check_nonfinite"</span><span class="p">,</span> <span class="s2">"diagnostics"</span><span class="p">,</span> <span class="s2">"allow_generation"</span><span class="p">):</span>
+            <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span>
+        <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"aligned_io"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">allow_generation</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">use_cache</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"KernelGenerator allow_generation=False requires use_cache=True; "</span>
+                <span class="s2">"without generation, only a cached kernel can be used"</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">search</span><span class="p">,</span> <span class="n">SearchPolicy</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"KernelGenerator search must be a SearchPolicy; got </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">search</span><span class="si">!r}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">instruction_files</span><span class="p">,</span> <span class="p">(</span><span class="nb">str</span><span class="p">,</span> <span class="nb">bytes</span><span class="p">,</span> <span class="n">Path</span><span class="p">)):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+                <span class="s2">"KernelGenerator instruction_files must be a sequence of paths; "</span>
+                <span class="sa">f</span><span class="s2">"got </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">instruction_files</span><span class="si">!r}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="n">batches</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">validation_inputs</span>
+        <span class="c1"># Every compilation iterates the batches again, which a one-shot</span>
+        <span class="c1"># iterator cannot do; a bare tensor would be iterated row by row.</span>
+        <span class="k">if</span> <span class="n">batches</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span>
+            <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">batches</span><span class="p">,</span> <span class="n">Iterable</span><span class="p">)</span>
+            <span class="ow">or</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">batches</span><span class="p">,</span> <span class="p">(</span><span class="n">Iterator</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="nb">str</span><span class="p">,</span> <span class="nb">bytes</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">))</span>
+        <span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+                <span class="s2">"KernelGenerator validation_inputs must be a reusable iterable of "</span>
+                <span class="s2">"batches, such as a list or a DataLoader; got "</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">batches</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
+
+        <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">builtins</span> <span class="ow">in</span> <span class="p">((</span><span class="s2">"provider"</span><span class="p">,</span> <span class="n">_PROVIDERS</span><span class="p">),</span> <span class="p">(</span><span class="s2">"backend"</span><span class="p">,</span> <span class="n">_BACKENDS</span><span class="p">)):</span>
+            <span class="n">value</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">value</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">builtins</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">IMPORT_PATH</span><span class="o">.</span><span class="n">fullmatch</span><span class="p">(</span><span class="n">value</span><span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"KernelGenerator </span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2"> must be one of </span><span class="si">{</span><span class="n">builtins</span><span class="si">}</span><span class="s2"> or a "</span>
+                    <span class="sa">f</span><span class="s2">"'module:attribute' import path; got </span><span class="si">{</span><span class="n">value</span><span class="si">!r}</span><span class="s2">"</span>
+                <span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">objective</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"candidate"</span><span class="p">,</span> <span class="s2">"eager"</span><span class="p">,</span> <span class="s2">"tensorrt"</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"KernelGenerator objective must be 'candidate', 'eager' or "</span>
+                <span class="sa">f</span><span class="s2">"'tensorrt'; got </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">objective</span><span class="si">!r}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="o">.</span><span class="n">strip</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"KernelGenerator model must not be blank"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">min_speedup</span> <span class="o">&lt;</span> <span class="mi">1</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"KernelGenerator min_speedup must be at least 1; got </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">min_speedup</span><span class="si">!r}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">min_speedup</span> <span class="o">!=</span> <span class="mi">1</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">objective</span> <span class="o">==</span> <span class="s2">"candidate"</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"KernelGenerator min_speedup requires objective='eager' or "</span>
+                <span class="s2">"'tensorrt'; the 'candidate' objective has no baseline"</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">rtol</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">)</span> <span class="o">!=</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">atol</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"KernelGenerator rtol and atol must be set together"</span><span class="p">)</span>
+        <span class="n">_check</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"fp32_matmul_precision"</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">fp32_matmul_precision</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"highest"</span><span class="p">,</span> <span class="s2">"high"</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"KernelGenerator fp32_matmul_precision must be 'highest' or 'high'; "</span>
+                <span class="sa">f</span><span class="s2">"got </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">fp32_matmul_precision</span><span class="si">!r}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="n">files</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="n">p</span><span class="p">)</span><span class="o">.</span><span class="n">expanduser</span><span class="p">()</span><span class="o">.</span><span class="n">resolve</span><span class="p">()</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">instruction_files</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="n">files</span><span class="p">:</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">():</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"KernelGenerator instruction file </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2"> is not an existing file"</span>
+                <span class="p">)</span>
+        <span class="nb">object</span><span class="o">.</span><span class="fm">__setattr__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"instruction_files"</span><span class="p">,</span> <span class="n">files</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">cache_dir</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="nb">object</span><span class="o">.</span><span class="fm">__setattr__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="s2">"cache_dir"</span><span class="p">,</span> <span class="n">Path</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">cache_dir</span><span class="p">)</span><span class="o">.</span><span class="n">expanduser</span><span class="p">())</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">backend</span> <span class="ow">in</span> <span class="n">_BACKENDS</span><span class="p">:</span>
+            <span class="c1"># Extension backends are imported only when generation runs, so</span>
+            <span class="c1"># only built-in tuning schemas can be checked this early.</span>
+            <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.region_compilation._generation._backends</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+                <span class="n">validate_tuning_space</span><span class="p">,</span>
+            <span class="p">)</span>
+
+            <span class="n">validate_tuning_space</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">backend</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">search</span><span class="o">.</span><span class="n">tuning</span><span class="p">)</span></div>
+
+</pre></div>
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script src="../../../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b"></script>
+<script src="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2024, NVIDIA Corporation.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>
