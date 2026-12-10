@@ -978,11 +978,8 @@ def compile(
         # serializable by torch_tensorrt.save / torch.export (no external
         # Python wrapper that would be lost on a round-trip).
         trt_gm = inline_lifted_buffers_into_gm(trt_gm, lifted_buffers)
-    # A copy-back value stays on the output node, where the exporters read it and
-    # where dead-code elimination cannot reach it, but nothing between here and the
-    # ExecuTorch runtime writes it into the buffer. Returning it would report a
-    # mutation the caller cannot act on, so the compiled module keeps the arity of
-    # the model it was compiled from.
+    # Keep each mutation value on the FX graph for serialization. Generated
+    # Python also writes the value to its buffer and hides it from callers.
     hide_copyback_outputs(trt_gm, len(_copyback_mutation_buffers))
     if not settings.dryrun:
         configure_region_backends(trt_gm)

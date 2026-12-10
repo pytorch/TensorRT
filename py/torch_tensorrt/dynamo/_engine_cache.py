@@ -100,6 +100,8 @@ class BaseEngineCache(ABC):
                         (node.args, node.kwargs), lambda n: f"%{positions[n]}"
                     )
                     canonical = f"{node.op}_{node.target}{arguments}"
+                    if node.meta.get("_trt_kv_cache_update_inplace"):
+                        canonical += ":inplace_kv_cache_update"
                     if node.op == "get_attr":
                         attr = functools.reduce(
                             lambda obj, name: getattr(obj, name, None),
