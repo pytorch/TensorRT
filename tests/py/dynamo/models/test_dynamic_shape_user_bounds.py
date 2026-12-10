@@ -317,6 +317,77 @@ def test_build_user_symbol_bounds_raises_when_input_max_above_export():
 
 
 @pytest.mark.unit
+def test_build_user_symbol_bounds_only_warns_when_engine_does_not_follow_export(
+    caplog,
+):
+    """With ``engine_follows_export=False`` a wrong number of dimensions only warns,
+    and the inputs after it are still checked."""
+
+    class TwoInputs(torch.nn.Module):
+        def forward(self, x, y):
+            return x.sum() + y.sum()
+
+    ep = torch.export.export(
+        TwoInputs(),
+        (torch.randn(10, 8), torch.randn(10, 8)),
+        dynamic_shapes=(
+            {0: torch.export.Dim("x_batch", min=10, max=20)},
+            {0: torch.export.Dim("y_batch", min=10, max=20)},
+        ),
+        strict=False,
+    )
+    wrong_rank = Input(min_shape=(10, 8, 1), opt_shape=(15, 8, 1), max_shape=(20, 8, 1))
+    too_wide = Input(min_shape=(10, 8), opt_shape=(15, 8), max_shape=(25, 8))
+
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="torch_tensorrt.dynamo._compiler"):
+        _build_user_symbol_bounds(
+            ep.module(),
+            [wrong_rank, too_wide],
+            {},
+            ep.graph_signature,
+            engine_follows_export=False,
+        )
+
+    assert "dimensions in the exported program" in caplog.text
+    assert "exported for this range only" in caplog.text
+
+
+@pytest.mark.unit
+def test_build_user_symbol_bounds_checks_each_input_of_a_shared_size(caplog):
+    """With ``engine_follows_export=False`` each Input's range of a shared size is
+    checked, also one only below the exported minimum, and nothing raises."""
+
+    class TwoInputs(torch.nn.Module):
+        def forward(self, x, y):
+            return x.sum() + y.sum()
+
+    batch = torch.export.Dim("batch", min=4, max=8)
+    ep = torch.export.export(
+        TwoInputs(),
+        (torch.randn(6, 8), torch.randn(6, 8)),
+        dynamic_shapes=({0: batch}, {0: batch}),
+        strict=False,
+    )
+    matching = Input(min_shape=(4, 8), opt_shape=(6, 8), max_shape=(8, 8))
+    below_min = Input(min_shape=(2, 8), opt_shape=(6, 8), max_shape=(8, 8))
+
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="torch_tensorrt.dynamo._compiler"):
+        _build_user_symbol_bounds(
+            ep.module(),
+            [matching, below_min],
+            {},
+            ep.graph_signature,
+            engine_follows_export=False,
+        )
+
+    assert "exported for this range only" in caplog.text
+
+
+@pytest.mark.unit
 def test_build_user_symbol_bounds_no_warning_on_matching_bounds(caplog):
     """Matching bounds must not warn or raise."""
 
