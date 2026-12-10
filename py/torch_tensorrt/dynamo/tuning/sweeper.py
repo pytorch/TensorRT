@@ -8,11 +8,14 @@ process**, matching trtexec's per-trial isolation. TensorRT / driver aborts
 
 from __future__ import annotations
 
+import errno
 import logging
 import math
 import multiprocessing
 import os
 import pickle
+import re
+import shutil
 import stat
 import statistics
 import tempfile
@@ -404,6 +407,10 @@ class _SweepIPCWorkspace:
                 os.remove(self._best_engine_path)
             self._best_engine_path = None
 
+    @property
+    def best_engine_path(self) -> Optional[str]:
+        return self._best_engine_path
+
     def load_best_engine_bytes(self, *, route: str) -> bytes:
         path = self._best_engine_path
         if path is None:
@@ -685,6 +692,195 @@ def _is_trial_file(path: str) -> bool:
         return False
 
 
+_PERSISTED_WINNER_INFIX = ".best."
+_PERSISTED_WINNER_ENGINE_SUFFIX = ".engine"
+_PERSISTED_WINNER_META_SUFFIX = ".pt"
+_PERSISTED_WINNER_VERSION = 2
+_PERSISTED_WINNER_FILENAME = re.compile(
+    r"(?:0|[1-9][0-9]*)\.(?:engine|pt)(?:\.partial\.[1-9][0-9]*)?"
+)
+
+
+def _persisted_winner_paths(cache_file: str, iter_idx: int) -> Tuple[str, str]:
+    prefix = f"{cache_file}{_PERSISTED_WINNER_INFIX}{iter_idx}"
+    return (
+        f"{prefix}{_PERSISTED_WINNER_ENGINE_SUFFIX}",
+        f"{prefix}{_PERSISTED_WINNER_META_SUFFIX}",
+    )
+
+
+def _remove_file_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def _link_or_copy_file_atomic(src_path: str, final_path: str) -> None:
+    """Atomically publish ``src_path`` at ``final_path`` (hardlink if same FS, else streamed copy)."""
+    parent = os.path.dirname(final_path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{final_path}.partial.{os.getpid()}"
+    try:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        try:
+            os.link(src_path, tmp_path)
+        except OSError as exc:
+            if exc.errno not in {
+                errno.EXDEV,
+                errno.EPERM,
+                errno.EMLINK,
+                errno.ENOSYS,
+                errno.EACCES,
+            }:
+                raise
+            with open(src_path, "rb") as src_f, open(tmp_path, "wb") as dst_f:
+                shutil.copyfileobj(src_f, dst_f, length=_ENGINE_IO_CHUNK_BYTES)
+        os.replace(tmp_path, final_path)
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+
+def _prune_persisted_winner_files(cache_file: str, *, keep_iter: Optional[int]) -> None:
+    """Remove superseded or uncommitted ``<cache_file>.best.*`` sidecar files."""
+    cache_dir = os.path.dirname(cache_file) or "."
+    if not os.path.isdir(cache_dir):
+        return
+    prefix = f"{os.path.basename(cache_file)}{_PERSISTED_WINNER_INFIX}"
+    keep_names = set()
+    if keep_iter is not None:
+        engine_path, meta_path = _persisted_winner_paths(cache_file, keep_iter)
+        keep_names = {os.path.basename(engine_path), os.path.basename(meta_path)}
+    try:
+        entries = os.listdir(cache_dir)
+    except OSError:
+        return
+    for name in entries:
+        if (
+            name.startswith(prefix)
+            and _PERSISTED_WINNER_FILENAME.fullmatch(name[len(prefix) :])
+            and name not in keep_names
+        ):
+            _remove_file_quietly(os.path.join(cache_dir, name))
+
+
+def _checkpoint_winner_generation(
+    cache_file: str,
+    *,
+    iter_idx: int,
+    route: str,
+    result: SerializedInterpreterResult,
+    workspace: _SweepIPCWorkspace,
+) -> None:
+    """Persist ``<cache_file>.best.<iter>.{engine,pt}`` before appending the cache row.
+
+    Matches ``trtexec`` ``checkpointBestEngine``: each new winner writes to its own
+    iteration-keyed files so the previous winner stays intact until the JSONL row
+    is recorded, avoiding non-deterministic TensorRT engine rebuilds on ``--continue``.
+    """
+    engine_path, meta_path = _persisted_winner_paths(cache_file, iter_idx)
+    meta_tmp = f"{meta_path}.partial.{os.getpid()}"
+    meta = {
+        "version": _PERSISTED_WINNER_VERSION,
+        "iter": iter_idx,
+        "build_route": route,
+        "input_names": list(result.input_names),
+        "output_names": list(result.output_names),
+        "requires_output_allocator": bool(result.requires_output_allocator),
+        "symbolic_shape_expressions": dict(result.symbolic_shape_expressions),
+        "requires_native_multidevice": bool(result.requires_native_multidevice),
+        "aliased_io": dict(result.aliased_io),
+        "num_user_outputs": result.num_user_outputs,
+        "pytorch_plugin_ops": list(result.pytorch_plugin_ops),
+    }
+    try:
+        if result.serialized_engine is not None:
+            with memoryview(result.serialized_engine) as view:
+                engine_size = view.nbytes
+            parent = os.path.dirname(engine_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            _write_engine_file_atomic(result.serialized_engine, engine_path)
+        else:
+            src_engine = workspace.best_engine_path
+            if src_engine is None:
+                raise RuntimeError("no winning engine staged in workspace")
+            engine_size = os.path.getsize(src_engine)
+            _link_or_copy_file_atomic(src_engine, engine_path)
+        if engine_size == 0 or os.path.getsize(engine_path) != engine_size:
+            raise RuntimeError("empty or incomplete winning engine")
+        meta["engine_size"] = engine_size
+        torch.save(meta, meta_tmp)
+        os.replace(meta_tmp, meta_path)
+    except Exception as exc:
+        _remove_file_quietly(meta_tmp)
+        _remove_file_quietly(engine_path)
+        _remove_file_quietly(meta_path)
+        raise _trial_io_error(
+            route,
+            f"Failed to checkpoint winning engine to {engine_path}: {exc}",
+        ) from exc
+
+
+def _load_persisted_winner(
+    cache_file: str,
+    *,
+    expected_route: str,
+    expected_iter: int,
+) -> Optional[SerializedInterpreterResult]:
+    """Load a checkpointed winner for ``(expected_iter, expected_route)``, or ``None`` if unavailable."""
+    engine_path, meta_path = _persisted_winner_paths(cache_file, expected_iter)
+    try:
+        if not _is_trial_file(meta_path) or not _is_trial_file(engine_path):
+            return None
+        meta = _load_torch_file(meta_path)
+        if (
+            not isinstance(meta, dict)
+            or meta.get("version") != _PERSISTED_WINNER_VERSION
+            or meta.get("iter") != expected_iter
+            or meta.get("build_route") != expected_route
+        ):
+            return None
+        engine_size = meta.get("engine_size")
+        if type(engine_size) is not int or engine_size <= 0:
+            return None
+        with open(engine_path, "rb") as f:
+            if os.fstat(f.fileno()).st_size != engine_size:
+                return None
+            engine_bytes = f.read()
+        if len(engine_bytes) != engine_size:
+            return None
+        synthetic_trial: Dict[str, Any] = {
+            "crashed": False,
+            "error_message": "",
+            "gpu_time": 1.0,
+            "accuracy_loss": None,
+            "serialized_engine": engine_bytes,
+            "engine_omitted": False,
+            "input_names": meta.get("input_names"),
+            "output_names": meta.get("output_names"),
+            "requires_output_allocator": meta.get("requires_output_allocator"),
+            "symbolic_shape_expressions": meta.get("symbolic_shape_expressions"),
+            "requires_native_multidevice": meta.get("requires_native_multidevice"),
+            "aliased_io": meta.get("aliased_io"),
+            "num_user_outputs": meta.get("num_user_outputs"),
+            "pytorch_plugin_ops": meta.get("pytorch_plugin_ops"),
+        }
+        if _trial_result_validation_error(synthetic_trial) is not None:
+            return None
+        return _serialized_result_from_trial(synthetic_trial)
+    except Exception as exc:
+        _LOGGER.debug(
+            "Saved winner engine at %s unavailable (%s); falling back to rebuild.",
+            engine_path,
+            exc,
+        )
+        return None
+
+
 def _tuning_trial_entry(
     payload_path: str, result_path: str, error_conn: Connection
 ) -> None:
@@ -731,7 +927,6 @@ def _spawn_route_trial(
     iter_idx: int,
     input_binding_names: Optional[Sequence[str]],
     output_binding_names: Optional[Sequence[str]],
-    join_timeout_s: Optional[float],
     reference_outputs: Optional[Any] = None,
     best_time_so_far: Optional[float] = None,
     require_engine: bool = True,
@@ -809,25 +1004,22 @@ def _spawn_route_trial(
                     f"Build route {route!r}: Failed to start child process: {exc}"
                 ) from exc
             send_error.close()
-            proc.join(join_timeout_s)
-            timed_out = proc.is_alive()
-            if timed_out:
-                proc.kill()
+            try:
+                # Matching trtexec, allow an in-flight iteration to finish; the
+                # tuning_timeout_s budget is checked only between trials.
                 proc.join()
+            except BaseException:
+                if proc.is_alive():
+                    proc.kill()
+                    proc.join()
+                raise
             if recv_error.poll():
                 try:
                     message = recv_error.recv_bytes().decode("utf-8", errors="replace")
                 except EOFError:
                     pass  # The child did not report an IPC error.
                 else:
-                    # Even if the child was killed while exiting, a reported
-                    # I/O failure must not mark the route as completed.
                     raise _trial_io_error(route, message)
-            if timed_out:
-                return _empty_trial_result(
-                    crashed=True,
-                    error_message="child process exceeded remaining tuning_timeout_s and was killed",
-                )
             if proc.exitcode != 0:
                 return _empty_trial_result(
                     crashed=True, error_message=_child_exit_message(proc.exitcode)
@@ -928,13 +1120,13 @@ def validate_tuning_options(settings: CompilationSettings) -> None:
             "expected 'fast', 'full', 'mixed', or 'mixed-fast'."
         )
     if settings.tuning_dry_run:
-        if search in TWO_PHASE_SEARCHES:
-            raise ValueError(
-                f"tuning_dry_run is incompatible with tuning_search={search!r}."
-            )
         if not (settings.tune_build_routes or settings.tune_build_route_file):
             raise ValueError(
                 "tuning_dry_run requires tune_build_routes or tune_build_route_file."
+            )
+        if search in TWO_PHASE_SEARCHES:
+            raise ValueError(
+                f"tuning_dry_run is incompatible with tuning_search={search!r}."
             )
     if settings.accuracy_threshold is not None and (
         not math.isfinite(settings.accuracy_threshold)
@@ -1003,7 +1195,7 @@ def tune_subgraph(
     cached_rows: List[Dict[str, Any]] = []
     if settings.tuning_continue:
         assert cache_file is not None
-        header = tuning_cache.read_cache(cache_file)
+        header, cached_rows = tuning_cache.read_cache_for_resume(cache_file)
         if header.tuner_version != db.tuner_version:
             raise ValueError(
                 "Tuning cache tuner version mismatch: "
@@ -1019,16 +1211,16 @@ def tune_subgraph(
             accuracy_rtol=header.accuracy_rtol,
         )
         validate_tuning_options(effective_settings)
-        cached_rows = tuning_cache.read_iterations(cache_file)
         _LOGGER.info(
             f"Resuming tuning from {cache_file} with {len(cached_rows)} completed trials",
         )
     else:
-        expression = resolve_tuning_expression(
+        resolved_expression = resolve_tuning_expression(
             settings.tune_build_routes, settings.tune_build_route_file
         )
-        if not expression:
+        if not resolved_expression:
             raise ValueError("tune_build_routes expression is empty.")
+        expression = resolved_expression
 
     search: str = effective_settings.tuning_search.lower()
     exprs, routes = expand_build_routes(
@@ -1037,16 +1229,20 @@ def tune_subgraph(
         db,
         dry_run=effective_settings.tuning_dry_run,
     )
+    route_count = getattr(routes, "total_routes", None)
+    if route_count is None:
+        route_count = len(routes)
 
     if effective_settings.tuning_dry_run:
         for i, route in enumerate(routes):
             _LOGGER.info(f"[Tuning Dry Run] iter={i} BuildRoute = '{route}'")
         raise RuntimeError(
-            f"tuning_dry_run enumerated {len(routes)} build routes; "
+            f"tuning_dry_run enumerated {route_count} build routes; "
             "no engines were built."
         )
 
     if cache_file and not settings.tuning_continue:
+        _prune_persisted_winner_files(cache_file, keep_iter=None)
         tuning_cache.write_header(
             cache_file,
             {
@@ -1085,13 +1281,6 @@ def tune_subgraph(
         set()
     )  # trials that have tried (might be crashed)
     timeout_s: int = effective_settings.tuning_timeout_s
-    sweep_start = time.monotonic()
-
-    def _remaining_join_timeout(*, ignore_timeout: bool = False) -> Optional[float]:
-        if ignore_timeout or timeout_s < 0:
-            return None
-        remaining = timeout_s - (time.monotonic() - sweep_start)
-        return max(0.0, remaining)
 
     with _SweepIPCWorkspace() as workspace:
 
@@ -1103,7 +1292,6 @@ def tune_subgraph(
             phase_iter: int,
             record_cache: bool = True,
             select_winner: bool = True,
-            ignore_timeout: bool = False,
         ) -> Tuple[Optional[float], Optional[SerializedInterpreterResult]]:
             """Run a single trial and return its result."""
             nonlocal best_result, best_time, best_route, best_result_route
@@ -1128,7 +1316,6 @@ def tune_subgraph(
                 iter_idx=iter_idx,
                 input_binding_names=input_binding_names,
                 output_binding_names=output_binding_names,
-                join_timeout_s=_remaining_join_timeout(ignore_timeout=ignore_timeout),
                 reference_outputs=reference_outputs,
                 best_time_so_far=None if require_engine else best_time,
                 require_engine=require_engine,
@@ -1185,13 +1372,19 @@ def tune_subgraph(
             elif is_new_winner or keep_rebuilt_engine:
                 workspace.clear_best_engine()
 
-            if is_new_winner:
-                best_time = gpu_time
-                best_result = result
-                best_route = route
-                best_result_route = route
+            if record_cache and cache_file and is_new_winner:
+                assert result is not None
+                _checkpoint_winner_generation(
+                    cache_file,
+                    iter_idx=iter_idx,
+                    route=route,
+                    result=result,
+                    workspace=workspace,
+                )
 
             if record_cache and cache_file:
+                # An exception here can arrive after the row is already on disk.
+                # Keep both generations; on resume only recorded iterations can win.
                 tuning_cache.append_iteration(
                     cache_file,
                     iter_idx=iter_idx,
@@ -1201,15 +1394,36 @@ def tune_subgraph(
                     accuracy_loss=accuracy_loss,
                     gpu_time_ms=gpu_time,
                 )
+                if is_new_winner:
+                    _prune_persisted_winner_files(cache_file, keep_iter=iter_idx)
+            elif not record_cache and keep_rebuilt_engine and cache_file:
+                assert result is not None
+                try:
+                    _checkpoint_winner_generation(
+                        cache_file,
+                        iter_idx=iter_idx,
+                        route=route,
+                        result=result,
+                        workspace=workspace,
+                    )
+                    _prune_persisted_winner_files(cache_file, keep_iter=iter_idx)
+                except Exception as exc:
+                    _LOGGER.debug(
+                        "Skipping best-effort winner checkpoint after rebuild (%s)",
+                        exc,
+                    )
+
+            if is_new_winner:
+                best_time = gpu_time
+                best_result = result
+                best_route = route
+                best_result_route = route
             if record_cache:
                 completed_trials.add((phase, phase_iter))
             if gpu_time is not None and not crashed and not error_message:
                 candidates[(phase, phase_iter)] = (gpu_time, route, iter_idx)
             del trial
             return (gpu_time if not crashed and not error_message else None), result
-
-        def _timeout_reached() -> bool:
-            return timeout_s >= 0 and time.monotonic() - sweep_start >= timeout_s
 
         phase_rows: Dict[Tuple[str, int], Dict[str, Any]] = {}
         for row in cached_rows:
@@ -1223,8 +1437,8 @@ def tune_subgraph(
                 raise ValueError("Invalid tuning cache iteration")
             key = (
                 ("phase1", iter_idx)
-                if iter_idx < len(routes)
-                else ("phase2", iter_idx - len(routes))
+                if iter_idx < route_count
+                else ("phase2", iter_idx - route_count)
             )
             if key in phase_rows:
                 raise ValueError(f"Duplicate tuning cache iteration {key}")
@@ -1247,11 +1461,12 @@ def tune_subgraph(
         for (phase, phase_iter), row in phase_rows.items():
             if phase == "phase1":
                 expected_routes = routes
+                expected_count = route_count
             elif search in TWO_PHASE_SEARCHES:
                 continue
             else:
                 raise ValueError("Non-mixed tuning cache contains phase2 records")
-            if phase_iter < 0 or phase_iter >= len(expected_routes):
+            if phase_iter < 0 or phase_iter >= expected_count:
                 raise ValueError(f"Invalid {phase} iteration index {phase_iter}")
             if phase == "phase1" and row["iter"] != phase_iter:
                 raise ValueError(
@@ -1262,33 +1477,49 @@ def tune_subgraph(
                     f"Tuning cache route mismatch for {phase} iteration {phase_iter}"
                 )
 
-        phase1_times: List[Optional[float]] = [None] * len(routes)
-        for i, route in enumerate(routes):
+        sweep_start = time.monotonic()
+
+        def _timeout_reached() -> bool:
+            return timeout_s >= 0 and time.monotonic() - sweep_start >= timeout_s
+
+        # Only two-phase searches need phase-1 timings; in ``full`` mode
+        # ``route_count`` can be arbitrarily large so never pre-allocate ``[None] * route_count``.
+        phase1_times: List[Optional[float]] = (
+            [None] * route_count if search in TWO_PHASE_SEARCHES else []
+        )
+        i = 0
+        while i < route_count:
             existing = phase_rows.get(("phase1", i))
             if existing is not None:
-                value = existing.get("gpu_time")
-                if (
-                    not existing.get("crash")
-                    and not existing.get("error_message")
-                    and isinstance(value, (int, float))
-                    and not isinstance(value, bool)
-                    and math.isfinite(value)
-                    and value > 0.0
-                ):
-                    phase1_times[i] = float(value)
+                if search in TWO_PHASE_SEARCHES:
+                    value = existing.get("gpu_time")
+                    if (
+                        not existing.get("crash")
+                        and not existing.get("error_message")
+                        and isinstance(value, (int, float))
+                        and not isinstance(value, bool)
+                        and math.isfinite(value)
+                        and value > 0.0
+                    ):
+                        phase1_times[i] = float(value)
+                i += 1
                 continue
             if _timeout_reached():
                 _LOGGER.info(
                     f"Tuning timeout reached; stopping before phase1 iter {i}",
                 )
                 break
+            route = routes[i]
             trial_time, trial_result = _trial(route, i, phase="phase1", phase_iter=i)
-            phase1_times[i] = trial_time
+            if search in TWO_PHASE_SEARCHES:
+                phase1_times[i] = trial_time
             del trial_result
+            i += 1
 
-        phase1_complete = all(
-            ("phase1", i) in completed_trials for i in range(len(routes))
+        phase1_completed_count = sum(
+            1 for phase, _ in completed_trials if phase == "phase1"
         )
+        phase1_complete = phase1_completed_count == route_count
         if not phase1_complete and any(phase == "phase2" for phase, _ in phase_rows):
             raise ValueError(
                 "Tuning cache contains phase2 records before phase1 completed"
@@ -1299,12 +1530,15 @@ def tune_subgraph(
             else:
                 positive = identify_positive_knobs(exprs, phase1_times, db)
                 phase2 = expand_routes_mixed(exprs, db, positive)
+            phase2_count = getattr(phase2, "total_routes", None)
+            if phase2_count is None:
+                phase2_count = len(phase2)
             for (phase, phase_iter), row in phase_rows.items():
                 if phase != "phase2":
                     continue
-                if phase_iter < 0 or phase_iter >= len(phase2):
+                if phase_iter < 0 or phase_iter >= phase2_count:
                     raise ValueError(f"Invalid phase2 iteration index {phase_iter}")
-                if row["iter"] != len(routes) + phase_iter:
+                if row["iter"] != route_count + phase_iter:
                     raise ValueError(
                         f"Invalid global iteration for phase2 iteration {phase_iter}"
                     )
@@ -1312,37 +1546,56 @@ def tune_subgraph(
                     raise ValueError(
                         f"Tuning cache route mismatch for phase2 iteration {phase_iter}"
                     )
-            for j, route in enumerate(phase2):
+            j = 0
+            while j < phase2_count:
                 if ("phase2", j) in phase_rows:
+                    j += 1
                     continue
                 if _timeout_reached():
                     _LOGGER.info(
-                        f"Tuning timeout reached during {search} phase2 iter {j}",
+                        f"Tuning timeout reached; stopping before {search} phase2 iter {j}",
                     )
                     break
+                route = phase2[j]
                 _trial(
                     route,
-                    len(routes) + j,
+                    route_count + j,
                     phase="phase2",
                     phase_iter=j,
                 )
+                j += 1
 
-        # Only the current winner's engine file is kept on disk during the sweep.
-        # Historical winners from a resumed cache carry only statistics and are
-        # rebuilt once after all remaining trials have run.
+        # Only the current winner's engine is retained on disk during the sweep.
+        # On resume, reuse the checkpointed winner sidecar next to ``cache_file``
+        # when available (matching trtexec ``recoverBestEngine``), falling back to
+        # a single rebuild only if the saved engine file is missing or unreadable.
         while candidates:
-            # Find the best candidate (lowest gpu_time)
+            # Find the best candidate (lowest gpu_time, earliest iter on tie)
             _, (candidate_time, candidate_route, candidate_iter) = min(
                 candidates.items(),
-                key=lambda item: item[1][0],
+                key=lambda item: (item[1][0], item[1][2]),
             )
             best_time = candidate_time
             best_route = candidate_route
             if best_result is not None and best_result_route == candidate_route:
-                # don't need to rebuild
                 break
+            if cache_file:
+                recovered = _load_persisted_winner(
+                    cache_file,
+                    expected_route=candidate_route,
+                    expected_iter=candidate_iter,
+                )
+                if recovered is not None:
+                    _LOGGER.info(
+                        f"Reusing saved winner engine from iter {candidate_iter}",
+                    )
+                    _prune_persisted_winner_files(cache_file, keep_iter=candidate_iter)
+                    best_result = recovered
+                    best_result_route = candidate_route
+                    break
             _LOGGER.info(
-                f"Rebuilding historical best route from iter {candidate_iter}",
+                f"Rebuilding historical best route from iter {candidate_iter} "
+                "(saved winner engine unavailable)",
             )
             _, rebuilt = _trial(
                 candidate_route,
@@ -1351,7 +1604,6 @@ def tune_subgraph(
                 phase_iter=0,
                 record_cache=False,
                 select_winner=False,
-                ignore_timeout=True,
             )
             if rebuilt is not None:
                 best_result = rebuilt

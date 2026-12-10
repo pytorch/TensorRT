@@ -23,6 +23,7 @@ from torch_tensorrt.dynamo.tuning.cache import (
 from torch_tensorrt.dynamo.tuning.routes import (
     BuildRouteExprParser,
     BuildRouteKnobDatabase,
+    BuildRouteSequence,
     expand_build_routes,
     expand_routes_fast,
     expand_routes_full,
@@ -38,6 +39,7 @@ from torch_tensorrt.dynamo.tuning.sweeper import (
 __all__ = [
     "BuildRouteExprParser",
     "BuildRouteKnobDatabase",
+    "BuildRouteSequence",
     "compute_output_losses",
     "compute_tensor_loss",
     "expand_build_routes",

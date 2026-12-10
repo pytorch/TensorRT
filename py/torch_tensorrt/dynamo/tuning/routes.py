@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-import itertools
+import bisect
 import json
 import math
 import re
+from abc import abstractmethod
 from dataclasses import dataclass, field
-from typing import Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple, Union, overload
 
 _BRACKET_VALUES_RE = re.compile(r"\[([^\]]*)\]")
 _MIXED_MAX_KNOBS = 10
@@ -230,16 +231,280 @@ def _route_from_assignment(names: Sequence[str], values: Sequence[str]) -> str:
     return " ".join(f"{n}={v}" for n, v in zip(names, values))
 
 
-def expand_routes_full(exprs: Sequence[BuildRouteParsedExpr]) -> List[str]:
-    """Cartesian product over variable knobs (trtexec ``full``)."""
+def _sequence_total_routes(seq: Sequence[str]) -> int:
+    total = getattr(seq, "total_routes", None)
+    return int(total) if total is not None else len(seq)
+
+
+def _normalize_slice(
+    start: Optional[int], stop: Optional[int], step: Optional[int], length: int
+) -> Tuple[int, int, int]:
+    """Normalize slice bounds using arbitrary-precision Python ints."""
+    if step == 0:
+        raise ValueError("slice step cannot be zero")
+    step_val = 1 if step is None else step
+    if step_val > 0:
+        lo = 0 if start is None else (start + length if start < 0 else start)
+        lo = max(0, min(lo, length))
+        hi = length if stop is None else (stop + length if stop < 0 else stop)
+        hi = max(0, min(hi, length))
+        count = max(0, (hi - lo + step_val - 1) // step_val)
+    else:
+        lo = (length - 1) if start is None else (start + length if start < 0 else start)
+        lo = max(-1, min(lo, length - 1))
+        hi = -1 if stop is None else (stop + length if stop < 0 else stop)
+        hi = max(-1, min(hi, length - 1))
+        neg_step = -step_val
+        count = max(0, (lo - hi + neg_step - 1) // neg_step)
+    return lo, step_val, count
+
+
+class BuildRouteSequence(Sequence[str]):
+    """Memory-efficient lazy sequence that computes route strings by index on demand.
+
+    Matches ``trtexec`` ``ISearchStrategy::getBuildRouteAtIndex``: instead of
+    materializing all route strings upfront into a ``List[str]``, stores only parsed
+    knob metadata and computes the concrete route string for ``index`` when accessed.
+    ``total_routes`` returns an arbitrary-precision ``int`` (analogous to ``trtexec``
+    ``BigInt``), supporting search spaces larger than ``sys.maxsize``.
+    """
+
+    _total_routes: int
+
+    @property
+    def total_routes(self) -> int:
+        return self._total_routes
+
+    @abstractmethod
+    def _route_at(self, index: int) -> str:
+        """Return the concrete route string for ``0 <= index < self._total_routes``."""
+
+    def get_route_at_index(self, index: int) -> str:
+        """Compute the route string at zero-based ``index`` without full expansion."""
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise TypeError(f"route index must be an int, not {type(index).__name__}")
+        if index < 0 or index >= self._total_routes:
+            raise IndexError(
+                f"build route index {index} out of range for total_routes={self._total_routes}"
+            )
+        return self._route_at(index)
+
+    def __bool__(self) -> bool:
+        return self._total_routes > 0
+
+    def __len__(self) -> int:
+        return self._total_routes
+
+    @overload
+    def __getitem__(self, index: int) -> str: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> BuildRouteSequence: ...
+
+    def __getitem__(self, index: Union[int, slice]) -> Union[str, BuildRouteSequence]:
+        if isinstance(index, slice):
+            start_idx, step_val, count = _normalize_slice(
+                index.start, index.stop, index.step, self._total_routes
+            )
+            if count == 0:
+                return _EMPTY_ROUTES
+            return _SlicedRouteSequence(self, start_idx, step_val, count)
+        if isinstance(index, bool) or not isinstance(index, int):
+            raise TypeError(
+                f"route indices must be integers or slices, not {type(index).__name__}"
+            )
+        if index < 0:
+            index += self._total_routes
+        if index < 0 or index >= self._total_routes:
+            raise IndexError("build route index out of range")
+        return self._route_at(index)
+
+    def __iter__(self) -> Iterator[str]:
+        i = 0
+        total = self._total_routes
+        while i < total:
+            yield self._route_at(i)
+            i += 1
+
+    def __reversed__(self) -> Iterator[str]:
+        i = self._total_routes - 1
+        while i >= 0:
+            yield self._route_at(i)
+            i -= 1
+
+    def __add__(self, other: Sequence[str]) -> BuildRouteSequence:
+        if not isinstance(other, Sequence) or isinstance(other, (str, bytes)):
+            return NotImplemented
+        other_total = _sequence_total_routes(other)
+        if self._total_routes == 0 and isinstance(other, BuildRouteSequence):
+            return other
+        if other_total == 0:
+            return self
+        return _ConcatRouteSequence(self, other)
+
+    def __eq__(self, other: object) -> bool:
+        if self is other:
+            return True
+        if isinstance(other, BuildRouteSequence):
+            if self._total_routes != other._total_routes:
+                return False
+            return all(a == b for a, b in zip(self, other))
+        if isinstance(other, list):
+            if self._total_routes != len(other):
+                return False
+            return all(a == b for a, b in zip(self, other))
+        return NotImplemented
+
+    def __repr__(self) -> str:
+        if self._total_routes <= 8:
+            return f"{type(self).__name__}({list(self)!r})"
+        return f"{type(self).__name__}(total_routes={self._total_routes})"
+
+
+class _EmptyRouteSequence(BuildRouteSequence):
+    def __init__(self) -> None:
+        self._total_routes = 0
+
+    def _route_at(self, index: int) -> str:
+        raise IndexError("build route index out of range")
+
+
+_EMPTY_ROUTES: BuildRouteSequence = _EmptyRouteSequence()
+
+
+class _SlicedRouteSequence(BuildRouteSequence):
+    def __init__(
+        self, base: BuildRouteSequence, start: int, step: int, count: int
+    ) -> None:
+        self._base = base
+        self._start = start
+        self._step = step
+        self._total_routes = count
+
+    def _route_at(self, index: int) -> str:
+        return self._base._route_at(self._start + index * self._step)
+
+
+class _ConcatRouteSequence(BuildRouteSequence):
+    def __init__(self, left: Sequence[str], right: Sequence[str]) -> None:
+        self._left = left
+        self._right = right
+        self._left_total = _sequence_total_routes(left)
+        self._total_routes = self._left_total + _sequence_total_routes(right)
+
+    def _route_at(self, index: int) -> str:
+        if index < self._left_total:
+            if isinstance(self._left, BuildRouteSequence):
+                return self._left._route_at(index)
+            return self._left[index]
+        right_idx = index - self._left_total
+        if isinstance(self._right, BuildRouteSequence):
+            return self._right._route_at(right_idx)
+        return self._right[right_idx]
+
+
+class _ExhaustiveRouteSequence(BuildRouteSequence):
+    """Mixed-radix Cartesian product by index (``trtexec`` ``getExhaustiveBuildRoute``)."""
+
+    def __init__(
+        self, names: Tuple[str, ...], domains: Tuple[Tuple[str, ...], ...]
+    ) -> None:
+        self._names = names
+        self._domains = domains
+        if not names or any(not d for d in domains):
+            self._total_routes = 0
+        else:
+            self._total_routes = math.prod(len(d) for d in domains)
+
+    def _route_at(self, index: int) -> str:
+        remaining = index
+        n = len(self._domains)
+        chosen = [""] * n
+        # Rightmost knob varies fastest, matching trtexec getExhaustiveBuildRoute.
+        for i in range(n - 1, -1, -1):
+            candidates = self._domains[i]
+            remaining, rem = divmod(remaining, len(candidates))
+            chosen[i] = candidates[rem]
+        return _route_from_assignment(self._names, chosen)
+
+
+class _FastRouteSequence(BuildRouteSequence):
+    """Baseline + one-knob-at-a-time variants by index (``trtexec`` ``FastSearch``)."""
+
+    def __init__(
+        self, exprs: Sequence[BuildRouteParsedExpr], db: BuildRouteKnobDatabase
+    ) -> None:
+        self._names: Tuple[str, ...] = tuple(e.knob_name for e in exprs)
+        self._defaults: Tuple[str, ...] = tuple(_baseline_values(exprs, db))
+        groups: List[Tuple[int, Tuple[str, ...]]] = []
+        offsets: List[int] = []
+        running = 0
+        for i in range(len(exprs) - 1, -1, -1):
+            e = exprs[i]
+            if e.is_fixed:
+                continue
+            non_defaults = tuple(v for v in e.values if v != self._defaults[i])
+            if non_defaults:
+                offsets.append(running)
+                groups.append((i, non_defaults))
+                running += len(non_defaults)
+        self._groups: Tuple[Tuple[int, Tuple[str, ...]], ...] = tuple(groups)
+        self._offsets: Tuple[int, ...] = tuple(offsets)
+        self._total_routes = (1 + running) if exprs else 0
+
+    def _route_at(self, index: int) -> str:
+        if index == 0:
+            return _route_from_assignment(self._names, self._defaults)
+        variant_idx = index - 1
+        group_pos = bisect.bisect_right(self._offsets, variant_idx) - 1
+        knob_idx, non_defaults = self._groups[group_pos]
+        combo = list(self._defaults)
+        combo[knob_idx] = non_defaults[variant_idx - self._offsets[group_pos]]
+        return _route_from_assignment(self._names, combo)
+
+
+class _MixedFastRouteSequence(BuildRouteSequence):
+    """Multi-knob bitmask subsets by index (``trtexec`` ``MixedFastSearch``)."""
+
+    def __init__(
+        self,
+        names: Tuple[str, ...],
+        defaults: Tuple[str, ...],
+        selected: Tuple[Tuple[int, str], ...],
+    ) -> None:
+        self._names = names
+        self._defaults = defaults
+        self._selected = selected
+        k = len(selected)
+        self._total_routes = ((1 << k) - 1 - k) if k >= 2 else 0
+
+    def _route_at(self, index: int) -> str:
+        k = len(self._selected)
+        remaining = index
+        chosen_mask = 0
+        # Start with all selected values enabled, then descend through masks,
+        # skipping 0-knob and 1-knob subsets (already evaluated in phase 1).
+        for mask in range((1 << k) - 1, 0, -1):
+            if (mask & (mask - 1)) == 0:
+                continue
+            if remaining == 0:
+                chosen_mask = mask
+                break
+            remaining -= 1
+        combo = list(self._defaults)
+        for bit_pos, (knob_idx, value) in enumerate(self._selected):
+            if chosen_mask & (1 << (k - 1 - bit_pos)):
+                combo[knob_idx] = value
+        return _route_from_assignment(self._names, combo)
+
+
+def expand_routes_full(exprs: Sequence[BuildRouteParsedExpr]) -> BuildRouteSequence:
+    """Lazy Cartesian product over variable knobs (trtexec ``full``)."""
     if not exprs:
-        return []
-    names = [e.knob_name for e in exprs]
-    value_lists = [e.values for e in exprs]
-    return [
-        _route_from_assignment(names, combo)
-        for combo in itertools.product(*value_lists)
-    ]
+        return _EMPTY_ROUTES
+    names = tuple(e.knob_name for e in exprs)
+    domains = tuple(tuple(e.values) for e in exprs)
+    return _ExhaustiveRouteSequence(names, domains)
 
 
 def _baseline_values(
@@ -255,9 +520,9 @@ def _baseline_values(
 
 
 def _iter_fast_variants(
-    exprs: Sequence[BuildRouteParsedExpr], names: Sequence[str], defaults: Sequence[str]
-) -> Iterator[Tuple[int, str, str]]:
-    """Yield one-knob variants in trtexec FastSearch order (right-to-left knobs)."""
+    exprs: Sequence[BuildRouteParsedExpr], defaults: Sequence[str]
+) -> Iterator[Tuple[int, str]]:
+    """Yield ``(knob_index, value)`` one-knob variants in trtexec FastSearch order."""
     for i in range(len(exprs) - 1, -1, -1):
         e = exprs[i]
         if e.is_fixed:
@@ -265,23 +530,16 @@ def _iter_fast_variants(
         for val in e.values:
             if val == defaults[i]:
                 continue
-            combo = list(defaults)
-            combo[i] = val
-            yield i, val, _route_from_assignment(names, combo)
+            yield i, val
 
 
 def expand_routes_fast(
     exprs: Sequence[BuildRouteParsedExpr], db: BuildRouteKnobDatabase
-) -> List[str]:
-    """Baseline (defaults) + one-knob-at-a-time variants (trtexec ``fast``)."""
+) -> BuildRouteSequence:
+    """Lazy baseline (defaults) + one-knob-at-a-time variants (trtexec ``fast``)."""
     if not exprs:
-        return []
-    names = [e.knob_name for e in exprs]
-    defaults = _baseline_values(exprs, db)
-    return [
-        _route_from_assignment(names, defaults),
-        *(route for _, _, route in _iter_fast_variants(exprs, names, defaults)),
-    ]
+        return _EMPTY_ROUTES
+    return _FastRouteSequence(exprs, db)
 
 
 def _select_top_positive_knobs(
@@ -295,12 +553,9 @@ def _select_top_positive_knobs(
     if baseline is None or not math.isfinite(baseline) or baseline <= 0.0:
         return []
 
-    names = [e.knob_name for e in exprs]
     defaults = _baseline_values(exprs, db)
     best_by_knob: Dict[int, Tuple[float, str]] = {}
-    for (i, value, _), latency in zip(
-        _iter_fast_variants(exprs, names, defaults), gpu_times[1:]
-    ):
+    for (i, value), latency in zip(_iter_fast_variants(exprs, defaults), gpu_times[1:]):
         if (
             latency is None
             or not math.isfinite(latency)
@@ -323,51 +578,36 @@ def expand_routes_mixed(
     exprs: Sequence[BuildRouteParsedExpr],
     db: BuildRouteKnobDatabase,
     positive_knob_indices: Sequence[int],
-) -> List[str]:
-    """Exhaustive sweep over knobs that improved latency in the fast phase."""
+) -> BuildRouteSequence:
+    """Lazy exhaustive sweep over knobs that improved latency in the fast phase."""
     positive = set(positive_knob_indices)
     if len(positive) < 2 or not exprs:
-        return []
+        return _EMPTY_ROUTES
 
-    names = [e.knob_name for e in exprs]
+    names = tuple(e.knob_name for e in exprs)
     defaults = _baseline_values(exprs, db)
-    value_lists: List[List[str]] = []
-    for i, e in enumerate(exprs):
-        if e.is_fixed or i not in positive:
-            value_lists.append([defaults[i]])
-        else:
-            value_lists.append(list(e.values))
-
-    return [
-        _route_from_assignment(names, combo)
-        for combo in itertools.product(*value_lists)
-    ]
+    domains = tuple(
+        (defaults[i],) if (e.is_fixed or i not in positive) else tuple(e.values)
+        for i, e in enumerate(exprs)
+    )
+    return _ExhaustiveRouteSequence(names, domains)
 
 
 def expand_routes_mixed_fast(
     exprs: Sequence[BuildRouteParsedExpr],
     db: BuildRouteKnobDatabase,
     gpu_times: Sequence[Optional[float]],
-) -> List[str]:
-    """Expand phase-two routes using the best values of up to seven improving knobs."""
-    selected = _select_top_positive_knobs(exprs, db, gpu_times, _MIXED_FAST_MAX_KNOBS)
+) -> BuildRouteSequence:
+    """Lazy phase-two routes using the best values of up to seven improving knobs."""
+    selected = tuple(
+        _select_top_positive_knobs(exprs, db, gpu_times, _MIXED_FAST_MAX_KNOBS)
+    )
     if len(selected) < 2:
-        return []
+        return _EMPTY_ROUTES
 
-    names = [e.knob_name for e in exprs]
-    defaults = _baseline_values(exprs, db)
-    routes = []
-    # Start with all selected values, then try subsets, retaining the largest
-    # improvements first. Zero- and one-knob subsets already ran in phase one.
-    for enabled in itertools.product((True, False), repeat=len(selected)):
-        if sum(enabled) < 2:
-            continue
-        combo = list(defaults)
-        for (i, value), use_best in zip(selected, enabled):
-            if use_best:
-                combo[i] = value
-        routes.append(_route_from_assignment(names, combo))
-    return routes
+    names = tuple(e.knob_name for e in exprs)
+    defaults = tuple(_baseline_values(exprs, db))
+    return _MixedFastRouteSequence(names, defaults, selected)
 
 
 def load_tuning_expr_from_file(path: str) -> str:
@@ -395,12 +635,12 @@ def expand_build_routes(
     db: BuildRouteKnobDatabase,
     *,
     dry_run: bool = False,
-) -> Tuple[List[BuildRouteParsedExpr], List[str]]:
-    """Parse and expand a tuning expression.
+) -> Tuple[List[BuildRouteParsedExpr], BuildRouteSequence]:
+    """Parse and lazily prepare a tuning expression for index-based route lookup.
 
     Returns:
-        (parsed_exprs, route_strings). For ``mixed`` and ``mixed-fast``, only the
-        fast phase is expanded here; the second phase requires measurements.
+        (parsed_exprs, lazy_routes). For ``mixed`` and ``mixed-fast``, only the
+        fast phase is returned here; the second phase requires measurements.
     """
     search = search.lower()
     if search not in {"fast", "full"} and search not in TWO_PHASE_SEARCHES:

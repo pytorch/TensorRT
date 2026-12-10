@@ -416,7 +416,7 @@ Running a sweep
             "-match_ragged_mha=[on|off] "
             "-kgen:codegen:cuda_tile=[0|1|2|3]"
         ),
-        tuning_search="mixed",
+        tuning_search="mixed-fast",
         accuracy_threshold=0.01,
         accuracy_algorithm="cos",
         tuning_cache_file="/tmp/torch_trt_tune.jsonl",
@@ -437,8 +437,8 @@ The search algorithms are:
 * ``mixed``: run ``fast`` first, select up to ten knobs with the largest latency
   reductions over the baseline, and when at least two knobs improved, run the
   Cartesian product of their candidate values while holding other knobs at baseline.
-* ``mixed-fast``: run ``fast`` first. Keep only the fastest individual value for
-  each improving knob and select up to seven knobs with the largest latency
+* ``mixed-fast`` (default): run ``fast`` first. Keep only the fastest individual value
+  for each improving knob and select up to seven knobs with the largest latency
   reductions. Try every subset of two or more selected values, starting with all
   of them enabled. Other knobs stay at their baseline values. The baseline and
   single-knob routes were already measured, so phase two adds at most
@@ -453,8 +453,9 @@ Use ``full`` for exhaustive, repeatable route coverage.
 
 ``tuning_dry_run=True`` prints the expanded routes without building engines. It
 requires ``tune_build_routes`` or ``tune_build_route_file`` and cannot be combined
-with ``mixed`` or ``mixed-fast``, because their second phase needs measured
-latencies. Use ``fast`` to preview the first-phase routes.
+with ``mixed`` or ``mixed-fast`` (the default), because their second phase needs
+measured latencies. Pass ``tuning_search="fast"`` (or ``"full"``) explicitly to
+preview routes.
 
 Process isolation
 ^^^^^^^^^^^^^^^^^
@@ -503,7 +504,11 @@ Cache and resume
 
 ``tuning_cache_file`` is a base path. For example, ``/tmp/tune.jsonl`` produces one
 ``/tmp/tune.<partition_key>.jsonl`` file per TRT partition. The first JSONL row stores
-the sweep configuration and later rows store each completed trial.
+the sweep configuration and later rows store each completed trial. Whenever a trial
+improves on the best latency so far, its serialized engine and runtime metadata are
+checkpointed alongside the partition JSONL file so a resumed sweep can reuse the
+exact winning engine. If the checkpoint is missing or incomplete, the sweep
+rebuilds the winning route.
 
 Resume an interrupted sweep by supplying only the same base path:
 
@@ -520,6 +525,8 @@ Resume an interrupted sweep by supplying only the same base path:
 Do not combine ``tuning_continue=True`` with a new route expression or
 ``tuning_dry_run``. For ``mixed`` and ``mixed-fast``, the sweep reconstructs both
 phases from the global iteration indices and the completed fast-phase results.
+If an append was interrupted, the sweep discards the incomplete final JSONL
+record and reruns that trial.
 
 The cache deliberately uses a lightweight graph fingerprint and a simple,
 ``trtexec``-like JSONL layout. It is not interchangeable with a ``trtexec`` cache and
@@ -540,9 +547,9 @@ Only the current winner's engine bytes are retained during a new sweep. When eng
 caching is enabled and the engine is eligible for weight stripping/refit, only the
 final winner is inserted into the configured Engine Cache.
 
-``tuning_timeout_s`` limits search time. When the remaining budget expires, the
-active child is killed and recorded as failed, and no additional search trial is
-started. Use ``-1`` to disable the timeout.
+``tuning_timeout_s`` limits search time. The budget is checked between trials:
+when it expires, the running trial is allowed to finish and record its result,
+and no additional search trial is started. Use ``-1`` to disable the timeout.
 
 Build-route performance is specific to the model, input profile, GPU, and TensorRT
 version. Re-tune after changing any of them. Full and mixed sweeps can multiply
