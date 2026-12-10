@@ -2373,8 +2373,6 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
   }
   StreamDrainOnEarlyReturn drain_on_early_return(stream, capturing);
 
-  bool input_staged_from_host = false;
-
   if (engine->cached_input_ptrs.empty()) {
     engine->cached_input_ptrs.resize(num_inputs, nullptr);
     engine->cached_input_sizes.resize(num_inputs, 0);
