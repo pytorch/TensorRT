@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=16bb67e3"></script>
+    <script src="../../../_static/documentation_options.js?v=6d65bd33"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -586,6 +586,10 @@ document.write(`
 <span class="sd">            a write into the program's tensors, or a backend that frees them after lowering, changes ``gm``</span>
 <span class="sd">            too, and an in-place refit of ``gm`` changes the program's PyTorch weights but not its engines.</span>
 <span class="sd">    """</span>
+    <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">gm</span><span class="p">,</span> <span class="s2">"meta"</span><span class="p">,</span> <span class="p">{})</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"torch_tensorrt_regions"</span><span class="p">):</span>
+        <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.region</span><span class="w"> </span><span class="kn">import</span> <span class="n">RegionError</span>
+
+        <span class="k">raise</span> <span class="n">RegionError</span><span class="p">(</span><span class="s2">"Saving a model compiled with regions is not supported yet"</span><span class="p">)</span>
     <span class="n">patched_module</span> <span class="o">=</span> <span class="n">transform</span><span class="p">(</span>
         <span class="n">gm</span><span class="p">,</span>
         <span class="n">cross_compile_module</span><span class="p">,</span>

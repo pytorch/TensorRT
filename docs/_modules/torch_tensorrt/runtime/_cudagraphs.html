@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=16bb67e3"></script>
+    <script src="../../../_static/documentation_options.js?v=6d65bd33"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -557,6 +557,16 @@ document.write(`
         <span class="n">compiled_module</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">,</span>
         <span class="n">cuda_graph_strategy</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.region_compilation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+            <span class="n">RegionError</span><span class="p">,</span>
+            <span class="n">get_region_records</span><span class="p">,</span>
+        <span class="p">)</span>
+
+        <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="n">r</span><span class="o">.</span><span class="n">route</span> <span class="o">==</span> <span class="s2">"torch"</span> <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">get_region_records</span><span class="p">(</span><span class="n">compiled_module</span><span class="p">)):</span>
+            <span class="k">raise</span> <span class="n">RegionError</span><span class="p">(</span>
+                <span class="s2">"CUDA graphs do not support a model with execute_in_torch or "</span>
+                <span class="s2">"fused_op regions yet"</span>
+            <span class="p">)</span>
         <span class="k">global</span> <span class="n">_PY_RT_CUDAGRAPHS</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">old_mode</span> <span class="o">=</span> <span class="n">_PY_RT_CUDAGRAPHS</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span> <span class="o">=</span> <span class="n">compiled_module</span>

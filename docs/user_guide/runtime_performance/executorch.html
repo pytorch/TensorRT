@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=16bb67e3"></script>
+    <script src="../../_static/documentation_options.js?v=6d65bd33"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -783,6 +783,31 @@ name. Save two programs into one directory with the same <code class="docutils l
 after its program, as above, or give each program its own directory.</p>
 </div>
 </section>
+<section id="stream-the-engines-from-files-during-the-save">
+<h3>Stream the engines from files during the save<a class="headerlink" href="#stream-the-engines-from-files-during-the-save" title="Link to this heading">#</a></h3>
+<p>By default <code class="docutils literal notranslate"><span class="pre">save()</span></code> copies each engine into memory before it writes the program, so a model with
+large engines needs that much more host memory. On Linux, pass a folder as <code class="docutils literal notranslate"><span class="pre">engine_offload_dir</span></code>,
+and each engine goes to a file in a private <code class="docutils literal notranslate"><span class="pre">torch_tensorrt_engines_*</span></code> directory there and is
+streamed into the <code class="docutils literal notranslate"><span class="pre">.pte</span></code> or <code class="docutils literal notranslate"><span class="pre">.ptd</span></code> from it. Each engine still passes through host memory once
+while it is written to its file, but with the C++ runtime the save no longer keeps a copy of
+every engine (the Python runtime still holds one per engine until the save ends):</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">save</span><span class="p">(</span>
+    <span class="n">trt_gm</span><span class="p">,</span> <span class="s2">"model.pte"</span><span class="p">,</span> <span class="n">output_format</span><span class="o">=</span><span class="s2">"executorch"</span><span class="p">,</span> <span class="n">engine_offload_dir</span><span class="o">=</span><span class="s2">"/data/engines"</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p>The folder is created if missing (its parents are not). It needs room for every engine at once,
+and should be on a disk, not a RAM-backed <code class="docutils literal notranslate"><span class="pre">tmpfs</span></code>. The folder and every folder above it must
+belong to you or root, and others must not be able to write to them unless they have the sticky bit,
+as <code class="docutils literal notranslate"><span class="pre">/tmp</span></code> does. Otherwise the folder is refused, since another user could replace an engine file
+before the save copies it. In a container that runs as root, a folder mounted from the host
+usually belongs to the host user, so use a folder inside the container. The private directory is
+removed when
+the save returns or raises, and the folder and its other files stay; a process killed during the
+save can leave the directory behind.
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile_and_save</span></code> takes the same argument. It always keeps its engines in files,
+in <code class="docutils literal notranslate"><span class="pre">TMPDIR</span></code> unless a folder is given.</p>
+</section>
 </section>
 <hr class="docutils" />
 <section id="run-from-python">
@@ -1400,6 +1425,7 @@ Persistent RTX runtime-cache files are not exposed by this integration yet.</p>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#keep-plugins-that-run-pytorch-out-of-the-engine">Keep plugins that run PyTorch out of the engine</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#keep-inputs-and-outputs-on-the-gpu">Keep inputs and outputs on the GPU</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#keep-the-engines-in-a-separate-file">Keep the engines in a separate file</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#stream-the-engines-from-files-during-the-save">Stream the engines from files during the save</a></li>
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-from-python">Run from Python</a></li>

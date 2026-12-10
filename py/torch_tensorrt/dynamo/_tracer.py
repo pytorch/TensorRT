@@ -109,15 +109,36 @@ def trace(
 
         export_context = export_torch_mode()
 
-    with export_context:
-        exp_program = export_with_tensorrt_decomps(
-            mod,
-            args=tuple(torch_arg_inputs),
-            kwargs=torch_kwarg_inputs,
-            dynamic_shapes=dynamic_shapes,
-            strict=kwargs.get("strict", False),
-            settings=settings_from_kwargs(kwargs),
+    if kwargs.get("regions"):
+        raise ValueError(
+            "regions= selects modules when a model is compiled: pass it to "
+            "torch_tensorrt.compile or torch_tensorrt.dynamo.compile, not to "
+            "torch_tensorrt.dynamo.trace"
         )
+
+    with export_context:
+        if kwargs.get("undecomposed"):
+            # regions= rules select modules in the program as torch.export
+            # records it; compile() decomposes the program after capture.
+            exp_program = torch.export.export(
+                mod,
+                args=tuple(torch_arg_inputs),
+                kwargs=torch_kwarg_inputs,
+                dynamic_shapes=dynamic_shapes,
+                strict=kwargs.get("strict", False),
+                preserve_module_call_signature=tuple(
+                    kwargs.get("preserve_module_call_signature", ())
+                ),
+            )
+        else:
+            exp_program = export_with_tensorrt_decomps(
+                mod,
+                args=tuple(torch_arg_inputs),
+                kwargs=torch_kwarg_inputs,
+                dynamic_shapes=dynamic_shapes,
+                strict=kwargs.get("strict", False),
+                settings=settings_from_kwargs(kwargs),
+            )
 
     return exp_program
 

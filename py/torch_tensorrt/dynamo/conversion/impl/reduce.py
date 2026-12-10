@@ -4,6 +4,7 @@
 from typing import Optional, Sequence, Tuple, Union
 
 import tensorrt as trt
+import torch
 from tensorrt import ITensor as TRTTensor
 from torch.fx.node import Target
 from torch_tensorrt.dynamo._SourceIR import SourceIR
@@ -36,6 +37,17 @@ def _reduce_0d_as_1d(
     return input_val, 0, False
 
 
+def _narrows(
+    input_dtype: Optional[trt.DataType], output_dtype: Optional[torch.dtype]
+) -> bool:
+    # Whether an extremum reduced in int64 goes back to its bool or int32 input dtype.
+    # An int32 input stays int64 when the graph says int64, as for an argmax, or when
+    # the graph has no dtype, since it can be an argmax there too.
+    return input_dtype == trt.bool or (
+        input_dtype == trt.int32 and output_dtype not in (None, torch.int64)
+    )
+
+
 def amax(
     ctx: ConversionContext,
     target: Target,
@@ -44,11 +56,16 @@ def amax(
     input_val: TRTTensor,
     dim: Union[int, Sequence[int]] = [],
     keepdim: bool = False,
+    output_dtype: Optional[torch.dtype] = None,
 ) -> TRTTensor:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
-    ):
+    input_dtype = input_val.dtype if isinstance(input_val, TRTTensor) else None
+    if input_dtype == trt.int8:
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
+    elif input_dtype in (trt.bool, trt.int32):
+        # TensorRT reductions reject bool and round int32 through float32 past 2**24,
+        # but reduce int64 exactly. The result keeps the graph's dtype, which can be
+        # int64 for an int32 engine tensor such as an argmax.
+        input_val = cast_trt_tensor(ctx, input_val, trt.int64, name)
 
     if isinstance(dim, (tuple, list)) and len(dim) == 0:
         dim = tuple(range(len(input_val.shape)))
@@ -63,6 +80,8 @@ def amax(
         keep_dims=keepdim,
     )
     set_layer_name(layer, target, name, source_ir)
+    if _narrows(input_dtype, output_dtype):
+        return cast_trt_tensor(ctx, layer.get_output(0), input_dtype, f"{name}_output")
     return layer.get_output(0)
 
 
@@ -74,11 +93,16 @@ def amin(
     input_val: TRTTensor,
     dim: Union[int, Sequence[int]] = [],
     keepdim: bool = False,
+    output_dtype: Optional[torch.dtype] = None,
 ) -> TRTTensor:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
-    ):
+    input_dtype = input_val.dtype if isinstance(input_val, TRTTensor) else None
+    if input_dtype == trt.int8:
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
+    elif input_dtype in (trt.bool, trt.int32):
+        # TensorRT reductions reject bool and round int32 through float32 past 2**24,
+        # but reduce int64 exactly. The result keeps the graph's dtype, which can be
+        # int64 for an int32 engine tensor such as an argmax.
+        input_val = cast_trt_tensor(ctx, input_val, trt.int64, name)
 
     if isinstance(dim, (tuple, list)) and len(dim) == 0:
         dim = tuple(range(len(input_val.shape)))
@@ -93,6 +117,8 @@ def amin(
         keep_dims=keepdim,
     )
     set_layer_name(layer, target, name, source_ir)
+    if _narrows(input_dtype, output_dtype):
+        return cast_trt_tensor(ctx, layer.get_output(0), input_dtype, f"{name}_output")
     return layer.get_output(0)
 
 
@@ -133,11 +159,6 @@ def prod(
     dim: Optional[Union[int, Sequence[int]]],
     keepdim: bool,
 ) -> TRTTensor:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
-    ):
-        input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
-
     if dim is None:
         dim = tuple(range(len(input_val.shape)))
 
@@ -163,11 +184,16 @@ def max(
     dim: Optional[Union[int, Sequence[int]]],
     keepdim: bool,
     return_indices: bool,
+    output_dtype: Optional[torch.dtype] = None,
 ) -> Union[TRTTensor, Tuple[TRTTensor, TRTTensor]]:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
-    ):
+    input_dtype = input_val.dtype if isinstance(input_val, TRTTensor) else None
+    if input_dtype == trt.int8:
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
+    elif input_dtype in (trt.bool, trt.int32):
+        # TensorRT reductions reject bool and round int32 through float32 past 2**24,
+        # but reduce int64 exactly. The result keeps the graph's dtype, which can be
+        # int64 for an int32 engine tensor such as an argmax.
+        input_val = cast_trt_tensor(ctx, input_val, trt.int64, name)
 
     if dim is None:
         dim = tuple(range(len(input_val.shape)))
@@ -182,11 +208,14 @@ def max(
         keep_dims=keepdim,
     )
     set_layer_name(layer, target, name, source_ir)
+    output = layer.get_output(0)
+    if _narrows(input_dtype, output_dtype):
+        output = cast_trt_tensor(ctx, output, input_dtype, f"{name}_output")
 
     if return_indices:
-        return layer.get_output(0), None
+        return output, None
 
-    return layer.get_output(0)
+    return output
 
 
 def min(
@@ -198,11 +227,16 @@ def min(
     dim: Optional[Union[int, Sequence[int]]],
     keepdim: bool,
     return_indices: bool,
+    output_dtype: Optional[torch.dtype] = None,
 ) -> Union[TRTTensor, Tuple[TRTTensor, TRTTensor]]:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
-    ):
+    input_dtype = input_val.dtype if isinstance(input_val, TRTTensor) else None
+    if input_dtype == trt.int8:
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
+    elif input_dtype in (trt.bool, trt.int32):
+        # TensorRT reductions reject bool and round int32 through float32 past 2**24,
+        # but reduce int64 exactly. The result keeps the graph's dtype, which can be
+        # int64 for an int32 engine tensor such as an argmax.
+        input_val = cast_trt_tensor(ctx, input_val, trt.int64, name)
 
     if dim is None:
         dim = tuple(range(len(input_val.shape)))
@@ -217,11 +251,14 @@ def min(
         keep_dims=keepdim,
     )
     set_layer_name(layer, target, name, source_ir)
+    output = layer.get_output(0)
+    if _narrows(input_dtype, output_dtype):
+        output = cast_trt_tensor(ctx, output, input_dtype, f"{name}_output")
 
     if return_indices:
-        return layer.get_output(0), None
+        return output, None
 
-    return layer.get_output(0)
+    return output
 
 
 def mean(
@@ -234,7 +271,7 @@ def mean(
     keepdim: bool,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -266,18 +303,19 @@ def any(
     if (isinstance(input_val, TRTTensor)) and (input_val.dtype == trt.bool):
         input_val = cast_trt_tensor(ctx, input_val, trt.int32, f"{name}_cast")
 
-    abs_out = impl.unary.abs(
+    # abs of the int64 minimum overflows to itself, which is not above 0. float32
+    # holds 0 and 1 exactly, so amax reduces them without widening to int64.
+    nonzero = cast_trt_tensor(
         ctx,
-        target,
-        source_ir,
-        f"{name}_abs",
-        input_val,
+        impl.elementwise.ne(ctx, target, source_ir, f"{name}_ne", input_val, 0),
+        trt.float32,
+        f"{name}_nonzero",
     )
     if dim is None:
         dim = []
     elif isinstance(dim, int):
         dim = [dim]
 
-    max_out = amax(ctx, target, source_ir, f"{name}_amax", abs_out, dim, keepdim)
+    max_out = amax(ctx, target, source_ir, f"{name}_amax", nonzero, dim, keepdim)
 
     return cast_trt_tensor(ctx, max_out, trt.bool, f"{name}_cast_to_bool")

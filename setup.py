@@ -592,11 +592,14 @@ dynamo_packages = [
     "torch_tensorrt.dynamo.lowering.passes",
     "torch_tensorrt.dynamo.lowering.constant_fold_exclusions",
     "torch_tensorrt.dynamo.partitioning",
+    "torch_tensorrt.dynamo.region_compilation",
+    "torch_tensorrt.dynamo.region_compilation._generation",
     "torch_tensorrt.dynamo.runtime",
     "torch_tensorrt.dynamo.runtime.meta_ops",
     "torch_tensorrt.dynamo.tools",
     "torch_tensorrt.dynamo.tuning",
     "torch_tensorrt.executorch",
+    "torch_tensorrt.region",
     "torch_tensorrt.runtime",
 ]
 
@@ -623,11 +626,14 @@ dynamo_package_dir = {
     "torch_tensorrt.dynamo.lowering.passes": "py/torch_tensorrt/dynamo/lowering/passes",
     "torch_tensorrt.dynamo.lowering.constant_fold_exclusions": "py/torch_tensorrt/dynamo/lowering/constant_fold_exclusions",
     "torch_tensorrt.dynamo.partitioning": "py/torch_tensorrt/dynamo/partitioning",
+    "torch_tensorrt.dynamo.region_compilation": "py/torch_tensorrt/dynamo/region_compilation",
+    "torch_tensorrt.dynamo.region_compilation._generation": "py/torch_tensorrt/dynamo/region_compilation/_generation",
     "torch_tensorrt.dynamo.runtime": "py/torch_tensorrt/dynamo/runtime",
     "torch_tensorrt.dynamo.runtime.meta_ops": "py/torch_tensorrt/dynamo/runtime/meta_ops",
     "torch_tensorrt.dynamo.tools": "py/torch_tensorrt/dynamo/tools",
     "torch_tensorrt.dynamo.tuning": "py/torch_tensorrt/dynamo/tuning",
     "torch_tensorrt.executorch": "py/torch_tensorrt/executorch",
+    "torch_tensorrt.region": "py/torch_tensorrt/region",
     "torch_tensorrt.runtime": "py/torch_tensorrt/runtime",
 }
 
@@ -644,7 +650,12 @@ exclude_package_data = {
     ],
 }
 
-package_data = {}
+package_data = {
+    "torch_tensorrt.dynamo.region_compilation._generation": [
+        "skills/kernel-author/SKILL.md",
+        "skills/kernel-author/references/*.md",
+    ],
+}
 
 if not PY_ONLY:
     package_data.update(

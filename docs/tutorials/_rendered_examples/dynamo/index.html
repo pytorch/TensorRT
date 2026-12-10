@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=16bb67e3"></script>
+    <script src="../../../_static/documentation_options.js?v=6d65bd33"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -510,6 +510,11 @@ document.write(`
 <li><p><span class="xref std std-ref">torch_export_3d_rope</span>: Compiling a 3D RoPE video-transformer block with complex numerics support</p></li>
 <li><p><span class="xref std std-ref">engine_converter_binding_names</span>: Naming input / output bindings when emitting a raw serialized TRT engine</p></li>
 <li><p><span class="xref std std-ref">cutedsl_op</span>: Registering a CuTe DSL kernel as an AOT TensorRT plugin with dynamic shapes</p></li>
+<li><p><span class="xref std std-ref">execute_in_torch_example</span>: Run annotated operations with PyTorch eager or Inductor while keeping surrounding operations in TensorRT</p></li>
+<li><p><span class="xref std std-ref">fused_op_example</span>: Replace a region with an existing custom operator that executes in PyTorch</p></li>
+<li><p><span class="xref std std-ref">fused_kernel_example</span>: Use <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> to register a supplied Triton kernel automatically inside TensorRT</p></li>
+<li><p><span class="xref std std-ref">region_rules_example</span>: Place submodules in regions with <code class="docutils literal notranslate"><span class="pre">regions=</span></code> rules, for a module, an exported program, and <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code></p></li>
+<li><p><span class="xref std std-ref">agentic_region_kernel_generation_example</span>: Generate and evaluate a Triton, cuTile, CUDA C++, or CuTe DSL kernel for an annotated region during compilation</p></li>
 </ul>
 <div class="sphx-glr-thumbnails"><div class="sphx-glr-thumbcontainer" tooltip="This interactive script is intended as a sample of the Torch-TensorRT workflow with torch.compi..."><img alt="" src="../../../_images/sphx_glr_torch_compile_stable_diffusion_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_torch_compile_stable_diffusion.py</span></p>
@@ -532,12 +537,18 @@ document.write(`
 </div><div class="sphx-glr-thumbcontainer" tooltip="This interactive script is intended as a sample of the Torch-TensorRT workflow with torch.compi..."><img alt="" src="../../../_images/sphx_glr_torch_compile_transformers_example_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_torch_compile_transformers_example.py</span></p>
   <div class="sphx-glr-thumbnail-title">Compiling BERT using the torch.compile backend</div>
+</div><div class="sphx-glr-thumbcontainer" tooltip="Run from the repository root with CUDA, Torch-TensorRT, and Triton support for CUDA Inductor in..."><img alt="" src="../../../_images/sphx_glr_execute_in_torch_thumb.png" />
+<p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_execute_in_torch.py</span></p>
+  <div class="sphx-glr-thumbnail-title">Run an annotated region with PyTorch eager or Inductor</div>
 </div><div class="sphx-glr-thumbcontainer" tooltip="This example illustrates the state of the art model GPT2 optimized using torch.compile frontend..."><img alt="" src="../../../_images/sphx_glr_torch_compile_gpt2_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_torch_compile_gpt2.py</span></p>
   <div class="sphx-glr-thumbnail-title">Compiling GPT2 using the Torch-TensorRT torch.compile frontend</div>
 </div><div class="sphx-glr-thumbcontainer" tooltip="Dynamic shapes are essential when your model needs to handle varying batch sizes or sequence le..."><img alt="" src="../../../_images/sphx_glr_compile_with_dynamic_inputs_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_compile_with_dynamic_inputs.py</span></p>
   <div class="sphx-glr-thumbnail-title">Compiling Models with Dynamic Input Shapes</div>
+</div><div class="sphx-glr-thumbcontainer" tooltip="Run with CUDA and Torch-TensorRT::"><img alt="" src="../../../_images/sphx_glr_fused_op_thumb.png" />
+<p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_fused_op.py</span></p>
+  <div class="sphx-glr-thumbnail-title">Replace an annotated region with a PyTorch custom operator</div>
 </div><div class="sphx-glr-thumbcontainer" tooltip="This interactive script is intended as an overview of the process by which torch_tensorrt.compi..."><img alt="" src="../../../_images/sphx_glr_torch_compile_advanced_usage_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_torch_compile_advanced_usage.py</span></p>
   <div class="sphx-glr-thumbnail-title">Torch Compile Advanced Usage</div>
@@ -577,6 +588,9 @@ document.write(`
 </div><div class="sphx-glr-thumbcontainer" tooltip="This example illustrates the state of the art model FLUX.1-dev optimized using Torch-TensorRT."><img alt="" src="../../../_images/sphx_glr_torch_export_flux_dev_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_torch_export_flux_dev.py</span></p>
   <div class="sphx-glr-thumbnail-title">Compiling FLUX.1-dev model using the Torch-TensorRT dynamo backend</div>
+</div><div class="sphx-glr-thumbcontainer" tooltip="Run with CUDA, Triton &gt;=3.5, and TensorRT QDP support::"><img alt="" src="../../../_images/sphx_glr_fused_kernel_thumb.png" />
+<p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_fused_kernel.py</span></p>
+  <div class="sphx-glr-thumbnail-title">Replace annotated operations with a custom kernel inside TensorRT</div>
 </div><div class="sphx-glr-thumbcontainer" tooltip="We are going to demonstrate how to automatically generate a converter for a custom kernel using..."><img alt="" src="../../../_images/sphx_glr_auto_generate_converters_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_auto_generate_converters.py</span></p>
   <div class="sphx-glr-thumbnail-title">Automatically Generate a Converter for a Custom Kernel</div>
@@ -610,6 +624,9 @@ document.write(`
 </div><div class="sphx-glr-thumbcontainer" tooltip="cuda_kernel_op compiles your CUDA C++ source internally with NVRTC. When you already have PTX i..."><img alt="" src="../../../_images/sphx_glr_ptx_op_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_ptx_op.py</span></p>
   <div class="sphx-glr-thumbnail-title">Pre-compiled PTX kernels via torch_tensorrt.kernels.ptx_op</div>
+</div><div class="sphx-glr-thumbcontainer" tooltip="Run with CUDA and Torch-TensorRT::"><img alt="" src="../../../_images/sphx_glr_region_rules_thumb.png" />
+<p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_region_rules.py</span></p>
+  <div class="sphx-glr-thumbnail-title">Place submodules in regions with rules</div>
 </div><div class="sphx-glr-thumbcontainer" tooltip="Basic example on how to use the hierarchical adjacency partitioner function and manually compil..."><img alt="" src="../../../_images/sphx_glr_hierarchical_partitioner_example_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_hierarchical_partitioner_example.py</span></p>
   <div class="sphx-glr-thumbnail-title">Hierarchical Partitioner Example</div>
@@ -628,6 +645,9 @@ document.write(`
 </div><div class="sphx-glr-thumbcontainer" tooltip="Here we demonstrate how to deploy a model quantized to INT8 or FP8 using the Dynamo frontend of..."><img alt="" src="../../../_images/sphx_glr_vgg16_ptq_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_vgg16_ptq.py</span></p>
   <div class="sphx-glr-thumbnail-title">Deploy Quantized Models using Torch-TensorRT</div>
+</div><div class="sphx-glr-thumbcontainer" tooltip="During compilation, an agent authors a kernel for a submodule that a regions= rule selects, and..."><img alt="" src="../../../_images/sphx_glr_agentic_region_kernel_generation_thumb.png" />
+<p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_agentic_region_kernel_generation.py</span></p>
+  <div class="sphx-glr-thumbnail-title">Generate a region kernel with an agent and run it inside TensorRT</div>
 </div><div class="sphx-glr-thumbcontainer" tooltip="As model sizes increase, the cost of compilation will as well. With AOT methods like torch.dyna..."><img alt="" src="../../../_images/sphx_glr_engine_caching_example_thumb.png" />
 <p><span class="xref std std-ref">sphx_glr_tutorials__rendered_examples_dynamo_engine_caching_example.py</span></p>
   <div class="sphx-glr-thumbnail-title">Engine Caching</div>
