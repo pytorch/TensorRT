@@ -13,10 +13,13 @@ from typing import TYPE_CHECKING, Any, Optional
 if TYPE_CHECKING:
     from torch_tensorrt.kernels import KernelSpec
 
+    from ._generation import KernelGenerator
+
 # Kernels are Python objects, so a traced program holds only a key into this
 # table. The key is random: a program loaded in another process cannot find a
-# kernel, or pick up a different one, by accident.
-_KERNELS: dict[str, KernelSpec | partial[None]] = {}
+# kernel, or pick up a different one, by accident. An entry is a prepared
+# kernel, or the generator that writes one during compilation.
+_KERNELS: dict[str, KernelSpec | partial[None] | KernelGenerator] = {}
 
 
 # The key of each kernel request already seen. A model is traced again for
@@ -25,7 +28,8 @@ _KERNEL_KEYS: dict[tuple[Any, ...], str] = {}
 
 
 def remember_kernel(
-    prepared: KernelSpec | partial[None], request: tuple[Any, ...] = ()
+    prepared: KernelSpec | partial[None] | KernelGenerator,
+    request: tuple[Any, ...] = (),
 ) -> str:
     """Keep a prepared kernel for this process and return the key a trace records.
 
@@ -46,7 +50,7 @@ def remember_kernel(
     return key
 
 
-def find_kernel(key: str) -> Optional[KernelSpec | partial[None]]:
+def find_kernel(key: str) -> Optional[KernelSpec | partial[None] | KernelGenerator]:
     return _KERNELS.get(key)
 
 

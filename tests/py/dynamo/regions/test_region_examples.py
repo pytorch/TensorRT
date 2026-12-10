@@ -7,6 +7,7 @@ The last test pins a model the tutorial cannot promise yet: it is expected to
 fail until the product is fixed.
 """
 
+import os
 from pathlib import Path
 
 import pytest
@@ -67,3 +68,27 @@ def test_forward_argument_named_input_compiles_with_regions(source):
     assert len(get_region_records(compiled)) == 1
     with torch.no_grad():
         torch.testing.assert_close(compiled(x), model(x), rtol=1e-2, atol=1e-2)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Kernel generation requires POSIX")
+def test_agentic_region_example_runs_with_an_offline_provider(tmp_path, monkeypatch):
+    pytest.importorskip("triton")
+    if not torch_tensorrt.ENABLED_FEATURES.qdp_plugin:
+        pytest.skip("TensorRT QDP plugin support is required")
+    root = Path(__file__).resolve().parents[4]
+    # The example and its provider subprocesses import the adapter by name.
+    path = [str(Path(__file__).resolve().parent), os.environ.get("PYTHONPATH", "")]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, path)))
+    output = run_python(
+        root / "examples" / "dynamo" / "agentic_region_kernel_generation.py",
+        "--provider",
+        "_example_kernel_provider:author",
+        "--cache-dir",
+        tmp_path,
+        cwd=root,
+        timeout=300,
+    )
+    assert (
+        "matches PyTorch on fresh inputs, and on nonfinite inputs wherever "
+        "validation requires it" in output
+    )

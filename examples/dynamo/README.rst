@@ -43,3 +43,4 @@ Model Zoo
 * :ref:`fused_op_example`: Replace a region with an existing custom operator that executes in PyTorch
 * :ref:`fused_kernel_example`: Use ``fused_kernel`` to register a supplied Triton kernel automatically inside TensorRT
 * :ref:`region_rules_example`: Place submodules in regions with ``regions=`` rules, for a module, an exported program, and ``torch.compile``
+* :ref:`agentic_region_kernel_generation_example`: Generate and evaluate a Triton, cuTile, CUDA C++, or CuTe DSL kernel for an annotated region during compilation

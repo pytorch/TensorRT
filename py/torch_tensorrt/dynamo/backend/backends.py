@@ -425,7 +425,9 @@ def _pretraced_backend(
                 if not model_in_eval_mode:
                     # A compiled function: the graph is all that tells the mode.
                     validate_eval_mode(gm)
-                gm = materialize_regions(gm, captured)
+                gm = materialize_regions(
+                    gm, captured, settings, example_inputs=(sample_inputs, {})
+                )
 
             # Remove sym_int placeholders and inputs *after* AOT tracing
             # so we don't inject sym_size nodes that confuse the tracer.

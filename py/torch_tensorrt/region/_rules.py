@@ -18,6 +18,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence, Union
 import torch
 
 from ._constants import SUPPORTED_BACKENDS
+from ._generation import KernelGenerator
 from ._operators import check_operator
 
 # A position among the tensors the module call receives, or the name of one of
@@ -56,8 +57,28 @@ def check_operator_type(op: Any) -> None:
 
 
 def check_kernel_options(
-    kernel: Any, grid: Any = None, extra_args_fn: Any = None
+    kernel: Any,
+    generator: Any = None,
+    *,
+    signature: Any = None,
+    constexprs: Any = None,
+    grid: Any = None,
+    extra_args_fn: Any = None,
+    num_warps: Any = None,
+    num_stages: Any = None,
 ) -> None:
+    """Check that a kernel region names one source for its kernel, and its options."""
+    if (kernel is None) == (generator is None):
+        raise ValueError("fused_kernel requires exactly one of kernel or generator")
+    if generator is not None:
+        if not isinstance(generator, KernelGenerator):
+            raise TypeError("fused_kernel generator must be a KernelGenerator")
+        options = (signature, constexprs, grid, extra_args_fn, num_warps, num_stages)
+        if any(value is not None for value in options):
+            raise ValueError(
+                "KernelGenerator supplies its own kernel launch configuration"
+            )
+        return
     # Compilation passes these to the kernel registry as constants: Dynamo
     # converts functions and partials, but not kernel objects or bound methods.
     if not isinstance(kernel, (FunctionType, partial)):
@@ -143,9 +164,12 @@ class FusedKernel:
 
     The rule form of :func:`fused_kernel`, with the same kernel options.
     ``inputs`` and the order of the kernel's outputs follow :class:`FusedOp`.
+    Pass ``generator=KernelGenerator(...)`` instead of ``kernel`` to have a
+    kernel written for each selected module during compilation; ``inputs`` is
+    then not needed.
     """
 
-    kernel: Callable[[], Any]
+    kernel: Optional[Callable[[], Any]] = None
     inputs: Optional[Sequence[RuleInput]] = None
     name: Optional[str] = None
     signature: Optional[dict[str, str]] = None
@@ -154,10 +178,20 @@ class FusedKernel:
     extra_args_fn: Optional[Callable[..., Any]] = None
     num_warps: Optional[int] = None
     num_stages: Optional[int] = None
+    generator: Optional[KernelGenerator] = None
 
     def __post_init__(self) -> None:
         check_name(self.name, "FusedKernel")
-        check_kernel_options(self.kernel, self.grid, self.extra_args_fn)
+        check_kernel_options(
+            self.kernel,
+            self.generator,
+            signature=self.signature,
+            constexprs=self.constexprs,
+            grid=self.grid,
+            extra_args_fn=self.extra_args_fn,
+            num_warps=self.num_warps,
+            num_stages=self.num_stages,
+        )
         _check_rule_inputs(self.inputs, "FusedKernel")
 
 

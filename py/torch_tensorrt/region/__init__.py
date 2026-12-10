@@ -6,6 +6,8 @@
 Mark a region in the model's source with ``execute_in_torch``, ``fused_op`` or
 ``fused_kernel``, or select whole submodules at compile time with
 ``regions={selector: ExecuteInTorch() | FusedOp(...) | FusedKernel(...)}``.
+A ``fused_kernel`` region takes a kernel you wrote, or a ``KernelGenerator``
+that has an agent write and check one during compilation.
 """
 
 # Importing the package registers the marker operators, so that a saved program
@@ -13,6 +15,7 @@ Mark a region in the model's source with ``execute_in_torch``, ``fused_op`` or
 from . import _marker_ops  # noqa: F401
 from ._context import execute_in_torch, fused_kernel, fused_op, ignore_regions
 from ._errors import RegionCaptureError, RegionError
+from ._generation import KernelGenerator, SearchPolicy
 from ._rules import ExecuteInTorch, FusedKernel, FusedOp
 
 __all__ = [
@@ -22,6 +25,8 @@ __all__ = [
     "ExecuteInTorch",
     "FusedOp",
     "FusedKernel",
+    "KernelGenerator",
+    "SearchPolicy",
     "ignore_regions",
     "RegionError",
     "RegionCaptureError",
