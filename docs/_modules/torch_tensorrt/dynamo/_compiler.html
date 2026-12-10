@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=da1a62d0"></script>
+    <script src="../../../_static/documentation_options.js?v=b8a5975c"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -486,7 +486,7 @@ document.write(`
 <span class="kn">import</span><span class="w"> </span><span class="nn">operator</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">platform</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Collection</span><span class="p">,</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Sequence</span><span class="p">,</span> <span class="n">Set</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">,</span> <span class="n">Union</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Collection</span><span class="p">,</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Sequence</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">,</span> <span class="n">Union</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">sympy</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
@@ -2074,12 +2074,14 @@ document.write(`
             <span class="n">user_symbol_bounds</span><span class="o">=</span><span class="n">user_symbol_bounds</span><span class="p">,</span>
             <span class="n">example_tensors</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
         <span class="p">)</span>
-        <span class="n">read</span><span class="p">:</span> <span class="n">Set</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span>
+        <span class="n">release</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="k">if</span> <span class="n">weight_releaser</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">weight_releaser</span><span class="o">.</span><span class="n">count_readers</span><span class="p">([</span><span class="n">gm</span><span class="p">])</span>
             <span class="k">if</span> <span class="n">weight_releaser</span><span class="o">.</span><span class="n">release_unread_storages</span><span class="p">():</span>
                 <span class="n">release_host_and_device_memory</span><span class="p">()</span>
-            <span class="n">read</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">weight_storages</span><span class="p">(</span><span class="n">gm</span><span class="p">))</span>
+            <span class="n">release</span> <span class="o">=</span> <span class="n">weight_releaser</span><span class="o">.</span><span class="n">release_once_built</span><span class="p">(</span>
+                <span class="nb">set</span><span class="p">(</span><span class="n">weight_storages</span><span class="p">(</span><span class="n">gm</span><span class="p">)),</span> <span class="s2">"_run_on_acc_0"</span>
+            <span class="p">)</span>
         <span class="n">record_partition_inputs</span><span class="p">(</span><span class="s2">"_run_on_acc_0"</span><span class="p">,</span> <span class="n">convert_inputs</span><span class="p">)</span>
         <span class="k">with</span> <span class="n">report_released_weights_on_failure</span><span class="p">(</span><span class="n">weight_releaser</span><span class="p">,</span> <span class="s2">"_run_on_acc_0"</span><span class="p">):</span>
             <span class="n">trt_module</span> <span class="o">=</span> <span class="n">build_engine_with_reporting</span><span class="p">(</span>
@@ -2090,14 +2092,13 @@ document.write(`
                 <span class="n">name</span><span class="o">=</span><span class="s2">"_run_on_acc_0"</span><span class="p">,</span>
                 <span class="n">engine_cache</span><span class="o">=</span><span class="n">engine_cache</span><span class="p">,</span>
                 <span class="n">skip_conversion_validation</span><span class="o">=</span><span class="n">skip_conversion_validation</span><span class="p">,</span>
+                <span class="n">release_weights</span><span class="o">=</span><span class="n">release</span><span class="p">,</span>
             <span class="p">)</span>
-        <span class="k">if</span> <span class="p">(</span>
-            <span class="n">weight_releaser</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
-            <span class="ow">and</span> <span class="n">weight_releaser</span><span class="o">.</span><span class="n">release_storages_after_build</span><span class="p">(</span><span class="n">read</span><span class="p">,</span> <span class="s2">"_run_on_acc_0"</span><span class="p">)</span>
-        <span class="p">):</span>
-            <span class="n">release_host_and_device_memory</span><span class="p">()</span>
-        <span class="k">if</span> <span class="n">set_up_deferred_engines</span><span class="p">:</span>
-            <span class="n">trt_module</span><span class="o">.</span><span class="n">setup_engine</span><span class="p">()</span>
+            <span class="c1"># Releases if conversion did not (tuning sweep, cache hit with strip_engine_weights=True).</span>
+            <span class="k">if</span> <span class="n">release</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">release</span><span class="p">():</span>
+                <span class="n">release_host_and_device_memory</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">set_up_deferred_engines</span><span class="p">:</span>
+                <span class="n">trt_module</span><span class="o">.</span><span class="n">setup_engine</span><span class="p">()</span>
         <span class="c1"># save() rebuilds the model's output structure from it, which the engine does not keep.</span>
         <span class="n">trt_module</span><span class="o">.</span><span class="n">_out_spec</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">gm</span><span class="p">,</span> <span class="s2">"_out_spec"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">trt_module</span>
@@ -2367,10 +2368,12 @@ document.write(`
         <span class="k">if</span> <span class="ow">not</span> <span class="n">settings</span><span class="o">.</span><span class="n">dryrun</span><span class="p">:</span>
             <span class="c1"># Collected before conversion, which deletes the submodule's frozen parameters. Only the keys:</span>
             <span class="c1"># holding the storages would keep those frozen parameters alive after conversion frees them.</span>
-            <span class="n">read</span> <span class="o">=</span> <span class="p">(</span>
-                <span class="nb">set</span><span class="p">(</span><span class="n">weight_storages</span><span class="p">(</span><span class="n">submodule</span><span class="p">))</span>
+            <span class="n">release</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="n">weight_releaser</span><span class="o">.</span><span class="n">release_once_built</span><span class="p">(</span>
+                    <span class="nb">set</span><span class="p">(</span><span class="n">weight_storages</span><span class="p">(</span><span class="n">submodule</span><span class="p">)),</span> <span class="n">name</span>
+                <span class="p">)</span>
                 <span class="k">if</span> <span class="n">weight_releaser</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
-                <span class="k">else</span> <span class="nb">set</span><span class="p">()</span>
+                <span class="k">else</span> <span class="kc">None</span>
             <span class="p">)</span>
             <span class="k">with</span> <span class="n">report_released_weights_on_failure</span><span class="p">(</span><span class="n">weight_releaser</span><span class="p">,</span> <span class="n">name</span><span class="p">):</span>
                 <span class="n">trt_module</span> <span class="o">=</span> <span class="n">build_engine_with_reporting</span><span class="p">(</span>
@@ -2381,24 +2384,22 @@ document.write(`
                     <span class="n">name</span><span class="o">=</span><span class="n">name</span><span class="p">,</span>
                     <span class="n">engine_cache</span><span class="o">=</span><span class="n">engine_cache</span><span class="p">,</span>
                     <span class="n">skip_conversion_validation</span><span class="o">=</span><span class="n">skip_conversion_validation</span><span class="p">,</span>
+                    <span class="n">release_weights</span><span class="o">=</span><span class="n">release</span><span class="p">,</span>
                 <span class="p">)</span>
-
-            <span class="k">if</span> <span class="p">(</span>
-                <span class="p">(</span><span class="n">settings</span><span class="o">.</span><span class="n">lazy_engine_init</span> <span class="ow">or</span> <span class="n">defer_engine_setup_to_load</span><span class="p">())</span>
-                <span class="ow">and</span> <span class="n">_debugger_config</span>
-                <span class="ow">and</span> <span class="p">(</span>
-                    <span class="n">_debugger_config</span><span class="o">.</span><span class="n">save_engine_profile</span>
-                    <span class="ow">or</span> <span class="n">_debugger_config</span><span class="o">.</span><span class="n">save_layer_info</span>
-                <span class="p">)</span>
-            <span class="p">):</span>
-                <span class="c1"># Profiling and layer info need the engine.</span>
-                <span class="n">trt_module</span><span class="o">.</span><span class="n">setup_engine</span><span class="p">()</span>
+                <span class="c1"># Releases if conversion did not (tuning sweep, cache hit with strip_engine_weights=True).</span>
+                <span class="k">if</span> <span class="n">release</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">release</span><span class="p">():</span>
+                    <span class="n">release_host_and_device_memory</span><span class="p">()</span>
+                <span class="k">if</span> <span class="p">(</span>
+                    <span class="p">(</span><span class="n">settings</span><span class="o">.</span><span class="n">lazy_engine_init</span> <span class="ow">or</span> <span class="n">defer_engine_setup_to_load</span><span class="p">())</span>
+                    <span class="ow">and</span> <span class="n">_debugger_config</span>
+                    <span class="ow">and</span> <span class="p">(</span>
+                        <span class="n">_debugger_config</span><span class="o">.</span><span class="n">save_engine_profile</span>
+                        <span class="ow">or</span> <span class="n">_debugger_config</span><span class="o">.</span><span class="n">save_layer_info</span>
+                    <span class="p">)</span>
+                <span class="p">):</span>
+                    <span class="c1"># Profiling and layer info need the engine.</span>
+                    <span class="n">trt_module</span><span class="o">.</span><span class="n">setup_engine</span><span class="p">()</span>
             <span class="n">trt_modules</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">trt_module</span>
-            <span class="k">if</span> <span class="p">(</span>
-                <span class="n">weight_releaser</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
-                <span class="ow">and</span> <span class="n">weight_releaser</span><span class="o">.</span><span class="n">release_storages_after_build</span><span class="p">(</span><span class="n">read</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
-            <span class="p">):</span>
-                <span class="n">release_host_and_device_memory</span><span class="p">()</span>
             <span class="n">plugin_ids</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span>
                 <span class="n">node</span><span class="o">.</span><span class="n">meta</span><span class="p">[</span><span class="n">REGION_META_KEY</span><span class="p">][</span><span class="s2">"id"</span><span class="p">]</span>
                 <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">submodule</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span>
@@ -2452,7 +2453,8 @@ document.write(`
         <span class="nb">setattr</span><span class="p">(</span><span class="n">partitioned_module</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">trt_module</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">set_up_deferred_engines</span><span class="p">:</span>
             <span class="n">trt_module</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">partitioned_module</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
-            <span class="n">trt_module</span><span class="o">.</span><span class="n">setup_engine</span><span class="p">()</span>
+            <span class="k">with</span> <span class="n">report_released_weights_on_failure</span><span class="p">(</span><span class="n">weight_releaser</span><span class="p">,</span> <span class="n">name</span><span class="p">):</span>
+                <span class="n">trt_module</span><span class="o">.</span><span class="n">setup_engine</span><span class="p">()</span>
 
     <span class="c1"># compile() offloaded gm before this call, so the state that runs in PyTorch must go</span>
     <span class="c1"># back to the device: the PyTorch nodes the global partitioner leaves in this graph,</span>
