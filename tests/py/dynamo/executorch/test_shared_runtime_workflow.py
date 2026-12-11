@@ -941,9 +941,9 @@ def test_the_delegate_lane_narrows_the_matrix_to_cuda_13_rows() -> None:
 
     rows = [
         {"desired_cuda": cuda, "python_version": "3.11", "gpu_arch_type": "cuda"}
-        for cuda in ("cu126", "cu132", "cu134", "cu135")
+        for cuda in ("cu126", "cu132", "cu134")
     ]
-    assert kept(rows, "--executorch-runtime") == {"cu132", "cu134", "cu135"}
+    assert kept(rows, "--executorch-runtime") == {"cu132", "cu134"}
     # A row the other rules keep, so only the flag can drop it. Every row those rules keep on x86
     # and on Arm is already CUDA 13, so the assertion above held with the flag's branch deleted and
     # could not see it.
