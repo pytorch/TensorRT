@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=6d65bd33"></script>
+    <script src="../../_static/documentation_options.js?v=d0671eea"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -691,6 +691,20 @@ FP32 or BF16 inputs.</p>
 </div>
 <p>For more information on these settings, see the explicit typing examples above.</p>
 </section>
+<section id="fp32-pointwise-chains">
+<h2>FP32 Pointwise Chains<a class="headerlink" href="#fp32-pointwise-chains" title="Link to this heading">#</a></h2>
+<p>When <code class="docutils literal notranslate"><span class="pre">use_fp32_pointwise=True</span></code> is set, each TensorRT engine computes chains of FP16
+and BF16 pointwise ops and reductions, such as a residual add, an RMSNorm or a GELU,
+in FP32, and rounds a value to 16 bits only where it leaves the chain. Most casts to
+16 bits that the model writes inside such a chain are computed in FP32 too. Values
+computed only from constants, such as the weights of an exported program, are folded
+before that, in 16 bits. A matrix multiply keeps its dtype, and code that runs in
+PyTorch does not change. See <a class="reference internal" href="../compilation/compilation_settings.html#compilation-settings"><span class="std std-ref">CompilationSettings Reference</span></a> for the full rules and the
+costs.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">trt_gm</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">dynamo</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">ep</span><span class="p">,</span> <span class="n">arg_inputs</span><span class="o">=</span><span class="n">inputs</span><span class="p">,</span> <span class="n">use_fp32_pointwise</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+</pre></div>
+</div>
+</section>
 </section>
 
 
@@ -742,6 +756,7 @@ FP32 or BF16 inputs.</p>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#explicit-typing">Explicit Typing</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#autocast">Autocast</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#fp32-accumulation">FP32 Accumulation</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#fp32-pointwise-chains">FP32 Pointwise Chains</a></li>
 </ul>
   </nav></div>
 

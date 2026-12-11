@@ -193,12 +193,7 @@ def _sanitize_meta_dict(meta: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _snapshot_fx_meta(module: torch.fx.GraphModule) -> Dict[str, Any]:
-    """FX pickle/torch.save drops ``node.meta``; snapshot picklable fields for the child.
-
-    Node names can change across ``torch.save``/``torch.load`` (e.g. ``relu`` ->
-    ``relu_default``), so metas are stored in graph order rather than by name.
-    """
+def _snapshot_graph_meta(module: torch.fx.GraphModule) -> Dict[str, Any]:
     return {
         "module_meta": _sanitize_meta_dict(dict(getattr(module, "meta", {}) or {})),
         "node_meta_list": [
@@ -207,7 +202,30 @@ def _snapshot_fx_meta(module: torch.fx.GraphModule) -> Dict[str, Any]:
     }
 
 
+def _snapshot_fx_meta(module: torch.fx.GraphModule) -> Dict[str, Any]:
+    """FX pickle/torch.save drops ``node.meta``; snapshot picklable fields for the child.
+
+    Node names can change across ``torch.save``/``torch.load`` (e.g. ``relu`` ->
+    ``relu_default``), so metas are stored in graph order rather than by name. The
+    graphs ``module`` holds, such as the branches of a torch.cond, are built into the
+    same engine, so their metas are kept too, by submodule name.
+    """
+    snapshot = _snapshot_graph_meta(module)
+    snapshot["submodules"] = {
+        name: _snapshot_graph_meta(submodule)
+        for name, submodule in module.named_modules()
+        if name and isinstance(submodule, torch.fx.GraphModule)
+    }
+    return snapshot
+
+
 def _restore_fx_meta(module: torch.fx.GraphModule, snapshot: Dict[str, Any]) -> None:
+    _restore_graph_meta(module, snapshot)
+    for name, saved in snapshot["submodules"].items():
+        _restore_graph_meta(module.get_submodule(name), saved)
+
+
+def _restore_graph_meta(module: torch.fx.GraphModule, snapshot: Dict[str, Any]) -> None:
     module_meta = snapshot["module_meta"]
     if module_meta:
         if not hasattr(module, "meta") or module.meta is None:

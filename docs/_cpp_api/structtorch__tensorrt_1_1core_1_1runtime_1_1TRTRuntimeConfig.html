@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=6d65bd33"></script>
+    <script src="../_static/documentation_options.js?v=d0671eea"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -445,6 +445,7 @@ document.write(`
 </details></li>
 <li class="toctree-l1 current active has-children"><a class="reference internal" href="../cpp_api.html">C++ API</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
 <li class="toctree-l2 current active has-children"><a class="reference internal" href="torch_tensort_cpp.html">Torch-TensorRT C++ API</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="namespace_nvinfer1.html">Namespace nvinfer1</a></li>
 <li class="toctree-l3"><a class="reference internal" href="namespace_torch_tensorrt.html">Namespace torch_tensorrt</a></li>
 <li class="toctree-l3"><a class="reference internal" href="namespace_torch_tensorrt__core.html">Namespace torch_tensorrt::core</a></li>
 <li class="toctree-l3"><a class="reference internal" href="namespace_torch_tensorrt__core__runtime.html">Namespace torch_tensorrt::core::runtime</a></li>
@@ -558,6 +559,7 @@ document.write(`
 <li class="toctree-l3"><a class="reference internal" href="define_macros_8h_1a282fd3c0b1c3a215148ae372070e1268.html">Define TORCH_TENSORRT_PATCH_VERSION</a></li>
 <li class="toctree-l3"><a class="reference internal" href="define_macros_8h_1adad592a7b1b7eed529cdf6acd584c883.html">Define TORCH_TENSORRT_VERSION</a></li>
 <li class="toctree-l3"><a class="reference internal" href="define_macros_8h_1abd1465eb38256d3f22cc1426b23d516b.html">Define TORCHTRT_API</a></li>
+<li class="toctree-l3"><a class="reference internal" href="define_TRTRuntimeConfig_8h_1aad1d21cdb7159f2494e714b5bedeac9e.html">Define TORCHTRT_HAS_IRUNTIME_CONFIG</a></li>
 <li class="toctree-l3"><a class="reference internal" href="define_macros_8h_1ad19939408f7be171a74a89928b36eb59.html">Define TORCHTRT_HIDDEN</a></li>
 <li class="toctree-l3"><a class="reference internal" href="define_macros_8h_1abe87b341f562fd1cf40b7672e4d759da.html">Define XSTR</a></li>
 <li class="toctree-l3"><a class="reference internal" href="typedef_runtime_8h_1aa04e53ccffbdbc7f8b43452abbe93a65.html">Typedef torch_tensorrt::core::runtime::EngineID</a></li>
@@ -717,6 +719,14 @@ Reuses the configuration if the settings have not changed. </p>
 </dd></dl>
 
 </div>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-members">Public Members</p>
+<dl class="cpp var">
+<dt class="sig sig-object cpp" id="_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfig6configE">
+<span class="target" id="structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig_1a9f0d8c051865486778af26054047b17c"></span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">shared_ptr</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">nvinfer1</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">IRuntimeConfig</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">config</span></span></span><a class="headerlink" href="#_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfig6configE" title="Link to this definition">#</a><br /></dt>
+<dd></dd></dl>
+
+</div>
 </dd></dl>
 
 </section>
@@ -779,6 +789,7 @@ Reuses the configuration if the settings have not changed. </p>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfig24create_execution_contextEPN8nvinfer111ICudaEngineEN8nvinfer134ExecutionContextAllocationStrategyE"><code class="docutils literal notranslate"><span class="pre">create_execution_context()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK14torch_tensorrt4core7runtime16TRTRuntimeConfig21uses_internal_captureEb"><code class="docutils literal notranslate"><span class="pre">uses_internal_capture()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4NK14torch_tensorrt4core7runtime16TRTRuntimeConfig24is_monolithic_capturableEbPN8nvinfer117IExecutionContextE12cudaStream_t"><code class="docutils literal notranslate"><span class="pre">is_monolithic_capturable()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#_CPPv4N14torch_tensorrt4core7runtime16TRTRuntimeConfig6configE"><code class="docutils literal notranslate"><span class="pre">config</span></code></a></li>
 </ul>
 </li>
 </ul>

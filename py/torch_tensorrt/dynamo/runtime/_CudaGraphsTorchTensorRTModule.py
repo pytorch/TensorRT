@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import Any, List, Optional, Sequence, Set, Tuple
 
 import torch
 import torch_tensorrt
@@ -20,7 +21,7 @@ def _unflatten_inputs(
     compiled_module: torch.fx.GraphModule,
 ) -> Tuple[Any, Any]:
     """
-    Process inputs using tree_unflatten and tree_map to reconstructe inputs
+    Create the input tensors and use tree_unflatten to reconstruct inputs
 
     Args:
         flattened_inputs: Flattened input tensors to process
@@ -36,14 +37,60 @@ def _unflatten_inputs(
         else:
             raise RuntimeError("Input is not a torch_tensorrt.Input")
 
+    # Create the tensors before unflattening: a custom pytree node (e.g. a Hugging
+    # Face cache) may only keep tensors as leaves, as in the exported program
+    tensors = [convert_input_to_cuda_tensor(i) for i in flattened_inputs]
     # Reconstruct the (args, kwargs) structure that was flattened during export
-    pytree_inputs = tree_unflatten(flattened_inputs, compiled_module._in_spec)
-    # Apply the tensor creation to the reconstructed structure
-    processed_inputs = tree_map(convert_input_to_cuda_tensor, pytree_inputs)
+    args, kwargs = tree_unflatten(tensors, compiled_module._in_spec)
+    return args, kwargs
 
-    # Since inputs were originally flattened from (args, kwargs),
-    # processed_inputs is now that same tuple structure
-    return processed_inputs[0], processed_inputs[1]
+
+def _inputs_updated_in_place(compiled_module: torch.fx.GraphModule) -> Set[int]:
+    """
+    Find the inputs the module updates in place (e.g. a KV cache): those written by
+    a PyTorch op or aliased by a TensorRT engine's output
+
+    Args:
+        compiled_module: The compiled GraphModule
+
+    Returns:
+        Positions of those inputs among the module's flattened inputs
+    """
+
+    # Export functionalizes writes through a view and writes back the complete
+    # input. This scans the exported write-back, without tracking view aliases.
+    def written(gm: torch.fx.GraphModule) -> Set[torch.fx.Node]:
+        nodes = set()
+        for node in gm.graph.nodes:
+            if not isinstance(node.target, torch._ops.OpOverload):
+                continue
+            for i, arg in enumerate(node.target._schema.arguments):
+                if arg.alias_info is not None and arg.alias_info.is_write:
+                    value = (
+                        node.args[i]
+                        if i < len(node.args)
+                        else node.kwargs.get(arg.name)
+                    )
+                    if isinstance(value, torch.fx.Node):
+                        nodes.add(value)
+        return nodes
+
+    targets = written(compiled_module)
+    for node in compiled_module.graph.find_nodes(op="call_module"):
+        submodule = compiled_module.get_submodule(node.target)
+        if isinstance(submodule, torch.fx.GraphModule):
+            sub_targets = written(submodule)
+            sub_inputs = submodule.graph.find_nodes(op="placeholder")
+            targets.update(a for a, p in zip(node.args, sub_inputs) if p in sub_targets)
+        elif getattr(submodule, "aliased_io", None):
+            aliased = {name for name, _ in submodule.aliased_io.values()}
+            targets.update(
+                a
+                for a, name in zip(node.args, submodule.input_binding_names)
+                if name in aliased
+            )
+    placeholders = compiled_module.graph.find_nodes(op="placeholder")
+    return {i for i, p in enumerate(placeholders) if p in targets}
 
 
 class CudaGraphsTorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
@@ -62,6 +109,10 @@ class CudaGraphsTorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
         super(CudaGraphsTorchTensorRTModule, self).__init__()
         self.compiled_module = compiled_module
         self.inputs = partitioning.construct_submodule_inputs(compiled_module)
+        self._inputs_updated_in_place = _inputs_updated_in_place(compiled_module)
+        self._forward_signature = inspect.signature(compiled_module.forward)
+        self._in_place_capture_pointers: Optional[Tuple[Optional[int], ...]] = None
+        self._warned_recapture_for_in_place_input = False
         self.is_weight_streaming_set = False
 
         self._input_buffers: List[torch.Tensor] = []
@@ -111,8 +162,28 @@ class CudaGraphsTorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
         # Shapes are concatenated as so:
         # x: (3, 4), y: (4, 5) --> Key: (3,4)(4,5)
         new_shape_key = "".join(str(tuple(t.shape)).replace(" ", "") for t in inputs)
+        # Only caller-owned CUDA buffers are captured by address.
+        pointers = tuple(
+            (
+                inputs[i].data_ptr()
+                if inputs[i].is_cuda and inputs[i].is_contiguous()
+                else None
+            )
+            for i in sorted(self._inputs_updated_in_place)
+        )
+        pointers_changed = pointers != self._in_place_capture_pointers
+        if (
+            pointers_changed
+            and self.cudagraph is not None
+            and not self._warned_recapture_for_in_place_input
+        ):
+            logger.warning(
+                "CUDA graph capture is being repeated because the address of an in-place input changed"
+            )
+            self._warned_recapture_for_in_place_input = True
+        self._in_place_capture_pointers = pointers
 
-        if new_shape_key != self.shape_key:
+        if new_shape_key != self.shape_key or pointers_changed:
             logger.debug(f"Input shape changed {self.shape_key} -> {new_shape_key}")
             self.shape_key = new_shape_key
             return True
@@ -181,9 +252,12 @@ class CudaGraphsTorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
     def forward(
         self, *args: Any, **kwargs: Any
     ) -> torch.Tensor | Tuple[torch.Tensor, ...]:
-        inputs, _ = tree_flatten((args, kwargs))
         cudagraphs_enabled = torch_tensorrt.runtime.get_whole_cudagraphs_mode()
         if cudagraphs_enabled:
+            # Bind by name first so positional and keyword callers use the same order.
+            bound = self._forward_signature.bind(*args, **kwargs)
+            bound.apply_defaults()
+            inputs, _ = tree_flatten(list(bound.arguments.values()))
             shape_changed = self.validate_input_shapes(inputs)
 
             current_device = (
@@ -206,7 +280,10 @@ class CudaGraphsTorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
             stream_changed = self._engine_stream != previous_engine_stream
 
             need_cudagraphs_record = (
-                shape_changed or self.is_weight_streaming_set or stream_changed
+                self.cudagraph is None
+                or shape_changed
+                or self.is_weight_streaming_set
+                or stream_changed
             )
             if need_cudagraphs_record:
                 self._reset_captured_graph()
@@ -244,7 +321,15 @@ class CudaGraphsTorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
                     contiguous_inputs[i].dtype == inputs[i].dtype
                 ), f"Dtype mismatch for {i}th input. Expect {inputs[i].dtype}, got {contiguous_inputs[i].dtype}."
 
-                if need_cudagraphs_record:
+                if (
+                    i in self._inputs_updated_in_place
+                    and contiguous_inputs[i] is inputs[i]
+                ):
+                    # The graph updates this input in place (e.g. a KV cache): record it
+                    # as the caller's tensor, so the updates land there as they would
+                    # without CUDA graphs, with no copies
+                    self._input_buffers[i] = inputs[i]
+                elif need_cudagraphs_record:
                     # If cudagraphs is enabled, this memory is reserved for future cudagraph runs
                     # Clone is required to avoid re-using user-provided GPU memory
                     self._input_buffers[i] = contiguous_inputs[i].clone()
@@ -267,19 +352,45 @@ class CudaGraphsTorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
                     self.cudagraph = torch.cuda.CUDAGraph()
                     with torch.cuda.graph(self.cudagraph, stream=self._engine_stream):
                         self._output_buffers = self.compiled_module(*args, **kwargs)
+                    leaves, _ = tree_flatten(self._output_buffers)
+                    if any(
+                        not isinstance(
+                            leaf, (torch.Tensor, int, float, bool, str, type(None))
+                        )
+                        for leaf in leaves
+                    ):
+                        self._reset_captured_graph()
+                        raise TypeError(
+                            "Unsupported output type under whole-graph CUDA graphs"
+                        )
 
                 self.cudagraph.replay()  # type: ignore
             if caller_on_default:
                 self._caller_stream.wait_stream(self._engine_stream)
 
-            if isinstance(self._output_buffers, (list, tuple)):
-                output_buffers = self._output_buffers
-            else:
-                output_buffers = [self._output_buffers]
-            outputs = [output.clone() for output in output_buffers]
-            if len(outputs) == 1:
-                return outputs[0]
-            return outputs
+            # An input updated in place that is not contiguous or not on the GPU was
+            # recorded as a copy: write the update back
+            for i in self._inputs_updated_in_place:
+                if self._input_buffers[i] is not inputs[i]:
+                    inputs[i].copy_(self._input_buffers[i])
+            in_place = {
+                inputs[i].untyped_storage().data_ptr()
+                for i in self._inputs_updated_in_place
+                if self._input_buffers[i] is inputs[i]
+            }
+
+            # Copy the outputs out of the static buffers, keeping the module's output
+            # structure (e.g. a Hugging Face ModelOutput or nested tuples). An output
+            # in an input updated in place is the caller's tensor already
+            return tree_map(
+                lambda t: (
+                    t.clone()
+                    if isinstance(t, torch.Tensor)
+                    and t.untyped_storage().data_ptr() not in in_place
+                    else t
+                ),
+                self._output_buffers,
+            )
         else:
             self._reset_captured_graph()
             return self.compiled_module(*args, **kwargs)

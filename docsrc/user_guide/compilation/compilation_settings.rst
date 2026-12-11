@@ -148,6 +148,29 @@ Precision and Typing
        decomposed FP16 scaled dot product attention calculation runs in FP32 and only
        its final output is cast back to FP16. This option has no effect on FP32 or
        BF16 inputs and may increase memory use or reduce throughput.
+   * - ``use_fp32_pointwise``
+     - ``False``
+     - Compute chains of FP16 and BF16 pointwise ops and reductions, such as residual
+       adds, an RMSNorm or a GELU, in FP32 inside each TensorRT engine, and round to 16
+       bits only where a value leaves the chain. Views such as a reshape, a permute, a
+       slice or an expand, concatenations and casts are part of a chain. A split or a
+       chunk, a matrix multiply, a softmax, a reduction given its own ``dtype`` or any
+       other op ends it. Values computed only from constants, such as the weights of an
+       exported program, are folded before this setting applies, in their 16-bit dtype,
+       so there ``1 + weight`` in an RMSNorm is still rounded to 16 bits. Casts between
+       FP16 and BF16, and casts from int16, int32 or int64 to FP16 or BF16, keep their
+       rounding, also through FP32 or FP64, views, splits, copies, a concatenation of
+       one tensor and a multiply or divide by the number 1. Through other ops that do
+       nothing, such as a repeat by 1, a roll by 0 or a multiply by a constant tensor of
+       ones, that rounding can still be lost. A cast to 16 bits of a value from outside
+       the chain keeps its rounding. A chain that casts to 16 bits, and whose 16-bit
+       inputs, if it has any, all come from such casts, is left as written, as in fake
+       quantization. In other chains, a cast to 16 bits of a value that FP32 math in the
+       chain computes is computed in FP32 with the rest of the chain, so its rounding is
+       lost. Code that runs in PyTorch is not changed. With ``use_fp32_acc``, an FP16
+       matrix multiply still rounds its result to FP16. Results are usually closer to an
+       FP32 run, but run time and memory can grow (a decomposed attention casts its
+       whole score matrix, and a BF16 weight can be stored in FP32), so measure it.
 
 ----
 
@@ -520,19 +543,67 @@ Graph Partitioning
        type and size limits are in the ExecuTorch guide.
    * - ``collapse_high_rank_permutes``
      - ``False``
-     - Rewrite a reshape, permute, reshape chain over more than 8 dimensions
-       (TensorRT's limit) as reshapes and permutes of at most 8 dimensions that give
-       the same values. Window and patch layouts, such as neighborhood attention and
-       the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits
-       the graph, and the partitioner can then hand many large tensors across one
-       engine boundary. Only static shapes are rewritten. Fewer, larger engines can
-       need much more time and memory to build and to run, so measure it.
+     - Rewrite chains over more than 8 dimensions (TensorRT's limit) as chains of at
+       most 8 dimensions that give the same values: a reshape, permute, reshape chain
+       as reshapes and permutes, and an unsqueeze, expand, reshape chain as a reshape
+       and an expand on 3 dimensions. Window and patch layouts build such chains, such
+       as neighborhood attention and the patches made by the Qwen2-VL and Qwen3-VL
+       processors in transformers. From 5.8 on, the Qwen2-VL image processor builds the
+       expand chain instead of the permute chain. These patches are in the graph only
+       when the preprocessing is exported with the model. Left in PyTorch, each chain
+       splits the graph, and the partitioner can then hand many large tensors across
+       one engine boundary.
+
+       A chain stays in PyTorch when:
+
+       * the permuted or repeated tensor does not have a static shape, or has a size
+         of 0;
+       * ``torch_executed_ops`` lists one of its ops, which keeps every chain of that
+         kind there, or a clone or a reshape, which keeps every chain there;
+       * ``torch_executed_modules`` keeps the permute, or an op of an expand chain, in
+         PyTorch;
+       * anything but a reshape or a clone reads the permuted or repeated tensor, a
+         graph output included, or anything but a reshape reads such a clone;
+       * in a permute chain, the reshape before the permute has another reader;
+       * in an expand chain, the data is not float32, float16, bfloat16, int32, int64,
+         uint8 or bool, the unsqueeze has another reader, the expand repeats more than
+         the new dimension, or a reshape that reads it does not have a static shape or
+         still has more than 8 dimensions after any permute rewrite.
+
+       Fewer, larger engines can need much more time and memory to build and to run,
+       so measure it.
    * - ``convert_antialiased_resize``
-     - ``False``
-     - Run antialiased bilinear and bicubic resize (``F.interpolate`` with
-       ``antialias=True``) in TensorRT instead of PyTorch, so it does not split the
-       graph. Only static input and output heights and widths and floating-point
-       inputs are converted. Some sizes run slower than in PyTorch, so measure it.
+     - ``None``
+     - Which antialiased resizes (``F.interpolate`` with ``antialias=True``) run in
+       TensorRT instead of PyTorch, so they do not split the graph. ``None`` converts
+       float32 bilinear downscales with at most 6 input pixels per output pixel along
+       each axis (up to about 3x), except one that depends on another antialiased
+       resize that converts with no convolution or ``torch.matmul`` between them, since
+       TensorRT can fuse the two into one kernel that builds and runs slowly. It also
+       keeps a resize in PyTorch when its output, directly or through pointwise
+       operations, is read by anything other than the graph output, a convolution,
+       another resize of the same kind, a Linear over the channels after
+       ``permute(0, 2, 3, 1)`` or a matrix multiply along the height that takes the
+       resize after ``permute(0, 1, 3, 2)`` as its left operand, since TensorRT can
+       fuse it into a matrix multiply along the width and round differently. It
+       converts no upscales, nothing on TensorRT-RTX, in hardware-compatible,
+       version-compatible or Windows cross-compiled engines, or with
+       ``optimization_level``, ``tiling_optimization_level``, ``l2_limit_for_tiling``,
+       ``build_route``, ``tune_build_routes`` or ``tune_build_route_file`` changed from
+       their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs
+       other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson
+       Orin and H100), where it logs that once. Its output matched PyTorch's CUDA
+       kernel bit for bit on H100, A10G and Jetson AGX Orin. ``True`` converts every
+       bilinear and bicubic resize, float64 ones only with ``truncate_double=True``,
+       and computes in float32. float32 inputs can then differ from PyTorch by a few
+       float32 roundings, enough to change a value that is rounded to an integer
+       afterwards, and float16 and bfloat16 inputs can differ at their own precision,
+       since PyTorch's kernel rounds its weights and its first pass to the input dtype.
+       ``False`` keeps them all in PyTorch, as does listing the operator, such as
+       ``torch.ops.aten._upsample_bilinear2d_aa.default``, in ``torch_executed_ops``;
+       use either to get PyTorch's exact output, for example before rounding to uint8.
+       Only static input and output heights and widths and floating-point inputs are
+       converted. Some sizes run slower than in PyTorch, so measure it.
    * - ``replace_interleave_stack_with_cat``
      - ``False``
      - Write a stack whose only user is a reshape that merges the new axis into a
@@ -650,7 +721,8 @@ rebuilt from scratch:
 ``fold_shared_kv_attention``, ``store_repeated_constants_once``,
 ``deduplicate_weights``, ``build_route``,
 ``fallback_pytorch_plugin_ops``, ``collapse_high_rank_permutes``,
-``convert_antialiased_resize``, ``replace_interleave_stack_with_cat``.
+``convert_antialiased_resize``, ``replace_interleave_stack_with_cat``,
+``use_fp32_pointwise``.
 On TensorRT older than 10.14, ``strip_engine_weights`` also invalidates cached engines.
 
 Settings not in this list (e.g., ``dryrun`` and ``pass_through_build_failures``)

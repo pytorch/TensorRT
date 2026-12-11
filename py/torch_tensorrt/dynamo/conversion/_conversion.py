@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import tensorrt as trt
 import torch
@@ -126,6 +126,8 @@ def pull_cached_engine(
     settings: CompilationSettings,
     inputs: Sequence[Input],
     symbolic_shape_expressions: Dict[str, List[Dict[str, Any]]],
+    *,
+    release_weights: Optional[Callable[[], int]] = None,
 ) -> Optional[SerializedInterpreterResult]:
     if hash_val is None:
         logger.warning(
@@ -190,6 +192,10 @@ def pull_cached_engine(
                 input_list=inputs,
                 settings=settings,
             )
+            # Return the freed memory before the serialize and the engine setup, as a build does: freed device
+            # memory stays in PyTorch's cache and freed host memory in the heap.
+            if release_weights is not None and release_weights():
+                release_host_and_device_memory()
 
             serialization_config = engine.create_serialization_config()
             serialization_config.clear_flag(trt.SerializationFlag.EXCLUDE_WEIGHTS)
@@ -238,6 +244,7 @@ def interpret_module_to_result(
     input_binding_names: Optional[Sequence[str]] = None,
     output_binding_names: Optional[Sequence[str]] = None,
     skip_conversion_validation: bool = False,
+    release_weights: Optional[Callable[[], int]] = None,
 ) -> SerializedInterpreterResult:
     """Interpret an FX module to a TRTInterpreterResult
     Args:
@@ -247,6 +254,10 @@ def interpret_module_to_result(
         engine_cache: Engine cache instance
         skip_conversion_validation: If True, skip TRTInterpreter.validate_conversion.
             Set by compile_module when require_full_compilation already proved full converter coverage.
+        release_weights: Callback that releases the source weights. Called once the engine holds its weights
+            (built, or refit from the engine cache), before it is serialized. Not called by a tuning sweep,
+            whose trial engines all read the same weights, nor on a cache hit with ``strip_engine_weights=True``,
+            which is not refit. It returns the bytes it released.
     Returns:
         SerializedInterpreterResult
     """
@@ -281,6 +292,7 @@ def interpret_module_to_result(
         input_binding_names=input_binding_names,
         output_binding_names=output_binding_names,
         skip_conversion_validation=skip_conversion_validation,
+        release_weights=release_weights,
     )
 
 
@@ -293,8 +305,12 @@ def _interpret_module_to_result_impl(
     input_binding_names: Optional[Sequence[str]] = None,
     output_binding_names: Optional[Sequence[str]] = None,
     skip_conversion_validation: bool = False,
+    release_weights: Optional[Callable[[], int]] = None,
 ) -> SerializedInterpreterResult:
     """Interpret an FX module to a TRTInterpreterResult (single build, no GPT sweep)."""
+    from torch_tensorrt.dynamo.lowering.passes.use_fp32_pointwise import (
+        use_fp32_pointwise,
+    )
 
     symbolic_shape_expressions = extract_symbolic_shape_expressions(
         module,
@@ -344,9 +360,15 @@ def _interpret_module_to_result_impl(
                 settings,
                 inputs,
                 symbolic_shape_expressions,
+                release_weights=release_weights,
             )
             if serialized_interpreter_result is not None:  # hit the cache
                 return serialized_interpreter_result
+
+    # Here, where the network is built, rather than in lowering, so that code left
+    # to PyTorch keeps its dtype and every cast the pass adds lands in an engine.
+    original_module = module
+    module = use_fp32_pointwise(module, settings)
 
     output_dtypes = infer_module_output_dtypes(
         module, truncate_double=settings.truncate_double
@@ -368,11 +390,16 @@ def _interpret_module_to_result_impl(
     )
 
     interpreter_result = interpreter.run()
-    # Delete the frozen parameters from the module to release CPU memory
+    # Delete the frozen parameters to release CPU memory. A rewritten copy shares
+    # them with the module it came from.
     del interpreter
-    for attr in dir(module):
-        if attr.startswith("_frozen_param"):
-            delattr(module, attr)
+    for gm in dict.fromkeys((module, original_module)):
+        for attr in dir(gm):
+            if attr.startswith("_frozen_param"):
+                delattr(gm, attr)
+    # The built engine has its own copy of the weights, so the source copy can go before serializing.
+    if release_weights is not None:
+        release_weights()
     release_host_and_device_memory()
     logger.debug(
         f"CPU memory usage after clearing frozen parameters and building memory in conversion: {get_cpu_memory_usage()} MB"
@@ -423,6 +450,8 @@ def convert_module(
     name: str = "",
     engine_cache: Optional[BaseEngineCache] = None,
     skip_conversion_validation: bool = False,
+    *,
+    release_weights: Optional[Callable[[], int]] = None,
 ) -> TorchTensorRTModule:
     """Convert an FX module to a TRT module
     Args:
@@ -432,6 +461,7 @@ def convert_module(
         name: TRT engine name
         engine_cache: Engine cache instance
         skip_conversion_validation: If True, skip TRTInterpreter.validate_conversion.
+        release_weights: See ``interpret_module_to_result``
     Returns:
         TorchTensorRTModule
     """
@@ -441,6 +471,7 @@ def convert_module(
         settings,
         engine_cache=engine_cache,
         skip_conversion_validation=skip_conversion_validation,
+        release_weights=release_weights,
     )
     from torch_tensorrt.dynamo._reporting import record_engine_metadata
 

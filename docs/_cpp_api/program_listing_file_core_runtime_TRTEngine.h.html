@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=6d65bd33"></script>
+    <script src="../_static/documentation_options.js?v=d0671eea"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -541,6 +541,10 @@ document.write(`
 <span class="c1">// Full TRT NCCL collectives support requires both:</span>
 <span class="c1">// 1. PyTorch built with NCCL (USE_C10D_NCCL defined via Bazel)</span>
 <span class="c1">// 2. A TensorRT exposing the native collectives API (TRT_HAS_NATIVE_NCCL above)</span>
+<span class="c1">//</span>
+<span class="c1">// These macros and TORCHTRT_HAS_IRUNTIME_CONFIG() may gate code, but not data</span>
+<span class="c1">// members. Native consumers of the shipped headers may not get Bazel's defines,</span>
+<span class="c1">// such as USE_C10D_NCCL, but must see the same layout as libtorchtrt.</span>
 <span class="cp">#if defined(USE_C10D_NCCL) &amp;&amp; defined(TRT_HAS_NATIVE_NCCL)</span>
 <span class="cp">#define ENABLE_TRT_NCCL_COLLECTIVES 1</span>
 <span class="cp">#endif</span>
@@ -896,7 +900,6 @@ document.write(`
 
 <span class="cp">#ifdef ENABLE_TRT_NCCL_COLLECTIVES</span>
 <span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">_native_nccl_support</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">true</span><span class="p">;</span><span class="w"> </span><span class="c1">// Support value that is mostly here to back the torchbind hooks</span>
-<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">nccl_initialized</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span><span class="w"> </span><span class="c1">// guards lazy one-shot NCCL setup in execute_engine</span>
 
 <span class="w">  </span><span class="c1">// Resolve ProcessGroup via group_name, fetch the NCCL comm from PyTorch,</span>
 <span class="w">  </span><span class="c1">// and bind it to exec_ctx.  Returns true on success.  Returns false (without</span>
@@ -913,6 +916,10 @@ document.write(`
 <span class="cp">#else</span>
 <span class="w">  </span><span class="k">const</span><span class="w"> </span><span class="kt">bool</span><span class="w"> </span><span class="n">_native_nccl_support</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span>
 <span class="cp">#endif</span>
+<span class="w">  </span><span class="c1">// Declared in every build, so that the layout does not depend on</span>
+<span class="w">  </span><span class="c1">// ENABLE_TRT_NCCL_COLLECTIVES (see the note above its definition). Only used</span>
+<span class="w">  </span><span class="c1">// when it is defined.</span>
+<span class="w">  </span><span class="kt">bool</span><span class="w"> </span><span class="n">nccl_initialized</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nb">false</span><span class="p">;</span><span class="w"> </span><span class="c1">// guards lazy one-shot NCCL setup in execute_engine</span>
 
 <span class="w">  </span><span class="c1">// TODO: Implement a call method</span>
 <span class="w">  </span><span class="c1">// c10::List&lt;at::Tensor&gt; Run(c10::List&lt;at::Tensor&gt; inputs);</span>
