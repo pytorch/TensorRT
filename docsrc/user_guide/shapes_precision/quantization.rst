@@ -511,6 +511,16 @@ Troubleshooting
     ``quantize_linear_int4_symmetric`` (or ``convert_hub_int4_to_symmetric_trt``
     for Hub checkpoints) as in :ref:`quantize_linear_int4_woq`.
 
+**INT4 dequantize into FP32 runs in PyTorch on TensorRT-RTX**
+    TensorRT-RTX fuses a group-wise INT4 dequantize with a constant scale and an
+    FP32 output into the matmul that reads it, and then cannot create the execution
+    context of the engine. So on TensorRT-RTX, the TorchAO dequantize or the
+    ModelOpt quantize of such a weight runs in PyTorch, and the engine does not keep
+    that weight in 4 bits. PyTorch then makes the FP32 weight on every call, and the
+    engine reads it as an input. With ``require_full_compilation=True``, the
+    compilation fails instead. To keep INT4 weights in the engine, use a BF16 or
+    FP16 model. On Turing, TensorRT-RTX runs every INT4 weight in PyTorch.
+
 **TorchAO NVFP4 weights folded to BF16, or engine has no FP4E2M1 constant**
     The graph must keep ``torchao_trt.dequantize_nvfp4``. Promote weights with
     ``pre_process_model_for_export`` as in :ref:`quantize_linear_nvfp4_woq`.

@@ -11,6 +11,7 @@ from tensorrt import ITensor as TRTTensor
 from torch.fx.experimental.proxy_tensor import unset_fake_temporarily
 from torch.fx.node import Target
 from torch_tensorrt import _enums
+from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion import impl
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
@@ -345,6 +346,23 @@ def _int4_dequantize_dtype(ctx: ConversionContext, dtype: torch.dtype) -> torch.
     if not ctx.compilation_settings.immutable_weights and dtype != torch.float32:
         _LOGGER.debug(f"Refittable engine: INT4 dequantize in float32, not {dtype}")
     return dtype if ctx.compilation_settings.immutable_weights else torch.float32
+
+
+def tensorrt_rtx_cannot_run_int4_dequantize(
+    output_dtype: torch.dtype, constant_scale: bool
+) -> bool:
+    """True when TensorRT-RTX builds this INT4 dequantize into an engine that it cannot run.
+
+    For a dequantize with more than one block in a row: TensorRT-RTX fuses it into the
+    matmul that reads it when the scale is a constant and the output is float32. The
+    engine builds, but TensorRT-RTX cannot create its execution context. The caller
+    checks the blocks. TensorRT has no float64, so a float64 output is float32.
+    """
+    return (
+        ENABLED_FEATURES.tensorrt_rtx
+        and constant_scale
+        and output_dtype in (torch.float32, torch.float64)
+    )
 
 
 def int4_weight_shape(
