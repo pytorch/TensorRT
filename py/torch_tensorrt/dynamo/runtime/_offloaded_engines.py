@@ -3,21 +3,15 @@
 
 """TensorRT engines kept in files instead of memory until the save.
 
-Inside ``offload_engines_to_disk()`` (``torch_tensorrt.compile_and_save``), ``convert_module`` writes each engine to a
-file as soon as it is built, and gives its ``TorchTensorRTModule`` the file memory-mapped as the plan. The engines
-built so far are then held neither on the GPU nor in host memory while the next ones build. ``compile_module`` leaves
-them in their files, not set up: an ExecuTorch save streams each file into the program, and ``compile_and_save`` loads
-them before any other save. Inside ``offload_engines_for_save()`` (an ExecuTorch ``save()`` given an
-``engine_offload_dir``), only the save writes the engines it lowers to files; compilations are unchanged.
-
-Each block makes its own private directory (``tempfile.mkdtemp``: a random ``torch_tensorrt_engines_*`` name, readable
-only by its owner) in the folder it is given, or in ``TMPDIR``, and removes it when the block ends, also on an
-exception. A process killed during the block cannot remove it. One block is open at a time.
+Inside ``offload_engines_to_disk()``, ``convert_module`` writes each engine to a file in a per-user temporary
+directory as soon as it is built, and gives its ``TorchTensorRTModule`` the file memory-mapped as the plan. The
+engines built so far are then held neither on the GPU nor in host memory while the next ones build.
+``compile_module`` leaves them in their files: an ExecuTorch save streams each file into the program, and
+``compile_and_save`` loads them before any other save. The files are deleted when the block ends.
 """
 
 import contextlib
-import dataclasses
-import errno
+import getpass
 import logging
 import os
 import shutil
@@ -25,25 +19,34 @@ import stat
 import tempfile
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, ContextManager, Dict, Iterator, Optional, Union
+from typing import Any, Dict, Iterator, Optional
 
 import torch
 
 logger = logging.getLogger(__name__)
 
 
-@dataclasses.dataclass
-class _EngineFiles:
-    directory: str
-    # The setting that moves the directory, named in errors.
-    setting: str
-    # Each file with its mapping once it is written. Holding the mapping keeps its address from naming another tensor
-    # until the block ends.
-    files: Dict[str, torch.Tensor] = dataclasses.field(default_factory=dict)
+def _offload_dir() -> Path:
+    """Where offloaded engine files are written: scratch space under the temporary directory (``TMPDIR``).
+
+    Not ``TORCHTRT_HOME``: the files are deleted when the block ends, and not the engine cache's directory,
+    whose eviction removes the entries it finds there.
+    """
+    try:
+        username = getpass.getuser()
+    except (KeyError, OSError):
+        # A container can run under a uid that has no passwd entry. Python
+        # 3.13 and newer raise OSError here instead of KeyError.
+        username = str(os.getuid())
+    return (
+        Path(tempfile.gettempdir()) / f"torch_tensorrt_{username}" / "offloaded_engines"
+    )
 
 
-_engine_files: ContextVar[Optional[_EngineFiles]] = ContextVar(
-    "offloaded_engine_files", default=None
+# The engine files of the enclosing offload_engines_to_disk() block, each with its mapping once it is written.
+# Holding the mapping keeps its address from naming another tensor until the block ends.
+_offloaded_engine_files: ContextVar[Optional[Dict[str, Optional[torch.Tensor]]]] = (
+    ContextVar("offloaded_engine_files", default=None)
 )
 _defer_engine_setup: ContextVar[bool] = ContextVar("defer_engine_setup", default=False)
 
@@ -152,15 +155,18 @@ def defer_engine_setup_to_load() -> bool:
     return _defer_engine_setup.get()
 
 
-def engines_go_to_files() -> bool:
-    """Whether ``offload_engine`` has a block to write into: inside either block."""
-    return _engine_files.get() is not None
-
-
-def offload_engine(serialized_engine: Any, name: str) -> torch.Tensor:
-    """Write an engine to a file in the block's directory and return the file memory-mapped as a uint8 tensor."""
-    block = _engine_files.get()
-    assert block is not None, "engines are offloaded only inside an offload block"
+def offload_engine(serialized_engine: bytes, name: str) -> torch.Tensor:
+    """Write an engine to a file in the cache directory and return the file memory-mapped as a uint8 tensor."""
+    files = _offloaded_engine_files.get()
+    assert (
+        files is not None
+    ), "engines are offloaded only inside offload_engines_to_disk()"
+    directory = _offload_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    fd, path = tempfile.mkstemp(
+        suffix=".engine", prefix=f"{name or 'engine'}_", dir=directory
+    )
+    files[path] = None  # before the write, so a partly written file is deleted too
     try:
         fd, path = tempfile.mkstemp(
             suffix=".engine", prefix=f"{name or 'engine'}_", dir=block.directory

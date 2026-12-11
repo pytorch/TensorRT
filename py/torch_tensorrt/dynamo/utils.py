@@ -14,6 +14,7 @@ import sys
 from dataclasses import fields, replace
 from enum import Enum
 from typing import (
+    TYPE_CHECKING,
     Any,
     Callable,
     Collection,
@@ -40,12 +41,14 @@ from torch_tensorrt._Input import Input
 from torch_tensorrt._utils import is_tensorrt_version_supported
 from torch_tensorrt.dynamo import _defaults
 from torch_tensorrt.dynamo._defaults import default_device
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings
 
 from packaging import version
 
 from .types import TRTDataType
+
+if TYPE_CHECKING:
+    from torch_tensorrt.dynamo._engine_cache import EngineCache
 
 logger = logging.getLogger(__name__)
 
@@ -817,7 +820,7 @@ def to_torch_tensorrt_device(
 
 def parse_dynamo_kwargs(
     kwargs: Any,
-) -> Tuple[CompilationSettings, Optional[BaseEngineCache]]:
+) -> Tuple[CompilationSettings, Optional[EngineCache]]:
     """Parses the kwargs field of a Dynamo backend
 
     Args:
@@ -876,10 +879,12 @@ def parse_dynamo_kwargs(
 
     engine_cache = None
     if kwargs.get("cache_built_engines") or kwargs.get("reuse_cached_engines"):
+        from torch_tensorrt._cache import DiskBlobStore
+        from torch_tensorrt.dynamo._engine_cache import EngineCache
+
         if kwargs.get("custom_engine_cache") is not None:
-            engine_cache = kwargs.get("custom_engine_cache")
+            engine_cache = EngineCache(kwargs["custom_engine_cache"])
         else:
-            from torch_tensorrt.dynamo._engine_cache import DiskEngineCache
 
             engine_cache_dir = kwargs.get(
                 "engine_cache_dir", _defaults.ENGINE_CACHE_DIR
@@ -887,7 +892,9 @@ def parse_dynamo_kwargs(
             engine_cache_size = kwargs.get(
                 "engine_cache_size", _defaults.ENGINE_CACHE_SIZE
             )
-            engine_cache = DiskEngineCache(engine_cache_dir, engine_cache_size)
+            engine_cache = EngineCache(
+                DiskBlobStore(engine_cache_dir, engine_cache_size)
+            )
 
     if kwargs.get("torch_executed_ops"):
         settings.torch_executed_ops = kwargs.get("torch_executed_ops")

@@ -30,7 +30,7 @@ from torch_tensorrt import ENABLED_FEATURES
 from torch_tensorrt._enums import dtype
 from torch_tensorrt._Input import Input
 from torch_tensorrt._utils import is_tensorrt_version_supported
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
+from torch_tensorrt.dynamo._engine_cache import EngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
@@ -178,7 +178,7 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
         input_specs: Sequence[Input],
         output_dtypes: Optional[Sequence[dtype]] = None,
         compilation_settings: CompilationSettings = CompilationSettings(),
-        engine_cache: Optional[BaseEngineCache] = None,
+        engine_cache: Optional[EngineCache] = None,
         *,
         input_binding_names: Optional[Sequence[str]] = None,
         output_binding_names: Optional[Sequence[str]] = None,

@@ -38,11 +38,11 @@ Customize the cache location and size:
 
 .. code-block:: python
 
-    from torch_tensorrt.dynamo._engine_cache import DiskEngineCache
+    from torch_tensorrt._cache import DiskBlobStore
 
-    my_cache = DiskEngineCache(
-        engine_cache_dir="/data/trt_cache",
-        engine_cache_size=20 * 1024**3,  # 20 GB
+    my_cache = DiskBlobStore(
+        directory="/data/trt_cache",
+        max_size=20 * 1024**3,  # 20 GB
     )
 
     trt_gm = torch_tensorrt.dynamo.compile(
@@ -173,14 +173,14 @@ Custom Cache Backends
 -----------------------
 
 To store engines in a location other than the local disk (e.g., a shared object store,
-a database), implement the ``BaseEngineCache`` interface:
+a database), implement the ``BlobStore`` interface:
 
 .. code-block:: python
 
-    from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
+    from torch_tensorrt._cache import BlobStore
     from typing import Optional
 
-    class S3EngineCache(BaseEngineCache):
+    class S3EngineCache(BlobStore):
         def __init__(self, bucket: str, prefix: str = "trt_engines/"):
             import boto3
             self.s3 = boto3.client("s3")
@@ -209,16 +209,21 @@ a database), implement the ``BaseEngineCache`` interface:
 
 The two methods you must implement:
 
-``save(hash: str, blob: bytes) -> None``
-    Persist the packed blob (already serialized by ``BaseEngineCache.pack()``) under
-    the given hash key.
+``save(key: str, blob: bytes) -> None``
+    Persist the blob under the given key, replacing any existing entry.
 
-``load(hash: str) -> Optional[bytes]``
-    Return the packed blob for the given hash, or ``None`` on a cache miss.
+``load(key: str) -> Optional[bytes]``
+    Return the blob for the given key, or ``None`` on a cache miss.
     Returning ``None`` causes a normal engine build and subsequent ``save`` call.
 
-The base class provides ``get_hash()``, ``pack()``/``unpack()``, ``insert()``, and
-``check()`` — do not override these unless you understand the serialization format.
+The store only sees bytes. Keys start with the kind of artifact and its format
+version (``engine-v1-...``), so different kinds of artifact can share one store,
+and entries in an older format are simply never read again. The
+engine key, format and checks live in ``torch_tensorrt.dynamo._engine_cache.EngineCache``,
+which wraps the store you pass.
+
+Custom caches that subclass the older ``BaseEngineCache`` and implement ``save`` and
+``load`` keep working: ``BaseEngineCache`` is now a ``BlobStore``.
 
 ----
 
