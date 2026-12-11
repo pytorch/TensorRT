@@ -53,6 +53,17 @@ pkg_files(
 )
 
 config_setting(
+    name = "driveos",
+    constraint_values = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:linux",
+    ],
+    flag_values = {
+        "//toolchains/dep_collection:compute_libs": "driveos",
+    },
+)
+
+config_setting(
     name = "linux_x86_64",
     constraint_values = [
         "@platforms//cpu:x86_64",
@@ -185,6 +196,7 @@ cc_library(
         ":rtx_sbsa": [],
         ":rtx_x86_64": [],
         ":sbsa": [],
+        ":driveos": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = select({
@@ -201,6 +213,10 @@ cc_library(
             "@executorch//:extension_cuda",
         ],
         ":sbsa": [
+            "@executorch//:executorch_headers",
+            "@executorch//:extension_cuda",
+        ],
+        ":driveos": [
             "@executorch//:executorch_headers",
             "@executorch//:extension_cuda",
         ],
@@ -477,6 +493,7 @@ cc_library(
         ":rtx_sbsa": [],
         ":rtx_x86_64": [],
         ":sbsa": [],
+        ":driveos": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
     deps = [
@@ -515,7 +532,16 @@ cc_library(
             "@tensorrt_sbsa//:nvinfer",
             "@tensorrt_sbsa//:nvinferplugin",
         ],
+        ":driveos": [
+            "@executorch//:executorch_headers",
+            "@executorch//:extension_cuda",
+            "@tensorrt_driveos//:nvinfer",
+            "@tensorrt_driveos//:nvinferplugin",
+        ],
         "//conditions:default": [],
+    }) + select({
+        ":driveos": ["@cuda_driveos//:cudart"],
+        "//conditions:default": ["@cuda//:cudart"],
     }),
     alwayslink = True,
 )
