@@ -32,6 +32,7 @@ from torch_tensorrt._utils import (
     is_tensorrt_version_supported,
     trt_rtx_targets_turing,
 )
+from torch_tensorrt.dynamo import _defaults
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion import impl
@@ -45,11 +46,15 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     node_has_dynamic_shapes,
 )
 from torch_tensorrt.dynamo.conversion.converter_utils import (
+    UINT8_DATA_MOVEMENT_OPS,
     args_bounds_check,
     enforce_tensor_types,
     extend_attr_to_tuple,
     get_positive_dim,
+    is_cpu_scalar,
     is_only_operator_on_placeholder,
+    node_dtype,
+    node_meta,
 )
 from torch_tensorrt.dynamo.partitioning._global_partitioner import (
     TorchTensorRTOperatorSupport,
@@ -511,7 +516,15 @@ def aten_ops_fmod(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    return impl.elementwise.fmod(ctx, target, SourceIR.ATEN, name, args[0], args[1])
+    return impl.elementwise.fmod(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        name,
+        args[0],
+        args[1],
+        output_dtype=node_dtype(ctx.current_node),
+    )
 
 
 @dynamo_tensorrt_converter(torch.ops.aten.grid_sampler, supports_dynamic_shapes=True)
@@ -1747,7 +1760,7 @@ def aten_ops_where(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    return impl.condition.where(
+    output = impl.condition.where(
         ctx,
         target,
         SourceIR.ATEN,
@@ -1756,6 +1769,17 @@ def aten_ops_where(
         args[2],
         args[0],
     )
+    # In PyTorch a 0-dim int64 value does not widen a tensor with dims, so the result can
+    # be int32 where the engine promoted to int64. The engine dtype cannot tell, since an
+    # int32 engine tensor can hold an int64 argmax. The cast wraps like PyTorch, and an
+    # int8 or uint8 result stays in int32 as the engine holds it.
+    if _enums.dtype._from(output.dtype) == _enums.dtype.int64 and node_dtype(
+        ctx.current_node
+    ) in (torch.int8, torch.uint8, torch.int32):
+        output = impl.cast.to_copy(
+            ctx, target, SourceIR.ATEN, f"{name}_int32", output, torch.int32
+        )
+    return output
 
 
 @dynamo_tensorrt_converter(torch.ops.aten.clamp.default, supports_dynamic_shapes=True)
@@ -2063,25 +2087,8 @@ def aten_ops_scatter(
     )
 
 
-def select_validator(
-    node: Node, settings: Optional[CompilationSettings] = None
-) -> bool:
-    """Keep a select of a uint8 tensor on the PyTorch path.
-
-    TensorRT allows uint8 only at engine inputs and at outputs made by a cast or
-    identity layer, so the gather's uint8 result fails the engine build, as it does
-    for aten.gather.
-    """
-    meta = getattr(args_bounds_check(node.args, 0), "meta", {})
-    if getattr(meta.get("val", meta.get("tensor_meta")), "dtype", None) == torch.uint8:
-        _LOGGER.debug("select of a uint8 tensor is not supported, falling back")
-        return False
-    return True
-
-
 @dynamo_tensorrt_converter(
     torch.ops.aten.select.int,
-    capability_validator=select_validator,
     supports_dynamic_shapes=True,
 )
 def aten_ops_select(
@@ -2620,6 +2627,65 @@ def _truncatable_float64_copy(node: Node, source: Argument) -> bool:
         return False
 
 
+def _float64_copy_dtype(ctx: ConversionContext, dtype: Any, source: Argument) -> Any:
+    """Return float32 for a float64 copy with truncate_double from a graph source that
+    float32 holds exactly.
+
+    The graph's source dtype decides, as in _truncatable_float64_copy: an op inside the
+    engine that moves uint8 data makes an int32 value, which impl.cast.to_copy would
+    not truncate. Without metadata impl.cast.to_copy decides from the engine dtype. The
+    placeholder converter keeps the rule in impl.cast.to_copy, since a uint8 engine
+    input stays uint8.
+    """
+    if (
+        dtype is torch.float64
+        and ctx.compilation_settings.truncate_double
+        and node_dtype(source) in impl.cast.FLOAT64_TRUNCATABLE_SOURCES
+    ):
+        return torch.float32
+    return dtype
+
+
+_INT8_PASS_THROUGH_OPS = UINT8_DATA_MOVEMENT_OPS | {
+    torch.ops.aten._to_copy.default,
+    torch.ops.aten.clone.default,
+    torch.ops.aten.gather.default,
+    torch.ops.aten.index.Tensor,
+    operator.getitem,
+}
+
+
+def _cast_or_moved_from_int8(value: Argument, inputs_only: bool) -> bool:
+    """Whether value is int8, or made from an int8 value only by casts and data moves.
+
+    TensorRT treats an int8 engine input as quantized. TensorRT 11.4 fails to build
+    math on such a value even after a cast, and 11.5 only without one, so the check
+    does not depend on the version. Partitioning
+    can make any int8 value an engine input, for example when the op that makes it runs
+    in PyTorch. With inputs_only, only an int8 graph input or one made by an op TensorRT
+    does not convert counts.
+    """
+    stack, seen = [value], set()
+    while stack:
+        node = stack.pop()
+        if not isinstance(node, Node) or node in seen:
+            continue
+        seen.add(node)
+        if node_dtype(node) == torch.int8 and (
+            not inputs_only
+            or node.op == "placeholder"
+            or (node.op == "call_function" and node not in DYNAMO_CONVERTERS)
+        ):
+            return True
+        # Follow only the operand whose values end up in the result.
+        if node.target is torch.ops.aten.copy.default:
+            stack.append(node.args[1])
+        elif node.target in _INT8_PASS_THROUGH_OPS:
+            data = node.args[0]
+            stack.extend(data if isinstance(data, (list, tuple)) else [data])
+    return False
+
+
 def to_copy_dtype_validator(
     placeholder_only: bool, settings: Optional[CompilationSettings] = None
 ) -> Callable[[Node, CompilationSettings], bool]:
@@ -2659,9 +2725,28 @@ def to_copy_dtype_validator(
             torch.int64,
             torch.bool,
             torch.int8,
+            torch.uint8,
             torch.float16,
             torch.bfloat16,
         }
+
+        source_dtype = node_dtype(to_copy_node.args[0])
+        if to_copy_node.kwargs.get("dtype") == torch.uint8 and (
+            source_dtype not in impl.cast.UINT8_CAST_SOURCES
+            # An engine output is contiguous, so a copy to another layout stays in
+            # PyTorch.
+            or to_copy_node.kwargs.get("memory_format")
+            not in (None, torch.preserve_format, torch.contiguous_format)
+            or _cast_or_moved_from_int8(
+                to_copy_node.args[0],
+                inputs_only=settings is not None and settings.require_full_compilation,
+            )
+        ):
+            _LOGGER.debug(
+                f"_to_copy converter rejected node {to_copy_node}: no cast to uint8 "
+                f"from {source_dtype} or from an int8 value"
+            )
+            return False
 
         # Validate input node has convertible kwargs
         if "dtype" in to_copy_node.kwargs:
@@ -2721,13 +2806,18 @@ def aten_ops_clone_copy_dtype(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    # The validator lets a cast to uint8 through only from impl.cast.UINT8_CAST_SOURCES.
+    if kwargs.get("dtype") == torch.uint8:
+        return impl.cast.to_uint8(ctx, target, SourceIR.ATEN, name, args[0])
     return impl.cast.to_copy(
         ctx,
         target,
         SourceIR.ATEN,
         name,
         args[0],
-        kwargs.get("dtype", args[0].dtype),
+        _float64_copy_dtype(
+            ctx, kwargs.get("dtype", args[0].dtype), ctx.current_node.args[0]
+        ),
         force_layer=False,  # force_layer=False results in better performance
     )
 
@@ -2831,6 +2921,8 @@ def aten_ops_clone_copy_placeholder(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    if kwargs.get("dtype") == torch.uint8:
+        return impl.cast.to_uint8(ctx, target, SourceIR.ATEN, name, args[0])
     # For clone or copy nodes where the input is also the output,
     # we need to force cast to ensure a layer is added to the TRT engine
     # since TRT engine inputs cannot also be TRT engine outputs
@@ -2889,6 +2981,7 @@ def aten_ops_amax(
         args[0],
         args_bounds_check(args, 1, replacement=[]),
         args_bounds_check(args, 2, replacement=False),
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -2913,12 +3006,194 @@ def aten_ops_amin(
         args[0],
         args_bounds_check(args, 1, replacement=[]),
         args_bounds_check(args, 2, replacement=False),
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
-@dynamo_tensorrt_converter(torch.ops.aten.sum.default, supports_dynamic_shapes=True)
-@dynamo_tensorrt_converter(torch.ops.aten.sum.dim_IntList, supports_dynamic_shapes=True)
-@dynamo_tensorrt_converter(torch.ops.prims.sum.default, supports_dynamic_shapes=True)
+def _empty_reduced_dims(dim: Any, shape: Sequence[Any]) -> List[int]:
+    """The dims a reduction over dim reduces, if one of them has static size 0, else no
+    dims. A dynamic size is a SymInt, or -1 in an engine shape, which is not 0 here."""
+    if not any(isinstance(size, int) and size == 0 for size in shape):
+        return []
+    # dim is one int, a list or tuple, or None or [] for every dim.
+    if dim is None or (isinstance(dim, (list, tuple)) and len(dim) == 0):
+        dim = list(range(len(shape)))
+    reduced = get_positive_dim(dim, len(shape))
+    reduced = [reduced] if isinstance(reduced, int) else list(reduced)
+    if any(isinstance(shape[d], int) and shape[d] == 0 for d in reduced):
+        return reduced
+    return []
+
+
+def sum_prod_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    """Keep a sum or product on the PyTorch path when the engine cannot give its result.
+
+    A uint8 or bool result stays in PyTorch, and the next engine can still take it as
+    an input. The engine has no int8 or int16 math, so an int8 or int16 result stays in
+    PyTorch with the ops that read it, see reads_int8_or_int16_sum. A float64 result
+    runs in TensorRT as float32 also without truncate_double, as before: in PyTorch it
+    would become a float64 input of the engine that reads it, which that engine rejects
+    without truncate_double. prims.sum runs in TensorRT whatever its result dtype, as
+    before.
+    """
+    if node.target is torch.ops.prims.sum.default:
+        return True
+    output_dtype = node_dtype(node)
+    if output_dtype in (
+        None,
+        torch.float64,
+        torch.float32,
+        torch.float16,
+        torch.bfloat16,
+        torch.int32,
+        torch.int64,
+    ):
+        return True
+    _LOGGER.debug(f"{node.target} to {output_dtype} is not supported, falling back")
+    return False
+
+
+def _sum_prod_dtypes(
+    target: Target, input_dtype: torch.dtype, requested: Optional[torch.dtype]
+) -> Tuple[torch.dtype, torch.dtype, bool]:
+    """The result dtype, the dtype to reduce in, and whether an integer total goes to
+    float64, as _sum_prod describes."""
+    exact_to_float64 = requested == torch.float64 and not input_dtype.is_floating_point
+    result_dtype = requested
+    if result_dtype is None:
+        result_dtype = input_dtype
+        if not result_dtype.is_floating_point and target != torch.ops.prims.sum.default:
+            result_dtype = torch.int64
+    elif result_dtype == torch.float64:
+        result_dtype = torch.float32
+    accumulate = (
+        result_dtype
+        if result_dtype.is_floating_point and not exact_to_float64
+        else torch.int64
+    )
+    return result_dtype, accumulate, exact_to_float64
+
+
+def _sum_prod(
+    ctx: ConversionContext,
+    target: Target,
+    name: str,
+    reduce: Callable[..., TRTTensor],
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+) -> TRTTensor:
+    """Reduce like PyTorch: a float result in its own dtype, an integer one in int64.
+
+    The result dtype is the requested dtype, else int64 for a bool or integer input.
+    prims.sum gives its output_dtype, else the input dtype. A requested float64 gives
+    float32, see sum_prod_validator. An integer total to float64 is reduced exactly in
+    int64 first, so it rounds once. When an int64 sum or any product wrapped past 2**63,
+    it is 2**63 or more away from the float32 total, which is then used instead. A sum
+    of narrower values needs 2**32 or more elements to wrap, which is not checked.
+    TensorRT may round an int32 reduction through float32 or wrap it, so an integer
+    result is reduced in int64 and then cast, which wraps an int32 result like PyTorch.
+    """
+    input_val = args[0]
+    requested = kwargs.get("dtype")
+    if kwargs.get("output_dtype") is not None:
+        requested = kwargs["output_dtype"]
+    input_dtype = _enums.dtype._from(input_val.dtype).to(torch.dtype)
+    result_dtype, accumulate, exact_to_float64 = _sum_prod_dtypes(
+        target, input_dtype, requested
+    )
+    empty_dims = _empty_reduced_dims(
+        args_bounds_check(args, 1, replacement=None), input_val.shape
+    )
+    if empty_dims:
+        # TensorRT can fail to build a reduction of an empty tensor, whose sum or
+        # product is 0 or 1.
+        keepdim = args_bounds_check(args, 2, replacement=False)
+        shape: List[Any] = []
+        for d, size in enumerate(input_val.shape):
+            if d in empty_dims:
+                if keepdim:
+                    shape.append(1)
+            elif size >= 0:
+                shape.append(size)
+            else:
+                shape.append(
+                    impl.shape.shape(
+                        ctx, target, SourceIR.ATEN, f"{name}_size_{d}", input_val, d
+                    )
+                )
+        return impl.full.full(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_empty",
+            shape,
+            int(reduce is impl.reduce.prod),
+            result_dtype,
+        )
+
+    def reduced(dtype: torch.dtype, label: str) -> TRTTensor:
+        return reduce(
+            ctx,
+            target,
+            get_ir(target),
+            f"{name}_{label}",
+            impl.cast.to_copy(
+                ctx, target, SourceIR.ATEN, f"{name}_{label}_input", input_val, dtype
+            ),
+            args_bounds_check(args, 1, replacement=None),
+            args_bounds_check(args, 2, replacement=False),
+        )
+
+    result = reduced(accumulate, "reduce")
+    # An int64 sum of 32-bit or narrower values cannot wrap below 2**32 elements.
+    if exact_to_float64 and (reduce is impl.reduce.prod or input_dtype == torch.int64):
+        rounded = reduced(torch.float32, "float32")
+        exact = impl.cast.to_copy(
+            ctx, target, SourceIR.ATEN, f"{name}_exact", result, torch.float32
+        )
+        # A wrapped int64 total is off by a multiple of 2**64, so a gap of 2**63 or
+        # more from the float32 total means it wrapped.
+        wrapped = impl.elementwise.ge(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_wrapped",
+            impl.unary.abs(
+                ctx,
+                target,
+                SourceIR.ATEN,
+                f"{name}_abs",
+                impl.elementwise.sub(
+                    ctx, target, SourceIR.ATEN, f"{name}_diff", rounded, exact
+                ),
+            ),
+            2.0**63,
+        )
+        result = impl.condition.where(
+            ctx, target, SourceIR.ATEN, f"{name}_where", rounded, exact, wrapped
+        )
+    return impl.cast.to_copy(
+        ctx, target, SourceIR.ATEN, f"{name}_output", result, result_dtype
+    )
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten.sum.default,
+    capability_validator=sum_prod_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.aten.sum.dim_IntList,
+    capability_validator=sum_prod_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.prims.sum.default,
+    capability_validator=sum_prod_validator,
+    supports_dynamic_shapes=True,
+)
 def aten_ops_sum(
     ctx: ConversionContext,
     target: Target,
@@ -2926,32 +3201,19 @@ def aten_ops_sum(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    sum_ = impl.reduce.sum(
-        ctx,
-        target,
-        get_ir(target),
-        name,
-        args[0],
-        args_bounds_check(args, 1, replacement=None),
-        args_bounds_check(args, 2, replacement=False),
-    )
-
-    if kwargs.get("output_dtype", None) is not None:
-        return impl.cast.to_copy(
-            ctx,
-            target,
-            SourceIR.ATEN,
-            name,
-            sum_,
-            kwargs["output_dtype"],
-            force_layer=False,  # force_layer=False results in better performance
-        )
-    else:
-        return sum_
+    return _sum_prod(ctx, target, name, impl.reduce.sum, args, kwargs)
 
 
-@dynamo_tensorrt_converter(torch.ops.aten.prod.default, supports_dynamic_shapes=True)
-@dynamo_tensorrt_converter(torch.ops.aten.prod.dim_int, supports_dynamic_shapes=True)
+@dynamo_tensorrt_converter(
+    torch.ops.aten.prod.default,
+    capability_validator=sum_prod_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.aten.prod.dim_int,
+    capability_validator=sum_prod_validator,
+    supports_dynamic_shapes=True,
+)
 def aten_ops_prod(
     ctx: ConversionContext,
     target: Target,
@@ -2959,15 +3221,7 @@ def aten_ops_prod(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    return impl.reduce.prod(
-        ctx,
-        target,
-        SourceIR.ATEN,
-        name,
-        args[0],
-        args_bounds_check(args, 1, replacement=None),
-        args_bounds_check(args, 2, replacement=False),
-    )
+    return _sum_prod(ctx, target, name, impl.reduce.prod, args, kwargs)
 
 
 @dynamo_tensorrt_converter(
@@ -2995,6 +3249,7 @@ def aten_ops_max(
         dim=args_bounds_check(args, 1, replacement=None),
         keepdim=args_bounds_check(args, 2, replacement=False),
         return_indices=(target == torch.ops.aten.max.dim),
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -3023,6 +3278,7 @@ def aten_ops_min(
         dim=args_bounds_check(args, 1, replacement=None),
         keepdim=args_bounds_check(args, 2, replacement=False),
         return_indices=(target == torch.ops.aten.min.dim),
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -3035,12 +3291,24 @@ def aten_ops_mean(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    input_val = args[0]
+    dtype = kwargs.get("dtype")
+    if dtype is not None:
+        # PyTorch casts the input to dtype first. float64 runs as float32, as in sum.
+        input_val = impl.cast.to_copy(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            f"{name}_input",
+            input_val,
+            torch.float32 if dtype == torch.float64 else dtype,
+        )
     return impl.reduce.mean(
         ctx,
         target,
         SourceIR.ATEN,
         name,
-        args[0],
+        input_val,
         args_bounds_check(args, 1, replacement=None),
         args_bounds_check(args, 2, replacement=False),
     )
@@ -3461,6 +3729,7 @@ def aten_ops_ceil(
         SourceIR.ATEN,
         name,
         args[0],
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -3478,6 +3747,7 @@ def aten_ops_floor(
         SourceIR.ATEN,
         name,
         args[0],
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -3548,6 +3818,7 @@ def aten_ops_round(
         SourceIR.ATEN,
         name,
         args[0],
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -3757,6 +4028,7 @@ def aten_ops_div(
             name,
             args[0],
             args[1],
+            output_dtype=node_dtype(ctx.current_node),
         )
     elif rounding_mode == "trunc":
         return impl.elementwise.trunc_div(
@@ -3766,6 +4038,8 @@ def aten_ops_div(
             name,
             args[0],
             args[1],
+            output_dtype=node_dtype(ctx.current_node),
+            divisor_is_cpu_scalar=is_cpu_scalar(ctx.current_node.args[1]),
         )
     else:
         raise RuntimeError(
@@ -3837,6 +4111,7 @@ def aten_ops_floor_div(
         name,
         args[0],
         args[1],
+        output_dtype=node_dtype(ctx.current_node),
     )
 
 
@@ -4589,6 +4864,12 @@ def avg_pool_param_validator(
         )
         return False
 
+    dtype = node_dtype(pool_node.args[0])
+    if dtype is not None and not dtype.is_floating_point:
+        # TensorRT averages only floats, and float32 rounds an integer past 2**24.
+        _LOGGER.debug(f"Integer pooling runs in PyTorch, got dtype={dtype}.")
+        return False
+
     return True
 
 
@@ -4773,26 +5054,20 @@ def aten_ops_adaptive_max_poolNd(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    input, output_size = args[0], args[1]
-    spatial_rank = len(output_size)
-    # The bins come from the static spatial sizes the validator checked. TensorRT can
-    # still see -1 for a size it cannot infer, such as a crop with a dynamic start.
-    if any(size == -1 for size in input.shape[-spatial_rank:]):
-        spatial_size = ctx.current_node.args[0].meta["val"].shape[-spatial_rank:]
-        input = impl.shuffle.reshape(
-            ctx,
-            target,
-            SourceIR.ATEN,
-            f"{name}_static_spatial_size",
-            input,
-            [0] * (len(input.shape) - spatial_rank) + list(spatial_size),
-        )
+    output_size = args[1]
     output = impl.pool.adaptive_max_poolNd(
         ctx,
         target,
         source_ir=SourceIR.ATEN,
         name=name,
-        input=input,
+        input=impl.shuffle.check_static_size_and_reshape(
+            ctx,
+            target,
+            SourceIR.ATEN,
+            name,
+            args[0],
+            ctx.current_node.args[0].meta["val"].shape[-len(output_size) :],
+        ),
         output_size=output_size,
     )
     return output, None
@@ -4865,6 +5140,13 @@ def max_pool_param_validator(
         _pool_input_supported(pool_node, settings, ceil_mode)
         and _pool_within_limits(pool_node, ceil_mode)
     ):
+        return False
+
+    dtype = node_dtype(pool_node.args[0])
+    if dtype is not None and not dtype.is_floating_point and dtype != torch.int8:
+        # TensorRT max-pools int8 exactly. Other integers would pool in float32,
+        # which rounds past 2**24.
+        _LOGGER.debug(f"Integer pooling runs in PyTorch, got dtype={dtype}.")
         return False
 
     return True
@@ -5077,6 +5359,66 @@ def aten_ops_addmm(
         beta=kwargs.get("beta", 1),
         alpha=kwargs.get("alpha", 1),
     )
+
+
+def addmm_activation_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    input_val, mat1_val, mat2_val = (
+        arg.meta.get("val", arg.meta.get("tensor_meta")) for arg in node.args[:3]
+    )
+    if input_val is None or mat1_val is None or mat2_val is None:
+        return False
+    # Without truncate_double, a float64 engine input does not match the graph.
+    if input_val.dtype == torch.float64 and not (settings and settings.truncate_double):
+        return False
+    # The addmm helper cannot build an empty product, and with an empty inner dimension
+    # PyTorch's CUDA op returns the bias without the activation. A symbolic inner
+    # dimension, such as one from a boolean mask, can be 0 at run time.
+    if not isinstance(mat1_val.shape[1], int) or any(
+        isinstance(size, int) and size == 0
+        for size in (*mat1_val.shape, *mat2_val.shape)
+    ):
+        return False
+    return gemm_capability_validator(node, settings)
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten._addmm_activation.default,
+    capability_validator=addmm_activation_validator,
+    supports_dynamic_shapes=True,
+)
+@enforce_tensor_types(
+    {
+        0: (TRTTensor,),
+        1: (np.ndarray, torch.Tensor, TRTTensor),
+        2: (np.ndarray, torch.Tensor, TRTTensor),
+    }
+)
+def aten_ops_addmm_activation(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    out = impl.addmm.addmm(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        f"{name}_addmm",
+        args[0],
+        args[1],
+        args[2],
+        beta=kwargs.get("beta", 1),
+        alpha=kwargs.get("alpha", 1),
+    )
+    if kwargs.get("use_gelu", False):
+        # PyTorch's CUDA op applies the tanh approximation of GELU at every beta.
+        return impl.activation.gelu(
+            ctx, target, SourceIR.ATEN, f"{name}_gelu", out, "tanh"
+        )
+    return impl.activation.relu(ctx, target, SourceIR.ATEN, f"{name}_relu", out)
 
 
 @dynamo_tensorrt_converter(
@@ -5313,13 +5655,116 @@ def aten_ops_upsample_bicubic2d(
     )
 
 
-def antialiased_upsample_validator(
-    node: Node, settings: Optional[CompilationSettings] = None
+def _feeds_on_converted_antialiased_resize(
+    node: Node, converted: Dict[Node, bool]
 ) -> bool:
-    # Opt-in: PyTorch's kernel is correct too, and faster for some sizes.
-    if settings is None or not settings.convert_antialiased_resize:
+    seen: set[Node] = set()
+    pending = list(node.all_input_nodes)
+    while pending:
+        source = pending.pop()
+        if source in seen:
+            continue
+        seen.add(source)
+        if source.target in (
+            torch.ops.aten.convolution.default,
+            torch.ops.aten.matmul.default,
+        ):
+            continue
+        if source in converted:
+            if converted[source]:
+                return True
+            # A resize kept in PyTorch splits the graph, so nothing before it can fuse.
+            continue
+        pending.extend(source.all_input_nodes)
+    return False
+
+
+def _depends_on_converted_antialiased_resize(
+    node: Node, settings: Optional[CompilationSettings]
+) -> bool:
+    # Each earlier resize is decided once, in graph order, from the decisions before it.
+    # Validating it again from every later resize takes exponential time and recursion.
+    converted: Dict[Node, bool] = {}
+    for earlier in node.graph.nodes:
+        if earlier is node:
+            break
+        if getattr(earlier.target, "overloadpacket", None) in (
+            torch.ops.aten._upsample_bilinear2d_aa,
+            torch.ops.aten._upsample_bicubic2d_aa,
+        ):
+            converted[earlier] = _antialiased_resize_converts_alone(
+                earlier, settings
+            ) and not _feeds_on_converted_antialiased_resize(earlier, converted)
+    return _feeds_on_converted_antialiased_resize(node, converted)
+
+
+def antialias_default_supported() -> bool:
+    """Returns whether convert_antialiased_resize=None can convert here: with TensorRT,
+    not TensorRT-RTX, of a major and minor version in
+    DEFAULT_ANTIALIAS_TENSORRT_VERSIONS, on a GPU of a compute capability in
+    DEFAULT_ANTIALIAS_COMPUTE_CAPABILITIES. Its output was measured to match PyTorch's
+    only there.
+    """
+    import tensorrt as trt
+
+    return (
+        not ENABLED_FEATURES.tensorrt_rtx
+        and ".".join(trt.__version__.split(".")[:2])
+        in impl.upsample.DEFAULT_ANTIALIAS_TENSORRT_VERSIONS
+        and torch.cuda.is_available()
+        and torch.cuda.get_device_capability()
+        in impl.upsample.DEFAULT_ANTIALIAS_COMPUTE_CAPABILITIES
+    )
+
+
+@functools.lru_cache(maxsize=None)
+def _log_antialias_default_unsupported() -> None:
+    import tensorrt as trt
+
+    capability = (
+        torch.cuda.get_device_capability() if torch.cuda.is_available() else None
+    )
+    rtx = "-RTX" if ENABLED_FEATURES.tensorrt_rtx else ""
+    _LOGGER.info(
+        "convert_antialiased_resize=None keeps antialiased resizes in PyTorch with "
+        f"TensorRT{rtx} {trt.__version__} on compute capability {capability}, where "
+        "its output was not measured. Set it to True to convert them."
+    )
+
+
+def _antialiased_resize_converts_alone(
+    node: Node, settings: Optional[CompilationSettings]
+) -> bool:
+    convert = None if settings is None else settings.convert_antialiased_resize
+    if convert is not None and not convert:
         _LOGGER.debug(
-            "antialiased resize runs in PyTorch unless convert_antialiased_resize=True"
+            "antialiased resize runs in PyTorch with convert_antialiased_resize=False"
+        )
+        return False
+    if convert is None and not antialias_default_supported():
+        _log_antialias_default_unsupported()
+        return False
+    # These engines can run on other GPUs or TensorRT versions, and these build settings
+    # can pick other kernels, where the default's output was not measured.
+    if (
+        convert is None
+        and settings is not None
+        and (
+            settings.hardware_compatible
+            or settings.version_compatible
+            or settings.enable_cross_compile_for_windows
+            or settings.optimization_level != _defaults.OPTIMIZATION_LEVEL
+            or settings.tiling_optimization_level != _defaults.TILING_OPTIMIZATION_LEVEL
+            or settings.l2_limit_for_tiling != _defaults.L2_LIMIT_FOR_TILING
+            or settings.build_route != _defaults.BUILD_ROUTE
+            or settings.tune_build_routes != _defaults.TUNE_BUILD_ROUTES
+            or settings.tune_build_route_file != _defaults.TUNE_BUILD_ROUTE_FILE
+        )
+    ):
+        _LOGGER.debug(
+            "antialiased resize runs in PyTorch in hardware-compatible, "
+            "version-compatible and Windows engines and with non-default build "
+            "settings unless convert_antialiased_resize=True"
         )
         return False
     meta = node.args[0].meta
@@ -5333,7 +5778,19 @@ def antialiased_upsample_validator(
             "antialiased resize of an integer input is not supported, falling back"
         )
         return False
-    if input_val.dtype == torch.float64 and not settings.truncate_double:
+    # Half-precision inputs round differently from the kernel, and bicubic stays opt-in.
+    if convert is None and (
+        node.target != torch.ops.aten._upsample_bilinear2d_aa.default
+        or input_val.dtype != torch.float32
+    ):
+        _LOGGER.debug(
+            "antialiased resize other than float32 bilinear runs in PyTorch unless "
+            "convert_antialiased_resize=True"
+        )
+        return False
+    if input_val.dtype == torch.float64 and not (
+        settings is not None and settings.truncate_double
+    ):
         _LOGGER.debug(
             "antialiased resize of a float64 input needs truncate_double=True, "
             "falling back"
@@ -5344,6 +5801,84 @@ def antialiased_upsample_validator(
         _LOGGER.debug(
             "antialiased resize needs a static height, width and output size, "
             "falling back"
+        )
+        return False
+    if convert is None:
+        scales = (args_bounds_check(node.args, 3), args_bounds_check(node.args, 4))
+        for n, out, scale in zip(input_val.shape[-2:], node.args[1], scales):
+            if not impl.upsample.antialias_converts_by_default(
+                n, out, node.args[2], scale
+            ):
+                _LOGGER.debug(
+                    "antialiased bilinear upscale, or downscale with more than "
+                    f"{impl.upsample.DEFAULT_MAX_ANTIALIAS_TAPS} taps per output pixel, "
+                    "runs in PyTorch unless convert_antialiased_resize=True"
+                )
+                return False
+    # TensorRT can fuse the resize into what reads it and round differently, as into a
+    # matmul along the width, also through a pointwise op such as relu. So by default
+    # each reader, past pointwise ops, must be of a kind measured exact: an output, a
+    # resize, a convolution, or, after a permute, a Linear over the channels or a matmul
+    # along the height. The check runs again on the engine's own graph, where a reader
+    # left in PyTorch is an output, so the permute may feed an output too.
+    readers, seen = list(node.users), set()
+    while convert is None and readers:
+        user = readers.pop()
+        if user in seen:
+            continue
+        seen.add(user)
+        if torch.Tag.pointwise in getattr(user.target, "tags", ()):
+            readers.extend(user.users)
+        elif not (
+            user.op == "output"
+            or user.target in (node.target, torch.ops.aten.convolution.default)
+            or (
+                user.target == torch.ops.aten.permute.default
+                and (
+                    (
+                        list(user.args[1]) == [0, 2, 3, 1]
+                        and all(
+                            u.op == "output"
+                            or u.target == torch.ops.aten.linear.default
+                            for u in user.users
+                        )
+                    )
+                    or (
+                        list(user.args[1]) == [0, 1, 3, 2]
+                        and all(
+                            u.op == "output"
+                            or (
+                                u.target == torch.ops.aten.matmul.default
+                                and u.args[0] is user
+                            )
+                            for u in user.users
+                        )
+                    )
+                )
+            )
+        ):
+            _LOGGER.debug(
+                "antialiased resize read by an operation not measured to keep its "
+                "output exact runs in PyTorch unless convert_antialiased_resize=True"
+            )
+            return False
+    return True
+
+
+def antialiased_upsample_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    if not _antialiased_resize_converts_alone(node, settings):
+        return False
+    # TensorRT can fuse a resize with an earlier one it depends on into one kernel that
+    # builds and runs slowly, also across pointwise operations. Across a convolution or
+    # a matrix multiply it does not, so the check does not look past those.
+    if (
+        settings is None or settings.convert_antialiased_resize is None
+    ) and _depends_on_converted_antialiased_resize(node, settings):
+        _LOGGER.debug(
+            "antialiased resize that depends on another converted antialiased "
+            "resize runs in PyTorch unless convert_antialiased_resize=True"
         )
         return False
     return True
@@ -5371,12 +5906,16 @@ def aten_ops_upsample_antialias(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    meta = ctx.current_node.args[0].meta
+    input_val = meta.get("val", meta.get("tensor_meta"))
     return impl.upsample.upsample_antialias(
         ctx,
         target,
         SourceIR.ATEN,
         name,
-        args[0],
+        impl.shuffle.check_static_size_and_reshape(
+            ctx, target, SourceIR.ATEN, name, args[0], input_val.shape[-2:]
+        ),
         size=args[1],
         align_corners=args[2],
         scales=(args_bounds_check(args, 3), args_bounds_check(args, 4)),
@@ -5385,6 +5924,9 @@ def aten_ops_upsample_antialias(
             if target == torch.ops.aten._upsample_bilinear2d_aa.default
             else "bicubic"
         ),
+        # A float64 input arrives here truncated to float32, but ATen computes its
+        # weights in float64.
+        float64_weights=input_val.dtype == torch.float64,
     )
 
 
@@ -5506,12 +6048,10 @@ def grouped_mm_validator(
     shapes = []
     for arg in node.args[:2]:
         val = arg.meta.get("val")
-        if val is None:
+        # int() on a SymInt does not raise: it specializes the dimension
+        if val is None or not all(isinstance(d, int) for d in val.shape):
             return False
-        try:
-            shapes.append(tuple(int(d) for d in val.shape))
-        except (TypeError, ValueError):  # SymInt
-            return False
+        shapes.append(tuple(val.shape))
     # Only the (rows, K) x (experts, K, N) form.
     return len(shapes[0]) == 2 and len(shapes[1]) == 3
 
@@ -5558,6 +6098,7 @@ def aten_ops_trunc(
         SourceIR.ATEN,
         name,
         args[0],
+        output_dtype=node_dtype(ctx.current_node.args[0]),
     )
 
 
@@ -5615,7 +6156,7 @@ def aten_ops_copy(
         SourceIR.ATEN,
         name,
         src,
-        dest.dtype,
+        _float64_copy_dtype(ctx, dest.dtype, ctx.current_node.args[1]),
         force_layer=True,
     )
 
@@ -5645,12 +6186,33 @@ def aten_ops_remainder(
         name,
         args[0],
         args[1],
+        output_dtype=node_dtype(ctx.current_node),
     )
 
 
-@dynamo_tensorrt_converter(torch.ops.aten.any.default, supports_dynamic_shapes=True)
-@dynamo_tensorrt_converter(torch.ops.aten.any.dim, supports_dynamic_shapes=True)
-@dynamo_tensorrt_converter(torch.ops.aten.any.dims, supports_dynamic_shapes=True)
+def any_validator(node: Node, settings: Optional[CompilationSettings] = None) -> bool:
+    # TensorRT fails to build an any over a dim of size 0.
+    input_meta = node_meta(node.args[0])
+    return input_meta is None or not _empty_reduced_dims(
+        args_bounds_check(node.args, 1, replacement=None), input_meta.shape
+    )
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten.any.default,
+    capability_validator=any_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.aten.any.dim,
+    capability_validator=any_validator,
+    supports_dynamic_shapes=True,
+)
+@dynamo_tensorrt_converter(
+    torch.ops.aten.any.dims,
+    capability_validator=any_validator,
+    supports_dynamic_shapes=True,
+)
 def aten_ops_any(
     ctx: ConversionContext,
     target: Target,

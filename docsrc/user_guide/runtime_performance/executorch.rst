@@ -277,6 +277,34 @@ Treat a ``.ptd`` file as trusted input, the same as a ``.pte``. The engines in i
     ``.ptd`` holds only the second program's engines, so the first fails to load. Name the file
     after its program, as above, or give each program its own directory.
 
+Stream the engines from files during the save
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+By default ``save()`` copies each engine into memory before it writes the program, so a model with
+large engines needs that much more host memory. On Linux, pass a folder as ``engine_offload_dir``,
+and each engine goes to a file in a private ``torch_tensorrt_engines_*`` directory there and is
+streamed into the ``.pte`` or ``.ptd`` from it. Each engine still passes through host memory once
+while it is written to its file, but with the C++ runtime the save no longer keeps a copy of
+every engine (the Python runtime still holds one per engine until the save ends):
+
+.. code-block:: python
+
+    torch_tensorrt.save(
+        trt_gm, "model.pte", output_format="executorch", engine_offload_dir="/data/engines"
+    )
+
+The folder is created if missing (its parents are not). It needs room for every engine at once,
+and should be on a disk, not a RAM-backed ``tmpfs``. The folder and every folder above it must
+belong to you or root, and others must not be able to write to them unless they have the sticky bit,
+as ``/tmp`` does. Otherwise the folder is refused, since another user could replace an engine file
+before the save copies it. In a container that runs as root, a folder mounted from the host
+usually belongs to the host user, so use a folder inside the container. The private directory is
+removed when
+the save returns or raises, and the folder and its other files stay; a process killed during the
+save can leave the directory behind.
+``torch_tensorrt.compile_and_save`` takes the same argument. It always keeps its engines in files,
+in ``TMPDIR`` unless a folder is given.
+
 ----
 
 Run from Python
@@ -519,8 +547,17 @@ calls, such as creating the stream, also need the CUDA runtime library:
 * One guard reaches every delegate, because they all share one ``extension_cuda`` library.
 * The stream must be on the same device as the engine.
 * The CUDA backend refuses a caller stream for a method that uses its own CUDA graph option.
-* **Synchronize the stream before you read GPU outputs.** The TensorRT delegate always waits for
-  its work to finish, but the CUDA backend can return while its work is still queued.
+* **Synchronize the stream before you read GPU outputs.** The TensorRT delegate waits for its
+  work to finish, except while the stream captures a CUDA graph, but the CUDA backend can return
+  while its work is still queued.
+* To record a TensorRT delegate call into your own CUDA graph, export the method with
+  ``skip_h2d_for_method_inputs=True`` and ``skip_d2h_for_method_outputs=True``, and follow
+  `what a recording needs <https://github.com/pytorch/TensorRT/blob/main/cpp/src/torch_tensorrt/executorch/README.md#capturing-an-unpooled-call>`__.
+  A zero-copy KV export refuses ``skip_h2d_for_method_inputs``, so set only
+  ``skip_d2h_for_method_outputs=True`` there and pass the method's own inputs in pinned host memory.
+  A whole zero-copy KV program has not been recorded in a test yet. Python callers cannot record
+  yet: in ExecuTorch 1.6 and earlier, the Python ``execute()`` allocates its outputs with
+  ``cudaMalloc``, or waits for the whole GPU, and a capture refuses both.
 * If another thread uses the same stream at the same time, for example to launch a CUDA graph and
   synchronize the stream, compile with ``max_aux_streams=0``. NVIDIA drivers 580 and 595 were seen
   to drop a stream's wait on an event in that case, and TensorRT joins its auxiliary streams back to
@@ -749,8 +786,9 @@ the delegate takes a per-device lock from claiming the buffer to queuing the wor
 stream waits for the call before it on a CUDA event and on a small flag in GPU memory. A GPU without
 64-bit stream memory operations has no such flag, so there the delegate holds the lock until the
 call has finished. The buffer never shrinks. Do not call ``cudaDeviceReset()`` on a device that ran
-an engine with the shared buffer. Recording a call into your own CUDA graph is not supported, with
-or without the shared buffer.
+an engine with the shared buffer. A call that uses the shared buffer, or a call of an engine with
+CUDA graph replay on, cannot be recorded into your own CUDA graph; for other calls, the
+`backend README <https://github.com/pytorch/TensorRT/blob/main/cpp/src/torch_tensorrt/executorch/README.md#capturing-an-unpooled-call>`__ says what such a recording needs.
 
 Shared engines
 ^^^^^^^^^^^^^^^

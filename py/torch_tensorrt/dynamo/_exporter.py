@@ -6,7 +6,7 @@ import copy
 import logging
 import operator
 from collections.abc import Mapping
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import torch
 import torch.utils._pytree as pytree
@@ -18,7 +18,6 @@ from torch.export import ExportedProgram, ExportGraphSignature
 from torch.export import _unlift as export_unlift
 from torch.export._trace import _combine_args
 from torch.export.exported_program import (
-    ConstantArgument,
     CustomObjArgument,
     InputKind,
     InputSpec,
@@ -28,6 +27,7 @@ from torch.export.exported_program import (
     OutputSpec,
     TensorArgument,
 )
+from torch.export.graph_signature import ConstantArgument
 from torch.fx.graph import _PyTreeCodeGen
 from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt.dynamo.runtime._offloaded_engines import get_offloaded_engine_path
@@ -110,6 +110,10 @@ def export(
             a write into the program's tensors, or a backend that frees them after lowering, changes ``gm``
             too, and an in-place refit of ``gm`` changes the program's PyTorch weights but not its engines.
     """
+    if getattr(gm, "meta", {}).get("torch_tensorrt_regions"):
+        from torch_tensorrt.region import RegionError
+
+        raise RegionError("Saving a model compiled with regions is not supported yet")
     patched_module = transform(
         gm,
         cross_compile_module,
@@ -209,9 +213,15 @@ def lift(
         output_names[output_spec.arg.name] = output_spec.arg.name
 
     # Locate the user input to insert new placeholders before them
+    # Not graph_signature.user_inputs: it lists a ConstantArgument by value, not name.
+    user_input_names = {
+        spec.arg.name
+        for spec in graph_signature.input_specs
+        if spec.kind == InputKind.USER_INPUT
+    }
     first_user_input = None
     for node in gm.graph.nodes:
-        if node.op == "placeholder" and node.name in graph_signature.user_inputs:
+        if node.op == "placeholder" and node.name in user_input_names:
             first_user_input = node
             break
 
@@ -474,10 +484,11 @@ def _order_placeholders_first(gm: torch.fx.GraphModule) -> None:
 
 
 def _remove_unlifted_guards(gm: torch.fx.GraphModule) -> None:
-    """Remove only export-generated execution guards before rebuilding an EP."""
+    """Remove PyTorch execution guards before rebuilding the exported program."""
     guard_type = getattr(export_unlift, "GuardsFn", None)
     if not isinstance(guard_type, type):
         return
+
     targets: Set[str] = set()
     for node in list(gm.graph.nodes):
         if node.op != "call_module" or not isinstance(node.target, str):
@@ -489,6 +500,7 @@ def _remove_unlifted_guards(gm: torch.fx.GraphModule) -> None:
                 )
             targets.add(node.target)
             gm.graph.erase_node(node)
+
     for target in targets:
         gm.delete_submodule(target)
     if targets:
@@ -506,10 +518,7 @@ def create_trt_exp_program(
     and constructs an Exported Program object with the new IO node names and state_dict
     """
 
-    # module() attaches execution-only GuardsFn modules on newer PyTorch.
-    # Canonical ExportedProgram graphs cannot contain those call_module nodes.
-    # The rebuilt program recreates input validation from its signature and
-    # range_constraints; do not remove user modules based on their name.
+    # The rebuilt program recreates input checks from its signature and ranges.
     _remove_unlifted_guards(gm)
     input_nodes = [node for node in gm.graph.nodes if node.op == "placeholder"]
     output_nodes = [node for node in gm.graph.nodes if node.op == "output"]
@@ -566,7 +575,7 @@ def create_trt_exp_program(
     ]
 
     input_specs = [
-        InputSpec(InputKind.USER_INPUT, TensorArgument(name=node.name), node.target)
+        InputSpec(InputKind.USER_INPUT, _user_input_arg(node), node.target)
         for node in input_nodes
     ]
     output_specs = [
@@ -659,7 +668,7 @@ def create_trt_exp_program(
     # Falls back to the other nodes, so a program whose inputs are all ints keeps
     # their ranges.
     fake_mode = _detect_fake_mode_from_gm(gm)
-    incoming_constraints = getattr(gm, "range_constraints", {})
+    incoming_constraints = getattr(gm, "range_constraints", None)
     range_constraints: Dict[Any, Any] = (
         dict(incoming_constraints) if isinstance(incoming_constraints, Mapping) else {}
     )
@@ -711,25 +720,6 @@ def create_trt_exp_program(
     # torch.export serialization expects them to be lifted
     gm, trt_graph_signature, state_dict, constants = lift(gm, trt_graph_signature)
 
-    # Keep tensor-like specs until after lift(), which uses user-input names to
-    # position lifted parameters. ConstantArgument makes user_inputs expose the
-    # constant value instead of its placeholder name.
-    placeholders = {
-        node.name: node for node in gm.graph.nodes if node.op == "placeholder"
-    }
-    for spec in trt_graph_signature.input_specs:
-        if spec.kind != InputKind.USER_INPUT:
-            continue
-        node = placeholders[spec.arg.name]
-        if "val" in node.meta and type(node.meta["val"]) in (
-            int,
-            float,
-            bool,
-            str,
-            type(None),
-        ):
-            spec.arg = ConstantArgument(name=node.name, value=node.meta["val"])
-
     trt_exp_program = ExportedProgram(
         root=gm,
         graph=gm.graph,
@@ -741,6 +731,17 @@ def create_trt_exp_program(
     )
 
     return trt_exp_program
+
+
+def _user_input_arg(node: torch.fx.Node) -> Union[TensorArgument, ConstantArgument]:
+    """User inputs that torch.export folded to Python values (e.g. a ``float``
+    scale or ``mask=None``) are ConstantArgument, matching torch.export.
+    Declaring them as TensorArgument makes torch.export.save raise KeyError."""
+    if "val" in node.meta:
+        val = node.meta["val"]
+        if val is None or isinstance(val, (int, float, bool, str)):
+            return ConstantArgument(name=node.name, value=val)
+    return TensorArgument(name=node.name)
 
 
 def _declare_aliased_kv_mutations_on_ep(

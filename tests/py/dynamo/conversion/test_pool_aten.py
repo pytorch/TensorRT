@@ -849,6 +849,78 @@ class TestPoolConverter(DispatchTestCase):
         ]
         self.assertEqual(any(pads), can_add_window)
 
+    @parameterized.expand(
+        [
+            ("max", torch.ops.aten.max_pool2d.default),
+            ("avg", torch.ops.aten.avg_pool2d.default),
+        ]
+    )
+    def test_pool2d_integer(self, _, pool):
+        # float32 would give 123456792, so integer pooling runs in PyTorch. CUDA has
+        # no integer pooling, so the compiled module runs on the CPU.
+        class TestModule(torch.nn.Module):
+            def forward(self, x):
+                return pool(x, [2, 2])
+
+        x = torch.full((1, 1, 2, 2), 123456789)
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(TestModule(), (x,)),
+            arg_inputs=[x.cuda()],
+            min_block_size=1,
+        )
+        names = [name for name, _ in compiled.named_children()]
+        self.assertFalse(any("_run_on_acc" in name for name in names))
+        torch.testing.assert_close(compiled(x), TestModule()(x), rtol=0, atol=0)
+
+    @parameterized.expand(
+        [
+            ("max_float32", max_pool_param_validator, torch.float32, True),
+            ("max_int32", max_pool_param_validator, torch.int32, False),
+            ("max_uint8", max_pool_param_validator, torch.uint8, False),
+            ("max_bool", max_pool_param_validator, torch.bool, False),
+            ("avg_float32", avg_pool_param_validator, torch.float32, True),
+            ("avg_int32", avg_pool_param_validator, torch.int32, False),
+            ("avg_uint8", avg_pool_param_validator, torch.uint8, False),
+            ("avg_bool", avg_pool_param_validator, torch.bool, False),
+            ("avg_int8", avg_pool_param_validator, torch.int8, False),
+        ]
+    )
+    def test_pool2d_validator_refuses_integers(self, _, validator, dtype, supported):
+        # Only float pooling and int8 max pooling are exact in TensorRT.
+        if validator is max_pool_param_validator:
+            pool = torch.ops.aten.max_pool2d.default
+        else:
+            pool = torch.ops.aten.avg_pool2d.default
+
+        class TestModule(torch.nn.Module):
+            def forward(self, x):
+                return pool(x, [2, 2])
+
+        graph = torch.fx.symbolic_trace(TestModule())
+        node = next(n for n in graph.graph.nodes if n.op == "call_function")
+        node.args[0].meta["val"] = torch.empty(1, 1, 4, 4, dtype=dtype, device="meta")
+        self.assertEqual(validator(node, CompilationSettings()), supported)
+
+    def test_max_pool2d_int8(self):
+        # TensorRT max-pools int8 exactly, so it stays in the engine.
+        class TestModule(torch.nn.Module):
+            def forward(self, x):
+                return torch.ops.aten.max_pool2d.default(x, [2, 2])
+
+        x = torch.tensor(
+            [[[[-128, 127, -128, -128], [5, -1, -128, -127]]]], dtype=torch.int8
+        )
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(TestModule(), (x,)),
+            arg_inputs=[x.cuda()],
+            min_block_size=1,
+        )
+        names = [name for name, _ in compiled.named_children()]
+        self.assertTrue(any("_run_on_acc" in name for name in names))
+        torch.testing.assert_close(
+            compiled(x.cuda()).cpu(), TestModule()(x), rtol=0, atol=0
+        )
+
 
 @unittest.skipIf(not torch.cuda.is_available(), "Skip because CUDA is not available")
 class TestCeilModePoolEndToEnd(TestCase):

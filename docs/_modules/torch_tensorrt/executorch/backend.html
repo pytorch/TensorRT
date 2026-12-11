@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=47320e87"></script>
+    <script src="../../../_static/documentation_options.js?v=96915efa"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -1116,11 +1116,11 @@ document.write(`
         <span class="n">engine_info</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">engine_info</span><span class="p">)</span>
         <span class="n">_validate_engine_info</span><span class="p">(</span><span class="n">engine_info</span><span class="p">)</span>
         <span class="n">serialized_engine</span> <span class="o">=</span> <span class="n">engine_info</span><span class="p">[</span><span class="n">ENGINE_IDX</span><span class="p">]</span>
-        <span class="c1"># ExecuTorch writes named data only from `bytes`, and an engine can be several</span>
-        <span class="c1"># gigabytes, so reuse the `bytes` the export staged the engine from</span>
-        <span class="c1"># (engine_bytes_tensor) and copy only a tensor that did not come from one.</span>
-        <span class="c1"># An engine still in its file (compile_and_save) is streamed from the file into</span>
-        <span class="c1"># the .pte, never read into memory.</span>
+        <span class="c1"># ExecuTorch writes named data from `bytes` or from a file. An engine in its file</span>
+        <span class="c1"># (save() with engine_offload_dir, or compile_and_save) is streamed from the file</span>
+        <span class="c1"># into the .pte in chunks, never held in memory whole. Otherwise reuse the `bytes` the export</span>
+        <span class="c1"># staged the engine from (engine_bytes_tensor), since an engine can be several</span>
+        <span class="c1"># gigabytes, and copy only a tensor that did not come from one.</span>
         <span class="n">engine_file</span> <span class="o">=</span> <span class="n">get_offloaded_engine_path</span><span class="p">(</span><span class="n">serialized_engine</span><span class="p">)</span>
         <span class="n">engine_bytes</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">serialized_engine</span><span class="p">,</span> <span class="n">ENGINE_BYTES_ATTR</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">engine_file</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">engine_bytes</span><span class="p">,</span> <span class="nb">bytes</span><span class="p">):</span>

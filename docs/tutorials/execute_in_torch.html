@@ -1,0 +1,1283 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Region annotations: PyTorch, custom operators, and kernels &#8212; Torch-TensorRT</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../_static/styles/bootstrap.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+
+  
+  <link href="../_static/vendor/fontawesome/6.5.2/css/all.min.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-solid-900.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-brands-400.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-regular-400.woff2" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=03e43079" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=72e443bf" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery.css?v=61a4c737" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-binder.css?v=f4aeca0c" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-dataframe.css?v=e5fbc548" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
+    <link rel="stylesheet" type="text/css" href="../_static/collapsible-lists/css/tree_view.css?v=a885cde7" />
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/katex@0.10.0-beta/dist/katex.min.css" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=0cb2b9ef" />
+  
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
+  <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+    <script src="../_static/documentation_options.js?v=96915efa"></script>
+    <script src="../_static/doctools.js?v=888ff710"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
+    <script src="../_static/collapsible-lists/js/apply-collapsible-lists.js?v=660e4f45"></script>
+    <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'tutorials/execute_in_torch';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.15.4';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://raw.githubusercontent.com/pytorch/TensorRT/refs/heads/main/docs/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'main';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner = false;
+        </script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="HuggingFace Models" href="huggingface/index.html" />
+    <link rel="prev" title="Advanced Usage" href="advanced_usage.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  </head>
+  
+  
+  <body data-bs-spy="scroll" data-bs-target=".bd-toc-nav" data-offset="180" data-bs-root-margin="0px 0px -60%" data-default-mode="">
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-primary-sidebar-checkbox"/>
+  <label class="overlay overlay-primary" for="pst-primary-sidebar-checkbox"></label>
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-secondary-sidebar-checkbox"/>
+  <label class="overlay overlay-secondary" for="pst-secondary-sidebar-checkbox"></label>
+  
+  <div class="search-button__wrapper">
+    <div class="search-button__overlay"></div>
+    <div class="search-button__search-container">
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         id="search-input"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form></div>
+  </div>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class=" navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Torch-TensorRT</p>
+  
+</a></div>
+    
+      <div class="navbar-item">
+<script>
+document.write(`
+  <div class="version-switcher__container dropdown">
+    <button id="pst-version-switcher-button-2"
+      type="button"
+      class="version-switcher__button btn btn-sm dropdown-toggle"
+      data-bs-toggle="dropdown"
+      aria-haspopup="listbox"
+      aria-controls="pst-version-switcher-list-2"
+      aria-label="Version switcher list"
+    >
+      Choose version  <!-- this text may get changed later by javascript -->
+      <span class="caret"></span>
+    </button>
+    <div id="pst-version-switcher-list-2"
+      class="version-switcher__menu dropdown-menu list-group-flush py-0"
+      role="listbox" aria-labelledby="pst-version-switcher-button-2">
+      <!-- dropdown will be populated by javascript on page load -->
+    </div>
+  </div>
+`);
+</script></div>
+    
+  </div>
+  
+  <div class=" navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+            <li class="nav-item dropdown">
+                <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
+                    More
+                </button>
+                <ul id="pst-nav-more-links" class="dropdown-menu">
+                    
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
+    Contributing
+  </a>
+</li>
+
+                </ul>
+            </li>
+            
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <div class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../contributing.html">
+    Contributing
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Region annotations: PyTorch, custom operators, and kernels</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="huggingface/index.html">HuggingFace Models</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="huggingface/compile_hf_models.html">Compiling LLM models from Huggingface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/torch_compile_stable_diffusion.html">Example: Compiling Stable Diffusion with torch.compile</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/torch_export_flux_dev.html">Example: Compiling FLUX.1-dev with the dynamo backend</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/torchao/torch_export_flux_int4_woq.html">Example: FLUX.1-dev INT4 WOQ</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/torchao/torch_export_flux_nvfp4_woq.html">Example: FLUX.1-dev NVFP4 WOQ</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/torchao/torch_export_flux_mxfp4.html">Example: FLUX.1-dev MXFP4</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/torchao/torch_export_qwen3_int4_woq.html">Example: Qwen3-8B INT4 WOQ</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/mutable_torchtrt_module_example.html">Example: Mutable Torch TensorRT Module</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="extensibility/index.html">Extensibility</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="extensibility/converters/index.html">Converters</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="extensibility/converters/dynamo_converters.html">Writing Dynamo Converters</a></li>
+<li class="toctree-l3"><a class="reference internal" href="extensibility/converters/converter_registry.html">Converter Registry Internals</a></li>
+<li class="toctree-l3"><a class="reference internal" href="extensibility/converters/impl_subpackage.html">The <code class="docutils literal notranslate"><span class="pre">impl/</span></code> Building-Block Library</a></li>
+<li class="toctree-l3"><a class="reference internal" href="_rendered_examples/dynamo/auto_generate_converters.html">Example: Auto-generate a Converter for a Custom Kernel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="_rendered_examples/dynamo/converter_overloading.html">Example: Overloading Converters with Custom Converters</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="extensibility/lowering/index.html">Lowering Passes</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="extensibility/lowering/writing_dynamo_aten_lowering_passes.html">Writing Dynamo ATen Lowering Passes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="extensibility/lowering/subgraph_builder.html">SubgraphBuilder — Cursor-Based FX Node Insertion</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="extensibility/plugins/index.html">Plugins</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="extensibility/plugins/plugins.html">Plugin System</a></li>
+<li class="toctree-l3"><a class="reference internal" href="_rendered_examples/dynamo/auto_generate_plugins.html">Example: Auto-generate a Plugin for a Custom Kernel</a></li>
+<li class="toctree-l3"><a class="reference internal" href="_rendered_examples/dynamo/custom_kernel_plugins.html">Example: Using Custom Kernels within TensorRT Engines</a></li>
+<li class="toctree-l3"><a class="reference internal" href="_rendered_examples/dynamo/aot_plugin.html">Automatically Generate a TensorRT AOT Plugin</a></li>
+
+
+
+
+
+
+<li class="toctree-l3"><a class="reference internal" href="_rendered_examples/dynamo/nvrtc_aot_plugin.html">Example: Custom Kernels with NVRTC in TensorRT AOT Plugins</a></li>
+<li class="toctree-l3"><a class="reference internal" href="_rendered_examples/dynamo/cuda_kernel_op.html">Example: Auto-derived CUDA Kernel Plugins via cuda_kernel_op</a></li>
+<li class="toctree-l3"><a class="reference internal" href="_rendered_examples/dynamo/ptx_op.html">Example: Pre-compiled PTX Kernels via ptx_op</a></li>
+<li class="toctree-l3"><a class="reference internal" href="_rendered_examples/dynamo/triton_op.html">Example: Triton Kernel AOT Plugins via triton_op</a></li>
+<li class="toctree-l3"><a class="reference internal" href="_rendered_examples/dynamo/cutile_op.html">Example: cuTile Kernel AOT Plugins via cutile_op</a></li>
+</ul>
+</details></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="resource_memory/index.html">Resource &amp; Memory Management</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="resource_memory/resource_management.html">Resource Management</a></li>
+<li class="toctree-l2"><a class="reference internal" href="resource_memory/engine_cache.html">Engine Caching</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/engine_caching_example.html">Example: Engine Caching</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/engine_caching_bert_example.html">Example: Engine Caching (BERT)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/weight_streaming_example.html">Example: Weight Streaming</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/dynamic_memory_allocation.html">Example: Dynamic Memory Allocation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/low_cpu_memory_compilation.html">Example: Low CPU Memory Compilation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/compile_from_mapped_weights.html">Example: Compiling from Memory-Mapped Weights</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="compilation_analysis/index.html">Compilation &amp; Graph Analysis</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="compilation_analysis/trace.html">Tracing Models with <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.trace</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="compilation_analysis/dryrun.html">Dryrun Mode</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/hierarchical_partitioner_example.html">Example: Hierarchical Partitioner</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="weight_refit/index.html">Weight Refitting &amp; LoRA</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="weight_refit/refit.html">Refitting TensorRT Engines with Updated Weights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/refit_engine_example.html">Example: Refitting Programs with New Weights</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="runtime_opt/index.html">Runtime Optimization</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="runtime_opt/cuda_graphs.html">CUDAGraphs and the Output Allocator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/torch_export_cudagraphs.html">Example: Torch Export with Cudagraphs</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/pre_allocated_output_example.html">Example: Pre-allocated output buffer</a></li>
+<li class="toctree-l2"><a class="reference internal" href="runtime_opt/multi_optimization_profiles.html">Multiple Optimization Profiles (Prefill / Decode)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/multi_optimization_profiles.html">Example: Multiple optimization profiles (prefill/decode)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="runtime_opt/python_runtime.html">Python vs C++ runtime</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="deployment/index.html">Deployment</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="deployment/serving_torch_tensorrt_with_triton.html">Serving a Torch-TensorRT model with Triton</a></li>
+<li class="toctree-l2"><a class="reference internal" href="deployment/cross_compile_windows.html">Cross-Compiling for Windows</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/cross_runtime_compilation_for_windows.html">Example: Cross-runtime Compilation for Windows</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/engine_converter_binding_names.html">Example: Naming engine I/O bindings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="deployment/distributed_inference.html">Distributed Inference</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="complex_numerics/index.html">Complex Numerics</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="complex_numerics/complex_tensors.html">Complex Tensor Support</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/torch_export_3d_rope.html">3D Rotary Position Embedding (RoPE) + Attention compiled with Torch-TensorRT</a></li>
+
+
+
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="_rendered_examples/distributed_inference/index.html">Example: Distributed Inference</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/distributed_inference/data_parallel_stable_diffusion.html">Torch-TensorRT Distributed Inference</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/distributed_inference/data_parallel_gpt2.html">Torch-TensorRT Distributed Inference</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/distributed_inference/test_multinode_nccl.html">Usage</a></li>
+
+
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/distributed_inference/tensor_parallel_simple_example.html">Tensor Parallel Distributed Inference with Torch-TensorRT</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/distributed_inference/tensor_parallel_simple_example_mn.html">Tensor Parallel Distributed Inference with Torch-TensorRT (torchrun)</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/distributed_inference/test_multinode_export_save_load.html">Usage</a></li>
+
+
+</ul>
+</details></li>
+<li class="toctree-l1"><a class="reference internal" href="../indices/supported_ops.html">Operators Supported</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+  
+  <div id="rtd-footer-container"></div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="advanced_usage.html" class="nav-link">Advanced Usage</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page">Region...</li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="region-annotations-pytorch-custom-operators-and-kernels">
+<span id="execute-in-torch"></span><h1>Region annotations: PyTorch, custom operators, and kernels<a class="headerlink" href="#region-annotations-pytorch-custom-operators-and-kernels" title="Link to this heading">#</a></h1>
+<p>A region is a group of operations that you place yourself. Torch-TensorRT
+compiles the rest of the model as usual. This experimental API has three kinds
+of region:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">execute_in_torch</span></code> keeps the operations together in PyTorch, even if they
+have TensorRT converters. <code class="docutils literal notranslate"><span class="pre">backend=&quot;eager&quot;</span></code>, the default, runs them as
+PyTorch operations. <code class="docutils literal notranslate"><span class="pre">backend=&quot;inductor&quot;</span></code> compiles them with PyTorch
+Inductor.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">fused_op</span></code> replaces the operations with an existing custom operator, which
+runs in PyTorch, outside TensorRT.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> replaces the operations with a kernel you supply, which runs
+inside TensorRT. Its plugin is registered automatically.</p></li>
+</ul>
+<p>You can mark a region in two ways:</p>
+<ul class="simple">
+<li><p>Write a scope in <code class="docutils literal notranslate"><span class="pre">forward</span></code>, such as
+<code class="docutils literal notranslate"><span class="pre">with</span> <span class="pre">torch_tensorrt.region.execute_in_torch():</span></code>. The scope marks exactly
+the operations inside it.</p></li>
+<li><p>Pass rules when you compile, such as
+<code class="docutils literal notranslate"><span class="pre">regions={&quot;layers.*.mlp&quot;:</span> <span class="pre">torch_tensorrt.region.ExecuteInTorch()}</span></code>. A rule
+selects whole submodules by path, by class, or by the module object. The
+model’s source stays as it is, so rules also work for a model from a library
+and for a program that is already exported. See <a class="reference internal" href="#region-rules"><span class="std std-ref">Select submodules with rules</span></a>.</p></li>
+</ul>
+<p>Regions use private PyTorch APIs. If the installed PyTorch lacks them, every
+trace that records a region raises an error whose message starts with
+<code class="docutils literal notranslate"><span class="pre">Regions</span> <span class="pre">(execute_in_torch,</span> <span class="pre">fused_op,</span> <span class="pre">fused_kernel</span> <span class="pre">and</span> <span class="pre">regions=</span> <span class="pre">rules)</span> <span class="pre">require</span></code>.</p>
+<p>Four runnable examples cover the API: <span class="xref std std-ref">execute_in_torch_example</span>,
+<span class="xref std std-ref">fused_op_example</span>, <span class="xref std std-ref">fused_kernel_example</span> and
+<span class="xref std std-ref">region_rules_example</span>. The plugin example requires Triton &gt;=3.5 and
+TensorRT QDP support; see
+<a class="reference internal" href="../py_api/kernels.html#torch-tensorrt-kernels-py"><span class="std std-ref">the kernel API prerequisites</span></a>.</p>
+<section id="mark-a-region-and-compile">
+<h2>Mark a region and compile<a class="headerlink" href="#mark-a-region-and-compile" title="Link to this heading">#</a></h2>
+<p>This model computes <code class="docutils literal notranslate"><span class="pre">relu(x</span> <span class="pre">+</span> <span class="pre">1)</span> <span class="pre">*</span> <span class="pre">2</span></code>. Only the ReLU is marked to run in
+PyTorch. Addition and multiplication remain eligible for TensorRT.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">torch_tensorrt</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Model</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">forward</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">x</span><span class="p">):</span>
+        <span class="n">x</span> <span class="o">=</span> <span class="n">x</span> <span class="o">+</span> <span class="mi">1</span>
+        <span class="k">with</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">region</span><span class="o">.</span><span class="n">execute_in_torch</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="s2">"activation"</span><span class="p">):</span>
+            <span class="n">x</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">relu</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">x</span> <span class="o">*</span> <span class="mi">2</span>
+
+
+<span class="n">model</span> <span class="o">=</span> <span class="n">Model</span><span class="p">()</span><span class="o">.</span><span class="n">eval</span><span class="p">()</span><span class="o">.</span><span class="n">cuda</span><span class="p">()</span>
+<span class="n">x</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">randn</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="mi">16</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"cuda"</span><span class="p">)</span>
+
+<span class="n">compiled</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="p">[</span><span class="n">x</span><span class="p">],</span> <span class="n">ir</span><span class="o">=</span><span class="s2">"dynamo"</span><span class="p">,</span> <span class="n">min_block_size</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+
+<span class="k">with</span> <span class="n">torch</span><span class="o">.</span><span class="n">no_grad</span><span class="p">():</span>
+    <span class="n">torch</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_close</span><span class="p">(</span><span class="n">compiled</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">model</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>
+</pre></div>
+</div>
+<p>The execution order is:</p>
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">TensorRT</span><span class="w"> </span><span class="n">addition</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">PyTorch</span><span class="w"> </span><span class="n">ReLU</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">TensorRT</span><span class="w"> </span><span class="n">multiplication</span>
+</pre></div>
+</div>
+<p>The optional <code class="docutils literal notranslate"><span class="pre">name</span></code> labels diagnostics. During ordinary eager execution the
+scope does nothing: its body runs as ordinary code. A scope marks only the
+operations captured inside it, so it can mark one call of a module that is
+called several times; a rule selects every call.</p>
+</section>
+<section id="which-compile-paths-honor-regions">
+<span id="region-compile-paths"></span><h2>Which compile paths honor regions<a class="headerlink" href="#which-compile-paths-honor-regions" title="Link to this heading">#</a></h2>
+<p>A scope written in <code class="docutils literal notranslate"><span class="pre">forward</span></code> is recorded whenever <code class="docutils literal notranslate"><span class="pre">torch.export</span></code> traces the
+model, and whenever <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> traces it for the Torch-TensorRT backend.
+The same compile calls accept <code class="docutils literal notranslate"><span class="pre">regions=</span></code> rules.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 44.0%" />
+<col style="width: 32.0%" />
+<col style="width: 24.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>How you compile</p></th>
+<th class="head"><p>Scopes written in <code class="docutils literal notranslate"><span class="pre">forward</span></code></p></th>
+<th class="head"><p><code class="docutils literal notranslate"><span class="pre">regions=</span></code> rules</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile(model,</span> <span class="pre">ir=&quot;dynamo&quot;)</span></code>, with <code class="docutils literal notranslate"><span class="pre">strict=True</span></code> or
+the default <code class="docutils literal notranslate"><span class="pre">strict=False</span></code></p></td>
+<td><p>Honored</p></td>
+<td><p>Accepted</p></td>
+</tr>
+<tr class="row-odd"><td><p>Your own <code class="docutils literal notranslate"><span class="pre">torch.export.export</span></code> or <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.trace</span></code>,
+then <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.compile(program)</span></code> or
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile(program,</span> <span class="pre">ir=&quot;dynamo&quot;)</span></code></p></td>
+<td><p>Honored</p></td>
+<td><p>Accepted. Select by path or by class.</p></td>
+</tr>
+<tr class="row-even"><td><p>A program saved with <code class="docutils literal notranslate"><span class="pre">torch.export.save</span></code>, then loaded and compiled in
+another process</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">execute_in_torch</span></code>: honored. <code class="docutils literal notranslate"><span class="pre">fused_op</span></code>: honored once that process
+has registered the operator. <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code>: error, because the
+kernel is not saved.</p></td>
+<td><p>Accepted, <code class="docutils literal notranslate"><span class="pre">FusedKernel</span></code> included. Select by path or by class.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">torch.compile(model,</span> <span class="pre">backend=&quot;torch_tensorrt&quot;)</span></code>, or
+<code class="docutils literal notranslate"><span class="pre">backend=&quot;tensorrt&quot;</span></code></p></td>
+<td><p>Honored. Pass <code class="docutils literal notranslate"><span class="pre">dynamic=False</span></code>.</p></td>
+<td><p>Accepted as <code class="docutils literal notranslate"><span class="pre">options={&quot;regions&quot;:</span> <span class="pre">...}</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile(model,</span> <span class="pre">ir=&quot;torch_compile&quot;)</span></code></p></td>
+<td><p>Honored</p></td>
+<td><p>Accepted</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> with any other backend</p></td>
+<td><p>Ignored, with one warning</p></td>
+<td><p>Not available</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">MutableTorchTensorRTModule</span></code></p></td>
+<td><p>Error</p></td>
+<td><p>Error</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Where scopes are ignored, the body runs as ordinary code, and the operator or
+kernel given to <code class="docutils literal notranslate"><span class="pre">fused_op</span></code> or <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> is not used. Pass rules to the
+compile call, not to the trace: <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.trace(model,</span>
+<span class="pre">regions=...)</span></code> raises a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.</p>
+</section>
+<section id="compile-a-region-with-inductor">
+<h2>Compile a region with Inductor<a class="headerlink" href="#compile-a-region-with-inductor" title="Link to this heading">#</a></h2>
+<p>Set <code class="docutils literal notranslate"><span class="pre">backend=&quot;inductor&quot;</span></code> on the scope, or use
+<code class="docutils literal notranslate"><span class="pre">ExecuteInTorch(backend=&quot;inductor&quot;)</span></code> as a rule:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">region</span><span class="o">.</span><span class="n">execute_in_torch</span><span class="p">(</span><span class="n">backend</span><span class="o">=</span><span class="s2">"inductor"</span><span class="p">):</span>
+    <span class="n">x</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">relu</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The first call of the compiled model compiles the region with Inductor; later
+calls reuse it, and a <code class="docutils literal notranslate"><span class="pre">copy.deepcopy</span></code> of the model compiles it again on the
+copy’s first call. Exclude the first call from timings. Compilation errors
+reach the caller; nothing falls back to eager execution. Only <code class="docutils literal notranslate"><span class="pre">&quot;eager&quot;</span></code> and
+<code class="docutils literal notranslate"><span class="pre">&quot;inductor&quot;</span></code> are accepted: <code class="docutils literal notranslate"><span class="pre">backend</span></code> is the compiler choice, not the
+<code class="docutils literal notranslate"><span class="pre">mode</span></code> argument of <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code>.</p>
+</section>
+<section id="replace-a-region-with-a-pytorch-custom-operator">
+<h2>Replace a region with a PyTorch custom operator<a class="headerlink" href="#replace-a-region-with-a-pytorch-custom-operator" title="Link to this heading">#</a></h2>
+<p>Use <code class="docutils literal notranslate"><span class="pre">fused_op</span></code> when an existing custom operator implements the region and
+should execute through PyTorch. Register the operator and its fake
+implementation before compiling.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="nd">@torch</span><span class="o">.</span><span class="n">library</span><span class="o">.</span><span class="n">custom_op</span><span class="p">(</span><span class="s2">"region_tutorial::bias_relu_scale"</span><span class="p">,</span> <span class="n">mutates_args</span><span class="o">=</span><span class="p">())</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">bias_relu_scale</span><span class="p">(</span>
+    <span class="n">x</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">bias</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">scale</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">:</span>
+    <span class="k">return</span> <span class="n">torch</span><span class="o">.</span><span class="n">relu</span><span class="p">(</span><span class="n">x</span> <span class="o">+</span> <span class="n">bias</span><span class="p">)</span> <span class="o">*</span> <span class="n">scale</span>
+
+
+<span class="nd">@bias_relu_scale</span><span class="o">.</span><span class="n">register_fake</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">bias_relu_scale_fake</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">bias</span><span class="p">,</span> <span class="n">scale</span><span class="p">):</span>
+    <span class="k">return</span> <span class="n">torch</span><span class="o">.</span><span class="n">empty_like</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">CustomOpModel</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">forward</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">bias</span><span class="p">,</span> <span class="n">scale</span><span class="p">):</span>
+        <span class="n">x</span> <span class="o">=</span> <span class="n">x</span> <span class="o">+</span> <span class="mf">1.0</span>
+        <span class="k">with</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">region</span><span class="o">.</span><span class="n">fused_op</span><span class="p">(</span>
+            <span class="n">bias_relu_scale</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">bias</span><span class="p">,</span> <span class="n">scale</span><span class="p">),</span> <span class="n">name</span><span class="o">=</span><span class="s2">"bias_relu_scale"</span>
+        <span class="p">):</span>
+            <span class="n">x</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">relu</span><span class="p">(</span><span class="n">x</span> <span class="o">+</span> <span class="n">bias</span><span class="p">)</span> <span class="o">*</span> <span class="n">scale</span>
+        <span class="k">return</span> <span class="n">x</span> <span class="o">-</span> <span class="mf">0.5</span>
+</pre></div>
+</div>
+<p>The body is the reference calculation and runs during ordinary eager
+execution. Compilation replaces the whole body with the operator; it does not
+generate an implementation. The execution order is:</p>
+<div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">TensorRT</span><span class="w"> </span><span class="n">addition</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">PyTorch</span><span class="w"> </span><span class="n">custom</span><span class="w"> </span><span class="k">operator</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">TensorRT</span><span class="w"> </span><span class="n">subtraction</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p>The operator must be a custom operator with positional Tensor arguments and
+Tensor results, and no mutation or aliasing. Its fake implementation must
+match the shapes and dtypes the body produces.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">inputs</span></code> lists every tensor the region reads, including parameters and
+buffers, in the operator’s argument order. Compilation cannot infer the
+order from the body. Omit <code class="docutils literal notranslate"><span class="pre">inputs</span></code> only when the region reads at most one
+tensor. Outputs follow the order the body produces them.</p></li>
+<li><p>The reference body may draw random numbers, for operators that own their
+RNG behavior. <code class="docutils literal notranslate"><span class="pre">execute_in_torch</span></code> and <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> reject random
+operations.</p></li>
+<li><p>A traced program records the operator by name. The process that compiles
+the program must have registered the operator, or compilation raises a
+<code class="docutils literal notranslate"><span class="pre">RegionError</span></code> that names it.</p></li>
+</ul>
+</section>
+<section id="replace-a-region-with-a-custom-kernel-plugin">
+<h2>Replace a region with a custom-kernel plugin<a class="headerlink" href="#replace-a-region-with-a-custom-kernel-plugin" title="Link to this heading">#</a></h2>
+<p>Use <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> when you have a kernel that implements the whole region.
+For the Triton kernel and launch callbacks defined in
+<span class="xref std std-ref">fused_kernel_example</span>, the annotation is:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">region</span><span class="o">.</span><span class="n">fused_kernel</span><span class="p">(</span>
+    <span class="n">kernel</span><span class="o">=</span><span class="k">lambda</span><span class="p">:</span> <span class="n">bias_relu_scale_kernel</span><span class="p">,</span>
+    <span class="n">inputs</span><span class="o">=</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">bias</span><span class="p">,</span> <span class="n">scale</span><span class="p">),</span>
+    <span class="n">constexprs</span><span class="o">=</span><span class="p">{</span><span class="s2">"BLOCK"</span><span class="p">:</span> <span class="n">BLOCK</span><span class="p">},</span>
+    <span class="n">grid</span><span class="o">=</span><span class="n">launch_grid</span><span class="p">,</span>
+    <span class="n">extra_args_fn</span><span class="o">=</span><span class="n">kernel_extras</span><span class="p">,</span>
+<span class="p">):</span>
+    <span class="n">x</span> <span class="o">=</span> <span class="n">x</span> <span class="o">+</span> <span class="n">bias</span>
+    <span class="n">x</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">relu</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+    <span class="n">x</span> <span class="o">=</span> <span class="n">x</span> <span class="o">*</span> <span class="n">scale</span>
+</pre></div>
+</div>
+<p>Torch-TensorRT uses the body to determine the kernel’s inputs and outputs and
+registers the operator and TensorRT plugin itself. The region must become part
+of a TensorRT engine; compilation raises an error if it cannot.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">kernel</span></code> is a zero-argument function that returns a <code class="docutils literal notranslate"><span class="pre">&#64;triton.jit</span></code> kernel
+or a <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.kernels.KernelSpec</span></code> for CUDA C++. <code class="docutils literal notranslate"><span class="pre">kernel</span></code>,
+<code class="docutils literal notranslate"><span class="pre">grid</span></code> and <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> must be functions or <code class="docutils literal notranslate"><span class="pre">functools.partial</span></code>
+objects, not methods. Strict export and <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> call them outside
+the trace, so a lambda written in <code class="docutils literal notranslate"><span class="pre">forward</span></code> must refer to globals; create
+other factories in <code class="docutils literal notranslate"><span class="pre">__init__</span></code>.</p></li>
+<li><p>For Triton, the kernel’s runtime parameters are the input pointers, optional
+<code class="docutils literal notranslate"><span class="pre">i32</span></code> extras, then the output pointers. Inputs follow <code class="docutils literal notranslate"><span class="pre">inputs</span></code>; outputs
+are the tensors read after the scope, in the order the body produces them.
+A CUDA <code class="docutils literal notranslate"><span class="pre">KernelSpec</span></code> provides its own launch configuration.</p></li>
+<li><p>Inputs and outputs are static, contiguous CUDA tensors.</p></li>
+<li><p>The kernel is a Python object and is not saved with an exported program.
+Compile a program with a <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> scope in the process that exported
+it, or select the module with a <code class="docutils literal notranslate"><span class="pre">FusedKernel</span></code> rule in another process.</p></li>
+<li><p>Each compilation registers a new operator and plugin for every
+<code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> region, for the lifetime of the process.</p></li>
+<li><p>You are responsible for the kernel computing what the body computes. Compare
+the compiled model with the original on representative inputs.</p></li>
+</ul>
+<p>If you have no kernel, <code class="docutils literal notranslate"><span class="pre">generator=KernelGenerator(...)</span></code> in place of <code class="docutils literal notranslate"><span class="pre">kernel</span></code>
+has an agent write one during compilation, and checks and times what it writes
+against the body before the kernel enters the engine. See
+<span class="xref std std-ref">agentic_region_kernel_generation_example</span> and the
+<a class="reference internal" href="../py_api/region.html#torch-tensorrt-region-py"><span class="std std-ref">region API</span></a> for the search, cache and provider
+options.</p>
+</section>
+<section id="write-the-body-of-a-region">
+<span id="region-body"></span><h2>Write the body of a region<a class="headerlink" href="#write-the-body-of-a-region" title="Link to this heading">#</a></h2>
+<p>The body of a region is the code inside a scope, or the <code class="docutils literal notranslate"><span class="pre">forward</span></code> of a
+module that a rule selects. It must be tensor code that the trace can record.</p>
+<ul class="simple">
+<li><p><strong>Inputs.</strong> A region can read parameters, buffers and noncontiguous tensors,
+and inputs may share storage, such as the results of <code class="docutils literal notranslate"><span class="pre">chunk</span></code> or the
+weights of an <code class="docutils literal notranslate"><span class="pre">nn.LSTM</span></code>. <code class="docutils literal notranslate"><span class="pre">fused_op</span></code> and <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> regions receive
+a copy of an input that shares storage with an earlier one.</p></li>
+<li><p><strong>Casts.</strong> Dtype casts such as <code class="docutils literal notranslate"><span class="pre">.float()</span></code> are supported inside a region and
+on its outputs, for example to compute a normalization in fp32 within an
+fp16 model.</p></li>
+<li><p><strong>Results.</strong> A region can return several tensors. They must not share
+storage with the region’s inputs or with each other. In a scope, clone a
+view before it leaves the scope. For a module that a rule selects,
+compilation makes the copy.</p></li>
+<li><p><strong>In-place operations.</strong> An in-place operation is accepted when it writes a
+tensor that the region itself created and that nothing else reads, such as
+<code class="docutils literal notranslate"><span class="pre">nn.ReLU(inplace=True)</span></code> after a linear layer. A write to an input of the
+region raises <code class="docutils literal notranslate"><span class="pre">Mutation</span> <span class="pre">or</span> <span class="pre">effects</span> <span class="pre">inside</span> <span class="pre">regions</span> <span class="pre">are</span> <span class="pre">unsupported</span></code>.</p></li>
+<li><p><strong>Operations that return their input.</strong> Eval-mode dropout and a cast to the
+dtype a tensor already has are allowed in an <code class="docutils literal notranslate"><span class="pre">execute_in_torch</span></code> region. In
+a <code class="docutils literal notranslate"><span class="pre">fused_op</span></code> or <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> scope whose result is read afterwards,
+clone the input inside the scope first. A rule treats a tensor that the
+module hands through unchanged as the caller’s tensor.</p></li>
+<li><p><strong>Random operations.</strong> Operations that draw random numbers are supported
+only in <code class="docutils literal notranslate"><span class="pre">fused_op</span></code> regions. Eval-mode dropout draws none.</p></li>
+</ul>
+</section>
+<section id="select-submodules-with-rules">
+<span id="region-rules"></span><h2>Select submodules with rules<a class="headerlink" href="#select-submodules-with-rules" title="Link to this heading">#</a></h2>
+<p>A rule places every call of a submodule in a region when you compile. Use
+rules for a model whose source you cannot change, such as a Hugging Face
+Transformers model, and for a program that is already exported.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.region</span><span class="w"> </span><span class="kn">import</span> <span class="n">ExecuteInTorch</span><span class="p">,</span> <span class="n">FusedOp</span>
+
+
+<span class="nd">@torch</span><span class="o">.</span><span class="n">library</span><span class="o">.</span><span class="n">custom_op</span><span class="p">(</span><span class="s2">"region_tutorial::scale_norm"</span><span class="p">,</span> <span class="n">mutates_args</span><span class="o">=</span><span class="p">())</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">scale_norm</span><span class="p">(</span><span class="n">x</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">weight</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">:</span>
+    <span class="k">return</span> <span class="n">x</span> <span class="o">*</span> <span class="n">torch</span><span class="o">.</span><span class="n">rsqrt</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">pow</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">keepdim</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="o">+</span> <span class="mf">1e-6</span><span class="p">)</span> <span class="o">*</span> <span class="n">weight</span>
+
+
+<span class="nd">@scale_norm</span><span class="o">.</span><span class="n">register_fake</span>
+<span class="k">def</span><span class="w"> </span><span class="nf">scale_norm_fake</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">weight</span><span class="p">):</span>
+    <span class="k">return</span> <span class="n">torch</span><span class="o">.</span><span class="n">empty_like</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Norm</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">width</span><span class="p">):</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">weight</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Parameter</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">rand</span><span class="p">(</span><span class="n">width</span><span class="p">)</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">forward</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">x</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">x</span> <span class="o">*</span> <span class="n">torch</span><span class="o">.</span><span class="n">rsqrt</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">pow</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">keepdim</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="o">+</span> <span class="mf">1e-6</span><span class="p">)</span> <span class="o">*</span> <span class="bp">self</span><span class="o">.</span><span class="n">weight</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Block</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">width</span><span class="p">):</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">norm</span> <span class="o">=</span> <span class="n">Norm</span><span class="p">(</span><span class="n">width</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">mlp</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Sequential</span><span class="p">(</span>
+            <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Linear</span><span class="p">(</span><span class="n">width</span><span class="p">,</span> <span class="mi">2</span> <span class="o">*</span> <span class="n">width</span><span class="p">),</span>
+            <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">SiLU</span><span class="p">(),</span>
+            <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Linear</span><span class="p">(</span><span class="mi">2</span> <span class="o">*</span> <span class="n">width</span><span class="p">,</span> <span class="n">width</span><span class="p">),</span>
+        <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">forward</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">x</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">x</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">mlp</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">x</span><span class="p">))</span>
+
+
+<span class="k">class</span><span class="w"> </span><span class="nc">Layers</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">width</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span> <span class="n">depth</span><span class="o">=</span><span class="mi">2</span><span class="p">):</span>
+        <span class="nb">super</span><span class="p">()</span><span class="o">.</span><span class="fm">__init__</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">layers</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">ModuleList</span><span class="p">(</span><span class="n">Block</span><span class="p">(</span><span class="n">width</span><span class="p">)</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">depth</span><span class="p">))</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">forward</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">x</span><span class="p">):</span>
+        <span class="k">for</span> <span class="n">layer</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">layers</span><span class="p">:</span>
+            <span class="n">x</span> <span class="o">=</span> <span class="n">layer</span><span class="p">(</span><span class="n">x</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">x</span>
+
+
+<span class="n">layers</span> <span class="o">=</span> <span class="n">Layers</span><span class="p">()</span><span class="o">.</span><span class="n">eval</span><span class="p">()</span><span class="o">.</span><span class="n">cuda</span><span class="p">()</span>
+<span class="n">rules</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"layers.*.mlp"</span><span class="p">:</span> <span class="n">ExecuteInTorch</span><span class="p">(),</span>
+    <span class="n">Norm</span><span class="p">:</span> <span class="n">FusedOp</span><span class="p">(</span><span class="n">scale_norm</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="s2">"weight"</span><span class="p">]),</span>
+<span class="p">}</span>
+<span class="n">compiled</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span>
+    <span class="n">layers</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="p">[</span><span class="n">x</span><span class="p">],</span> <span class="n">ir</span><span class="o">=</span><span class="s2">"dynamo"</span><span class="p">,</span> <span class="n">min_block_size</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">regions</span><span class="o">=</span><span class="n">rules</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p>Each call of a selected module becomes one region. Here there are four: both
+<code class="docutils literal notranslate"><span class="pre">norm</span></code> modules call the operator, and both <code class="docutils literal notranslate"><span class="pre">mlp</span></code> modules run in PyTorch.
+The model must be in eval mode.</p>
+<section id="selectors">
+<h3>Selectors<a class="headerlink" href="#selectors" title="Link to this heading">#</a></h3>
+<ul class="simple">
+<li><p>A <strong>path</strong> is a name that <code class="docutils literal notranslate"><span class="pre">model.named_modules()</span></code> prints, such as
+<code class="docutils literal notranslate"><span class="pre">&quot;layers.0.mlp&quot;</span></code>. <code class="docutils literal notranslate"><span class="pre">*</span></code> stands for one name and <code class="docutils literal notranslate"><span class="pre">**</span></code> for any number of
+names, so <code class="docutils literal notranslate"><span class="pre">&quot;layers.*.mlp&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">&quot;**.mlp&quot;</span></code> both select the two <code class="docutils literal notranslate"><span class="pre">mlp</span></code>
+modules. Each name is matched as a shell pattern.</p></li>
+<li><p>A <strong>class</strong> selects every module of that class and of its subclasses.</p></li>
+<li><p>A <strong>module object</strong>, such as <code class="docutils literal notranslate"><span class="pre">layers.layers[0].mlp</span></code>, selects that module.
+Use it when you compile the <code class="docutils literal notranslate"><span class="pre">torch.nn.Module</span></code>.</p></li>
+</ul>
+<p>An exported program records each module by its path and by the name of its
+class, and holds no module objects. Select by path, or by class when the
+compiling process has imported the class.</p>
+<p>A selected module includes its children. Regions cannot nest or overlap, so
+two rules that select the same operations, and a rule over a module whose
+<code class="docutils literal notranslate"><span class="pre">forward</span></code> holds a scope, raise a <code class="docutils literal notranslate"><span class="pre">RegionCaptureError</span></code>. So does a rule that
+matches no module; its message lists some of the model’s module paths. A
+container such as a <code class="docutils literal notranslate"><span class="pre">ModuleList</span></code> is never called: select its children with
+<code class="docutils literal notranslate"><span class="pre">&quot;layers.*&quot;</span></code>.</p>
+</section>
+<section id="the-three-rules">
+<h3>The three rules<a class="headerlink" href="#the-three-rules" title="Link to this heading">#</a></h3>
+<p>Each rule is the compile-time form of one scope:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">ExecuteInTorch(backend=&quot;eager&quot;,</span> <span class="pre">name=None)</span></code> keeps the module in PyTorch.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">FusedOp(op,</span> <span class="pre">inputs=None,</span> <span class="pre">name=None)</span></code> replaces the module with a custom
+operator.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">FusedKernel(kernel,</span> <span class="pre">inputs=None,</span> <span class="pre">name=None,</span> <span class="pre">...)</span></code> replaces the module with
+a kernel inside TensorRT. It takes the options of <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code>,
+<code class="docutils literal notranslate"><span class="pre">generator</span></code> included.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">name</span></code> defaults to the module’s path.</p>
+</section>
+<section id="inputs-and-results-of-an-operator-or-kernel">
+<h3>Inputs and results of an operator or kernel<a class="headerlink" href="#inputs-and-results-of-an-operator-or-kernel" title="Link to this heading">#</a></h3>
+<p>A rule has no tensors to list, so <code class="docutils literal notranslate"><span class="pre">inputs</span></code> lists positions and names, in the
+order the operator or kernel takes its arguments:</p>
+<ul class="simple">
+<li><p>An integer is a position among the tensors that the module call receives:
+positional arguments first, then keyword arguments in the order the call
+passes them.</p></li>
+<li><p>A string names a parameter or buffer of the module, such as <code class="docutils literal notranslate"><span class="pre">&quot;weight&quot;</span></code>, or
+<code class="docutils literal notranslate"><span class="pre">&quot;proj.weight&quot;</span></code> for a parameter of its child <code class="docutils literal notranslate"><span class="pre">proj</span></code>.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">inputs=[0,</span> <span class="pre">&quot;weight&quot;]</span></code> above passes the tensor that <code class="docutils literal notranslate"><span class="pre">Norm</span></code> receives, then
+its <code class="docutils literal notranslate"><span class="pre">weight</span></code>. List every tensor the module reads; omit <code class="docutils literal notranslate"><span class="pre">inputs</span></code> only when
+the module reads one tensor. An incomplete list raises an error that names
+what to add.</p>
+<p>The operator or kernel returns what the module returns, in the order the
+module returns it.</p>
+<p>Positions and the return order need a record of how the module is called:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile(model,</span> <span class="pre">ir=&quot;dynamo&quot;,</span> <span class="pre">regions=...)</span></code> records it when
+it traces the module.</p></li>
+<li><p>A program you export yourself records it for the modules you name in
+<code class="docutils literal notranslate"><span class="pre">torch.export.export(...,</span> <span class="pre">preserve_module_call_signature=(&quot;mix&quot;,))</span></code>.</p></li>
+<li><p>Otherwise, as with <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code>, the module must receive one tensor
+from its caller and the model must read one of its results. For other
+modules compilation raises a <code class="docutils literal notranslate"><span class="pre">RegionCaptureError</span></code> instead of guessing.</p></li>
+</ul>
+</section>
+<section id="a-program-that-is-already-exported">
+<h3>A program that is already exported<a class="headerlink" href="#a-program-that-is-already-exported" title="Link to this heading">#</a></h3>
+<p>Rules also select regions in a program that was exported without any region
+code, in this process or in another one:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">export</span><span class="p">(</span><span class="n">layers</span><span class="p">,</span> <span class="p">(</span><span class="n">x</span><span class="p">,)),</span> <span class="s2">"layers.pt2"</span><span class="p">)</span>
+
+<span class="c1"># Later, or in another process:</span>
+<span class="n">program</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">load</span><span class="p">(</span><span class="s2">"layers.pt2"</span><span class="p">)</span>
+<span class="n">compiled</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">dynamo</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span>
+    <span class="n">program</span><span class="p">,</span>
+    <span class="n">inputs</span><span class="o">=</span><span class="p">[</span><span class="n">x</span><span class="p">],</span>
+    <span class="n">min_block_size</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span>
+    <span class="n">regions</span><span class="o">=</span><span class="p">{</span>
+        <span class="s2">"layers.*.mlp"</span><span class="p">:</span> <span class="n">ExecuteInTorch</span><span class="p">(),</span>
+        <span class="s2">"layers.*.norm"</span><span class="p">:</span> <span class="n">FusedOp</span><span class="p">(</span><span class="n">scale_norm</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="s2">"weight"</span><span class="p">]),</span>
+    <span class="p">},</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p>Compilation works on a copy of the program’s graph. Your <code class="docutils literal notranslate"><span class="pre">program</span></code> stays as
+it was exported, and you can compile it again with other rules.</p>
+</section>
+</section>
+<section id="use-regions-with-torch-compile">
+<span id="region-torch-compile"></span><h2>Use regions with torch.compile<a class="headerlink" href="#use-regions-with-torch-compile" title="Link to this heading">#</a></h2>
+<p>The Torch-TensorRT <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> backend honors scopes written in
+<code class="docutils literal notranslate"><span class="pre">forward</span></code>, and takes rules as a backend option. Pass <code class="docutils literal notranslate"><span class="pre">dynamic=False</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">optimized</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span>
+    <span class="n">layers</span><span class="p">,</span>
+    <span class="n">backend</span><span class="o">=</span><span class="s2">"torch_tensorrt"</span><span class="p">,</span>
+    <span class="n">dynamic</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+    <span class="n">options</span><span class="o">=</span><span class="p">{</span><span class="s2">"min_block_size"</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"regions"</span><span class="p">:</span> <span class="n">rules</span><span class="p">},</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile(layers,</span> <span class="pre">ir=&quot;torch_compile&quot;,</span> <span class="pre">regions=rules)</span></code> makes the
+same call, passes <code class="docutils literal notranslate"><span class="pre">dynamic=False</span></code> for you, and checks the rules right away.</p>
+<ul class="simple">
+<li><p><strong>Errors appear on the first call</strong>, where <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> traces and
+compiles. A region error from the backend arrives as
+<code class="docutils literal notranslate"><span class="pre">torch._dynamo.exc.BackendCompilerFailed</span></code>, whose <code class="docutils literal notranslate"><span class="pre">inner_exception</span></code> is the
+<code class="docutils literal notranslate"><span class="pre">RegionError</span></code> or <code class="docutils literal notranslate"><span class="pre">RegionCaptureError</span></code>.</p></li>
+<li><p><strong>Nothing falls back silently.</strong> If a graph with regions cannot be compiled,
+the call raises a <code class="docutils literal notranslate"><span class="pre">RegionError</span></code> instead of running the model in PyTorch
+without its regions.</p></li>
+<li><p><strong>Shapes are static.</strong> With <code class="docutils literal notranslate"><span class="pre">dynamic=False</span></code> each new input shape is
+compiled on its own. Without it, a call with a new shape raises an error
+that asks for <code class="docutils literal notranslate"><span class="pre">dynamic=False</span></code>.</p></li>
+<li><p><strong>The recompile limit.</strong> <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> compiles a model for a limited
+number of input shapes, <code class="docutils literal notranslate"><span class="pre">torch._dynamo.config.recompile_limit</span></code>, 8 by
+default. After that it logs <code class="docutils literal notranslate"><span class="pre">hit</span> <span class="pre">config.recompile_limit</span></code> and runs further
+shapes in PyTorch, without the regions and without an error. Set
+<code class="docutils literal notranslate"><span class="pre">torch._dynamo.config.fail_on_recompile_limit_hit</span> <span class="pre">=</span> <span class="pre">True</span></code> to get an error
+instead.</p></li>
+<li><p><strong>Graph breaks.</strong> A graph break between scopes is fine. A graph break inside
+a scope is an error. A rule needs the whole call of its module in one
+graph.</p></li>
+<li><p><strong>Paths start at the model you compiled.</strong> If you compile a function, such as
+<code class="docutils literal notranslate"><span class="pre">torch.compile(model.forward,</span> <span class="pre">...)</span></code>, select by class or by module object.</p></li>
+<li><p><strong>Blocks.</strong> A region inside a <code class="docutils literal notranslate"><span class="pre">torch.autocast</span></code> block, or inside a
+<code class="docutils literal notranslate"><span class="pre">torch.no_grad()</span></code> block that changes the grad mode, is rejected. Enter the
+block around the call of the compiled model, or use explicit casts.</p></li>
+</ul>
+</section>
+<section id="export-first-compile-later">
+<span id="region-export-later"></span><h2>Export first, compile later<a class="headerlink" href="#export-first-compile-later" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">torch.export.export</span></code> records the scopes written in <code class="docutils literal notranslate"><span class="pre">forward</span></code>, with
+<code class="docutils literal notranslate"><span class="pre">strict=True</span></code> or without. Compile the program whenever you want:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">program</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">export</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="p">(</span><span class="n">x</span><span class="p">,))</span>
+<span class="n">compiled</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">dynamo</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">program</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="p">[</span><span class="n">x</span><span class="p">],</span> <span class="n">min_block_size</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>The program holds two marker operators around each scope,
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt_region::begin</span></code> and <code class="docutils literal notranslate"><span class="pre">torch_tensorrt_region::end</span></code>. They do
+nothing when the program runs in PyTorch.</p>
+<p>To compile in another process, save the program with <code class="docutils literal notranslate"><span class="pre">torch.export.save</span></code>.
+In the other process, import <code class="docutils literal notranslate"><span class="pre">torch_tensorrt</span></code> before <code class="docutils literal notranslate"><span class="pre">torch.export.load</span></code>:
+the import registers the marker operators, and loading fails without it. A
+<code class="docutils literal notranslate"><span class="pre">fused_op</span></code> scope also needs its operator registered there.</p>
+<p>Do not call <code class="docutils literal notranslate"><span class="pre">program.run_decompositions()</span></code> before you compile. It rewrites
+the markers, and compilation then raises a <code class="docutils literal notranslate"><span class="pre">RegionCaptureError</span></code>.</p>
+<section id="export-for-another-tool">
+<span id="region-ignore"></span><h3>Export for another tool<a class="headerlink" href="#export-for-another-tool" title="Link to this heading">#</a></h3>
+<p>Another tool that reads exported programs may not know the markers. For
+example, <code class="docutils literal notranslate"><span class="pre">torch.onnx.export(model,</span> <span class="pre">(x,),</span> <span class="pre">dynamo=True)</span></code> fails on them. Trace
+the model inside <code class="docutils literal notranslate"><span class="pre">ignore_regions</span></code> to record its scopes as ordinary
+operations:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="k">with</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">region</span><span class="o">.</span><span class="n">ignore_regions</span><span class="p">():</span>
+    <span class="n">plain_program</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">export</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="p">(</span><span class="n">x</span><span class="p">,))</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> traces on the first call of the compiled model, so the block
+must surround that call. The block does not affect <code class="docutils literal notranslate"><span class="pre">regions=</span></code> rules.</p>
+</section>
+</section>
+<section id="limitations">
+<span id="region-limits"></span><h2>Limitations<a class="headerlink" href="#limitations" title="Link to this heading">#</a></h2>
+<p>Regions support eval-mode inference with static shapes, read-only state and
+one device per region. Each of the following raises a <code class="docutils literal notranslate"><span class="pre">RegionError</span></code> or
+<code class="docutils literal notranslate"><span class="pre">RegionCaptureError</span></code>, unless noted.</p>
+<ul class="simple">
+<li><p><strong>Dynamic shapes.</strong> A <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.Input</span></code> with a shape range, a program
+exported with <code class="docutils literal notranslate"><span class="pre">dynamic_shapes</span></code>, and <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> on a new input shape
+without <code class="docutils literal notranslate"><span class="pre">dynamic=False</span></code>.</p></li>
+<li><p><strong>Writes to buffers or inputs</strong>, anywhere in a model with a live region. A
+key-value cache kept in a buffer is such a write. Writes to a local
+temporary tensor outside a region remain supported.</p></li>
+<li><p><strong>Training mode.</strong> A model with a module in training mode, and an exported
+program that samples at random outside its regions as a training-mode model
+does.</p></li>
+<li><p><strong>Settings.</strong> <code class="docutils literal notranslate"><span class="pre">offload_module_to_cpu</span></code>, <code class="docutils literal notranslate"><span class="pre">enable_autocast</span></code>, resource
+partitioning, weight streaming, <code class="docutils literal notranslate"><span class="pre">strip_engine_weights</span></code> and
+<code class="docutils literal notranslate"><span class="pre">immutable_weights=False</span></code>. <code class="docutils literal notranslate"><span class="pre">require_full_compilation=True</span></code> conflicts
+with <code class="docutils literal notranslate"><span class="pre">execute_in_torch</span></code> and <code class="docutils literal notranslate"><span class="pre">fused_op</span></code> regions, and
+<code class="docutils literal notranslate"><span class="pre">hardware_compatible=True</span></code> with <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> regions. A dry run raises
+the same errors, except for <code class="docutils literal notranslate"><span class="pre">offload_module_to_cpu</span></code>, which a dry run turns
+off.</p></li>
+<li><p><strong>Refit.</strong> <code class="docutils literal notranslate"><span class="pre">MutableTorchTensorRTModule</span></code> and <code class="docutils literal notranslate"><span class="pre">refit_module_weights</span></code>.
+Compile the model again with the new weights.</p></li>
+<li><p><strong>Saving.</strong> <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.save</span></code> and <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.executorch.export</span></code>
+of a model compiled with regions. Save the exported program instead and
+compile it where it runs.</p></li>
+<li><p><strong>CUDA graphs.</strong> <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.runtime.enable_cudagraphs</span></code> on a model with
+<code class="docutils literal notranslate"><span class="pre">execute_in_torch</span></code> or <code class="docutils literal notranslate"><span class="pre">fused_op</span></code> regions.</p></li>
+<li><p><strong>Nesting.</strong> Nested scopes, and a region that contains or sits inside a
+construct that export captures as a higher-order operator, such as
+<code class="docutils literal notranslate"><span class="pre">torch.cond</span></code> or <code class="docutils literal notranslate"><span class="pre">torch.autocast</span></code>.</p></li>
+<li><p><strong>Complex tensors</strong> anywhere in a model with a live region.</p></li>
+<li><p><strong>Engine-only output and cross-compilation.</strong>
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.convert_method_to_trt_engine</span></code> and the Windows
+cross-compilation calls reject a model with scopes. They take no
+<code class="docutils literal notranslate"><span class="pre">regions=</span></code> option, so passing one raises a <code class="docutils literal notranslate"><span class="pre">TypeError</span></code>.</p></li>
+<li><p><strong>Decomposed programs.</strong> A program with scopes that went through
+<code class="docutils literal notranslate"><span class="pre">ExportedProgram.run_decompositions()</span></code>.</p></li>
+</ul>
+<p>Without an error: after the recompile limit of <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code>, further
+input shapes run in PyTorch without their regions (see
+<a class="reference internal" href="#region-torch-compile"><span class="std std-ref">Use regions with torch.compile</span></a>), and engine caching has no effect because it
+needs <code class="docutils literal notranslate"><span class="pre">immutable_weights=False</span></code>.</p>
+</section>
+<section id="inspect-placement">
+<h2>Inspect placement<a class="headerlink" href="#inspect-placement" title="Link to this heading">#</a></h2>
+<p>Inspect <code class="docutils literal notranslate"><span class="pre">compiled.graph</span></code> and its submodules: each
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.runtime.TorchTensorRTModule</span></code> is one TensorRT engine, and
+other calls run in PyTorch. An engine’s <code class="docutils literal notranslate"><span class="pre">get_layer_info()</span></code> lists its layers,
+including <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> plugins. The result of <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> has no
+graph to inspect; the debug log of the <code class="docutils literal notranslate"><span class="pre">torch_tensorrt</span></code> logger lists the
+module calls that rules selected, in a line that starts with
+<code class="docutils literal notranslate"><span class="pre">Region</span> <span class="pre">rules</span> <span class="pre">selected</span></code>.</p>
+<p>Each PyTorch region limits TensorRT fusion and can add engine calls around a
+small block. Measure full-model latency against the same model without
+regions.</p>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="advanced_usage.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Advanced Usage</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="huggingface/index.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">HuggingFace Models</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <div class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="visible nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#mark-a-region-and-compile">Mark a region and compile</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#which-compile-paths-honor-regions">Which compile paths honor regions</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#compile-a-region-with-inductor">Compile a region with Inductor</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#replace-a-region-with-a-pytorch-custom-operator">Replace a region with a PyTorch custom operator</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#replace-a-region-with-a-custom-kernel-plugin">Replace a region with a custom-kernel plugin</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#write-the-body-of-a-region">Write the body of a region</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#select-submodules-with-rules">Select submodules with rules</a><ul class="visible nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#selectors">Selectors</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#the-three-rules">The three rules</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#inputs-and-results-of-an-operator-or-kernel">Inputs and results of an operator or kernel</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#a-program-that-is-already-exported">A program that is already exported</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#use-regions-with-torch-compile">Use regions with torch.compile</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#export-first-compile-later">Export first, compile later</a><ul class="visible nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#export-for-another-tool">Export for another tool</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#limitations">Limitations</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#inspect-placement">Inspect placement</a></li>
+</ul>
+  </nav></div>
+
+  <div class="sidebar-secondary-item">
+
+  
+  <div class="tocsection editthispage">
+    <a href="https://github.com/pytorch/TensorRT/edit/main/docsrc/tutorials/execute_in_torch.rst">
+      <i class="fa-solid fa-pencil"></i>
+      
+      
+        
+          Edit on GitHub
+        
+      
+    </a>
+  </div>
+</div>
+
+  <div class="sidebar-secondary-item">
+
+  <div class="tocsection sourcelink">
+    <a href="../_sources/tutorials/execute_in_torch.rst.txt">
+      <i class="fa-solid fa-file-lines"></i> Show Source
+    </a>
+  </div>
+</div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script src="../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b"></script>
+<script src="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2024, NVIDIA Corporation.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>

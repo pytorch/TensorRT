@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=47320e87"></script>
+    <script src="../../_static/documentation_options.js?v=96915efa"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -432,6 +432,7 @@ document.write(`
      aria-label="Section Navigation">
   <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
   <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../execute_in_torch.html">Region annotations: PyTorch, custom operators, and kernels</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../huggingface/index.html">HuggingFace Models</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l2"><a class="reference internal" href="../huggingface/compile_hf_models.html">Compiling LLM models from Huggingface</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../_rendered_examples/dynamo/torch_compile_stable_diffusion.html">Example: Compiling Stable Diffusion with torch.compile</a></li>
@@ -683,12 +684,24 @@ The following changes always require a cache miss (engine rebuild):</p>
 <code class="docutils literal notranslate"><span class="pre">pass_through_build_failures</span></code>, etc. do <strong>not</strong> invalidate cached engines.</p>
 </section>
 <hr class="docutils" />
-<section id="lru-eviction">
-<h2>LRU Eviction<a class="headerlink" href="#lru-eviction" title="Link to this heading">#</a></h2>
+<section id="eviction">
+<h2>Eviction<a class="headerlink" href="#eviction" title="Link to this heading">#</a></h2>
 <p>When a new engine would exceed the configured <code class="docutils literal notranslate"><span class="pre">engine_cache_size</span></code>,
-<code class="docutils literal notranslate"><span class="pre">DiskEngineCache</span></code> evicts the least-recently-used entries (based on file modification
-time) until enough space is available. An engine larger than the total cache size is
-silently not cached (a warning is logged).</p>
+<code class="docutils literal notranslate"><span class="pre">DiskEngineCache</span></code> evicts the entries saved longest ago first (a lookup does not make an entry
+newer) until enough space is available. It counts and evicts only cache entries (each a folder
+holding a <code class="docutils literal notranslate"><span class="pre">blob.bin</span></code>, or the temporary file of a save), whichever process wrote them, so other
+files and folders in the cache folder are left alone. Before each save it counts the entries on
+disk again, so the entries other processes wrote to a shared folder also count against
+<code class="docutils literal notranslate"><span class="pre">engine_cache_size</span></code>. Saves are not locked against each other, so two processes that save at the
+same moment can go over it until a later save evicts again. Each blob is written to a temporary
+file and then renamed, so a lookup reads the old blob or the new one, never part of one, and an
+entry saved again becomes the newest. An entry that cannot be read is a miss, so its engine is
+built again. A subclass that overrides <code class="docutils literal notranslate"><span class="pre">clear_cache</span></code> still decides what a save evicts. An engine
+larger than the total cache size is silently not cached (a warning is logged).</p>
+<p>Cache entries are read back with <code class="docutils literal notranslate"><span class="pre">pickle</span></code>, so anyone who can write to the cache folder can run
+code in every process that uses it. Use a folder that only you, or users you trust, can write to.
+The default folder, <code class="docutils literal notranslate"><span class="pre">torch_tensorrt_engine_cache</span></code> in the system temp directory, has the same
+name for every user of the machine.</p>
 </section>
 <hr class="docutils" />
 <section id="timing-cache">
@@ -854,7 +867,7 @@ set on TRT &lt; 10.14 (different cache key), but handled automatically by TRT it
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#enabling-the-cache">Enabling the Cache</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-gets-cached">What Gets Cached</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#cache-invalidation">Cache Invalidation</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#lru-eviction">LRU Eviction</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#eviction">Eviction</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#timing-cache">Timing Cache</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#runtime-cache-tensorrt-rtx">Runtime Cache (TensorRT-RTX)</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#custom-cache-backends">Custom Cache Backends</a></li>

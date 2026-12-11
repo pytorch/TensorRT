@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=47320e87"></script>
+    <script src="../_static/documentation_options.js?v=96915efa"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -437,6 +437,7 @@ document.write(`
 <li class="toctree-l2"><a class="reference internal" href="dynamo.html">torch_tensorrt.dynamo</a></li>
 <li class="toctree-l2"><a class="reference internal" href="logging.html">torch_tensorrt.logging</a></li>
 <li class="toctree-l2"><a class="reference internal" href="runtime.html">torch_tensorrt.runtime</a></li>
+<li class="toctree-l2"><a class="reference internal" href="region.html">torch_tensorrt.region</a></li>
 <li class="toctree-l2"><a class="reference internal" href="kernels.html">torch_tensorrt.kernels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="executorch.html">torch_tensorrt.executorch</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../indices/supported_ops.html">Operators Supported</a></li>
@@ -665,6 +666,7 @@ to select device type.</p>
 <li><p><strong>kwarg_inputs</strong> (<em>dict</em><em>[</em><em>Any</em><em>, </em><em>...</em><em>]</em>) – Optional, kwarg inputs to the module forward function.</p></li>
 <li><p><strong>enabled_precisions</strong> (<em>Optional</em><em>[</em><em>Set</em><em>[</em><em>Union</em><em>[</em><em>torch.dpython:type</em><em>, </em><em>torch_tensorrt.dpython:type</em><em>]</em><em>]</em><em>]</em>) – Removed option. Dynamo and <code class="docutils literal notranslate"><span class="pre">torch_compile</span></code> reject this option; express precision in the model or use the Dynamo autocast options instead.</p></li>
 <li><p><strong>ir</strong> (<em>str</em>) – The requested strategy to compile. (Options: default - Let Torch-TensorRT decide, dynamo - torch.export, torch_compile - torch.compile)</p></li>
+<li><p><strong>regions</strong> (<em>Mapping</em>) – With <code class="docutils literal notranslate"><span class="pre">ir=&quot;dynamo&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">ir=&quot;torch_compile&quot;</span></code>, rules that place whole submodules in regions without editing their source, such as <code class="docutils literal notranslate"><span class="pre">{&quot;encoder.layers.*.mlp&quot;:</span> <span class="pre">torch_tensorrt.region.ExecuteInTorch()}</span></code>. See <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.compile</span></code>.</p></li>
 <li><p><strong>**kwargs</strong> – Additional settings for the specific requested strategy (See submodules for more info)</p></li>
 </ul>
 </dd>
@@ -786,14 +788,17 @@ to select device type.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
-<li><p><strong>module</strong> (<em>Optional</em><em>(</em><em>torch.export.ExportedProgram</em><em> | </em><em>torch.fx.GraphModule</em><em> | </em><em>CudaGraphsTorchTensorRTModule</em><em>)</em>) – Compiled Torch-TensorRT module</p></li>
+<li><p><strong>module</strong> (<em>Optional</em><em>(</em><em>torch.export.ExportedProgram</em><em> | </em><em>torch.fx.GraphModule</em><em> | </em><a class="reference internal" href="runtime.html#torch_tensorrt.runtime.TorchTensorRTModule" title="torch_tensorrt.runtime.TorchTensorRTModule"><em>TorchTensorRTModule</em></a><em> | </em><em>CudaGraphsTorchTensorRTModule</em><em>)</em>) – Compiled Torch-TensorRT module</p></li>
 <li><p><strong>inputs</strong> (<em>Union</em><em>[</em><em>torch.Tensor</em><em>, </em><a class="reference internal" href="#torch_tensorrt.Input" title="torch_tensorrt.Input"><em>Input</em></a><em>]</em>) – Torch input tensors or Input specifications</p></li>
 <li><p><strong>arg_inputs</strong> (<em>Tuple</em><em>[</em><em>Union</em><em>[</em><em>torch.Tensor</em><em>, </em><a class="reference internal" href="#torch_tensorrt.Input" title="torch_tensorrt.Input"><em>Input</em></a><em>]</em><em>, </em><em>...</em><em>]</em>) – Same as inputs. Alias for better understanding with kwarg_inputs.</p></li>
 <li><p><strong>kwarg_inputs</strong> (<em>dict</em><em>[</em><em>str</em><em>, </em><em>Union</em><em>[</em><em>torch.Tensor</em><em>, </em><a class="reference internal" href="#torch_tensorrt.Input" title="torch_tensorrt.Input"><em>Input</em></a><em>]</em><em>]</em>) – Optional, kwarg inputs to the module forward function.</p></li>
 <li><p><strong>output_format</strong> (<em>str</em>) – Format to save the model. Options include exported_program | aot_inductor | executorch.</p></li>
 <li><p><strong>retrace</strong> (<em>Optional</em><em>[</em><em>bool</em><em>]</em>) – <p>When the module type is a fx.GraphModule, this option re-exports the graph using torch.export.export(strict=False) to save it.</p>
 <p>Defaults to True, except for <code class="docutils literal notranslate"><span class="pre">output_format=&quot;executorch&quot;</span></code>, where it defaults to False:
-the compiled graph is lowered as it is, so no example inputs are needed.</p>
+the compiled graph is lowered as it is, so no example inputs are needed.
+A single TensorRT engine module, as <code class="docutils literal notranslate"><span class="pre">compile(require_full_compilation=True)</span></code>
+returns for a fully supported graph, is always retraced, so it needs example inputs.
+Give <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.Input</span></code> ranges or <code class="docutils literal notranslate"><span class="pre">dynamic_shapes</span></code> to keep its shape range.</p>
 <p>For TRT-compiled modules with dynamic shapes, both retrace=True and retrace=False are supported:</p>
 <ul>
 <li><p><strong>retrace=True</strong>: Automatically detects symbolic shape metadata in the TRT module and preserves it
@@ -868,8 +873,8 @@ not a raw <code class="docutils literal notranslate"><span class="pre">CompileSp
 <li><p><strong>kwargs</strong> – Additional format-specific kwargs. <code class="docutils literal notranslate"><span class="pre">partitioners=</span></code>,
 <code class="docutils literal notranslate"><span class="pre">compile_specs=</span></code>, <code class="docutils literal notranslate"><span class="pre">backend_config=</span></code>, <code class="docutils literal notranslate"><span class="pre">constant_methods=</span></code>,
 <code class="docutils literal notranslate"><span class="pre">transform_passes=</span></code>, <code class="docutils literal notranslate"><span class="pre">compile_config=</span></code>, <code class="docutils literal notranslate"><span class="pre">generate_etrecord=</span></code>,
-<code class="docutils literal notranslate"><span class="pre">weight_streaming_budget_per_engine=</span></code>, <code class="docutils literal notranslate"><span class="pre">zero_copy_kv=</span></code> and
-<code class="docutils literal notranslate"><span class="pre">external_engine_data=</span></code> are
+<code class="docutils literal notranslate"><span class="pre">weight_streaming_budget_per_engine=</span></code>, <code class="docutils literal notranslate"><span class="pre">zero_copy_kv=</span></code>,
+<code class="docutils literal notranslate"><span class="pre">external_engine_data=</span></code> and <code class="docutils literal notranslate"><span class="pre">engine_offload_dir=</span></code> are
 only used with <code class="docutils literal notranslate"><span class="pre">output_format=&quot;executorch&quot;</span></code>; otherwise they are
 ignored with a warning. A <code class="docutils literal notranslate"><span class="pre">CompileSpec(&quot;target_device&quot;,</span> <span class="pre">...)</span></code> in
 <code class="docutils literal notranslate"><span class="pre">compile_specs=</span></code> only labels the delegate’s inputs and outputs; each
@@ -925,7 +930,21 @@ program in a directory its own name, for example
 <code class="docutils literal notranslate"><span class="pre">external_engine_data=&quot;model&quot;</span></code> for <code class="docutils literal notranslate"><span class="pre">model.pte</span></code>. A program that also
 has a CUDA backend part needs its own directory and
 <code class="docutils literal notranslate"><span class="pre">external_engine_data=&quot;aoti_cuda_blob&quot;</span></code> instead. See
-<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">torch_tensorrt.executorch.export()</span></code>.</p></li>
+<code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">torch_tensorrt.executorch.export()</span></code>.
+<code class="docutils literal notranslate"><span class="pre">engine_offload_dir=</span></code> (default <code class="docutils literal notranslate"><span class="pre">None</span></code>, Linux only) takes a folder (<code class="docutils literal notranslate"><span class="pre">~</span></code> is
+expanded), created if missing but not its parents. Each TensorRT engine is written to a file in a
+private <code class="docutils literal notranslate"><span class="pre">torch_tensorrt_engines_*</span></code> directory inside it and streamed into the
+program from there. Each engine still passes through host memory once while it
+is written to its file, but with the C++ runtime the save no longer keeps a
+copy of every engine.
+The folder needs room for every engine at once and should be on a disk. The
+folder and every folder above it must belong to you or root, and others must not
+be able to write to them unless they have the sticky bit, as <code class="docutils literal notranslate"><span class="pre">/tmp</span></code> does.
+Otherwise the folder is refused, since another user could replace an engine file
+before the save copies it.
+The private directory is removed when the save returns or raises, and the folder and
+its other files stay; a process killed during the save can leave the directory
+behind. With <code class="docutils literal notranslate"><span class="pre">None</span></code>, each engine is copied in memory.</p></li>
 </ul>
 </dd>
 </dl>
@@ -933,7 +952,7 @@ has a CUDA backend part needs its own directory and
 
 <dl class="py function">
 <dt class="sig sig-object py" id="torch_tensorrt.compile_and_save">
-<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.</span></span><span class="sig-name descname"><span class="pre">compile_and_save</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">exported_program</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ExportedProgram</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">file_path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">PathLike</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">output_format</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Literal</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'exported_program'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'aot_inductor'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'executorch'</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'exported_program'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">arg_inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#torch_tensorrt.Input" title="torch_tensorrt._Input.Input"><span class="pre">Input</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Tensor</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">kwarg_inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">save_options</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/_compile.html#compile_and_save"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.compile_and_save" title="Link to this definition">#</a></dt>
+<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.</span></span><span class="sig-name descname"><span class="pre">compile_and_save</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">exported_program</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ExportedProgram</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">file_path</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">PathLike</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">output_format</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Literal</span><span class="p"><span class="pre">[</span></span><span class="s"><span class="pre">'exported_program'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'aot_inductor'</span></span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="s"><span class="pre">'executorch'</span></span><span class="p"><span class="pre">]</span></span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'exported_program'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">arg_inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Sequence</span><span class="p"><span class="pre">[</span></span><a class="reference internal" href="#torch_tensorrt.Input" title="torch_tensorrt._Input.Input"><span class="pre">Input</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Tensor</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">kwarg_inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">save_options</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">engine_offload_dir</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">PathLike</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Any</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/_compile.html#compile_and_save"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.compile_and_save" title="Link to this definition">#</a></dt>
 <dd><p>Compile an ExportedProgram with TensorRT and save it, keeping each engine on disk instead of in
 memory from its build to the save.</p>
 <p>Equivalent to:</p>
@@ -944,14 +963,16 @@ memory from its build to the save.</p>
 </pre></div>
 </div>
 <p>but each engine is written to a file as soon as it is built, so no built engine is held on the GPU
-or in host memory while the next ones build. With <code class="docutils literal notranslate"><span class="pre">output_format=&quot;executorch&quot;</span></code> no engine is ever
-loaded: the save streams each file into the <code class="docutils literal notranslate"><span class="pre">.pte</span></code> (or the <code class="docutils literal notranslate"><span class="pre">.ptd</span></code> with <code class="docutils literal notranslate"><span class="pre">external_engine_data</span></code>).
+or in host memory while the next ones build. With <code class="docutils literal notranslate"><span class="pre">output_format=&quot;executorch&quot;</span></code> the save streams
+each file into the <code class="docutils literal notranslate"><span class="pre">.pte</span></code> (or the <code class="docutils literal notranslate"><span class="pre">.ptd</span></code> with <code class="docutils literal notranslate"><span class="pre">external_engine_data</span></code>). It loads only an engine
+marked as needing an output allocator, one at a time, to ask TensorRT whether its outputs have
+fixed shapes.
 The other formats save each engine from a loaded one, so their engines are loaded once all of them
 are built, and their save needs as much memory as after <code class="docutils literal notranslate"><span class="pre">compile</span></code>.</p>
-<p>The files go to Torch-TensorRT’s cache directory, <code class="docutils literal notranslate"><span class="pre">torch_tensorrt_&lt;user&gt;/offloaded_engines</span></code> in the
-system temporary directory (<code class="docutils literal notranslate"><span class="pre">TMPDIR</span></code>), and are deleted when the call returns. It needs room for
-every engine at once, and must be on a disk: on a RAM-backed <code class="docutils literal notranslate"><span class="pre">tmpfs</span></code> the files take the memory this
-saves. Linux only, since Windows can’t delete a file while it is memory-mapped.</p>
+<p>The files go to a private directory, made in <code class="docutils literal notranslate"><span class="pre">engine_offload_dir</span></code> or by default in the system
+temporary directory (<code class="docutils literal notranslate"><span class="pre">TMPDIR</span></code>). Only that directory is removed, when the call returns or raises. It
+needs room for every engine at once, and must be on a disk: on a RAM-backed <code class="docutils literal notranslate"><span class="pre">tmpfs</span></code> the files take
+the memory this saves. Linux only, since Windows can’t delete a file while it is memory-mapped.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -968,6 +989,13 @@ compiled module to save it, so the save gets them too.</p></li>
 <li><p><strong>kwarg_inputs</strong> (<em>dict</em><em>[</em><em>str</em><em>, </em><em>Any</em><em>]</em>) – The program’s keyword inputs, passed on like <code class="docutils literal notranslate"><span class="pre">arg_inputs</span></code></p></li>
 <li><p><strong>save_options</strong> (<em>dict</em><em>[</em><em>str</em><em>, </em><em>Any</em><em>]</em>) – Keyword arguments for <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">torch_tensorrt.save()</span></code>, such as
 <code class="docutils literal notranslate"><span class="pre">external_engine_data</span></code> or <code class="docutils literal notranslate"><span class="pre">retrace</span></code></p></li>
+<li><p><strong>engine_offload_dir</strong> (<em>Union</em><em>[</em><em>str</em><em>, </em><em>os.PathLike</em><em>]</em>) – The folder for the engine files (<code class="docutils literal notranslate"><span class="pre">~</span></code> is expanded),
+created if missing, but not its parents, and checked before the first build. The files go to
+a private <code class="docutils literal notranslate"><span class="pre">torch_tensorrt_engines_*</span></code> directory inside it, removed when the call returns or
+raises; a process killed during the call can leave it behind. The folder and anything else
+in it stay. The folder and every folder above it must belong to you or root, and others must
+not be able to write to them unless they have the sticky bit, as <code class="docutils literal notranslate"><span class="pre">/tmp</span></code> does. Otherwise the
+folder is refused, since another user could replace an engine file before the program copies it.</p></li>
 <li><p><strong>**kwargs</strong> – Compilation settings for <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.compile()</span></code></p></li>
 </ul>
 </dd>
@@ -2005,7 +2033,8 @@ If  <code class="docutils literal notranslate"><span class="pre">self</span></co
 <h2>Submodules<a class="headerlink" href="#submodules" title="Link to this heading">#</a></h2>
 <p><a class="reference internal" href="logging.html"><span class="doc">torch_tensorrt.logging</span></a> |
 <a class="reference internal" href="dynamo.html"><span class="doc">torch_tensorrt.dynamo</span></a> |
-<a class="reference internal" href="runtime.html"><span class="doc">torch_tensorrt.runtime</span></a></p>
+<a class="reference internal" href="runtime.html"><span class="doc">torch_tensorrt.runtime</span></a> |
+<a class="reference internal" href="region.html"><span class="doc">torch_tensorrt.region</span></a></p>
 </section>
 </section>
 

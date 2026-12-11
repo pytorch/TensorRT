@@ -340,6 +340,42 @@ class UnalignedIoTest : public ::testing::Test {
     }
   }
 
+  // Records one aliased call on the buffer at `offset` into a CUDA graph, then replays it on new values twice, and
+  // checks after each replay that the update reached the caller's buffer, and the output slot unless the call
+  // elides it, as a zero-copy KV program does.
+  void record_and_replay_in_place(size_t offset, bool elide_output) {
+    SCOPED_TRACE(elide_output ? "output elided" : "output slot");
+    float* buffer = input_at(offset);
+    float* slot = elide_output ? nullptr : output_at(0);
+    // Outside a capture first, so the shapes have run.
+    ASSERT_EQ(execute_aliased(buffer, slot), Error::Ok);
+    EXPECT_EQ(handle_->cached_input_ptrs[0] != nullptr, offset != 0) << "the input took the other path";
+    // With no CallerStreamGuard, execute() runs on the per-thread stream, which this capture records.
+    ASSERT_EQ(cudaStreamBeginCapture(cudaStreamPerThread, cudaStreamCaptureModeThreadLocal), cudaSuccess);
+    const Error recorded = execute_aliased(buffer, slot);
+    cudaGraph_t graph = nullptr;
+    const cudaError_t end_err = cudaStreamEndCapture(cudaStreamPerThread, &graph);
+    ASSERT_EQ(recorded, Error::Ok) << "execute() did not record the call";
+    ASSERT_EQ(end_err, cudaSuccess) << "the call invalidated the capture: " << cudaGetErrorString(end_err);
+    cudaGraphExec_t exec = nullptr;
+    ASSERT_EQ(cudaGraphInstantiate(&exec, graph, 0), cudaSuccess);
+    for (int replay = 0; replay < 2; ++replay) {
+      SCOPED_TRACE(replay);
+      for (float& value : host_) {
+        value += 1.0f;
+      }
+      input_at(offset);
+      ASSERT_EQ(cudaGraphLaunch(exec, cudaStreamPerThread), cudaSuccess);
+      ASSERT_EQ(cudaStreamSynchronize(cudaStreamPerThread), cudaSuccess);
+      expect_applied(buffer, 1);
+      if (slot != nullptr) {
+        expect_applied(slot, 1);
+      }
+    }
+    EXPECT_EQ(cudaGraphExecDestroy(exec), cudaSuccess);
+    EXPECT_EQ(cudaGraphDestroy(graph), cudaSuccess);
+  }
+
   static std::vector<uint8_t> blob_;
   static std::vector<uint8_t> alias_blob_;
   static std::vector<uint8_t> layout_blob_;
@@ -447,6 +483,54 @@ TEST_F(UnalignedIoTest, AnUnalignedAliasedInputReceivesTheUpdateWhenItsOutputIsE
   expect_applied(buffer, 1);
   ASSERT_EQ(execute_aliased(buffer, nullptr), Error::Ok);
   expect_applied(buffer, 2);
+}
+
+// A recorded call of an engine that updates an aligned input in place writes the caller's buffer on every replay.
+TEST_F(UnalignedIoTest, AReplayUpdatesAnAlignedInPlaceInputDirectly) {
+  load(alias_blob_);
+  record_and_replay_in_place(0, false);
+  record_and_replay_in_place(0, true);
+}
+
+// For an unaligned input, every replay copies it into a staging buffer and the engine's update back out.
+TEST_F(UnalignedIoTest, AReplayCopiesTheUpdateOfAnUnalignedInPlaceInputBack) {
+  load(alias_blob_);
+  record_and_replay_in_place(kUnaligned, false);
+  record_and_replay_in_place(kUnaligned, true);
+}
+
+// Unless the GPU uses the host's page tables, a capturing call whose aliased output is threaded into a slot in
+// pageable host memory is refused before it records anything.
+TEST_F(UnalignedIoTest, ACapturingCallWithAPageableAliasedOutputIsRefused) {
+  load(alias_blob_);
+  if (handle_->pageable_host_access) {
+    GTEST_SKIP() << "this GPU reads pageable host memory directly";
+  }
+  float* buffer = input_at(0);
+  std::vector<float> slot(numel());
+  // Outside a capture first, so the shapes have run: only the refusal is left.
+  ASSERT_EQ(execute_aliased(buffer, slot.data()), Error::Ok);
+  void* captured_target = nullptr;
+  ASSERT_EQ(cudaMalloc(&captured_target, 16), cudaSuccess);
+
+  // With no CallerStreamGuard, execute() runs on the per-thread stream, which this capture records.
+  ASSERT_EQ(cudaStreamBeginCapture(cudaStreamPerThread, cudaStreamCaptureModeThreadLocal), cudaSuccess);
+  const cudaError_t memset_err = cudaMemsetAsync(captured_target, 0, 16, cudaStreamPerThread);
+  const Error refused = execute_aliased(buffer, slot.data());
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(cudaStreamPerThread, &graph);
+  size_t nodes = 0;
+  if (graph != nullptr) {
+    cudaGraphGetNodes(graph, nullptr, &nodes);
+    cudaGraphDestroy(graph);
+  }
+  cudaGetLastError();
+
+  EXPECT_EQ(memset_err, cudaSuccess);
+  EXPECT_EQ(refused, Error::NotSupported) << "execute() did not refuse a pageable aliased output while capturing";
+  EXPECT_EQ(end_err, cudaSuccess) << "the run invalidated the capture: " << cudaGetErrorString(end_err);
+  EXPECT_EQ(nodes, 1u) << "the refused run recorded work into the caller's graph";
+  EXPECT_EQ(cudaFree(captured_target), cudaSuccess);
 }
 
 } // namespace

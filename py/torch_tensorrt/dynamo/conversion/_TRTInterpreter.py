@@ -50,6 +50,7 @@ from torch_tensorrt.dynamo.conversion.converter_utils import (
     get_node_name,
     get_trt_tensor,
     makes_uint8_tensor,
+    node_dtype,
     to_torch,
     widen_uint8,
     wrap_to_uint8,
@@ -69,7 +70,6 @@ from torch_tensorrt.reporting import current_emitter
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
 _UINT8_VALUE_PICKING_OPS = {
-    torch.ops.aten.select.int,
     torch.ops.aten.index.Tensor,
     torch.ops.aten.gather.default,
 }
@@ -183,6 +183,7 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
         input_binding_names: Optional[Sequence[str]] = None,
         output_binding_names: Optional[Sequence[str]] = None,
         _debugger_config: Optional[DebuggerConfig] = None,
+        skip_conversion_validation: bool = False,
     ):
         super().__init__(module)
 
@@ -209,12 +210,16 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
         # an xdist worker), making those ops incorrectly appear as disallowed.
         CONVERTERS.set_compilation_settings(compilation_settings)
         self.validate_compile_settings()
-        missing_ops = self.validate_conversion()
-        if missing_ops:
-            warnings.warn(
-                "Interpretation will fail due to missing operations \n"
-                + "\n".join(f"{i}" for i in missing_ops)
-            )
+        # compile_module already walked CONVERTERS via get_graph_converter_support.
+        # When that count was complete under require_full_compilation, this extra
+        # get() pass cannot find missing ops; skip it.
+        if not skip_conversion_validation:
+            missing_ops = self.validate_conversion()
+            if missing_ops:
+                warnings.warn(
+                    "Interpretation will fail due to missing operations \n"
+                    + "\n".join(f"{i}" for i in missing_ops)
+                )
 
         # Optimization profiles. Profiles are an ordered list on
         # ``Input.profiles``; profile index i is built from each input's
@@ -853,7 +858,7 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
             makes_uint8_tensor(self._cur_node)
             and self._cur_node.target not in _UINT8_VALUE_PICKING_OPS
             and any(
-                getattr(arg.meta.get("val"), "dtype", None) == torch.uint8
+                node_dtype(arg) == torch.uint8
                 and isinstance(self.env.get(arg), trt.ITensor)
                 and self.env[arg].dtype != trt.uint8
                 for arg in self._cur_node.all_input_nodes
@@ -892,10 +897,15 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
             # The condition of where is not a value, so only the two values set the result type.
             first = 1 if target == torch.ops.aten.where.self else 0
             # The graph still shows a widened uint8 tensor as uint8, and a 0-d tensor as 0-d.
-            operands = [
-                arg.meta.get("val", value) if isinstance(arg, torch.fx.Node) else arg
-                for arg, value in zip(self._cur_node.args[first:], args[first:])
-            ]
+            operands = []
+            for arg, value in zip(self._cur_node.args[first:], args[first:]):
+                if isinstance(arg, torch.fx.Node):
+                    meta = arg.meta.get("tensor_meta")
+                    if "val" not in arg.meta and isinstance(meta, TensorMetadata):
+                        # Shape propagation records a tensor_meta and no val.
+                        value = torch.empty(meta.shape, dtype=meta.dtype, device="meta")
+                    arg = arg.meta.get("val", value)
+                operands.append(arg)
             # A symbolic number, such as a dynamic size, promotes as a Python number does.
             operands = [
                 {torch.SymInt: 0, torch.SymFloat: 0.0, torch.SymBool: False}.get(

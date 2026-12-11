@@ -24,7 +24,10 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     ConverterRegistry,
 )
-from torch_tensorrt.dynamo.conversion.converter_utils import makes_uint8_tensor
+from torch_tensorrt.dynamo.conversion.converter_utils import (
+    makes_uint8_tensor,
+    reads_int8_or_int16_sum,
+)
 from torch_tensorrt.dynamo.partitioning.common import (
     get_node_module_types,
     node_in_torch_executed_module,
@@ -195,6 +198,7 @@ class TorchTensorRTOperatorSupport(OperatorSupport):  # type: ignore[misc]
         self.fallback_reasons: Dict[str, Set[str]] = {}
         self.node_support: Dict[str, bool] = {}
         self.node_reasons: Dict[str, Set[str]] = {}
+        self._int8_or_int16_sums: Dict[torch.fx.Node, bool] = {}
         self.torch_executed_ops: Collection[Target] = torch_executed_ops
         self._non_target_device_cache: Dict[torch.fx.Node, bool] = {}
         self.torch_executed_modules: Collection[str] = torch_executed_modules
@@ -347,7 +351,16 @@ class TorchTensorRTOperatorSupport(OperatorSupport):  # type: ignore[misc]
     def _is_node_supported(
         self, submodules: Mapping[str, torch.nn.Module], node: torch.fx.Node
     ) -> bool:
+        from torch_tensorrt.dynamo.region_compilation import is_torch_region_node
+
         node_name = ConverterRegistry.qualified_name_or_str(node.target)
+
+        if is_torch_region_node(submodules, node):
+            self.unsupported_operators[node_name] = (
+                self.unsupported_operators.get(node_name, 0) + 1
+            )
+            self._record_fallback(node, node_name, "explicit execute_in_torch region")
+            return False
 
         settings = CONVERTERS.compilation_settings
         if settings is not None and self._is_explicit_non_target_region(
@@ -392,6 +405,16 @@ class TorchTensorRTOperatorSupport(OperatorSupport):  # type: ignore[misc]
                     self.unsupported_operators.get(node_name, 0) + 1
                 )
             self._record_fallback(node, node_name, "uint8 tensor inside the engine")
+            return False
+
+        if reads_int8_or_int16_sum(node, self._int8_or_int16_sums):
+            if not node.is_impure():
+                self.unsupported_operators[node_name] = (
+                    self.unsupported_operators.get(node_name, 0) + 1
+                )
+            self._record_fallback(
+                node, node_name, "int8 or int16 sum, product or cond input"
+            )
             return False
 
         if self._has_bf16_on_turing(node, settings):

@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="_static/documentation_options.js?v=47320e87"></script>
+    <script src="_static/documentation_options.js?v=96915efa"></script>
     <script src="_static/doctools.js?v=888ff710"></script>
     <script src="_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -616,13 +616,17 @@ document.write(`
 </li>
       <li><a href="py_api/runtime.html#torch_tensorrt.runtime.TorchTensorRTModule.enable_profiling">enable_profiling() (torch_tensorrt.runtime.TorchTensorRTModule method)</a>
 </li>
-  </ul></td>
-  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.EngineCapability">EngineCapability (class in torch_tensorrt)</a>
 </li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/logging.html#torch_tensorrt.logging.errors">errors (class in torch_tensorrt.logging)</a>
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.Input.example_tensor">example_tensor() (torch_tensorrt.Input method)</a>
+</li>
+      <li><a href="py_api/region.html#torch_tensorrt.region.execute_in_torch">execute_in_torch() (in module torch_tensorrt.region)</a>
+</li>
+      <li><a href="py_api/region.html#torch_tensorrt.region.ExecuteInTorch">ExecuteInTorch (class in torch_tensorrt.region)</a>
 </li>
       <li><a href="py_api/dynamo.html#torch_tensorrt.dynamo.export">export() (in module torch_tensorrt.dynamo)</a>
 
@@ -644,17 +648,25 @@ document.write(`
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.dtype.f64">f64 (torch_tensorrt.dtype attribute)</a>
 </li>
-  </ul></td>
-  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.dtype.f8">f8 (torch_tensorrt.dtype attribute)</a>
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.Input.format">format (torch_tensorrt.Input attribute)</a>
 </li>
+  </ul></td>
+  <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/runtime.html#torch_tensorrt.runtime.TorchTensorRTModule.forward">forward() (torch_tensorrt.runtime.TorchTensorRTModule method)</a>
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.Input.from_tensor">from_tensor() (torch_tensorrt.Input class method)</a>
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.Input.from_tensors">from_tensors() (torch_tensorrt.Input class method)</a>
+</li>
+      <li><a href="py_api/region.html#torch_tensorrt.region.fused_kernel">fused_kernel() (in module torch_tensorrt.region)</a>
+</li>
+      <li><a href="py_api/region.html#torch_tensorrt.region.fused_op">fused_op() (in module torch_tensorrt.region)</a>
+</li>
+      <li><a href="py_api/region.html#torch_tensorrt.region.FusedKernel">FusedKernel (class in torch_tensorrt.region)</a>
+</li>
+      <li><a href="py_api/region.html#torch_tensorrt.region.FusedOp">FusedOp (class in torch_tensorrt.region)</a>
 </li>
   </ul></td>
 </tr></table>
@@ -710,6 +722,8 @@ document.write(`
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.dtype.i8">i8 (torch_tensorrt.dtype attribute)</a>
 </li>
+      <li><a href="py_api/region.html#torch_tensorrt.region.ignore_regions">ignore_regions() (in module torch_tensorrt.region)</a>
+</li>
   </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/logging.html#torch_tensorrt.logging.info">info (class in torch_tensorrt.logging)</a>
@@ -725,6 +739,10 @@ document.write(`
 
 <h2 id="K">K</h2>
 <table style="width: 100%" class="indextable genindextable"><tr>
+  <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="py_api/region.html#torch_tensorrt.region.KernelGenerator">KernelGenerator (class in torch_tensorrt.region)</a>
+</li>
+  </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
       <li><a href="py_api/kernels.html#torch_tensorrt.kernels.KernelSpec">KernelSpec (class in torch_tensorrt.kernels)</a>
 </li>
@@ -769,6 +787,8 @@ document.write(`
         <li><a href="py_api/kernels.html#module-torch_tensorrt.kernels">torch_tensorrt.kernels</a>
 </li>
         <li><a href="py_api/logging.html#module-torch_tensorrt.logging">torch_tensorrt.logging</a>
+</li>
+        <li><a href="py_api/region.html#module-torch_tensorrt.region">torch_tensorrt.region</a>
 </li>
         <li><a href="py_api/runtime.html#module-torch_tensorrt.runtime">torch_tensorrt.runtime</a>
 </li>
@@ -819,9 +839,13 @@ document.write(`
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.MutableTorchTensorRTModule.refit_gm">refit_gm() (torch_tensorrt.MutableTorchTensorRTModule method)</a>
 </li>
+      <li><a href="py_api/dynamo.html#torch_tensorrt.dynamo.refit_module_weights">refit_module_weights() (in module torch_tensorrt.dynamo)</a>
+</li>
   </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
-      <li><a href="py_api/dynamo.html#torch_tensorrt.dynamo.refit_module_weights">refit_module_weights() (in module torch_tensorrt.dynamo)</a>
+      <li><a href="py_api/region.html#torch_tensorrt.region.RegionCaptureError">RegionCaptureError</a>
+</li>
+      <li><a href="py_api/region.html#torch_tensorrt.region.RegionError">RegionError</a>
 </li>
       <li><a href="py_api/runtime.html#torch_tensorrt.runtime.TorchTensorRTModule.restore_optimization_profile_state">restore_optimization_profile_state() (torch_tensorrt.runtime.TorchTensorRTModule method)</a>
 </li>
@@ -843,16 +867,18 @@ document.write(`
 </li>
       <li><a href="py_api/kernels.html#torch_tensorrt.kernels.ScalarInput">ScalarInput (class in torch_tensorrt.kernels)</a>
 </li>
+      <li><a href="py_api/region.html#torch_tensorrt.region.SearchPolicy">SearchPolicy (class in torch_tensorrt.region)</a>
+</li>
       <li><a href="py_api/runtime.html#torch_tensorrt.runtime.TorchTensorRTModule.serialized_engine">serialized_engine (torch_tensorrt.runtime.TorchTensorRTModule property)</a>
 </li>
       <li><a href="py_api/runtime.html#torch_tensorrt.runtime.set_cudagraphs_mode">set_cudagraphs_mode() (in module torch_tensorrt.runtime)</a>
 </li>
       <li><a href="py_api/torch_tensorrt.html#torch_tensorrt.MutableTorchTensorRTModule.set_expected_dynamic_shape_range">set_expected_dynamic_shape_range() (torch_tensorrt.MutableTorchTensorRTModule method)</a>
 </li>
-      <li><a href="py_api/runtime.html#torch_tensorrt.runtime.TorchTensorRTModule.set_extra_state">set_extra_state() (torch_tensorrt.runtime.TorchTensorRTModule method)</a>
-</li>
   </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="py_api/runtime.html#torch_tensorrt.runtime.TorchTensorRTModule.set_extra_state">set_extra_state() (torch_tensorrt.runtime.TorchTensorRTModule method)</a>
+</li>
       <li><a href="py_api/logging.html#torch_tensorrt.logging.set_level">set_level() (in module torch_tensorrt.logging)</a>
 </li>
       <li><a href="py_api/runtime.html#torch_tensorrt.runtime.set_multi_device_safe_mode">set_multi_device_safe_mode() (in module torch_tensorrt.runtime)</a>
@@ -924,6 +950,13 @@ document.write(`
 
       <ul>
         <li><a href="py_api/logging.html#module-torch_tensorrt.logging">module</a>
+</li>
+      </ul></li>
+      <li>
+    torch_tensorrt.region
+
+      <ul>
+        <li><a href="py_api/region.html#module-torch_tensorrt.region">module</a>
 </li>
       </ul></li>
       <li>
@@ -1309,10 +1342,10 @@ document.write(`
 </li>
       <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine14default_streamE">torch_tensorrt::core::runtime::TRTEngine::default_stream (C++ member)</a>
 </li>
-      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine11device_infoE">torch_tensorrt::core::runtime::TRTEngine::device_info (C++ member)</a>
-</li>
   </ul></td>
   <td style="width: 33%; vertical-align: top;"><ul>
+      <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine11device_infoE">torch_tensorrt::core::runtime::TRTEngine::device_info (C++ member)</a>
+</li>
       <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine19device_profile_pathE">torch_tensorrt::core::runtime::TRTEngine::device_profile_path (C++ member)</a>
 </li>
       <li><a href="_cpp_api/structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html#_CPPv4N14torch_tensorrt4core7runtime9TRTEngine17disable_profilingEv">torch_tensorrt::core::runtime::TRTEngine::disable_profiling (C++ function)</a>

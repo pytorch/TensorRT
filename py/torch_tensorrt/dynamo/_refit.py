@@ -28,11 +28,12 @@ from torch_tensorrt.dynamo.conversion._TRTInterpreter import TRTInterpreter
 from torch_tensorrt.dynamo.conversion.truncate_double import repair_double_inputs
 from torch_tensorrt.dynamo.lowering import (
     clean_up_graph_after_modifications,
-    filter_decomposition_table,
-    get_decompositions,
     post_lowering,
     pre_export_lowering,
     remove_alias_from_exported_program,
+)
+from torch_tensorrt.dynamo.lowering._export_with_decomps import (
+    maybe_run_decompositions,
 )
 from torch_tensorrt.dynamo.runtime._serialized_engine_layout import (
     ENGINE_IDX,
@@ -264,6 +265,14 @@ def refit_module_weights(
 
     assert settings is not None
 
+    from torch_tensorrt.dynamo.region_compilation import RegionError, get_region_records
+
+    if get_region_records(compiled_module):
+        raise RegionError(
+            "A model compiled with regions cannot be refitted; compile it again "
+            "with the new weights"
+        )
+
     assert (
         not settings.immutable_weights
     ), "Refitting is not enabled. Please recompile the engine with immutable_weights=False."
@@ -284,17 +293,7 @@ def refit_module_weights(
             f"Input graph should be an ExportedProgram but got type {type(new_weight_module)}"
         )
     new_weight_module = pre_export_lowering(new_weight_module, settings, refit=True)
-    new_weight_module = new_weight_module.run_decompositions(
-        filter_decomposition_table(
-            get_decompositions(
-                settings.enable_experimental_decompositions,
-                settings.decompose_attention,
-                settings.use_distributed_mode_trace,
-                use_fp32_acc=settings.use_fp32_acc,
-            ),
-            new_weight_module.graph_module,
-        )
-    )
+    new_weight_module = maybe_run_decompositions(new_weight_module, settings)
     new_weight_module = remove_alias_from_exported_program(new_weight_module)
     new_gm = new_weight_module.module()
 

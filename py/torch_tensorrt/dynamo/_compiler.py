@@ -10,7 +10,7 @@ import logging
 import operator
 import os
 import platform
-from typing import Any, Collection, Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple, Union
 
 import sympy
 import torch
@@ -61,8 +61,6 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 from torch_tensorrt.dynamo.debug._DebuggerConfig import DebuggerConfig
 from torch_tensorrt.dynamo.debug._supports_debugger import fn_supports_debugger
 from torch_tensorrt.dynamo.lowering import (
-    filter_decomposition_table,
-    get_decompositions,
     post_lowering,
     pre_export_lowering,
     remove_alias_from_exported_program,
@@ -75,6 +73,9 @@ from torch_tensorrt.dynamo.lowering._buffer_lifting import (
     hide_copyback_outputs,
     inline_lifted_buffers_into_gm,
     lift_mutated_buffers,
+)
+from torch_tensorrt.dynamo.lowering._export_with_decomps import (
+    maybe_run_decompositions,
 )
 from torch_tensorrt.dynamo.lowering.passes.reset_folded_constructors import (
     reset_folded_constructors,
@@ -174,11 +175,12 @@ def cross_compile_for_windows(
     ] = _defaults.DISABLED_CONSTANT_FOLD_EXCLUSIONS,
     attn_bias_is_causal: Union[bool, str] = _defaults.ATTN_BIAS_IS_CAUSAL,
     fold_shared_kv_attention: bool = _defaults.FOLD_SHARED_KV_ATTENTION,
+    store_repeated_constants_once: bool = _defaults.STORE_REPEATED_CONSTANTS_ONCE,
     deduplicate_weights: bool = _defaults.DEDUPLICATE_WEIGHTS,
     fallback_data_dependent_ops: bool = _defaults.FALLBACK_DATA_DEPENDENT_OPS,
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
     collapse_high_rank_permutes: bool = _defaults.COLLAPSE_HIGH_RANK_PERMUTES,
-    convert_antialiased_resize: bool = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    convert_antialiased_resize: Optional[bool] = _defaults.CONVERT_ANTIALIASED_RESIZE,
     replace_interleave_stack_with_cat: bool = _defaults.REPLACE_INTERLEAVE_STACK_WITH_CAT,
     **kwargs: Any,
 ) -> torch.fx.GraphModule:
@@ -272,11 +274,12 @@ def cross_compile_for_windows(
             Default is empty.
         attn_bias_is_causal (Union[bool, str]): Which attn_bias of efficient SDPA to replace with TensorRT's built-in causal mask, which is faster and more accurate. True: a bias proven causal, one that depends on no graph input and holds 0 on and below the diagonal and -inf (or the dtype's lowest value) above, and also a bias that cannot be proven, such as one built from an input, with a dynamic sequence length, or from a module buffer under torch.compile; you assert that it is causal. "proven": only a bias proven causal, for models whose input-built masks may not be causal, such as masks with padding. A bias that is computed and found not causal is always kept. A mask longer than 4096, or one whose check fails, is not proven: True replaces it and "proven" keeps it. False: never replace. A replaced bias is not read again, so refitting the weights it came from does not change the engine. Default is True.
         fold_shared_kv_attention (bool): For attention where all query heads share one key/value head (multi-query attention), compute it against that one head instead of the copies that Hugging Face models make for each query head. TensorRT then runs two plain matrix products instead of its fused attention kernel, which can be faster or slower depending on the GPU, so measure it. In float16 the result can round differently; use_fp32_acc=True reduces that. Only static shapes are rewritten, and scaled_dot_product_attention also needs decompose_attention=True. Both preserved matmuls and the reshape/bmm form produced by AOT tracing under torch.compile are supported for repeat_kv style graphs. In the bmm form, broadcasting a single KV head with enable_gqa=True is not folded. Default is False.
+        store_repeated_constants_once (bool): Store repeated constant data once, not once per copy. To do this, keep an expand or repeat of a constant out of constant folding when folding it would store over 1 MiB more. The engine then stores the small input once, and TensorRT makes the copies at run time. This shrinks engines that broadcast a constant over the batch, such as an attention mask or bias built from small tables. The size includes the clones, permutes, unsqueezes, expands, repeats and slices after the broadcast, since they only hand it on. Some broadcasts still fold. One that a matmul or a convolution reads folds, and so does the query, key or value of attention, because they run slower on a broadcast. One that a quantization op reads folds, because a kept int8 broadcast reaches it as int32, which TensorRT does not dequantize. So does one that a PT2E quantize or dequantize reads as its scale or zero point, which TensorRT needs as constants. One also folds when its reader has no other input that stays in the graph after folding (a graph input, for example), as with a cast, a reshape or a multiply by a number, because that reader would then run on every copy. With decompose_attention=True the attention mask usually folds for that reason, since the decomposition often inverts it or adds zeros to it first. A complex broadcast also folds when use_complex_decomposition is on, which is its default with PyTorch 2.14 or newer. A folded constant whose values repeat along a dimension, such as one of these broadcasts, is also stored as one slice along that dimension when that saves over 1 MiB, every reader is elementwise and gives an output of the same shape and strides from the slice, and the other inputs of those readers have static shapes. A refittable engine keeps the whole constant, since refitted weights may not repeat. Under torch.compile, weights and buffers are engine inputs, not constants, so this setting does not change their broadcasts. It can change speed either way, so measure it. Default is False.
         deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Default is False.
         fallback_data_dependent_ops (bool): If True, operators whose converters require a TensorRT output allocator (i.e. data-dependent output shapes, such as nonzero) are added to torch_executed_ops and run in PyTorch instead of being lowered into a TensorRT engine. This is useful when targeting runtimes that cannot consume a TensorRT output allocator. Default is False.
         fallback_pytorch_plugin_ops (bool): If True, operators whose converters insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel) run in PyTorch instead of being lowered into a TensorRT engine. An accumulating aten.index_put with one 1-D index then stays in TensorRT through TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Otherwise the operator runs in PyTorch. Use it for runtimes without PyTorch, such as the ExecuTorch TensorRT runtime. Default is False.
         collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Only static shapes are rewritten. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
-        convert_antialiased_resize (bool): Run antialiased bilinear and bicubic resize (F.interpolate with antialias=True) in TensorRT instead of PyTorch, so it does not split the graph. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
+        convert_antialiased_resize (Optional[bool]): Which antialiased resizes (F.interpolate with antialias=True) run in TensorRT instead of PyTorch, so they do not split the graph. None converts float32 bilinear downscales with at most 6 input pixels per output pixel along each axis (up to about 3x), except one that depends on another antialiased resize that converts with no convolution or torch.matmul between them, since TensorRT can fuse the two into one kernel that builds and runs slowly. It also keeps a resize in PyTorch when its output, directly or through pointwise operations, is read by anything other than the graph output, a convolution, another resize of the same kind, a Linear over the channels after permute(0, 2, 3, 1) or a matrix multiply along the height that takes the resize after permute(0, 1, 3, 2) as its left operand, since TensorRT can fuse it into a matrix multiply along the width and round differently. It converts no upscales, nothing on TensorRT-RTX, in hardware-compatible, version-compatible or Windows cross-compiled engines, or with optimization_level, tiling_optimization_level, l2_limit_for_tiling, build_route, tune_build_routes or tune_build_route_file changed from their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson Orin and H100), where it logs that once. Its output matched PyTorch's CUDA kernel bit for bit on H100, A10G and Jetson AGX Orin. True converts every bilinear and bicubic resize, float64 ones only with truncate_double=True, and computes in float32. float32 inputs can then differ from PyTorch by a few float32 roundings, enough to change a value that is rounded to an integer afterwards, and float16 and bfloat16 inputs can differ at their own precision, since PyTorch's kernel rounds its weights and its first pass to the input dtype. False keeps them all in PyTorch, as does listing the operator, such as torch.ops.aten._upsample_bilinear2d_aa.default, in torch_executed_ops; use either to get PyTorch's exact output, for example before rounding to uint8. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is None.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
         **kwargs: Any,
     Returns:
@@ -384,6 +387,7 @@ def cross_compile_for_windows(
         "disabled_constant_fold_exclusions": disabled_constant_fold_exclusions,
         "attn_bias_is_causal": attn_bias_is_causal,
         "fold_shared_kv_attention": fold_shared_kv_attention,
+        "store_repeated_constants_once": store_repeated_constants_once,
         "deduplicate_weights": deduplicate_weights,
         "fallback_data_dependent_ops": fallback_data_dependent_ops,
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
@@ -408,19 +412,12 @@ def cross_compile_for_windows(
 
     settings = CompilationSettings(**compilation_options)
     logger.info("Compilation Settings: %s\n", settings)
+    from torch_tensorrt.dynamo.region_compilation._capture import reject_region_capture
+
+    reject_region_capture(exported_program, "cross-compilation")
     stage_start(Stage.LOWERING)
     exported_program = pre_export_lowering(exported_program, settings)
-    exported_program = exported_program.run_decompositions(
-        filter_decomposition_table(
-            get_decompositions(
-                enable_experimental_decompositions,
-                decompose_attention,
-                use_distributed_mode_trace,
-                use_fp32_acc=use_fp32_acc,
-            ),
-            exported_program.graph_module,
-        )
-    )
+    exported_program = maybe_run_decompositions(exported_program, settings)
     exported_program = remove_alias_from_exported_program(exported_program)
 
     gm = exported_program.module()
@@ -539,11 +536,12 @@ def compile(
     ] = _defaults.DISABLED_CONSTANT_FOLD_EXCLUSIONS,
     attn_bias_is_causal: Union[bool, str] = _defaults.ATTN_BIAS_IS_CAUSAL,
     fold_shared_kv_attention: bool = _defaults.FOLD_SHARED_KV_ATTENTION,
+    store_repeated_constants_once: bool = _defaults.STORE_REPEATED_CONSTANTS_ONCE,
     deduplicate_weights: bool = _defaults.DEDUPLICATE_WEIGHTS,
     fallback_data_dependent_ops: bool = _defaults.FALLBACK_DATA_DEPENDENT_OPS,
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
     collapse_high_rank_permutes: bool = _defaults.COLLAPSE_HIGH_RANK_PERMUTES,
-    convert_antialiased_resize: bool = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    convert_antialiased_resize: Optional[bool] = _defaults.CONVERT_ANTIALIASED_RESIZE,
     replace_interleave_stack_with_cat: bool = _defaults.REPLACE_INTERLEAVE_STACK_WITH_CAT,
     build_route: Optional[str] = _defaults.BUILD_ROUTE,
     tune_build_routes: Optional[str] = _defaults.TUNE_BUILD_ROUTES,
@@ -557,6 +555,7 @@ def compile(
     accuracy_algorithm: str = _defaults.ACCURACY_ALGORITHM,
     accuracy_atol: float = _defaults.ACCURACY_ATOL,
     accuracy_rtol: float = _defaults.ACCURACY_RTOL,
+    regions: Optional[collections.abc.Mapping[Any, Any]] = None,
     **kwargs: Any,
 ) -> torch.fx.GraphModule:
     """Compile an ExportedProgram module for NVIDIA GPUs using TensorRT
@@ -670,11 +669,12 @@ def compile(
             Default is empty.
         attn_bias_is_causal (Union[bool, str]): Which attn_bias of efficient SDPA to replace with TensorRT's built-in causal mask, which is faster and more accurate. True: a bias proven causal, one that depends on no graph input and holds 0 on and below the diagonal and -inf (or the dtype's lowest value) above, and also a bias that cannot be proven, such as one built from an input, with a dynamic sequence length, or from a module buffer under torch.compile; you assert that it is causal. "proven": only a bias proven causal, for models whose input-built masks may not be causal, such as masks with padding. A bias that is computed and found not causal is always kept. A mask longer than 4096, or one whose check fails, is not proven: True replaces it and "proven" keeps it. False: never replace. A replaced bias is not read again, so refitting the weights it came from does not change the engine. Default is True.
         fold_shared_kv_attention (bool): For attention where all query heads share one key/value head (multi-query attention), compute it against that one head instead of the copies that Hugging Face models make for each query head. TensorRT then runs two plain matrix products instead of its fused attention kernel, which can be faster or slower depending on the GPU, so measure it. In float16 the result can round differently; use_fp32_acc=True reduces that. Only static shapes are rewritten, and scaled_dot_product_attention also needs decompose_attention=True. Both preserved matmuls and the reshape/bmm form produced by AOT tracing under torch.compile are supported for repeat_kv style graphs. In the bmm form, broadcasting a single KV head with enable_gqa=True is not folded. Default is False.
+        store_repeated_constants_once (bool): Store repeated constant data once, not once per copy. To do this, keep an expand or repeat of a constant out of constant folding when folding it would store over 1 MiB more. The engine then stores the small input once, and TensorRT makes the copies at run time. This shrinks engines that broadcast a constant over the batch, such as an attention mask or bias built from small tables. The size includes the clones, permutes, unsqueezes, expands, repeats and slices after the broadcast, since they only hand it on. Some broadcasts still fold. One that a matmul or a convolution reads folds, and so does the query, key or value of attention, because they run slower on a broadcast. One that a quantization op reads folds, because a kept int8 broadcast reaches it as int32, which TensorRT does not dequantize. So does one that a PT2E quantize or dequantize reads as its scale or zero point, which TensorRT needs as constants. One also folds when its reader has no other input that stays in the graph after folding (a graph input, for example), as with a cast, a reshape or a multiply by a number, because that reader would then run on every copy. With decompose_attention=True the attention mask usually folds for that reason, since the decomposition often inverts it or adds zeros to it first. A complex broadcast also folds when use_complex_decomposition is on, which is its default with PyTorch 2.14 or newer. A folded constant whose values repeat along a dimension, such as one of these broadcasts, is also stored as one slice along that dimension when that saves over 1 MiB, every reader is elementwise and gives an output of the same shape and strides from the slice, and the other inputs of those readers have static shapes. A refittable engine keeps the whole constant, since refitted weights may not repeat. Under torch.compile, weights and buffers are engine inputs, not constants, so this setting does not change their broadcasts. It can change speed either way, so measure it. Default is False.
         deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Default is False.
         fallback_data_dependent_ops (bool): If True, operators whose converters require a TensorRT output allocator (i.e. data-dependent output shapes, such as nonzero) are added to torch_executed_ops and run in PyTorch instead of being lowered into a TensorRT engine. This is useful when targeting runtimes that cannot consume a TensorRT output allocator. Default is False.
         fallback_pytorch_plugin_ops (bool): If True, operators whose converters insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel) run in PyTorch instead of being lowered into a TensorRT engine. An accumulating aten.index_put with one 1-D index then stays in TensorRT through TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Otherwise the operator runs in PyTorch. Use it for runtimes without PyTorch, such as the ExecuTorch TensorRT runtime. Default is False.
         collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Only static shapes are rewritten. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
-        convert_antialiased_resize (bool): Run antialiased bilinear and bicubic resize (F.interpolate with antialias=True) in TensorRT instead of PyTorch, so it does not split the graph. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
+        convert_antialiased_resize (Optional[bool]): Which antialiased resizes (F.interpolate with antialias=True) run in TensorRT instead of PyTorch, so they do not split the graph. None converts float32 bilinear downscales with at most 6 input pixels per output pixel along each axis (up to about 3x), except one that depends on another antialiased resize that converts with no convolution or torch.matmul between them, since TensorRT can fuse the two into one kernel that builds and runs slowly. It also keeps a resize in PyTorch when its output, directly or through pointwise operations, is read by anything other than the graph output, a convolution, another resize of the same kind, a Linear over the channels after permute(0, 2, 3, 1) or a matrix multiply along the height that takes the resize after permute(0, 1, 3, 2) as its left operand, since TensorRT can fuse it into a matrix multiply along the width and round differently. It converts no upscales, nothing on TensorRT-RTX, in hardware-compatible, version-compatible or Windows cross-compiled engines, or with optimization_level, tiling_optimization_level, l2_limit_for_tiling, build_route, tune_build_routes or tune_build_route_file changed from their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson Orin and H100), where it logs that once. Its output matched PyTorch's CUDA kernel bit for bit on H100, A10G and Jetson AGX Orin. True converts every bilinear and bicubic resize, float64 ones only with truncate_double=True, and computes in float32. float32 inputs can then differ from PyTorch by a few float32 roundings, enough to change a value that is rounded to an integer afterwards, and float16 and bfloat16 inputs can differ at their own precision, since PyTorch's kernel rounds its weights and its first pass to the input dtype. False keeps them all in PyTorch, as does listing the operator, such as torch.ops.aten._upsample_bilinear2d_aa.default, in torch_executed_ops; use either to get PyTorch's exact output, for example before rounding to uint8. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is None.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
         build_route (Optional[str]): TensorRT Global Performance Tuning build route string (space-separated "-knob=value" tokens). None uses the default route. This feature requires TensorRT with Global Performance Tuning enabled; currently unavailable on TensorRT-RTX / Windows.
         tune_build_routes (Optional[str]): Build-route expression for an autotuning sweep that runs each candidate in a spawned child process (e.g. "-slice_fusion=[on|off] -kgen:codegen:cuda_tile=[0|1|2|3]"). None disables tuning.
@@ -688,6 +688,7 @@ def compile(
         accuracy_algorithm (str): Loss metric: "l0", "l1", "l2", "lInf", or "cos" (lower is better).
         accuracy_atol (float): Absolute tolerance for "accuracy_algorithm="l0"".
         accuracy_rtol (float): Relative tolerance for "accuracy_algorithm="l0"".
+        regions (Optional[Mapping]): Rules that place whole submodules in regions without editing their source, keyed by module path (``"encoder.layers.*.mlp"``; ``*`` matches one name and ``**`` any number) or by module class. Each value is a ``torch_tensorrt.region.ExecuteInTorch``, ``FusedOp`` or ``FusedKernel`` rule. The program's own ``torch_tensorrt.region`` scopes are honored with or without rules. Default is None.
         **kwargs: Any,
     Returns:
         torch.fx.GraphModule: Compiled FX Module, when run it will execute via TensorRT
@@ -824,6 +825,7 @@ def compile(
         "disabled_constant_fold_exclusions": disabled_constant_fold_exclusions,
         "attn_bias_is_causal": attn_bias_is_causal,
         "fold_shared_kv_attention": fold_shared_kv_attention,
+        "store_repeated_constants_once": store_repeated_constants_once,
         "deduplicate_weights": deduplicate_weights,
         "fallback_data_dependent_ops": fallback_data_dependent_ops,
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
@@ -847,22 +849,46 @@ def compile(
     settings = CompilationSettings(**compilation_options)
 
     logger.info("Compilation Settings: %s\n", settings)
+    from torch_tensorrt.dynamo.region_compilation import (
+        check_decomposed_regions,
+        configure_region_backends,
+        has_region_markers,
+        materialize_regions,
+        select_exported_regions,
+        validate_eval_mode,
+    )
+
+    if regions or has_region_markers(exported_program.graph_module):
+        # Capture rewrites the graph: keep the caller's program as it was traced,
+        # so that it can be saved or compiled again, with other rules.
+        exported_program = _copy_program_graph(exported_program)
+        if regions:
+            select_exported_regions(exported_program, regions)
+        # Capture renames the values that recorded submodule calls refer to.
+        for entry in exported_program.module_call_graph:
+            if entry.fqn:
+                entry.signature = None
     stage_start(Stage.LOWERING)
     exported_program = pre_export_lowering(exported_program, settings)
-    exported_program = exported_program.run_decompositions(
-        filter_decomposition_table(
-            get_decompositions(
-                enable_experimental_decompositions,
-                decompose_attention,
-                use_distributed_mode_trace,
-                use_fp32_acc=use_fp32_acc,
-            ),
-            exported_program.graph_module,
-        )
-    )
+    validate_eval_mode(exported_program.graph_module)
+
+    captured = exported_program.graph_module
+    exported_program = maybe_run_decompositions(exported_program, settings)
     exported_program = remove_alias_from_exported_program(exported_program)
 
-    gm = exported_program.module()
+    check_decomposed_regions(captured, exported_program.graph_module)
+    from torch_tensorrt.dynamo.region_compilation._validation import (
+        validate_region_mutations,
+    )
+
+    validate_region_mutations(exported_program)
+    gm = materialize_regions(
+        exported_program.module(),
+        captured,
+        settings,
+        # A generated kernel is validated on the tensors these give its region.
+        example_inputs=(arg_inputs, kwarg_inputs),
+    )
     # Move the weights in the state_dict to CPU
     logger.debug("Input graph: " + str(gm.graph))
 
@@ -958,6 +984,8 @@ def compile(
     # mutation the caller cannot act on, so the compiled module keeps the arity of
     # the model it was compiled from.
     hide_copyback_outputs(trt_gm, len(_copyback_mutation_buffers))
+    if not settings.dryrun:
+        configure_region_backends(trt_gm)
     return trt_gm
 
 
@@ -1110,6 +1138,8 @@ def _build_user_symbol_bounds(
     sample_arg_inputs: Sequence[Input],
     sample_kwarg_inputs: dict[Any, Any],
     graph_signature: torch.export.graph_signature.ExportGraphSignature,
+    *,
+    engine_follows_export: bool = True,
 ) -> Dict[sympy.Symbol, Tuple[int, int]]:
     """Map ``sympy.Symbol -> (min, max)`` from dynamic ``Input``s, used to
     fill ``Dim.DYNAMIC`` upper bounds without mutating ``ShapeEnv``.
@@ -1118,7 +1148,11 @@ def _build_user_symbol_bounds(
     ``user_min < exp_min`` raise (TRT would reject those shapes at runtime);
     a strict subset narrows the engine profile to the user's bounds (info
     log only); the ``user_min=1, exp_min=2`` case warns -- it's PyTorch's
-    0/1 specialization artifact, not a user error.
+    0/1 specialization artifact, not a user error. When
+    ``engine_follows_export`` is False, for callers whose engine takes the
+    ``Input`` range as given, nothing raises: a wrong number of dimensions, a range
+    past the exported one or a range on a static dimension only warns, and the
+    1->2 case is silent.
     """
     # ep.module() strips lifted params/buffers from the graph, so all_placeholders
     # only contains USER_INPUT nodes, but graph_signature.input_specs still lists
@@ -1166,22 +1200,35 @@ def _build_user_symbol_bounds(
         max_shape = inp.shape["max_shape"]
 
         if len(fake_val.size()) != len(min_shape):
-            raise ValueError(
+            rank_mismatch = (
                 f"Input '{node.target}' has {len(fake_val.size())} dimensions in "
                 f"the exported program, but the provided Input specifies "
                 f"{len(min_shape)} dimensions. Ensure Input.min_shape, "
                 f"Input.opt_shape, and Input.max_shape each have "
                 f"{len(fake_val.size())} entries."
             )
+            if not engine_follows_export:
+                logger.warning(rank_mismatch)
+                continue
+            raise ValueError(rank_mismatch)
 
         for d, dim in enumerate(fake_val.size()):
             if not isinstance(dim, torch.SymInt):
                 if min_shape[d] != dim or max_shape[d] != dim:
-                    raise ValueError(
+                    static_mismatch = (
                         f"Input '{node.target}' dim {d} is static (size={int(dim)}) "
                         f"in the exported program, but the provided Input has "
-                        f"min_shape[{d}]={min_shape[d]}, max_shape[{d}]={max_shape[d]}. "
-                        f"Static dimensions must be fixed."
+                        f"min_shape[{d}]={min_shape[d]}, max_shape[{d}]={max_shape[d]}."
+                    )
+                    if not engine_follows_export:
+                        logger.warning(
+                            "%s The program was exported for this size only, so the "
+                            "engine may reject other sizes or give wrong results.",
+                            static_mismatch,
+                        )
+                        continue
+                    raise ValueError(
+                        f"{static_mismatch} Static dimensions must be fixed."
                     )
                 continue
             expr = dim.node.expr
@@ -1197,17 +1244,21 @@ def _build_user_symbol_bounds(
                     expr,
                 )
                 continue
-            if expr in user_symbol_bounds:
-                continue
             user_min = int(min_shape[d])
             user_max = int(max_shape[d])
-            user_symbol_bounds[expr] = (user_min, user_max)
-            logger.debug(
-                "Recorded user-supplied bounds for %s: [%d, %d]",
-                expr,
-                user_min,
-                user_max,
-            )
+            if expr in user_symbol_bounds:
+                # The engine takes the first range given for a shared size. Without
+                # engine_follows_export it takes each Input's range, so check each one.
+                if engine_follows_export:
+                    continue
+            else:
+                user_symbol_bounds[expr] = (user_min, user_max)
+                logger.debug(
+                    "Recorded user-supplied bounds for %s: [%d, %d]",
+                    expr,
+                    user_min,
+                    user_max,
+                )
 
             # The exported program may already bound this symbol to a finite
             # range (e.g. Dim("batch", min=10, max=20)). The compiled TRT
@@ -1243,6 +1294,15 @@ def _build_user_symbol_bounds(
                 f"exported program range [{exp_min}, {exp_max}]."
             )
 
+            below_min = user_min < exp_min and not (user_min == 1 and exp_min == 2)
+            if not engine_follows_export and (user_max > exp_max or below_min):
+                logger.warning(
+                    "%s The program was exported for this range only, so the "
+                    "engine may give wrong results outside it.",
+                    mismatch,
+                )
+                continue
+
             if user_max > exp_max:
                 raise ValueError(
                     f"{mismatch} Input.max_shape ({user_max}) exceeds the "
@@ -1257,13 +1317,14 @@ def _build_user_symbol_bounds(
             if user_min < exp_min:
                 # 1->2 is the 0/1 specialization artifact, not a user error.
                 if user_min == 1 and exp_min == 2:
-                    logger.warning(
-                        "%s Input.min_shape=1 but the exported program's min "
-                        "is 2 (PyTorch 0/1 specialization -- Dim(min=1) is "
-                        "recorded as min=2). The compiled engine's min will "
-                        "be 2.",
-                        mismatch,
-                    )
+                    if engine_follows_export:
+                        logger.warning(
+                            "%s Input.min_shape=1 but the exported program's min "
+                            "is 2 (PyTorch 0/1 specialization -- Dim(min=1) is "
+                            "recorded as min=2). The compiled engine's min will "
+                            "be 2.",
+                            mismatch,
+                        )
                     continue
                 raise ValueError(
                     f"{mismatch} Input.min_shape ({user_min}) is below the "
@@ -1313,6 +1374,25 @@ def _placeholders_are_engine_bindings(gm: torch.fx.GraphModule) -> bool:
     return True
 
 
+def _copy_program_graph(exported_program: ExportedProgram) -> ExportedProgram:
+    """Copy a program's graph and signature; the copy shares the weights."""
+    graph_module = copy.deepcopy(exported_program.graph_module)
+    # Copying renames a node called like a builtin, such as the ``input`` of
+    # nn.Sequential, and the signature refers to nodes by name.
+    renamed = False
+    for original, copied in zip(exported_program.graph.nodes, graph_module.graph.nodes):
+        if copied.name != original.name:
+            copied.name = original.name
+            if copied.op == "placeholder":
+                copied.target = original.target
+            renamed = True
+    if renamed:
+        graph_module.recompile()
+    return exported_program._update(
+        graph_module, copy.deepcopy(exported_program.graph_signature)
+    )
+
+
 @with_compiler_lock  # type: ignore[misc]
 # Register the original function so Debugger can update its keyword defaults.
 @fn_supports_debugger  # type: ignore[misc]
@@ -1339,6 +1419,18 @@ def compile_module(
     Returns:
         Compiled FX GraphModule
     """
+    from torch_tensorrt.dynamo.region_compilation import (
+        assert_no_unresolved_regions,
+        attach_region_records,
+        audit_region_placement,
+        get_region_records,
+        is_torch_region_node,
+    )
+    from torch_tensorrt.dynamo.region_compilation._types import REGION_META_KEY
+
+    assert_no_unresolved_regions(gm)
+    region_records = get_region_records(gm)
+
     if any(v.requires_grad for v in gm.state_dict().values()):
         logger.warning(
             "The model may be in training mode, which may affect the performance of the compiled model!"
@@ -1377,6 +1469,9 @@ def compile_module(
         partitioning.get_graph_converter_support_overview(
             gm, settings.torch_executed_ops, settings.torch_executed_modules
         )
+    )
+    skip_conversion_validation = (
+        settings.require_full_compilation and num_supported_ops == total_ops
     )
 
     dryrun_tracker.total_ops_in_graph = total_ops
@@ -1436,6 +1531,9 @@ def compile_module(
         if settings.offload_module_to_cpu:
             pin_torch_executed_state(gm, to_torch_device(settings.device))
         restore_reshape(gm)
+        audit_region_placement(
+            gm, region_records, require_plugins_in_trt=not settings.dryrun
+        )
         return gm
     else:
         logger.debug(
@@ -1479,7 +1577,9 @@ def compile_module(
 
     # Every computational op is TRT-legal: skip AccNodesFinder / tag / split and
     # convert the lowered graph as a single engine. Mixed graphs still partition, and so does
-    # compile_and_save, since save() takes the partitioned GraphModule, not a bare engine module.
+    # compile_and_save, for every format, since the compile does not know the format: its
+    # ExecuTorch save lowers the GraphModule as it is, with no example inputs, while save() can
+    # only retrace a bare engine module from inputs.
     # Graphs with non-tensor inputs (Flux `return_dict`) also partition, since those inputs
     # cannot be engine bindings.
     if (
@@ -1488,6 +1588,7 @@ def compile_module(
         and not settings.enable_resource_partitioning
         and not defer_engine_setup_to_load()
         and _placeholders_are_engine_bindings(gm)
+        and not region_records
     ):
         logger.info(
             "require_full_compilation + full operator support: "
@@ -1524,12 +1625,14 @@ def compile_module(
             user_symbol_bounds=user_symbol_bounds,
             example_tensors=False,
         )
-        read: Set[int] = set()
+        release = None
         if weight_releaser is not None:
             weight_releaser.count_readers([gm])
             if weight_releaser.release_unread_storages():
                 release_host_and_device_memory()
-            read = set(weight_storages(gm))
+            release = weight_releaser.release_once_built(
+                set(weight_storages(gm)), "_run_on_acc_0"
+            )
         record_partition_inputs("_run_on_acc_0", convert_inputs)
         with report_released_weights_on_failure(weight_releaser, "_run_on_acc_0"):
             trt_module = build_engine_with_reporting(
@@ -1539,14 +1642,16 @@ def compile_module(
                 settings=settings,
                 name="_run_on_acc_0",
                 engine_cache=engine_cache,
+                skip_conversion_validation=skip_conversion_validation,
+                release_weights=release,
             )
-        if (
-            weight_releaser is not None
-            and weight_releaser.release_storages_after_build(read, "_run_on_acc_0")
-        ):
-            release_host_and_device_memory()
-        if set_up_deferred_engines:
-            trt_module.setup_engine()
+            # Releases if conversion did not (tuning sweep, cache hit with strip_engine_weights=True).
+            if release is not None and release():
+                release_host_and_device_memory()
+            if set_up_deferred_engines:
+                trt_module.setup_engine()
+        # save() rebuilds the model's output structure from it, which the engine does not keep.
+        trt_module._out_spec = getattr(gm, "_out_spec", None)
         return trt_module
 
     # Store the original input spec for later use
@@ -1630,6 +1735,10 @@ def compile_module(
             analysis_source, partitioned_module, op_support, settings
         )
     del analysis_source
+    attach_region_records(partitioned_module, region_records)
+    audit_region_placement(
+        partitioned_module, region_records, require_plugins_in_trt=not settings.dryrun
+    )
 
     dryrun_tracker.unsupported_ops = supported_ops.fallback_operators
 
@@ -1705,14 +1814,23 @@ def compile_module(
             if attr.startswith("_frozen_param") and attr not in still_read:
                 delattr(gm, attr)
 
+    torch_region_children = {
+        str(node.target)
+        for node in partitioned_module.graph.nodes
+        if is_torch_region_node(partitioned_module, node)
+    }
     for name, _ in partitioned_module.named_children():
         submodule = getattr(partitioned_module, name)
         # filter on the GraphModule
         if not isinstance(submodule, torch.fx.graph_module.GraphModule):
             continue
         # Criteria for a module to be convertible to TRT
-        if settings.use_fast_partitioner and "_run_on_acc" not in name:
-            dryrun_tracker.to_run_in_torch.extend(parse_non_trt_nodes(submodule))
+        if (
+            settings.use_fast_partitioner and "_run_on_acc" not in name
+        ) or name in torch_region_children:
+            # The global partitioner's parent already reports its region calls.
+            if name not in torch_region_children:
+                dryrun_tracker.to_run_in_torch.extend(parse_non_trt_nodes(submodule))
             logger.debug(
                 "Submodule in PyTorch: %s\n %s",
                 str(name),
@@ -1801,10 +1919,12 @@ def compile_module(
         if not settings.dryrun:
             # Collected before conversion, which deletes the submodule's frozen parameters. Only the keys:
             # holding the storages would keep those frozen parameters alive after conversion frees them.
-            read = (
-                set(weight_storages(submodule))
+            release = (
+                weight_releaser.release_once_built(
+                    set(weight_storages(submodule)), name
+                )
                 if weight_releaser is not None
-                else set()
+                else None
             )
             with report_released_weights_on_failure(weight_releaser, name):
                 trt_module = build_engine_with_reporting(
@@ -1814,24 +1934,31 @@ def compile_module(
                     settings=settings,
                     name=name,
                     engine_cache=engine_cache,
+                    skip_conversion_validation=skip_conversion_validation,
+                    release_weights=release,
                 )
-
-            if (
-                (settings.lazy_engine_init or defer_engine_setup_to_load())
-                and _debugger_config
-                and (
-                    _debugger_config.save_engine_profile
-                    or _debugger_config.save_layer_info
-                )
-            ):
-                # Profiling and layer info need the engine.
-                trt_module.setup_engine()
+                # Releases if conversion did not (tuning sweep, cache hit with strip_engine_weights=True).
+                if release is not None and release():
+                    release_host_and_device_memory()
+                if (
+                    (settings.lazy_engine_init or defer_engine_setup_to_load())
+                    and _debugger_config
+                    and (
+                        _debugger_config.save_engine_profile
+                        or _debugger_config.save_layer_info
+                    )
+                ):
+                    # Profiling and layer info need the engine.
+                    trt_module.setup_engine()
             trt_modules[name] = trt_module
-            if (
-                weight_releaser is not None
-                and weight_releaser.release_storages_after_build(read, name)
-            ):
-                release_host_and_device_memory()
+            plugin_ids = tuple(
+                node.meta[REGION_META_KEY]["id"]
+                for node in submodule.graph.nodes
+                if node.op == "call_function"
+                and node.meta.get(REGION_META_KEY, {}).get("route") == "plugin"
+            )
+            if plugin_ids:
+                trt_module._torch_tensorrt_plugin_regions = plugin_ids
 
             if _debugger_config:
                 if _debugger_config.save_engine_profile:
@@ -1877,7 +2004,8 @@ def compile_module(
         setattr(partitioned_module, name, trt_module)
         if set_up_deferred_engines:
             trt_module = getattr(partitioned_module, name)
-            trt_module.setup_engine()
+            with report_released_weights_on_failure(weight_releaser, name):
+                trt_module.setup_engine()
 
     # compile() offloaded gm before this call, so the state that runs in PyTorch must go
     # back to the device: the PyTorch nodes the global partitioner leaves in this graph,
@@ -2146,10 +2274,11 @@ def convert_exported_program_to_serialized_trt_engine(
     ] = _defaults.DISABLED_CONSTANT_FOLD_EXCLUSIONS,
     attn_bias_is_causal: Union[bool, str] = _defaults.ATTN_BIAS_IS_CAUSAL,
     fold_shared_kv_attention: bool = _defaults.FOLD_SHARED_KV_ATTENTION,
+    store_repeated_constants_once: bool = _defaults.STORE_REPEATED_CONSTANTS_ONCE,
     deduplicate_weights: bool = _defaults.DEDUPLICATE_WEIGHTS,
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
     collapse_high_rank_permutes: bool = _defaults.COLLAPSE_HIGH_RANK_PERMUTES,
-    convert_antialiased_resize: bool = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    convert_antialiased_resize: Optional[bool] = _defaults.CONVERT_ANTIALIASED_RESIZE,
     replace_interleave_stack_with_cat: bool = _defaults.REPLACE_INTERLEAVE_STACK_WITH_CAT,
     lift_mutable_buffers: bool = False,
     arg_input_binding_names: Any = None,
@@ -2264,10 +2393,11 @@ def convert_exported_program_to_serialized_trt_engine(
             Default is empty.
         attn_bias_is_causal (Union[bool, str]): Which attn_bias of efficient SDPA to replace with TensorRT's built-in causal mask, which is faster and more accurate. True: a bias proven causal, one that depends on no graph input and holds 0 on and below the diagonal and -inf (or the dtype's lowest value) above, and also a bias that cannot be proven, such as one built from an input, with a dynamic sequence length, or from a module buffer under torch.compile; you assert that it is causal. "proven": only a bias proven causal, for models whose input-built masks may not be causal, such as masks with padding. A bias that is computed and found not causal is always kept. A mask longer than 4096, or one whose check fails, is not proven: True replaces it and "proven" keeps it. False: never replace. A replaced bias is not read again, so refitting the weights it came from does not change the engine. Default is True.
         fold_shared_kv_attention (bool): For attention where all query heads share one key/value head (multi-query attention), compute it against that one head instead of the copies that Hugging Face models make for each query head. TensorRT then runs two plain matrix products instead of its fused attention kernel, which can be faster or slower depending on the GPU, so measure it. In float16 the result can round differently; use_fp32_acc=True reduces that. Only static shapes are rewritten, and scaled_dot_product_attention also needs decompose_attention=True. Both preserved matmuls and the reshape/bmm form produced by AOT tracing under torch.compile are supported for repeat_kv style graphs. In the bmm form, broadcasting a single KV head with enable_gqa=True is not folded. Default is False.
+        store_repeated_constants_once (bool): Store repeated constant data once, not once per copy. To do this, keep an expand or repeat of a constant out of constant folding when folding it would store over 1 MiB more. The engine then stores the small input once, and TensorRT makes the copies at run time. This shrinks engines that broadcast a constant over the batch, such as an attention mask or bias built from small tables. The size includes the clones, permutes, unsqueezes, expands, repeats and slices after the broadcast, since they only hand it on. Some broadcasts still fold. One that a matmul or a convolution reads folds, and so does the query, key or value of attention, because they run slower on a broadcast. One that a quantization op reads folds, because a kept int8 broadcast reaches it as int32, which TensorRT does not dequantize. So does one that a PT2E quantize or dequantize reads as its scale or zero point, which TensorRT needs as constants. One also folds when its reader has no other input that stays in the graph after folding (a graph input, for example), as with a cast, a reshape or a multiply by a number, because that reader would then run on every copy. With decompose_attention=True the attention mask usually folds for that reason, since the decomposition often inverts it or adds zeros to it first. A complex broadcast also folds when use_complex_decomposition is on, which is its default with PyTorch 2.14 or newer. A folded constant whose values repeat along a dimension, such as one of these broadcasts, is also stored as one slice along that dimension when that saves over 1 MiB, every reader is elementwise and gives an output of the same shape and strides from the slice, and the other inputs of those readers have static shapes. A refittable engine keeps the whole constant, since refitted weights may not repeat. Under torch.compile, weights and buffers are engine inputs, not constants, so this setting does not change their broadcasts. It can change speed either way, so measure it. Default is False.
         deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Default is False.
         fallback_pytorch_plugin_ops (bool): If True, skip converters that insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel), so the engine runs without PyTorch. This function builds one engine for the whole program, so an operator that only such a converter supports fails to convert. An accumulating aten.index_put with one 1-D index then uses TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Default is False.
         collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. This function builds one engine, so without the rewrite such a chain makes the conversion fail. Only static shapes are rewritten. A large engine can need much more time and memory to build and to run, so measure it. Default is False.
-        convert_antialiased_resize (bool): Convert antialiased bilinear and bicubic resize (F.interpolate with antialias=True) to TensorRT. This function builds one engine, so without this setting such a resize makes the conversion fail. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
+        convert_antialiased_resize (Optional[bool]): Which antialiased resizes (F.interpolate with antialias=True) convert to TensorRT. None converts float32 bilinear downscales with at most 6 input pixels per output pixel along each axis (up to about 3x), except one that depends on another antialiased resize that converts with no convolution or torch.matmul between them, since TensorRT can fuse the two into one kernel that builds and runs slowly. It also does not convert a resize when its output, directly or through pointwise operations, is read by anything other than the graph output, a convolution, another resize of the same kind, a Linear over the channels after permute(0, 2, 3, 1) or a matrix multiply along the height that takes the resize after permute(0, 1, 3, 2) as its left operand, since TensorRT can fuse it into a matrix multiply along the width and round differently. It converts no upscales, nothing on TensorRT-RTX, in hardware-compatible, version-compatible or Windows cross-compiled engines, or with optimization_level, tiling_optimization_level, l2_limit_for_tiling, build_route, tune_build_routes or tune_build_route_file changed from their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson Orin and H100), where it logs that once. Its output matched PyTorch's CUDA kernel bit for bit on H100, A10G and Jetson AGX Orin. True converts every bilinear and bicubic resize, float64 ones only with truncate_double=True, and computes in float32. float32 inputs can then differ from PyTorch by a few float32 roundings, enough to change a value that is rounded to an integer afterwards, and float16 and bfloat16 inputs can differ at their own precision, since PyTorch's kernel rounds its weights and its first pass to the input dtype. False converts none. This function builds one engine, so a resize that is not converted makes the conversion fail. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is None.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
         **kwargs: Any,
     Returns:
@@ -2382,6 +2512,7 @@ def convert_exported_program_to_serialized_trt_engine(
         "disabled_constant_fold_exclusions": disabled_constant_fold_exclusions,
         "attn_bias_is_causal": attn_bias_is_causal,
         "fold_shared_kv_attention": fold_shared_kv_attention,
+        "store_repeated_constants_once": store_repeated_constants_once,
         "deduplicate_weights": deduplicate_weights,
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
         "collapse_high_rank_permutes": collapse_high_rank_permutes,
@@ -2391,23 +2522,26 @@ def convert_exported_program_to_serialized_trt_engine(
 
     settings = CompilationSettings(**compilation_options)
     logger.info("Compilation Settings: %s\n", settings)
+    from torch_tensorrt.dynamo.region_compilation._capture import reject_region_capture
+
+    reject_region_capture(exported_program, "serialized-engine-only output")
     exported_program = pre_export_lowering(exported_program, settings)
-    exported_program = exported_program.run_decompositions(
-        filter_decomposition_table(
-            get_decompositions(
-                enable_experimental_decompositions,
-                decompose_attention,
-                use_distributed_mode_trace,
-                use_fp32_acc=use_fp32_acc,
-            ),
-            exported_program.graph_module,
-        )
-    )
+    exported_program = maybe_run_decompositions(exported_program, settings)
     exported_program = remove_alias_from_exported_program(exported_program)
 
     gm = exported_program.module()
     # Move the weights in the state_dict to CPU
     logger.debug("Input graph: " + str(gm.graph))
+
+    # compile() refuses input specs that do not fit the exported program. They only
+    # warn here, since some graphs work with them.
+    _build_user_symbol_bounds(
+        gm,
+        trt_arg_inputs,
+        trt_kwarg_inputs or {},
+        exported_program.graph_signature,
+        engine_follows_export=False,
+    )
 
     # Optional: lift mutated module buffers from get_attr to placeholder so the
     # engine treats them as input bindings (enabling KV-cache aliasing for

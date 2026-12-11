@@ -9,16 +9,13 @@ from typing import Any, Dict, Iterator, Optional, Set, Tuple
 import torch
 from torch_tensorrt._utils import sanitized_torch_version
 from torch_tensorrt.dynamo._settings import CompilationSettings
-from torch_tensorrt.dynamo.lowering.constant_fold_exclusions import (
-    CONSTANT_FOLD_EXCLUSION_META_KEY,
-)
+from torch_tensorrt.dynamo.lowering.constant_fold_exclusions import _core
 from torch_tensorrt.dynamo.lowering.passes.pass_utils import (
     clean_up_graph_after_modifications,
 )
 from torch_tensorrt.dynamo.lowering.passes.reset_folded_constructors import (
     FOLDED_CONSTRUCTOR_META,
     FOLDED_WITHOUT_PARAMETERS_META,
-    _aliases_input,
     _storage_escapes,
 )
 
@@ -38,6 +35,8 @@ logger = logging.getLogger(__name__)
 # Do NOT skip materialized folds (e.g. VLA position embedding outputs) — those
 # can be required for TRT legality (int64 indices never reach the converter).
 _MAX_CONSTANT_FOLD_BYTES = 1 << 20  # 1 MiB
+
+_SAME_SIZE_INTEGER = {1: torch.int8, 2: torch.int16, 4: torch.int32, 8: torch.int64}
 
 # Only skip installing aliased folds whose converters are verified to accept
 # constant inputs. Unknown operations retain the established install behavior.
@@ -120,7 +119,7 @@ def constant_fold(
     # For TRT INetwork construction the constants are moved to CPU in get_attr call.
     skipped_alias = 0
     # Repeats of an op share the tensor folded first, so install it only once.
-    installed: Dict[int, torch.fx.Node] = {}
+    installed: Dict[Tuple[int, bool], torch.fx.Node] = {}
     # Whether each value reads a parameter, in one pass in graph order, which puts a node's inputs
     # before it. The constant installed for a value that reads none inherits the mark from its meta.
     parameters = {name for name, _ in gm.named_parameters(remove_duplicate=False)}
@@ -160,20 +159,41 @@ def constant_fold(
                 )
                 continue
 
-        shared = installed.get(id(constant))
+        source = None
+        # Comparing values reads the whole constant, so the cheap reader check goes first.
+        # Refitted weights may not repeat, so a refittable engine stores them whole.
+        if (
+            settings.store_repeated_constants_once
+            and settings.immutable_weights
+            and not _storage_escapes(node)
+            and all(
+                torch.Tag.pointwise in getattr(user.target, "tags", ())
+                for user in node.users
+            )
+        ):
+            source = _repeated_source(constant)
+            if source is not None and not all(
+                _broadcasts_from(user, node, source) for user in node.users
+            ):
+                source = None
+        key = (id(constant), source is not None)
+        shared = installed.get(key)
         if shared is not None:
             node.replace_all_uses_with(shared)
             gm.graph.erase_node(node)
-        elif settings.offload_module_to_cpu:
-            installed[id(constant)] = replace_node_with_constant(
-                gm,
-                node,
-                torch.nn.Parameter(constant.cpu().contiguous(), requires_grad=False),
-            )
-        else:
-            installed[id(constant)] = replace_node_with_constant(
-                gm, node, torch.nn.Parameter(constant, requires_grad=False)
-            )
+            continue
+        value = constant if source is None else source
+        if settings.offload_module_to_cpu:
+            value = value.cpu().contiguous()
+        attr = installed[key] = replace_node_with_constant(
+            gm, node, torch.nn.Parameter(value, requires_grad=False)
+        )
+        if source is not None:
+            attr.meta.pop("tensor_meta", None)
+            if isinstance(full := attr.meta.get("val"), torch.Tensor):
+                # Laid out like the installed slice, which later checks read.
+                sliced = full[tuple(slice(0, n) for n in source.shape)]
+                attr.meta["val"] = sliced.clone(memory_format=torch.contiguous_format)
 
     if skipped_alias:
         logger.info(
@@ -248,6 +268,84 @@ def _ieee_float32() -> Iterator[None]:
                 torch.set_float32_matmul_precision(saved_matmul)
 
 
+def _repeated_source(constant: Any) -> Optional[torch.Tensor]:
+    """One slice along each dimension whose slices all hold the same bits, or None when
+    that saves 1 MiB or less."""
+    # Viewing the bits as integers is not allowed with a conjugate or negative bit set.
+    if (
+        not isinstance(constant, torch.Tensor)
+        or constant.is_quantized
+        or constant.is_conj()
+        or constant.is_neg()
+        or constant.numel() * constant.element_size() <= _MAX_CONSTANT_FOLD_BYTES
+    ):
+        return None
+    integer = _SAME_SIZE_INTEGER.get(constant.element_size())
+    source = constant
+    for dim, size in enumerate(constant.shape):
+        if size > 1 and (
+            source.stride(dim) == 0
+            or (integer is not None and _repeats(source.view(integer), dim))
+        ):
+            source = source.narrow(dim, 0, 1)
+    saved = (constant.numel() - source.numel()) * constant.element_size()
+    # A contiguous copy, so the installed slice does not keep the full storage alive
+    # and its strides do not change when it is offloaded.
+    return (
+        source.clone(memory_format=torch.contiguous_format)
+        if saved > _MAX_CONSTANT_FOLD_BYTES
+        else None
+    )
+
+
+def _repeats(bits: torch.Tensor, dim: int) -> bool:
+    """Whether every slice along dim holds the bits of the first. Comparing bits tells
+    -0.0 from 0.0 and matches equal NaNs. A corner rules out most tensors cheaply."""
+    corner = bits[
+        tuple(slice(0, 2) if d == dim else slice(0, 8) for d in range(bits.dim()))
+    ]
+    return torch.equal(
+        corner, corner.narrow(dim, 0, 1).expand_as(corner)
+    ) and torch.equal(bits, bits.narrow(dim, 0, 1).expand_as(bits))
+
+
+def _broadcasts_from(
+    user: torch.fx.Node, folded: torch.fx.Node, source: torch.Tensor
+) -> bool:
+    """Whether a pointwise user gives an output of the same shape and strides when it
+    reads the slice instead, as an op that runs in PyTorch can read strides."""
+    output = user.meta.get("val")
+    if not isinstance(output, torch.Tensor):
+        return False
+    inputs = {inp: inp.meta.get("val") for inp in user.all_input_nodes}
+    inputs[folded] = source
+    if not all(
+        isinstance(value, torch.Tensor)
+        and all(isinstance(n, int) for n in (*value.shape, *value.stride()))
+        for value in inputs.values()
+    ):
+        return False
+    args, kwargs = torch.fx.node.map_arg(
+        (user.args, user.kwargs),
+        lambda inp: torch.empty_strided(
+            inputs[inp].shape,
+            inputs[inp].stride(),
+            dtype=inputs[inp].dtype,
+            device="meta",
+        ),
+    )
+    try:
+        result = user.target(*args, **kwargs)
+    except Exception:
+        # Without a meta kernel the strides cannot be checked, so the copies stay.
+        return False
+    return (
+        isinstance(result, torch.Tensor)
+        and result.shape == output.shape
+        and result.stride() == output.stride()
+    )
+
+
 def replace_node_with_constant(
     gm: torch.fx.GraphModule, node: torch.fx.Node, constant: torch.Tensor
 ) -> torch.fx.Node:
@@ -309,55 +407,7 @@ class _TorchTensorRTConstantFolder(ConstantFolder):  # type: ignore[misc]
         super().__init__(*args, **kwargs)
         self._first_with_key: Dict[Tuple[Any, ...], torch.fx.Node] = {}
         self._repeat_of: Dict[torch.fx.Node, torch.fx.Node] = {}
-        # Quantization ops excluded from constant folding so TRT sees QDQ
-        # (ModelOpt tensorrt.quantize_op, TorchAO dequantize_affine, TorchAO
-        # NVFP4 dequantize_nvfp4, and TorchAO MXFP4 dequantize_mxfp4 when
-        # those custom ops are registered).
-        self.quantization_ops: Set[torch._ops.OpOverload] = set()
-        # Quantized models register these ops when ModelOpt is imported.
-        for op_name in ("quantize_op", "dynamic_block_quantize_op"):
-            packet = getattr(torch.ops.tensorrt, op_name, None)
-            if packet is not None:
-                self.quantization_ops.add(packet.default)
-
-        try:
-            import torchao  # noqa: F401
-
-            assert torch.ops.torchao.dequantize_affine.default
-            self.quantization_ops.add(torch.ops.torchao.dequantize_affine.default)
-        except Exception:
-            pass
-
-        try:
-            from torchao.quantization.quant_primitives import (  # noqa: F401
-                _dequantize_affine_float8_non_decomposed,
-                _quantize_affine_float8_non_decomposed,
-            )
-
-            self.quantization_ops.add(
-                torch.ops.torchao.quantize_affine_float8_non_decomposed.default
-            )
-            self.quantization_ops.add(
-                torch.ops.torchao.dequantize_affine_float8_non_decomposed.default
-            )
-        except Exception:
-            pass
-
-        try:
-            from torch_tensorrt.dynamo.conversion import nvfp4_custom_op  # noqa: F401
-
-            assert torch.ops.torchao_trt.dequantize_nvfp4.default
-            self.quantization_ops.add(torch.ops.torchao_trt.dequantize_nvfp4.default)
-        except Exception:
-            pass
-
-        try:
-            from torch_tensorrt.dynamo.conversion import mxfp4_custom_op  # noqa: F401
-
-            assert torch.ops.torchao_trt.dequantize_mxfp4.default
-            self.quantization_ops.add(torch.ops.torchao_trt.dequantize_mxfp4.default)
-        except Exception:
-            pass
+        self.quantization_ops = _core._quantization_ops()
 
     def _deduce_value(self, node: torch.fx.Node) -> Any:
         # Readers of a constant often repeat the same op on it, such as one cast per
@@ -371,6 +421,13 @@ class _TorchTensorRTConstantFolder(ConstantFolder):  # type: ignore[misc]
                 self._repeat_of[node] = first
                 if first in self.node_replacements:
                     return self.node_replacements[first]
+        # The parent computes a node's value before it asks is_impure, so a node that
+        # stays in the graph would still run here. A quantize kernel that cannot run
+        # in this environment would then fail the compile for a value never used.
+        # Returning unknown also stops folding past a marked get_attr node or a marked
+        # node that returns several tensors, which the parent would fold past.
+        if self.is_impure(node):
+            return self.unknown_value
         return super()._deduce_value(node)
 
     def _fold_key(self, node: torch.fx.Node) -> Optional[Tuple[Any, ...]]:
@@ -381,18 +438,12 @@ class _TorchTensorRTConstantFolder(ConstantFolder):  # type: ignore[misc]
 
     # TODO: Update this function when quantization is added
     def is_impure(self, node: torch.fx.node.Node) -> bool:
+        from torch_tensorrt.dynamo.region_compilation._types import REGION_META_KEY
 
-        # Folding an observable view loses its relation to the original storage.
-        # Keep the view so the reset pass can clone a fresh allocation once and
-        # rebuild its views, while views of module state keep their aliases.
-        if _aliases_input(node) and _storage_escapes(node):
+        # Constant-input regions must still execute on their requested backend.
+        if REGION_META_KEY in node.meta and node.op != "placeholder":
             return True
-
-        if node.target in self.quantization_ops:
-            return True
-        # The meta value holds the IDs of the rules that marked this node; it is
-        # empty once every rule that claimed it has been disabled.
-        return bool(node.meta.get(CONSTANT_FOLD_EXCLUSION_META_KEY))
+        return _core._kept_by_folder(node, self.quantization_ops)
 
 
 class _OffloadedConstantFolder(_TorchTensorRTConstantFolder):

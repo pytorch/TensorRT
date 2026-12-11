@@ -477,6 +477,37 @@ Graph Partitioning
        form produced by AOT tracing under ``torch.compile`` are supported for
        ``repeat_kv`` style graphs. In the ``bmm`` form, broadcasting a single KV
        head with ``enable_gqa=True`` is not folded.
+   * - ``store_repeated_constants_once``
+     - ``False``
+     - Store repeated constant data once, not once per copy. To do this, keep
+       an ``expand`` or ``repeat`` of a constant out of constant folding when
+       folding it would store over 1 MiB more. The engine then stores the small
+       input once, and TensorRT makes the copies at run time. This shrinks
+       engines that broadcast a constant over the batch, such as an attention
+       mask or bias built from small tables. The size includes the clones,
+       permutes, unsqueezes, expands, repeats and slices after the broadcast,
+       since they only hand it on. Some broadcasts still fold. One that a
+       matmul or a convolution reads folds, and so does the query, key or value
+       of attention, because they run slower on a broadcast. One that a
+       quantization op reads folds, because a kept int8 broadcast reaches it as
+       int32, which TensorRT does not dequantize. So does one that a PT2E
+       quantize or dequantize reads as its scale or zero point, which TensorRT
+       needs as constants. One also folds when its reader has no other input
+       that stays in the graph after folding (a graph input, for example), as
+       with a cast, a reshape or a multiply by a number, because that reader
+       would then run on every copy. With ``decompose_attention=True`` the
+       attention mask usually folds for that reason, since the decomposition
+       often inverts it or adds zeros to it first. A complex broadcast also
+       folds when ``use_complex_decomposition`` is on, which is its default
+       with PyTorch 2.14 or newer. A folded constant whose values repeat along
+       a dimension, such as one of these broadcasts, is also stored as one
+       slice along that dimension when that saves over 1 MiB, every reader is
+       elementwise and gives an output of the same shape and strides from the
+       slice, and the other inputs of those readers have static shapes. A
+       refittable engine keeps the whole constant, since refitted weights may
+       not repeat. Under ``torch.compile``, weights and buffers are engine
+       inputs, not constants, so this setting does not change their broadcasts.
+       It can change speed either way, so measure it.
    * - ``fallback_pytorch_plugin_ops``
      - ``False``
      - Run operators whose converters insert a TensorRT plugin that runs PyTorch,
@@ -497,11 +528,37 @@ Graph Partitioning
        engine boundary. Only static shapes are rewritten. Fewer, larger engines can
        need much more time and memory to build and to run, so measure it.
    * - ``convert_antialiased_resize``
-     - ``False``
-     - Run antialiased bilinear and bicubic resize (``F.interpolate`` with
-       ``antialias=True``) in TensorRT instead of PyTorch, so it does not split the
-       graph. Only static input and output heights and widths and floating-point
-       inputs are converted. Some sizes run slower than in PyTorch, so measure it.
+     - ``None``
+     - Which antialiased resizes (``F.interpolate`` with ``antialias=True``) run in
+       TensorRT instead of PyTorch, so they do not split the graph. ``None`` converts
+       float32 bilinear downscales with at most 6 input pixels per output pixel along
+       each axis (up to about 3x), except one that depends on another antialiased
+       resize that converts with no convolution or ``torch.matmul`` between them, since
+       TensorRT can fuse the two into one kernel that builds and runs slowly. It also
+       keeps a resize in PyTorch when its output, directly or through pointwise
+       operations, is read by anything other than the graph output, a convolution,
+       another resize of the same kind, a Linear over the channels after
+       ``permute(0, 2, 3, 1)`` or a matrix multiply along the height that takes the
+       resize after ``permute(0, 1, 3, 2)`` as its left operand, since TensorRT can
+       fuse it into a matrix multiply along the width and round differently. It
+       converts no upscales, nothing on TensorRT-RTX, in hardware-compatible,
+       version-compatible or Windows cross-compiled engines, or with
+       ``optimization_level``, ``tiling_optimization_level``, ``l2_limit_for_tiling``,
+       ``build_route``, ``tune_build_routes`` or ``tune_build_route_file`` changed from
+       their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs
+       other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson
+       Orin and H100), where it logs that once. Its output matched PyTorch's CUDA
+       kernel bit for bit on H100, A10G and Jetson AGX Orin. ``True`` converts every
+       bilinear and bicubic resize, float64 ones only with ``truncate_double=True``,
+       and computes in float32. float32 inputs can then differ from PyTorch by a few
+       float32 roundings, enough to change a value that is rounded to an integer
+       afterwards, and float16 and bfloat16 inputs can differ at their own precision,
+       since PyTorch's kernel rounds its weights and its first pass to the input dtype.
+       ``False`` keeps them all in PyTorch, as does listing the operator, such as
+       ``torch.ops.aten._upsample_bilinear2d_aa.default``, in ``torch_executed_ops``;
+       use either to get PyTorch's exact output, for example before rounding to uint8.
+       Only static input and output heights and widths and floating-point inputs are
+       converted. Some sizes run slower than in PyTorch, so measure it.
    * - ``replace_interleave_stack_with_cat``
      - ``False``
      - Write a stack whose only user is a reshape that merges the new axis into a
@@ -616,7 +673,8 @@ rebuilt from scratch:
 ``autocast_model_casts``,
 ``decompose_attention``,
 ``disabled_constant_fold_exclusions``, ``attn_bias_is_causal``,
-``fold_shared_kv_attention``, ``deduplicate_weights``, ``build_route``,
+``fold_shared_kv_attention``, ``store_repeated_constants_once``,
+``deduplicate_weights``, ``build_route``,
 ``fallback_pytorch_plugin_ops``, ``collapse_high_rank_permutes``,
 ``convert_antialiased_resize``, ``replace_interleave_stack_with_cat``.
 On TensorRT older than 10.14, ``strip_engine_weights`` also invalidates cached engines.

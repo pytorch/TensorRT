@@ -1,0 +1,766 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Generate a region kernel with an agent and run it inside TensorRT &#8212; Torch-TensorRT</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../../_static/styles/theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../../../_static/styles/bootstrap.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../../../_static/styles/pydata-sphinx-theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+
+  
+  <link href="../../../_static/vendor/fontawesome/6.5.2/css/all.min.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="../../../_static/vendor/fontawesome/6.5.2/webfonts/fa-solid-900.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../../../_static/vendor/fontawesome/6.5.2/webfonts/fa-brands-400.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../../../_static/vendor/fontawesome/6.5.2/webfonts/fa-regular-400.woff2" />
+
+    <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=03e43079" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/css/theme.css?v=72e443bf" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery.css?v=61a4c737" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery-binder.css?v=f4aeca0c" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery-dataframe.css?v=e5fbc548" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/collapsible-lists/css/tree_view.css?v=a885cde7" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/nbsphinx-code-cells.css" />
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/katex@0.10.0-beta/dist/katex.min.css" />
+    <link rel="stylesheet" type="text/css" href="../../../_static/css/custom.css?v=0cb2b9ef" />
+  
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
+<link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
+  <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+    <script src="../../../_static/documentation_options.js?v=96915efa"></script>
+    <script src="../../../_static/doctools.js?v=888ff710"></script>
+    <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
+    <script src="../../../_static/collapsible-lists/js/apply-collapsible-lists.js?v=660e4f45"></script>
+    <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
+    <script>window.MathJax = {"tex": {"inlineMath": [["$", "$"], ["\\(", "\\)"]], "processEscapes": true}, "options": {"ignoreHtmlClass": "tex2jax_ignore|mathjax_ignore|document", "processHtmlClass": "tex2jax_process|mathjax_process|math|output_area"}}</script>
+    <script defer="defer" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'tutorials/_rendered_examples/dynamo/agentic_region_kernel_generation';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.15.4';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://raw.githubusercontent.com/pytorch/TensorRT/refs/heads/main/docs/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'main';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner = false;
+        </script>
+    <link rel="index" title="Index" href="../../../genindex.html" />
+    <link rel="search" title="Search" href="../../../search.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  </head>
+  
+  
+  <body data-bs-spy="scroll" data-bs-target=".bd-toc-nav" data-offset="180" data-bs-root-margin="0px 0px -60%" data-default-mode="">
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-primary-sidebar-checkbox"/>
+  <label class="overlay overlay-primary" for="pst-primary-sidebar-checkbox"></label>
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-secondary-sidebar-checkbox"/>
+  <label class="overlay overlay-secondary" for="pst-secondary-sidebar-checkbox"></label>
+  
+  <div class="search-button__wrapper">
+    <div class="search-button__overlay"></div>
+    <div class="search-button__search-container">
+<form class="bd-search d-flex align-items-center"
+      action="../../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         id="search-input"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form></div>
+  </div>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class=" navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Torch-TensorRT</p>
+  
+</a></div>
+    
+      <div class="navbar-item">
+<script>
+document.write(`
+  <div class="version-switcher__container dropdown">
+    <button id="pst-version-switcher-button-2"
+      type="button"
+      class="version-switcher__button btn btn-sm dropdown-toggle"
+      data-bs-toggle="dropdown"
+      aria-haspopup="listbox"
+      aria-controls="pst-version-switcher-list-2"
+      aria-label="Version switcher list"
+    >
+      Choose version  <!-- this text may get changed later by javascript -->
+      <span class="caret"></span>
+    </button>
+    <div id="pst-version-switcher-list-2"
+      class="version-switcher__menu dropdown-menu list-group-flush py-0"
+      role="listbox" aria-labelledby="pst-version-switcher-button-2">
+      <!-- dropdown will be populated by javascript on page load -->
+    </div>
+  </div>
+`);
+</script></div>
+    
+  </div>
+  
+  <div class=" navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+            <li class="nav-item dropdown">
+                <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
+                    More
+                </button>
+                <ul id="pst-nav-more-links" class="dropdown-menu">
+                    
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../contributing.html">
+    Contributing
+  </a>
+</li>
+
+                </ul>
+            </li>
+            
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <div class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../contributing.html">
+    Contributing
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"></div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+  
+  <div id="rtd-footer-container"></div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../../../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page">Generate a...</li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="Generate-a-region-kernel-with-an-agent-and-run-it-inside-TensorRT">
+<h1>Generate a region kernel with an agent and run it inside TensorRT<a class="headerlink" href="#Generate-a-region-kernel-with-an-agent-and-run-it-inside-TensorRT" title="Link to this heading">#</a></h1>
+<p>During compilation, an agent authors a kernel for a submodule that a <code class="docutils literal notranslate"><span class="pre">regions=</span></code> rule selects, and Torch-TensorRT compiles, checks, and measures each proposal before installing the accepted kernel as a plugin inside the TensorRT engine. The model’s source is not edited, and inference needs neither the agent nor a Python kernel launcher. To mark a few operations inside a <code class="docutils literal notranslate"><span class="pre">forward</span></code> instead, write <code class="docutils literal notranslate"><span class="pre">with</span> <span class="pre">fused_kernel(generator=...):</span></code> around them.</p>
+<p>Install and log into the selected agent CLI (<code class="docutils literal notranslate"><span class="pre">claude</span> <span class="pre">auth</span> <span class="pre">login</span></code> or <code class="docutils literal notranslate"><span class="pre">codex</span> <span class="pre">login</span></code>), and install the selected backend’s toolchain: Triton, NVIDIA cuTile (CUDA Toolkit and driver 13.2+), CUDA Python’s <code class="docutils literal notranslate"><span class="pre">cuda-core</span></code> for CUDA C++, or <code class="docutils literal notranslate"><span class="pre">nvidia-cutlass-dsl</span></code> and <code class="docutils literal notranslate"><span class="pre">cuda-core</span></code> for NVIDIA CuTe DSL. Model calls use your account and receive the annotated graph and tensor metadata:</p>
+<div class="highlight-none notranslate"><div class="highlight"><pre><span></span>::
+</pre></div>
+</div>
+<blockquote>
+<div><p>python examples/dynamo/agentic_region_kernel_generation.py
+python examples/dynamo/agentic_region_kernel_generation.py –provider codex –backend cutile
+python examples/dynamo/agentic_region_kernel_generation.py –backend cuda_cpp –objective tensorrt –min-speedup 1.05
+python examples/dynamo/agentic_region_kernel_generation.py –backend cutedsl –objective eager
+python examples/dynamo/agentic_region_kernel_generation.py –batch-size 2 –tuning ‘{“num_warps”: [4, 8]}’ –finalists 2</p>
+</div></blockquote>
+<p>Rerunning a command reuses the accepted kernel after a fresh validation, without an agent call. See <code class="docutils literal notranslate"><span class="pre">torch_tensorrt_region_py</span></code> for the generation options, acceptance objectives, and the commands that inspect or replay saved runs.</p>
+<div class="nbinput nblast docutils container">
+<div class="prompt highlight-none notranslate"><div class="highlight"><pre><span></span>[ ]:
+</pre></div>
+</div>
+<div class="input_area highlight-ipython3 notranslate"><div class="highlight"><pre><span></span>import argparse
+import json
+import logging
+
+import torch
+import torch_tensorrt
+from torch_tensorrt.dynamo.region_compilation import get_region_records
+from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
+from torch_tensorrt.region import FusedKernel, KernelGenerator, SearchPolicy
+
+
+class BiasReluScale(torch.nn.Module):
+    def forward(self, x, bias, scale):
+        return torch.relu(x + bias) * scale
+
+
+class Model(torch.nn.Module):
+    """An ordinary model: nothing in its source mentions regions or kernels."""
+
+    def __init__(self):
+        super().__init__()
+        self.bias_relu_scale = BiasReluScale()
+
+    def forward(self, x, bias, scale):
+        x = x + 1.0
+        x = self.bias_relu_scale(x, bias, scale)
+        return x - 0.5
+
+
+def tuning_domains(value):
+    try:
+        domains = json.loads(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"invalid JSON: {error}") from None
+    if not isinstance(domains, dict) or not all(
+        isinstance(choices, list) for choices in domains.values()
+    ):
+        raise argparse.ArgumentTypeError("expected a JSON object of choice arrays")
+    return domains
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Generate a region kernel")
+    parser.add_argument(
+        "--provider",
+        default="claude",
+        help="claude, codex, or a module:attribute provider adapter",
+    )
+    parser.add_argument(
+        "--backend",
+        choices=("triton", "cutile", "cuda_cpp", "cutedsl"),
+        default="triton",
+    )
+    parser.add_argument("--model", help="Model name understood by the agent CLI")
+    parser.add_argument("--instructions", help="Additional authoring guidance")
+    parser.add_argument(
+        "--instruction-file", action="append", default=[], help="Guidance file"
+    )
+    parser.add_argument("--objective", choices=("candidate", "eager", "tensorrt"))
+    parser.add_argument("--min-speedup", type=float)
+    parser.add_argument("--attempts", type=int, help="Maximum author rounds")
+    parser.add_argument("--timeout", type=float, help="Search budget in seconds")
+    parser.add_argument("--cache-dir", help="Override the persistent kernel cache")
+    parser.add_argument("--batch-size", type=int)
+    parser.add_argument("--max-candidates", type=int)
+    parser.add_argument("--max-no-improvement", type=int)
+    parser.add_argument("--max-variants", type=int)
+    parser.add_argument("--finalists", type=int)
+    parser.add_argument("--tuning", type=tuning_domains, help="JSON knob domains")
+    parser.add_argument("--resume", action="store_true", default=None)
+    parser.add_argument("--diagnostics", action="store_true", default=None)
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.WARNING)
+    logging.getLogger("torch_tensorrt.dynamo.region_compilation._generation").setLevel(
+        logging.INFO
+    )
+    if not torch.cuda.is_available():
+        raise RuntimeError("This example requires a CUDA GPU")
+
+    def given(**options):
+        # Keep the library defaults for every option that was not passed.
+        return {name: value for name, value in options.items() if value is not None}
+
+    torch.manual_seed(0)
+    # Model input batches with the compiled shapes, such as a DataLoader of real
+    # data: every candidate is also checked on the inputs they give the region.
+    # Without them, the example inputs given to torch_tensorrt.compile are the
+    # only batch.
+    dataset = torch.utils.data.TensorDataset(
+        *(torch.randn(4 * 257, 1025) for _ in range(3))
+    )
+    generator = KernelGenerator(
+        provider=args.provider,
+        backend=args.backend,
+        instruction_files=tuple(args.instruction_file),
+        validation_inputs=torch.utils.data.DataLoader(dataset, batch_size=257),
+        search=SearchPolicy(
+            **given(
+                batch_size=args.batch_size,
+                max_candidates=args.max_candidates,
+                max_no_improvement=args.max_no_improvement,
+                max_variants=args.max_variants,
+                finalists=args.finalists,
+                tuning=args.tuning,
+                resume=args.resume,
+            )
+        ),
+        **given(
+            model=args.model,
+            instructions=args.instructions,
+            objective=args.objective,
+            min_speedup=args.min_speedup,
+            max_attempts=args.attempts,
+            timeout_s=args.timeout,
+            cache_dir=args.cache_dir,
+            diagnostics=args.diagnostics,
+        ),
+    )
+    inputs = tuple(torch.randn(257, 1025, device="cuda") for _ in range(3))
+    model = Model().eval().cuda()
+    compiled = torch_tensorrt.compile(
+        model,
+        inputs=list(inputs),
+        ir="dynamo",
+        # The rule selects the submodule by its path in the model. Eager and
+        # training runs are untouched; only this call generates a kernel.
+        regions={"bias_relu_scale": FusedKernel(generator=generator)},
+        offload_module_to_cpu=False,
+        min_block_size=1,
+        require_full_compilation=True,
+    )
+    engines = [m for m in compiled.modules() if isinstance(m, TorchTensorRTModule)]
+    records = [r for r in get_region_records(compiled) if r.route == "plugin"]
+    assert len(engines) == len(records) == 1
+    record = records[0]
+    assert compiled.get_submodule(record.owner) is engines[0]
+    layers = engines[0].get_layer_info()
+    assert str(record.plugin_op) in layers
+    with torch.inference_mode():
+        torch.testing.assert_close(compiled(*inputs), model(*inputs))
+        fresh = tuple(torch.randn_like(value) for value in inputs)
+        fresh[0].view(-1)[:3] = fresh[0].new_tensor([torch.nan, torch.inf, -torch.inf])
+        actual, expected = compiled(*fresh), model(*fresh)
+        # Validation does not require NaN and infinities to propagate exactly as
+        # in PyTorch, so check what it does require. Where PyTorch's output is
+        # NaN or infinite, any value passes: a ReLU written with tl.maximum or
+        # fmaxf turns NaN into 0. An output that the injected values reach (one
+        # that is NaN when they are) may also be NaN or infinite: ReLU computed
+        # as x * (x &gt; 0) turns -inf into NaN. Every other output must match.
+        fresh[0].view(-1)[:3] = torch.nan
+        reached = model(*fresh).isnan()
+        free = ~expected.isfinite() | (reached &amp; ~actual.isfinite())
+        torch.testing.assert_close(
+            torch.where(free, expected, actual), expected, equal_nan=True
+        )
+    print("\nVerified execution inside one TensorRT engine:")
+    print("  TensorRT: x + 1")
+    print(f"  -&gt; QDP plugin: agent-generated {args.backend} (add -&gt; ReLU -&gt; scale)")
+    print("  -&gt; TensorRT: x - 0.5")
+    print(f"Plugin operator: {record.plugin_op}")
+    print("Engine layers:")
+    print(json.dumps(json.loads(layers)["Layers"], indent=2))
+    print(
+        "The complete compiled model matches PyTorch on fresh inputs, and on "
+        "nonfinite inputs wherever validation requires it."
+    )
+
+
+if __name__ == "__main__":
+    main()
+</pre></div>
+</div>
+</div>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <div class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+
+  
+  <div class="tocsection editthispage">
+    <a href="https://github.com/pytorch/TensorRT/edit/main/docsrc/tutorials/_rendered_examples/dynamo/agentic_region_kernel_generation.ipynb">
+      <i class="fa-solid fa-pencil"></i>
+      
+      
+        
+          Edit on GitHub
+        
+      
+    </a>
+  </div>
+</div>
+
+  <div class="sidebar-secondary-item">
+
+  <div class="tocsection sourcelink">
+    <a href="../../../_sources/tutorials/_rendered_examples/dynamo/agentic_region_kernel_generation.ipynb.txt">
+      <i class="fa-solid fa-file-lines"></i> Show Source
+    </a>
+  </div>
+</div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script src="../../../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b"></script>
+<script src="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2024, NVIDIA Corporation.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>

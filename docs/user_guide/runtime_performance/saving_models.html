@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=47320e87"></script>
+    <script src="../../_static/documentation_options.js?v=96915efa"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -747,6 +747,8 @@ config you pass is used as it is, so set <code class="docutils literal notransla
 for an engine compiled with <code class="docutils literal notranslate"><span class="pre">enable_weight_streaming=True</span></code>.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">external_engine_data</span></code>: a file name, without <code class="docutils literal notranslate"><span class="pre">.ptd</span></code>, to store the engines in instead of the
 <code class="docutils literal notranslate"><span class="pre">.pte</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">engine_offload_dir</span></code>: a folder (Linux only) to write the engines to during the save, so they
+are streamed into the program from files instead of all being copied in memory.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">zero_copy_kv</span></code>: let an engine update its KV cache in place. See
 <a class="reference internal" href="#executorch-zero-copy-kv"><span class="std std-ref">Zero-copy KV cache</span></a>.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">generate_etrecord</span></code>: also write an ETRecord, a debug record for the ExecuTorch Developer Tools
@@ -794,8 +796,8 @@ values of the options above:</p>
 </pre></div>
 </div>
 <p>It takes the same options as <code class="docutils literal notranslate"><span class="pre">save()</span></code>, except <code class="docutils literal notranslate"><span class="pre">backend_config</span></code>, which goes to
-<code class="docutils literal notranslate"><span class="pre">to_executorch()</span></code>. <code class="docutils literal notranslate"><span class="pre">partitioners</span></code>, <code class="docutils literal notranslate"><span class="pre">compile_specs</span></code> and <code class="docutils literal notranslate"><span class="pre">transform_passes</span></code> can also be a dict
-keyed by method name.</p>
+<code class="docutils literal notranslate"><span class="pre">to_executorch()</span></code>, and <code class="docutils literal notranslate"><span class="pre">engine_offload_dir</span></code>. <code class="docutils literal notranslate"><span class="pre">partitioners</span></code>, <code class="docutils literal notranslate"><span class="pre">compile_specs</span></code> and
+<code class="docutils literal notranslate"><span class="pre">transform_passes</span></code> can also be a dict keyed by method name.</p>
 <p>TensorRT needs every input and output on a 256-byte boundary, and ExecuTorch plans memory on
 16-byte boundaries by default. <code class="docutils literal notranslate"><span class="pre">save()</span></code> plans on 256 for you. Here, give <code class="docutils literal notranslate"><span class="pre">backend_config</span></code> a
 <code class="docutils literal notranslate"><span class="pre">MemoryPlanningPass(alignment=256)</span></code>, or the delegate copies each misaligned buffer on every call.</p>
