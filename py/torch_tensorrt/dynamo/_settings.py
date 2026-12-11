@@ -82,6 +82,7 @@ from torch_tensorrt.dynamo._defaults import (
     USE_DISTRIBUTED_MODE_TRACE,
     USE_FAST_PARTITIONER,
     USE_FP32_ACC,
+    USE_FP32_POINTWISE,
     VERSION_COMPATIBLE,
     WORKSPACE_SIZE,
     default_device,
@@ -215,6 +216,7 @@ class CompilationSettings:
         collapse_high_rank_permutes (bool): Rewrite chains over more than 8 dimensions, TensorRT's limit, as chains of at most 8 dimensions that give the same values: a reshape, permute, reshape chain as reshapes and permutes, and an unsqueeze, expand, reshape chain as a reshape and an expand on 3 dimensions. Window and patch layouts build such chains, such as neighborhood attention and the patches made by the Qwen2-VL and Qwen3-VL processors in transformers. From 5.8 on, the Qwen2-VL image processor builds the expand chain instead of the permute chain. These patches are in the graph only when the preprocessing is exported with the model. A chain is left in PyTorch when the permuted or repeated tensor does not have a static shape or has a size of 0, or when torch_executed_modules keeps the permute, or an op of an expand chain, in PyTorch. Every chain of one kind is left there when torch_executed_ops lists one of its ops, and every chain when it lists a clone or a reshape. A chain is also left there when anything but a reshape or a clone reads the permuted or repeated tensor, a graph output included, or anything but a reshape reads such a clone. A permute chain also needs the permute to be the only reader of the reshape before it. An expand chain also needs float32, float16, bfloat16, int32, int64, uint8 or bool data, the expand to be the only reader of the unsqueeze, to repeat the tensor only along the new dimension, and each reshape that reads it to have a static shape, and at most 8 dimensions after any permute rewrite. Left in PyTorch, each chain splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
         convert_antialiased_resize (Optional[bool]): Which antialiased resizes (F.interpolate with antialias=True) run in TensorRT instead of PyTorch, so they do not split the graph. None converts float32 bilinear downscales with at most 6 input pixels per output pixel along each axis (up to about 3x), except one that depends on another antialiased resize that converts with no convolution or torch.matmul between them, since TensorRT can fuse the two into one kernel that builds and runs slowly. It also keeps a resize in PyTorch when its output, directly or through pointwise operations, is read by anything other than the graph output, a convolution, another resize of the same kind, a Linear over the channels after permute(0, 2, 3, 1) or a matrix multiply along the height that takes the resize after permute(0, 1, 3, 2) as its left operand, since TensorRT can fuse it into a matrix multiply along the width and round differently. It converts no upscales, nothing on TensorRT-RTX, in hardware-compatible, version-compatible or Windows cross-compiled engines, or with optimization_level, tiling_optimization_level, l2_limit_for_tiling, build_route, tune_build_routes or tune_build_route_file changed from their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson Orin and H100), where it logs that once. Its output matched PyTorch's CUDA kernel bit for bit on H100, A10G and Jetson AGX Orin. True converts every bilinear and bicubic resize, float64 ones only with truncate_double=True, and computes in float32. float32 inputs can then differ from PyTorch by a few float32 roundings, enough to change a value that is rounded to an integer afterwards, and float16 and bfloat16 inputs can differ at their own precision, since PyTorch's kernel rounds its weights and its first pass to the input dtype. False keeps them all in PyTorch, as does listing the operator, such as torch.ops.aten._upsample_bilinear2d_aa.default, in torch_executed_ops; use either to get PyTorch's exact output, for example before rounding to uint8. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is None.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
+        use_fp32_pointwise (bool): Compute chains of common 16-bit pointwise ops and reductions inside each TensorRT engine in float32, and round a value to 16 bits only where it leaves such a chain. This can make results closer to a float32 run, but can cost run time and memory; see the CompilationSettings Reference in the user guide. Default is False.
         build_route (Optional[str]): TensorRT Global Performance Tuning build route string (space-separated "-knob=value" tokens). None uses the default route. This feature requires TensorRT with Global Performance Tuning enabled; currently unavailable on TensorRT-RTX / Windows.
         tune_build_routes (Optional[str]): Build-route expression for an autotuning sweep that runs each candidate in a spawned child process (e.g. "-slice_fusion=[on|off] -kgen:codegen:cuda_tile=[0|1|2|3]"). None disables tuning.
         tune_build_route_file (Optional[str]): Path to a file with one route token per line (same as "tune_build_routes"). Mutually exclusive with "tune_build_routes".
@@ -320,6 +322,7 @@ class CompilationSettings:
     collapse_high_rank_permutes: bool = COLLAPSE_HIGH_RANK_PERMUTES
     convert_antialiased_resize: Optional[bool] = CONVERT_ANTIALIASED_RESIZE
     replace_interleave_stack_with_cat: bool = REPLACE_INTERLEAVE_STACK_WITH_CAT
+    use_fp32_pointwise: bool = USE_FP32_POINTWISE
     build_route: Optional[str] = BUILD_ROUTE
     tune_build_routes: Optional[str] = TUNE_BUILD_ROUTES
     tune_build_route_file: Optional[str] = TUNE_BUILD_ROUTE_FILE
@@ -423,6 +426,7 @@ class CompilationSettings:
         state.setdefault(
             "replace_interleave_stack_with_cat", REPLACE_INTERLEAVE_STACK_WITH_CAT
         )
+        state.setdefault("use_fp32_pointwise", USE_FP32_POINTWISE)
         state.setdefault("fold_shared_kv_attention", FOLD_SHARED_KV_ATTENTION)
         state.setdefault("store_repeated_constants_once", STORE_REPEATED_CONSTANTS_ONCE)
         state.setdefault("release_weights_after_build", RELEASE_WEIGHTS_AFTER_BUILD)
@@ -483,6 +487,7 @@ _SETTINGS_TO_BE_ENGINE_INVARIANT = {
     "collapse_high_rank_permutes",
     "convert_antialiased_resize",
     "replace_interleave_stack_with_cat",
+    "use_fp32_pointwise",
 }
 
 
