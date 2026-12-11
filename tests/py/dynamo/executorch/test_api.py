@@ -523,7 +523,8 @@ def test_cmake_discovery_rejects_removed_guards(monkeypatch, tmp_path, removed):
 
 
 @pytest.mark.unit
-def test_the_delegate_follows_the_main_wheels_cuda_versions():
+@pytest.mark.parametrize("rtx", ["false", "true"], ids=["standard", "rtx"])
+def test_the_delegate_follows_the_main_wheels_cuda_versions(rtx):
     """The delegate follows the validated CUDA 13 nightly rows on both Linux architectures."""
     matrix = {
         "include": [
@@ -543,7 +544,7 @@ def test_the_delegate_follows_the_main_wheels_cuda_versions():
                 "os": os_name,
                 "arch": arch,
             }
-            for cuda in ("cu126", "cu130", "cu132", "cu134")
+            for cuda in ("cu126", "cu130", "cu132", "cu134", "cu135")
             for os_name, arch, arch_type in (
                 ("linux", "x86_64", "cuda"),
                 ("linux-aarch64", "aarch64", "cuda-aarch64"),
@@ -558,7 +559,7 @@ def test_the_delegate_follows_the_main_wheels_cuda_versions():
             "--matrix",
             json.dumps(matrix),
             "--use-rtx",
-            "false",
+            rtx,
             "--limit-pr-builds",
             "false",
         ],
@@ -648,7 +649,7 @@ def test_runtime_workflows_filter_cuda_12_without_changing_main_releases(
                 "gpu_arch_type": arch,
                 "channel": channel,
             }
-            for cuda in ("cu126", "cu130", "cu132", "cu134")
+            for cuda in ("cu126", "cu130", "cu132", "cu134", "cu135")
         ]
     }
     script = re.sub(
