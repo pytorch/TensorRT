@@ -1598,12 +1598,18 @@ def compile_module(
     # ExecuTorch save lowers the GraphModule as it is, with no example inputs, while save() can
     # only retrace a bare engine module from inputs.
     # Graphs with non-tensor inputs (Flux `return_dict`) also partition, since those inputs
-    # cannot be engine bindings.
+    # cannot be engine bindings. Nested input pytrees also need the wrapper
+    # to bind the exported arguments and flatten them into engine bindings.
+    input_spec = getattr(gm, "_in_spec", None)
+    has_nested_inputs = input_spec is not None and any(
+        not arg.is_leaf() for group in input_spec.children() for arg in group.children()
+    )
     if (
         settings.require_full_compilation
         and num_supported_ops == total_ops
         and not settings.enable_resource_partitioning
         and not defer_engine_setup_to_load()
+        and not has_nested_inputs
         and _placeholders_are_engine_bindings(gm)
         and not region_records
     ):
