@@ -184,9 +184,11 @@ class TestTorchExecutedOpsAreNotDecomposed(unittest.TestCase):
         self.assertIn(self.MASKED_SELECT, get_decompositions())
         for excluded in self.EXCLUDED:
             with self.subTest(excluded=excluded):
-                self.assertNotIn(
-                    self.MASKED_SELECT,
-                    get_decompositions(torch_executed_ops={excluded}),
+                # Only the listed op leaves the table.
+                self.assertEqual(
+                    set(get_decompositions())
+                    - set(get_decompositions(torch_executed_ops={excluded})),
+                    {self.MASKED_SELECT},
                 )
 
     def test_one_shot_export_keeps_an_excluded_op(self) -> None:
