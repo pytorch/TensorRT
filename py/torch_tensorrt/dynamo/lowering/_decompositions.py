@@ -458,16 +458,40 @@ def scatter_reduce_decomposition(
     device_input_tensor = input_tensor.device
     # required for mean reduce operation
     scatter_count_tensor = torch.zeros_like(input_tensor)
-    src_shape = list(src_tensor.shape)
-    src_dim = src_shape[dim]
-    if not include_self:
-        raise AssertionError("include_self False for scatter reduce not yet supported")
-    for i in range(0, src_dim):
-        src_slice = torch.select(src_tensor, dim, i)
-        index_slice = torch.select(index, dim, i)
-        # unsqueeze src and index in dim
-        src_slice = torch.unsqueeze(src_slice, dim)
-        index_slice = torch.unsqueeze(index_slice, dim)
+    src_tensor = src_tensor[tuple(slice(0, extent) for extent in index.shape)]
+    seen = (
+        torch.zeros_like(input_tensor, dtype=torch.bool) if not include_self else None
+    )
+    for i in range(index.shape[dim]):
+        src_slice = src_tensor.narrow(dim, i, 1)
+        index_slice = index.narrow(dim, i, 1)
+
+        if seen is not None:
+            # Each slice has one index per row, so no scatter can write the
+            # same destination twice. The first update replaces self exactly.
+            previous = torch.gather(scatter_loop_tensor, dim, index_slice)
+            if reduce == "sum" or reduce == "mean":
+                reduced = previous + src_slice
+            elif reduce == "prod":
+                reduced = previous * src_slice
+            else:
+                reducer = torch.maximum if reduce == "amax" else torch.minimum
+                reduced = reducer(previous, src_slice)
+                if input_tensor.is_floating_point():
+                    # TensorRT max/min can discard a NaN when the other input is finite.
+                    reduced = torch.where(torch.isnan(previous), previous, reduced)
+                    reduced = torch.where(torch.isnan(src_slice), src_slice, reduced)
+            value = torch.where(
+                torch.gather(seen, dim, index_slice), reduced, src_slice
+            )
+            scatter_loop_tensor = scatter_loop_tensor.scatter(dim, index_slice, value)
+            seen = seen.scatter(dim, index_slice, True)
+            if reduce == "mean":
+                count = torch.gather(scatter_count_tensor, dim, index_slice)
+                scatter_count_tensor = scatter_count_tensor.scatter(
+                    dim, index_slice, count + 1
+                )
+            continue
 
         # moving tensor to default device
         scatter_loop_tensor = scatter_loop_tensor.to(device_input_tensor)
@@ -496,8 +520,13 @@ def scatter_reduce_decomposition(
     if reduce == "mean":
         scatter_loop_tensor = torch.div(
             scatter_loop_tensor,
-            torch.add(scatter_count_tensor, torch.ones_like(scatter_count_tensor)),
-            rounding_mode="trunc",
+            (
+                torch.add(scatter_count_tensor, torch.ones_like(scatter_count_tensor))
+                if include_self
+                else torch.clamp(scatter_count_tensor, min=1)
+            ),
+            # as PyTorch: true division for floats, floor for integers
+            rounding_mode=None if scatter_loop_tensor.is_floating_point() else "floor",
         )
     return scatter_loop_tensor
 
