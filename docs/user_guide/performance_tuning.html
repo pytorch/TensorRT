@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=8a7fbefc"></script>
+    <script src="../_static/documentation_options.js?v=829084aa"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -887,18 +887,18 @@ to apply a known route without running a search:</p>
 <span class="p">)</span>
 </pre></div>
 </div>
-<p>Route expressions use brackets to provide the values to search. They can contain
-Boolean values, finite enums, or an explicit subset of an open-ended integer knob:</p>
+<p>Route expressions use brackets to provide the values to search for bounded knobs
+(Boolean knobs and finite enums), and <code class="docutils literal notranslate"><span class="pre">-knob=value</span></code> tokens to pin fixed values:</p>
 <div class="highlight-text notranslate"><div class="highlight"><pre><span></span>-match_ragged_mha=[on|off]
 -kgen:codegen:cuda_tile=[0|1|2|3]
--cask_fusion:num_tactics=[10|20]
--peep:max=[1|2]
+-cask_fusion:num_tactics=10
+-peep:max=2
 </pre></div>
 </div>
-<p>For an open-ended knob, Torch-TensorRT searches only the values explicitly listed in
-the expression; it does not invent a range. A fixed token such as
-<code class="docutils literal notranslate"><span class="pre">-slice_fusion=off</span></code> is included in every route and does not increase the number of
-trials.</p>
+<p>Matching <code class="docutils literal notranslate"><span class="pre">trtexec</span></code>, bracketed value lists are accepted only for bounded knobs and
+cannot contain duplicate values or <code class="docutils literal notranslate"><span class="pre">...</span></code> ranges. Open-ended knobs (for example
+<code class="docutils literal notranslate"><span class="pre">int32_t</span></code> knobs or <code class="docutils literal notranslate"><span class="pre">[1|2|...]</span></code> ranges) can be pinned with a fixed <code class="docutils literal notranslate"><span class="pre">-knob=value</span></code>
+token, which is included in every route without increasing the number of trials.</p>
 </section>
 <section id="running-a-sweep">
 <h3>Running a sweep<a class="headerlink" href="#running-a-sweep" title="Link to this heading">#</a></h3>
@@ -910,7 +910,7 @@ trials.</p>
         <span class="s2">"-match_ragged_mha=[on|off] "</span>
         <span class="s2">"-kgen:codegen:cuda_tile=[0|1|2|3]"</span>
     <span class="p">),</span>
-    <span class="n">tuning_search</span><span class="o">=</span><span class="s2">"mixed"</span><span class="p">,</span>
+    <span class="n">tuning_search</span><span class="o">=</span><span class="s2">"mixed-fast"</span><span class="p">,</span>
     <span class="n">accuracy_threshold</span><span class="o">=</span><span class="mf">0.01</span><span class="p">,</span>
     <span class="n">accuracy_algorithm</span><span class="o">=</span><span class="s2">"cos"</span><span class="p">,</span>
     <span class="n">tuning_cache_file</span><span class="o">=</span><span class="s2">"/tmp/torch_trt_tune.jsonl"</span><span class="p">,</span>
@@ -922,22 +922,33 @@ trials.</p>
 is closest to whole-network <code class="docutils literal notranslate"><span class="pre">trtexec</span></code> behavior.</p>
 <p>The search algorithms are:</p>
 <ul class="simple">
-<li><p><code class="docutils literal notranslate"><span class="pre">fast</span></code>: build one baseline, then change one knob at a time. For knobs with
-<code class="docutils literal notranslate"><span class="pre">n_i</span></code> candidate values, this produces <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">+</span> <span class="pre">sum(n_i</span> <span class="pre">-</span> <span class="pre">1)</span></code> trials.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">fast</span></code>: build one baseline, then change one variable knob at a time (scanning
+knobs from right to left, matching <code class="docutils literal notranslate"><span class="pre">trtexec</span></code>). Variable knobs whose candidate list
+includes the TensorRT default add <code class="docutils literal notranslate"><span class="pre">n_i</span> <span class="pre">-</span> <span class="pre">1</span></code> trials; variable knobs whose candidate
+list omits the default add <code class="docutils literal notranslate"><span class="pre">n_i</span></code> trials on top of the baseline.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">full</span></code>: build the Cartesian product of all candidate values. This produces
 <code class="docutils literal notranslate"><span class="pre">product(n_i)</span></code> trials and can become expensive quickly.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">mixed</span></code>: run <code class="docutils literal notranslate"><span class="pre">fast</span></code> first, then build combinations of only the knobs for which
-at least one one-at-a-time value was faster than the baseline. Duplicate routes
-between the two phases are not rebuilt.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">mixed</span></code>: run <code class="docutils literal notranslate"><span class="pre">fast</span></code> first, select up to ten knobs with the largest latency
+reductions over the baseline, and when at least two knobs improved, run the
+Cartesian product of their candidate values while holding other knobs at baseline.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">mixed-fast</span></code> (default): run <code class="docutils literal notranslate"><span class="pre">fast</span></code> first. Keep only the fastest individual value
+for each improving knob and select up to seven knobs with the largest latency
+reductions. Try every subset of two or more selected values, starting with all
+of them enabled. Other knobs stay at their baseline values. The baseline and
+single-knob routes were already measured, so phase two adds at most
+<code class="docutils literal notranslate"><span class="pre">2**7</span> <span class="pre">-</span> <span class="pre">7</span> <span class="pre">-</span> <span class="pre">1</span> <span class="pre">=</span> <span class="pre">120</span></code> trials.</p></li>
 </ul>
-<p>If the TensorRT default for a knob is not present in the expression, <code class="docutils literal notranslate"><span class="pre">fast</span></code> and
-<code class="docutils literal notranslate"><span class="pre">mixed</span></code> use the first listed value as that knob’s baseline. Timing comparisons are
-strict; any finite value below the baseline marks the knob as improved. Small timing
-fluctuations can therefore expand a <code class="docutils literal notranslate"><span class="pre">mixed</span></code> search. Use <code class="docutils literal notranslate"><span class="pre">full</span></code> for exhaustive,
-repeatable route coverage, and start with <code class="docutils literal notranslate"><span class="pre">fast</span></code> when compile time matters.</p>
+<p>Matching <code class="docutils literal notranslate"><span class="pre">trtexec</span></code>, variable knobs always use their TensorRT default value in the
+baseline route (even when that default is omitted from the bracketed list), while
+fixed <code class="docutils literal notranslate"><span class="pre">-knob=value</span></code> tokens stay pinned to their specified value. Only successful
+trials with positive, finite latency strictly below a valid baseline count as
+improvements. Small timing fluctuations can therefore change the second-phase routes.
+Use <code class="docutils literal notranslate"><span class="pre">full</span></code> for exhaustive, repeatable route coverage.</p>
 <p><code class="docutils literal notranslate"><span class="pre">tuning_dry_run=True</span></code> prints the expanded routes without building engines. It
 requires <code class="docutils literal notranslate"><span class="pre">tune_build_routes</span></code> or <code class="docutils literal notranslate"><span class="pre">tune_build_route_file</span></code> and cannot be combined
-with <code class="docutils literal notranslate"><span class="pre">mixed</span></code>.</p>
+with <code class="docutils literal notranslate"><span class="pre">mixed</span></code> or <code class="docutils literal notranslate"><span class="pre">mixed-fast</span></code> (the default), because their second phase needs
+measured latencies. Pass <code class="docutils literal notranslate"><span class="pre">tuning_search=&quot;fast&quot;</span></code> (or <code class="docutils literal notranslate"><span class="pre">&quot;full&quot;</span></code>) explicitly to
+preview routes.</p>
 </section>
 <section id="process-isolation">
 <h3>Process isolation<a class="headerlink" href="#process-isolation" title="Link to this heading">#</a></h3>
@@ -978,7 +989,11 @@ warmed up three times and measured ten times with CUDA events. The recorded
 <h3>Cache and resume<a class="headerlink" href="#cache-and-resume" title="Link to this heading">#</a></h3>
 <p><code class="docutils literal notranslate"><span class="pre">tuning_cache_file</span></code> is a base path. For example, <code class="docutils literal notranslate"><span class="pre">/tmp/tune.jsonl</span></code> produces one
 <code class="docutils literal notranslate"><span class="pre">/tmp/tune.&lt;partition_key&gt;.jsonl</span></code> file per TRT partition. The first JSONL row stores
-the sweep configuration and later rows store each completed trial.</p>
+the sweep configuration and later rows store each completed trial. Whenever a trial
+improves on the best latency so far, its serialized engine and runtime metadata are
+checkpointed alongside the partition JSONL file so a resumed sweep can reuse the
+exact winning engine. If the checkpoint is missing or incomplete, the sweep
+rebuilds the winning route.</p>
 <p>Resume an interrupted sweep by supplying only the same base path:</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">trt_model</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span>
     <span class="n">model</span><span class="p">,</span>
@@ -990,8 +1005,10 @@ the sweep configuration and later rows store each completed trial.</p>
 </pre></div>
 </div>
 <p>Do not combine <code class="docutils literal notranslate"><span class="pre">tuning_continue=True</span></code> with a new route expression or
-<code class="docutils literal notranslate"><span class="pre">tuning_dry_run</span></code>. Mixed-search phases are reconstructed from the global iteration
-indices and the completed fast-phase results.</p>
+<code class="docutils literal notranslate"><span class="pre">tuning_dry_run</span></code>. For <code class="docutils literal notranslate"><span class="pre">mixed</span></code> and <code class="docutils literal notranslate"><span class="pre">mixed-fast</span></code>, the sweep reconstructs both
+phases from the global iteration indices and the completed fast-phase results.
+If an append was interrupted, the sweep discards the incomplete final JSONL
+record and reruns that trial.</p>
 <p>The cache deliberately uses a lightweight graph fingerprint and a simple,
 <code class="docutils literal notranslate"><span class="pre">trtexec</span></code>-like JSONL layout. It is not interchangeable with a <code class="docutils literal notranslate"><span class="pre">trtexec</span></code> cache and
 does not fully identify weights, input profiles, compilation settings, or hardware.
@@ -1008,9 +1025,9 @@ instead of returning an invalid engine.</p>
 Only the current winner’s engine bytes are retained during a new sweep. When engine
 caching is enabled and the engine is eligible for weight stripping/refit, only the
 final winner is inserted into the configured Engine Cache.</p>
-<p><code class="docutils literal notranslate"><span class="pre">tuning_timeout_s</span></code> limits search time. When the remaining budget expires, the
-active child is killed and recorded as failed, and no additional search trial is
-started. Use <code class="docutils literal notranslate"><span class="pre">-1</span></code> to disable the timeout.</p>
+<p><code class="docutils literal notranslate"><span class="pre">tuning_timeout_s</span></code> limits search time. The budget is checked between trials:
+when it expires, the running trial is allowed to finish and record its result,
+and no additional search trial is started. Use <code class="docutils literal notranslate"><span class="pre">-1</span></code> to disable the timeout.</p>
 <p>Build-route performance is specific to the model, input profile, GPU, and TensorRT
 version. Re-tune after changing any of them. Full and mixed sweeps can multiply
 compilation time, especially for models with multiple TRT partitions.</p>
