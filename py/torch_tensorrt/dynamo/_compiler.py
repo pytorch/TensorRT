@@ -19,6 +19,7 @@ from torch.export.graph_signature import InputKind
 from torch.fx.graph import _PyTreeCodeGen, _PyTreeInfo
 from torch.fx.node import Target
 from torch.utils._sympy.numbers import int_oo
+from torch_tensorrt._cache import BlobStore, DiskBlobStore
 from torch_tensorrt._Device import Device
 from torch_tensorrt._enums import EngineCapability, dtype
 from torch_tensorrt._features import ENABLED_FEATURES, needs_cross_compile
@@ -30,10 +31,10 @@ from torch_tensorrt.dynamo._DryRunTracker import (
     dryrun_stats_display,
     parse_non_trt_nodes,
 )
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache, DiskEngineCache
+from torch_tensorrt.dynamo._engine_cache import EngineCache
 from torch_tensorrt.dynamo._exporter import replace_execute_engine_no_op_node
 from torch_tensorrt.dynamo._lowering_cache import (
-    DiskLoweringCache,
+    LoweringCache,
     LoweringCacheEntry,
     repropagate_graph_metadata,
 )
@@ -160,7 +161,7 @@ def cross_compile_for_windows(
     reuse_cached_engines: bool = _defaults.REUSE_CACHED_ENGINES,
     engine_cache_dir: str = _defaults.ENGINE_CACHE_DIR,
     engine_cache_size: int = _defaults.ENGINE_CACHE_SIZE,
-    custom_engine_cache: Optional[BaseEngineCache] = _defaults.CUSTOM_ENGINE_CACHE,
+    custom_engine_cache: Optional[BlobStore] = _defaults.CUSTOM_ENGINE_CACHE,
     use_fp32_acc: bool = _defaults.USE_FP32_ACC,
     refit_identical_engine_weights: bool = _defaults.REFIT_IDENTICAL_ENGINE_WEIGHTS,
     strip_engine_weights: bool = _defaults.STRIP_ENGINE_WEIGHTS,
@@ -250,7 +251,7 @@ def cross_compile_for_windows(
         reuse_cached_engines (bool): Whether to load the compiled TRT engines from storage
         engine_cache_dir (Optional[str]): Directory to store the cached TRT engines
         engine_cache_size (Optional[int]): Maximum hard-disk space (bytes) to use for the engine cache, default is 5GB. If the cache exceeds this size, the least recently used entries are removed
-        custom_engine_cache (Optional[BaseEngineCache]): Engine cache instance to use for saving and loading engines. Users can provide their own engine cache by inheriting from BaseEngineCache. If used, engine_cache_dir and engine_cache_size will be ignored.
+        custom_engine_cache (Optional[BlobStore]): Storage for cached engines. Users can provide their own by implementing ``torch_tensorrt._cache.BlobStore`` (or the older ``BaseEngineCache``). If used, engine_cache_dir and engine_cache_size will be ignored.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
             inputs and outputs. When combined with ``decompose_attention=True``, the complete
             decomposed FP16 scaled dot product attention calculation runs in FP32 and only its
@@ -499,7 +500,7 @@ def compile(
     reuse_cached_engines: bool = _defaults.REUSE_CACHED_ENGINES,
     engine_cache_dir: str = _defaults.ENGINE_CACHE_DIR,
     engine_cache_size: int = _defaults.ENGINE_CACHE_SIZE,
-    custom_engine_cache: Optional[BaseEngineCache] = _defaults.CUSTOM_ENGINE_CACHE,
+    custom_engine_cache: Optional[BlobStore] = _defaults.CUSTOM_ENGINE_CACHE,
     cache_lowered_graphs: bool = _defaults.CACHE_LOWERED_GRAPHS,
     reuse_cached_lowered_graphs: bool = _defaults.REUSE_CACHED_LOWERED_GRAPHS,
     use_fp32_acc: bool = _defaults.USE_FP32_ACC,
@@ -625,7 +626,7 @@ def compile(
         reuse_cached_engines (bool): Whether to load the compiled TRT engines from storage
         engine_cache_dir (str): Directory to store the cached TRT engines and, if enabled, lowered graphs
         engine_cache_size (int): Maximum hard-disk space (bytes) to use for the engine cache, default is 5GB. If the cache exceeds this size, the least recently used entries are removed
-        custom_engine_cache (Optional[BaseEngineCache]): Cache instance for engines and, if enabled, lowered graphs. Users can provide their own cache by inheriting from BaseEngineCache. If used, engine_cache_dir and engine_cache_size will be ignored. Graph entries are stored under a ``lowering_`` key prefix.
+        custom_engine_cache (Optional[BlobStore]): Storage for cached engines and, if enabled, lowered graphs. Users can provide their own by implementing ``torch_tensorrt._cache.BlobStore`` (or the older ``BaseEngineCache``). If used, engine_cache_dir and engine_cache_size will be ignored. Keys are prefixed with ``engine-`` or ``lowering-``.
         cache_lowered_graphs (bool): Whether to save lowered graphs for warm compilation
         reuse_cached_lowered_graphs (bool): Whether to reuse lowered graphs before decomposition
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
@@ -758,13 +759,24 @@ def compile(
     )
     device = to_torch_tensorrt_device(device)
 
-    engine_cache = None
-    if cache_built_engines or reuse_cached_engines:
-        engine_cache = (
+    # Engines and lowered graphs share one store and its size budget.
+    cache_store: Optional[BlobStore] = None
+    if (
+        cache_built_engines
+        or reuse_cached_engines
+        or cache_lowered_graphs
+        or reuse_cached_lowered_graphs
+    ):
+        cache_store = (
             custom_engine_cache
             if custom_engine_cache is not None
-            else DiskEngineCache(engine_cache_dir, engine_cache_size)
+            else DiskBlobStore(engine_cache_dir, engine_cache_size)
         )
+    engine_cache = (
+        EngineCache(cache_store)
+        if cache_store is not None and (cache_built_engines or reuse_cached_engines)
+        else None
+    )
 
     compilation_options = {
         "device": device,
@@ -862,7 +874,7 @@ def compile(
     lowering_cache_entry = None
     unlowered_gm = None
     if cache_lowered_graphs or reuse_cached_lowered_graphs:
-        if not DiskLoweringCache.can_cache(settings):
+        if not LoweringCache.can_cache(settings):
             logger.warning(
                 "Lowering cache bypassed: the initial implementation requires "
                 "require_full_compilation=True, use_fast_partitioner=True, dryrun=False, "
@@ -873,17 +885,8 @@ def compile(
             # compile_module uses to validate and narrow dynamic input profiles.
             logger.info("Lowering cache bypassed for a dynamic exported program")
         else:
-            # Lowered graphs share the engine cache's directory and size budget.
-            store = (
-                engine_cache
-                if engine_cache is not None
-                else (
-                    custom_engine_cache
-                    if custom_engine_cache is not None
-                    else DiskEngineCache(engine_cache_dir, engine_cache_size)
-                )
-            )
-            lowering_cache = DiskLoweringCache(store)
+            assert cache_store is not None
+            lowering_cache = LoweringCache(cache_store)
             lowering_cache_key = lowering_cache.get_hash(
                 exported_program, trt_arg_inputs, trt_kwarg_inputs, settings
             )
@@ -944,7 +947,7 @@ def compile(
             if lifted_buffers or _copyback_mutation_buffers or _no_kv_alias_writes:
                 logger.info("Lowering cache bypassed for a graph with buffer mutations")
             else:
-                gm = lowering_cache.save(lowering_cache_key, LoweringCacheEntry(gm, ()))
+                lowering_cache.save(lowering_cache_key, LoweringCacheEntry(gm, ()))
     stage_end(Stage.LOWERING)
     logger.debug(f"CPU memory usage after post_lowering: {get_cpu_memory_usage()} MB")
     logger.debug("Lowered Input graph: " + str(gm.graph))
@@ -1376,7 +1379,7 @@ def compile_module(
     sample_arg_inputs: Sequence[Input],
     sample_kwarg_inputs: Optional[dict[Any, Any]] = None,
     settings: CompilationSettings = CompilationSettings(),
-    engine_cache: Optional[BaseEngineCache] = None,
+    engine_cache: Optional[EngineCache] = None,
     *,
     graph_signature: Optional[torch.export.graph_signature.ExportGraphSignature] = None,
     _debugger_config: Optional[DebuggerConfig] = None,
@@ -2190,7 +2193,7 @@ def convert_exported_program_to_serialized_trt_engine(
     reuse_cached_engines: bool = _defaults.REUSE_CACHED_ENGINES,
     engine_cache_dir: str = _defaults.ENGINE_CACHE_DIR,
     engine_cache_size: int = _defaults.ENGINE_CACHE_SIZE,
-    custom_engine_cache: Optional[BaseEngineCache] = _defaults.CUSTOM_ENGINE_CACHE,
+    custom_engine_cache: Optional[BlobStore] = _defaults.CUSTOM_ENGINE_CACHE,
     use_fp32_acc: bool = _defaults.USE_FP32_ACC,
     refit_identical_engine_weights: bool = _defaults.REFIT_IDENTICAL_ENGINE_WEIGHTS,
     strip_engine_weights: bool = _defaults.STRIP_ENGINE_WEIGHTS,
@@ -2299,7 +2302,7 @@ def convert_exported_program_to_serialized_trt_engine(
         reuse_cached_engines (bool): Whether to load the compiled TRT engines from storage
         engine_cache_dir (str): Directory to store the cached TRT engines
         engine_cache_size (int): Maximum hard-disk space (bytes) to use for the engine cache, default is 5GB. If the cache exceeds this size, the least recently used entries are removed
-        custom_engine_cache (Optional[BaseEngineCache]): Engine cache instance to use for saving and loading engines. Users can provide their own engine cache by inheriting from BaseEngineCache. If used, engine_cache_dir and engine_cache_size will be ignored.
+        custom_engine_cache (Optional[BlobStore]): Storage for cached engines. Users can provide their own by implementing ``torch_tensorrt._cache.BlobStore`` (or the older ``BaseEngineCache``). If used, engine_cache_dir and engine_cache_size will be ignored.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
             inputs and outputs. When combined with ``decompose_attention=True``, the complete
             decomposed FP16 scaled dot product attention calculation runs in FP32 and only its
@@ -2390,10 +2393,10 @@ def convert_exported_program_to_serialized_trt_engine(
 
     engine_cache = None
     if cache_built_engines or reuse_cached_engines:
-        engine_cache = (
+        engine_cache = EngineCache(
             custom_engine_cache
             if custom_engine_cache is not None
-            else DiskEngineCache(engine_cache_dir, engine_cache_size)
+            else DiskBlobStore(engine_cache_dir, engine_cache_size)
         )
 
     compilation_options = {

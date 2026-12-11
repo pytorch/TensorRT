@@ -2,33 +2,20 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Dict, Optional
 from unittest.mock import patch
 
 import torch
+from torch_tensorrt._cache import DiskBlobStore, MemoryBlobStore
 from torch_tensorrt._Input import Input
 from torch_tensorrt.dynamo import _compiler
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache, DiskEngineCache
 from torch_tensorrt.dynamo._lowering_cache import (
-    DiskLoweringCache,
+    LoweringCache,
     LoweringCacheEntry,
-    _blob_key,
 )
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.lowering import post_lowering, pre_export_lowering
 
 _TEST_CACHE_SIZE = 50 * 1024 * 1024
-
-
-class MemoryEngineCache(BaseEngineCache):
-    def __init__(self) -> None:
-        self.blobs: Dict[str, bytes] = {}
-
-    def save(self, hash: str, blob: bytes, *args: object, **kwargs: object) -> None:
-        self.blobs[hash] = blob
-
-    def load(self, hash: str, *args: object, **kwargs: object) -> Optional[bytes]:
-        return self.blobs.get(hash)
 
 
 class _Linear(torch.nn.Module):
@@ -62,7 +49,7 @@ def _rename_graph_nodes(exported_program: torch.export.ExportedProgram) -> None:
     graph_module.recompile()
 
 
-class TestDiskLoweringCache(unittest.TestCase):
+class TestLoweringCache(unittest.TestCase):
     def setUp(self) -> None:
         self.inputs = (torch.randn(2, 4),)
         self.input_specs = (Input(self.inputs[0].shape, dtype=torch.float32),)
@@ -74,10 +61,10 @@ class TestDiskLoweringCache(unittest.TestCase):
     def test_key_is_stable_for_same_exported_program(self) -> None:
         exported_program = torch.export.export(_Linear().eval(), self.inputs)
 
-        first = DiskLoweringCache.get_hash(
+        first = LoweringCache.get_hash(
             exported_program, self.input_specs, {}, self.settings
         )
-        second = DiskLoweringCache.get_hash(
+        second = LoweringCache.get_hash(
             exported_program, self.input_specs, {}, self.settings
         )
 
@@ -88,7 +75,7 @@ class TestDiskLoweringCache(unittest.TestCase):
         model = _Linear().cuda().eval()
         inputs = (self.inputs[0].cuda(),)
         expected = model(*inputs)
-        store = MemoryEngineCache()
+        store = MemoryBlobStore()
         options = {
             "require_full_compilation": True,
             "min_block_size": 1,
@@ -138,7 +125,7 @@ class TestDiskLoweringCache(unittest.TestCase):
             names = sorted(path.name for path in Path(directory).iterdir())
 
         self.assertTrue(all(name.endswith(".blob") for name in names), names)
-        lowering = [name for name in names if name.startswith("lowering_")]
+        lowering = [name for name in names if name.startswith("lowering-")]
         self.assertEqual(len(lowering), 1, names)
         self.assertEqual(len(names), 2, names)
 
@@ -151,7 +138,7 @@ class TestDiskLoweringCache(unittest.TestCase):
             (example,),
             dynamic_shapes=({0: torch.export.Dim("batch", min=2, max=8)},),
         )
-        store = MemoryEngineCache()
+        store = MemoryBlobStore()
         compiled = _compiler.compile(
             exported_program,
             (Input(min_shape=(2, 4), opt_shape=(2, 4), max_shape=(4, 4)),),
@@ -178,13 +165,13 @@ class TestDiskLoweringCache(unittest.TestCase):
             def forward(self, value: torch.Tensor) -> torch.Tensor:
                 return value * self.scale
 
-        first = DiskLoweringCache.get_hash(
+        first = LoweringCache.get_hash(
             torch.export.export(_ScalarBuffer().eval(), self.inputs),
             self.input_specs,
             {},
             self.settings,
         )
-        second = DiskLoweringCache.get_hash(
+        second = LoweringCache.get_hash(
             torch.export.export(_ScalarBuffer().eval(), self.inputs),
             self.input_specs,
             {},
@@ -200,10 +187,10 @@ class TestDiskLoweringCache(unittest.TestCase):
             second_model.weight.add_(1)
         second_program = torch.export.export(second_model, self.inputs)
 
-        first = DiskLoweringCache.get_hash(
+        first = LoweringCache.get_hash(
             first_program, self.input_specs, {}, self.settings
         )
-        second = DiskLoweringCache.get_hash(
+        second = LoweringCache.get_hash(
             second_program, self.input_specs, {}, self.settings
         )
 
@@ -211,11 +198,11 @@ class TestDiskLoweringCache(unittest.TestCase):
 
     def test_key_ignores_renamed_nodes(self) -> None:
         exported_program = torch.export.export(_Linear().eval(), self.inputs)
-        first = DiskLoweringCache.get_hash(
+        first = LoweringCache.get_hash(
             exported_program, self.input_specs, {}, self.settings
         )
         _rename_graph_nodes(exported_program)
-        second = DiskLoweringCache.get_hash(
+        second = LoweringCache.get_hash(
             exported_program, self.input_specs, {}, self.settings
         )
 
@@ -227,13 +214,13 @@ class TestDiskLoweringCache(unittest.TestCase):
             Input(inputs[0].shape, dtype=torch.float32),
             Input(inputs[1].shape, dtype=torch.float32),
         )
-        forward = DiskLoweringCache.get_hash(
+        forward = LoweringCache.get_hash(
             torch.export.export(_Add().eval(), inputs),
             input_specs,
             {},
             self.settings,
         )
-        reversed_add = DiskLoweringCache.get_hash(
+        reversed_add = LoweringCache.get_hash(
             torch.export.export(_AddReversed().eval(), inputs),
             input_specs,
             {},
@@ -242,8 +229,8 @@ class TestDiskLoweringCache(unittest.TestCase):
 
         self.assertNotEqual(forward, reversed_add)
 
-    def _cache(self, directory: str) -> DiskLoweringCache:
-        return DiskLoweringCache(DiskEngineCache(directory, _TEST_CACHE_SIZE))
+    def _cache(self, directory: str) -> LoweringCache:
+        return LoweringCache(DiskBlobStore(directory, _TEST_CACHE_SIZE))
 
     def test_round_trip(self) -> None:
         exported_program = torch.export.export(_Linear().eval(), self.inputs)
@@ -255,7 +242,7 @@ class TestDiskLoweringCache(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             cache = self._cache(directory)
-            restored_module = cache.save("a" * 64, entry)
+            self.assertTrue(cache.save("a" * 64, entry))
             loaded = cache.load("a" * 64)
 
         self.assertIsNotNone(loaded)
@@ -263,13 +250,13 @@ class TestDiskLoweringCache(unittest.TestCase):
         self.assertIsInstance(loaded.lowered_module, torch.fx.GraphModule)
         # post_lowering leaves forward stale; serialize walks graph.nodes.
         # load() already recompiles the deserialized module.
-        restored_module.recompile()
+        graph_module.recompile()
         torch.testing.assert_close(
-            loaded.lowered_module(*self.inputs), restored_module(*self.inputs)
+            loaded.lowered_module(*self.inputs), graph_module(*self.inputs)
         )
         self.assertEqual(
             [node.name for node in loaded.lowered_module.graph.nodes],
-            [node.name for node in restored_module.graph.nodes],
+            [node.name for node in graph_module.graph.nodes],
         )
         placeholder = next(
             node
@@ -288,7 +275,7 @@ class TestDiskLoweringCache(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             cache = self._cache(directory)
             cache.save("b" * 64, LoweringCacheEntry(graph_module, ()))
-            artifact = Path(directory) / f"{_blob_key('b' * 64)}.blob"
+            artifact = Path(directory) / f"{cache.store_key('b' * 64)}.blob"
             self.assertTrue(artifact.exists())
             self.assertLess(artifact.stat().st_size, 1_000_000)
             self.assertFalse(
@@ -320,16 +307,18 @@ class TestDiskLoweringCache(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             cache = self._cache(directory)
-            restored = cache.save("c" * 64, LoweringCacheEntry(graph_module, ()))
+            self.assertTrue(cache.save("c" * 64, LoweringCacheEntry(graph_module, ())))
             loaded = cache.load("c" * 64)
 
         self.assertIsNotNone(loaded)
         assert loaded is not None
-        restored.recompile()
-        torch.testing.assert_close(loaded.lowered_module(*inputs), restored(*inputs))
+        graph_module.recompile()
+        torch.testing.assert_close(
+            loaded.lowered_module(*inputs), graph_module(*inputs)
+        )
 
     def test_bypasses_non_full_compilation(self) -> None:
-        self.assertFalse(DiskLoweringCache.can_cache(CompilationSettings()))
+        self.assertFalse(LoweringCache.can_cache(CompilationSettings()))
 
     def test_uses_shared_base_engine_cache(self) -> None:
         exported_program = torch.export.export(_Linear().eval(), self.inputs)
@@ -337,11 +326,11 @@ class TestDiskLoweringCache(unittest.TestCase):
         graph_module = post_lowering(
             exported_program.run_decompositions({}).module(), self.settings
         )
-        store = MemoryEngineCache()
-        cache = DiskLoweringCache(store)
+        store = MemoryBlobStore()
+        cache = LoweringCache(store)
         cache.save("d" * 64, LoweringCacheEntry(graph_module, ()))
 
-        self.assertIn(_blob_key("d" * 64), store.blobs)
+        self.assertEqual(list(store.blobs), ["lowering-v3-" + "d" * 64])
         loaded = cache.load("d" * 64)
         self.assertIsNotNone(loaded)
         assert loaded is not None

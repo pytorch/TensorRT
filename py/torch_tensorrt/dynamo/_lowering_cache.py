@@ -5,7 +5,8 @@ decomposition, lowering, and partitioning.  This cache is keyed from the
 ExportedProgram before those passes so a warm compile can skip host-side graph
 work and resume from the post-lowering ATen GraphModule.
 
-Storage is any ``BaseEngineCache`` (disk, memory, remote). The payload is a
+Storage is any ``BlobStore`` (disk, memory, remote), usually the one the engine
+cache uses. The payload is a
 ``torch.save`` of a node-list GraphModule (ops, args, names, state_dict), not
 an ExportedProgram and not FX ``__reduce__`` retrace. Retrace rebuilds a
 different graph (node count/names) that breaks TRT conversion.
@@ -21,24 +22,18 @@ import operator
 import pickle
 import time
 from dataclasses import dataclass, fields
-from typing import Any, Dict, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 import tensorrt as trt
 import torch
+from torch_tensorrt._cache import ArtifactCache
 from torch_tensorrt._Input import Input
 from torch_tensorrt._version import __version__ as torch_tensorrt_version
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache, DiskEngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.utils import canonicalize_setting_value
 
 logger = logging.getLogger(__name__)
 
-# Version 2 uses main's one-shot decomposition and alias-removal pipeline.
-_CACHE_FORMAT_VERSION = 2
-# Prefix blob keys so graph entries can share a BaseEngineCache with engines
-# without colliding. Underscore (not colon) so DiskEngineCache can use the key
-# as a directory name on Windows.
-_LOWERING_KEY_PREFIX = "lowering_"
 _NON_SEMANTIC_SETTINGS = {
     "cache_built_engines",
     "reuse_cached_engines",
@@ -539,7 +534,6 @@ def _serialize_entry(entry: LoweringCacheEntry) -> Tuple[Any, ...]:
     try:
         with torch.utils._python_dispatch._disable_current_modes():
             return (
-                _CACHE_FORMAT_VERSION,
                 serialize_graph_module(entry.lowered_module),
                 tuple(entry.lifted_buffers),
             )
@@ -552,26 +546,12 @@ def _serialize_entry(entry: LoweringCacheEntry) -> Tuple[Any, ...]:
         raise BypassLoweringCache(str(exc)) from exc
 
 
-def _blob_key(key: str) -> str:
-    return f"{_LOWERING_KEY_PREFIX}{key}"
+class LoweringCache(ArtifactCache[LoweringCacheEntry]):
+    """Cache of post-lowering GraphModules, keyed from the ExportedProgram."""
 
-
-class DiskLoweringCache:
-    """Store lowered GraphModule artifacts on a ``BaseEngineCache`` blob store."""
-
-    def __init__(
-        self,
-        store: Union[BaseEngineCache, str],
-        cache_size: Optional[int] = None,
-    ) -> None:
-        if isinstance(store, str):
-            from torch_tensorrt.dynamo._defaults import ENGINE_CACHE_SIZE
-
-            self.store: BaseEngineCache = DiskEngineCache(
-                store, ENGINE_CACHE_SIZE if cache_size is None else cache_size
-            )
-        else:
-            self.store = store
+    namespace = "lowering"
+    # 3: the format version moved from the payload into the key.
+    version = 3
 
     @staticmethod
     def can_cache(settings: CompilationSettings) -> bool:
@@ -600,7 +580,6 @@ class DiskLoweringCache:
         hasher = hashlib.sha256()
         node_ids = _stable_node_ids(exported_program.graph_module)
         metadata = (
-            _CACHE_FORMAT_VERSION,
             torch.__version__,
             torch_tensorrt_version,
             trt.__version__,
@@ -631,44 +610,21 @@ class DiskLoweringCache:
         )
         return digest
 
-    def load(self, key: str) -> Optional[LoweringCacheEntry]:
-        blob_key = _blob_key(key)
-        blob = self.store.load(blob_key)
-        if blob is None:
-            logger.info("Lowering cache miss for key %s", key)
-            return None
-        try:
-            version, serialized_gm, lifted_buffers = torch.load(
-                io.BytesIO(blob), map_location="cpu", weights_only=False
-            )
-            if version != _CACHE_FORMAT_VERSION:
-                raise BypassLoweringCache(
-                    f"cache format {version} != {_CACHE_FORMAT_VERSION}"
-                )
-            if not isinstance(serialized_gm, SerializedGraphModule):
-                raise BypassLoweringCache(
-                    f"expected SerializedGraphModule, got {type(serialized_gm)}"
-                )
-            lowered_module = serialized_gm.deserialize()
-            lowered_module.recompile()
-        except Exception as exc:
-            logger.warning(
-                "Ignoring unreadable lowering cache entry %s: %s", blob_key, exc
-            )
-            return None
-        logger.info("Lowering cache hit for key %s", key)
-        return LoweringCacheEntry(lowered_module, tuple(lifted_buffers))
+    def encode(self, entry: LoweringCacheEntry) -> bytes:
+        payload = _serialize_entry(entry)
+        buffer = io.BytesIO()
+        with torch.utils._python_dispatch._disable_current_modes():
+            torch.save(payload, buffer)
+        return buffer.getvalue()
 
-    def save(self, key: str, entry: LoweringCacheEntry) -> torch.fx.GraphModule:
-        try:
-            payload = _serialize_entry(entry)
-            buffer = io.BytesIO()
-            with torch.utils._python_dispatch._disable_current_modes():
-                torch.save(payload, buffer)
-            self.store.save(_blob_key(key), buffer.getvalue())
-            logger.info("Saved lowering cache entry for key %s", key)
-        except BypassLoweringCache as exc:
-            logger.warning("Bypassing lowering cache save for %s: %s", key, exc)
-        except Exception as exc:
-            logger.warning("Failed to save lowering cache entry %s: %s", key, exc)
-        return entry.lowered_module
+    def decode(self, blob: bytes) -> LoweringCacheEntry:
+        serialized_gm, lifted_buffers = torch.load(
+            io.BytesIO(blob), map_location="cpu", weights_only=False
+        )
+        if not isinstance(serialized_gm, SerializedGraphModule):
+            raise BypassLoweringCache(
+                f"expected SerializedGraphModule, got {type(serialized_gm)}"
+            )
+        lowered_module = serialized_gm.deserialize()
+        lowered_module.recompile()
+        return LoweringCacheEntry(lowered_module, tuple(lifted_buffers))

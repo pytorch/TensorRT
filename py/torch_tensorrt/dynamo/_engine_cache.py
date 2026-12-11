@@ -7,15 +7,16 @@ import io
 import logging
 import pickle
 import pickletools
-import stat
-import tempfile
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+import tensorrt as trt
 import torch
 from torch._inductor.codecache import sha256_hash
+from torch_tensorrt._cache import ArtifactCache, BlobStore, DiskBlobStore
 from torch_tensorrt._Input import Input
+from torch_tensorrt._version import __version__ as torch_tensorrt_version
 from torch_tensorrt.dynamo._settings import (
     _SETTINGS_TO_BE_ENGINE_INVARIANT,
     CompilationSettings,
@@ -37,14 +38,29 @@ UnpackedCacheHit = Tuple[
 ]
 
 
-class BaseEngineCache(ABC):
-    @abstractmethod
-    def __init__(
-        self,
-        *args: Any,
-        **kwargs: Any,
-    ) -> None:
-        pass
+def _device_capability(settings: CompilationSettings) -> Optional[Tuple[int, int]]:
+    """Compute capability of the GPU the engine is built for, if there is one."""
+    if not torch.cuda.is_available():
+        return None
+    gpu_id = getattr(settings.device, "gpu_id", -1)
+    try:
+        major, minor = torch.cuda.get_device_capability(
+            gpu_id if gpu_id >= 0 else torch.cuda.current_device()
+        )
+        return major, minor
+    except (RuntimeError, AssertionError):
+        return None
+
+
+class EngineCache(ArtifactCache[UnpackedCacheHit]):
+    """Cache of weight-stripped TensorRT engines and the metadata to call them.
+
+    The key (``get_hash``) ignores weight values, so a hit is refit with the
+    current weights.
+    """
+
+    namespace = "engine"
+    version = 1
 
     @staticmethod
     def get_hash(
@@ -60,7 +76,8 @@ class BaseEngineCache(ABC):
             settings (CompilationSettings): compilation settings for the GraphModule
 
         Returns:
-            str: hash value of the GraphModule
+            str: hash value of the GraphModule, the TensorRT and Torch-TensorRT
+            versions, and the GPU architecture
         """
 
         def canonicalize_graph(graph: torch.fx.Graph) -> str:
@@ -120,6 +137,11 @@ class BaseEngineCache(ABC):
             canonicalize_setting_value(getattr(settings, field))
             for field in sorted(_SETTINGS_TO_BE_ENGINE_INVARIANT)
         ]
+        # A serialized engine only deserializes with the TensorRT version and on
+        # the GPU architecture that built it.
+        invariant_engine_specs.append(
+            str((torch_tensorrt_version, trt.__version__, _device_capability(settings)))
+        )
         with io.BytesIO() as stream:
             engine_specs_data = pickle.dumps(invariant_engine_specs)
             engine_specs_data = pickletools.optimize(engine_specs_data)
@@ -182,7 +204,7 @@ class BaseEngineCache(ABC):
         Returns:
             Tuple[bytes, List[str], List[str], Sequence[Input], CompilationSettings, bool, bool, Dict[str, Tuple[str, str]], List[str]]: serialized engine, input names, output names, input specs, CompilationSettings, requires_output_allocator, requires_native_multidevice, aliased_io, pytorch_plugin_ops
         """
-        return BaseEngineCache._fields_from(pickle.loads(packed_obj))
+        return EngineCache._fields_from(pickle.loads(packed_obj))
 
     @staticmethod
     def _fields_from(unpacked: Dict[str, Any]) -> UnpackedCacheHit:
@@ -204,229 +226,101 @@ class BaseEngineCache(ABC):
             unpacked.get("pytorch_plugin_ops", []),
         )
 
-    def insert(
-        self, hash: str, entry: UnpackedCacheHit, *args: Any, **kwargs: Any
-    ) -> None:
-        """
-        Insert a cache entry into the engine cache.
+    def encode(self, value: UnpackedCacheHit) -> bytes:
+        return EngineCache.pack(*value)
 
-        Args:
-            hash (str): The hash value of the GraphModule.
-            entry (Tuple[bytes, List[str], List[str], CompilationSettings, Optional[Dict[Any, Any]]]): The cache entry to be inserted.
-            *args: Variable length argument list passed to ``save``.
-            **kwargs: Arbitrary keyword arguments passed to ``save``.
-
-        Returns:
-            None
-        """
-        packed_cache_info = BaseEngineCache.pack(*entry)
-        return self.save(hash, packed_cache_info, *args, **kwargs)
-
-    def check(self, hash: str, *args: Any, **kwargs: Any) -> Optional[UnpackedCacheHit]:
-        """
-        Check if a cache entry exists for the given hash.
-
-        Args:
-            hash (str): The hash value of the GraphModule.
-            *args: Variable length argument list passed to ``load``.
-            **kwargs: Arbitrary keyword arguments passed to ``load``.
-
-        Returns:
-            Optional[Tuple[bytes, List[str], List[str], CompilationSettings, Optional[Dict[Any, Any]]]]: The unpacked cache entry if found, None otherwise.
-        """
-        packed_cache_info = self.load(hash, *args, **kwargs)
-        if not packed_cache_info:
-            return None
-
-        unpacked = pickle.loads(packed_cache_info)
-
+    def decode(self, blob: bytes) -> Optional[UnpackedCacheHit]:
+        unpacked = pickle.loads(blob)
         # A blob written before aliased_io was cached is indistinguishable from one
         # for a model that genuinely has no aliased IO, and guessing "none" is not
         # safe: for a model that does have it, the engine's internal plumbing tensor
         # is then returned to the caller and output arity changes on a cache hit.
         # Treat such a blob as a miss so the engine is rebuilt and re-cached once,
-        # rather than serving a silently wrong result. Only entries written before
-        # this change are affected; every new blob carries the key.
+        # rather than serving a silently wrong result.
         if "aliased_io" not in unpacked:
             _LOGGER.info(
-                "Ignoring engine cache entry %s: written before aliased_io was "
-                "cached, so it cannot be reused safely. It will be rebuilt.",
-                hash,
+                "Ignoring an engine cache entry written before aliased_io was "
+                "cached, so it cannot be reused safely. It will be rebuilt."
             )
             return None
         # Likewise, reading an older blob as "no PyTorch plugins" would let such an
         # engine through the ExecuTorch export check.
         if "pytorch_plugin_ops" not in unpacked:
             _LOGGER.info(
-                "Ignoring engine cache entry %s: written before "
-                "pytorch_plugin_ops was cached. It will be rebuilt.",
-                hash,
+                "Ignoring an engine cache entry written before pytorch_plugin_ops "
+                "was cached. It will be rebuilt."
             )
             return None
+        return EngineCache._fields_from(unpacked)
 
-        return BaseEngineCache._fields_from(unpacked)
+
+class BaseEngineCache(BlobStore):
+    """Storage for the engine cache: implement ``save`` and ``load``.
+
+    Kept so existing custom caches keep working. New code can implement
+    ``torch_tensorrt._cache.BlobStore`` instead; the engine format and key now
+    live on ``EngineCache``, which wraps any store.
+    """
+
+    get_hash = staticmethod(EngineCache.get_hash)
+    pack = staticmethod(EngineCache.pack)
+    unpack = staticmethod(EngineCache.unpack)
+
+    def insert(
+        self, hash: str, entry: UnpackedCacheHit, *args: Any, **kwargs: Any
+    ) -> None:
+        """Cache an engine. Same as ``EngineCache(self).save(hash, entry)``."""
+        EngineCache(self).save(hash, entry)
+
+    def check(self, hash: str, *args: Any, **kwargs: Any) -> Optional[UnpackedCacheHit]:
+        """Look up an engine. Same as ``EngineCache(self).load(hash)``."""
+        return EngineCache(self).load(hash)
 
     @abstractmethod
     def save(self, hash: str, blob: bytes, *args: Any, **kwargs: Any) -> None:
         """Store blob in cache
 
         Args:
-            hash (str): hash value of the GraphModule
+            hash (str): cache key
             blob (bytes): packed blob
         """
-        pass
 
     @abstractmethod
     def load(self, hash: str, *args: Any, **kwargs: Any) -> Optional[bytes]:
         """Load blob from storage
 
         Args:
-            hash (str): hash value of the GraphModule
+            hash (str): cache key
 
         Returns:
             Optional[bytes]: blob or None if doesn't hit
         """
-        pass
 
 
-class DiskEngineCache(BaseEngineCache):
-    """Store cache entries as ``{engine_cache_dir}/{hash}.blob`` with LRU eviction.
-
-    Engines and lowered graphs (keys prefixed ``lowering_``) share one directory
-    and one size budget. A cache hit sets the entry's mtime to now, so eviction
-    removes the least recently used entry, not the oldest written one. mtime is
-    used rather than atime because relatime and noatime mounts do not keep atime
-    current. Sizes are read from disk on every save, so several processes can
-    share a directory and an instance opened on an existing cache counts what is
-    already there. Files and directories that are not ``*.blob`` entries, such
-    as the default timing cache, are neither counted nor evicted.
-    """
-
-    # Not ".bin", so a timing or runtime cache file placed in this directory is
-    # never counted or evicted.
-    _SUFFIX = ".blob"
-    _TMP_SUFFIX = ".tmp"
+class DiskEngineCache(DiskBlobStore, BaseEngineCache):
+    """``DiskBlobStore`` under its earlier name and attribute names."""
 
     def __init__(
         self,
         engine_cache_dir: Union[str, Path],
         engine_cache_size: int,
     ) -> None:
-        self._dir = Path(engine_cache_dir)
-        self._dir.mkdir(parents=True, exist_ok=True)
-        self.engine_cache_dir = str(self._dir)
-        self.total_engine_cache_size = engine_cache_size
-        _LOGGER.info(
-            f"Disk engine cache initialized (cache directory:{self.engine_cache_dir}, max size: {self.total_engine_cache_size})"
-        )
-
-    def _path(self, hash: str) -> Path:
-        return self._dir / f"{hash}{self._SUFFIX}"
-
-    def _entries(self) -> List[Tuple[int, int, Path]]:
-        """Return ``(mtime_ns, size, path)`` for every entry, oldest use first."""
-        entries = []
-        for path in self._dir.glob(f"*{self._SUFFIX}"):
-            try:
-                st = path.lstat()
-            except FileNotFoundError:
-                continue
-            if stat.S_ISREG(st.st_mode):
-                entries.append((st.st_mtime_ns, st.st_size, path))
-        entries.sort()
-        return entries
+        super().__init__(engine_cache_dir, engine_cache_size)
 
     @property
-    def used_engine_cache_size(self) -> int:
-        return sum(size for _, size, _ in self._entries())
+    def engine_cache_dir(self) -> str:
+        return str(self.directory)
+
+    @property
+    def total_engine_cache_size(self) -> int:
+        return self.max_size
 
     @property
     def available_engine_cache_size(self) -> int:
-        return self.total_engine_cache_size - self.used_engine_cache_size
-
-    def has_available_cache_size(self, needed_size: int) -> bool:
-        """Check if the cache has available space for saving object
-
-        Args:
-            needed_size (int): needed size for saving object
-
-        Returns:
-            bool: whether the cache has available size for saving object
-        """
-        return needed_size <= self.available_engine_cache_size
-
-    def clear_cache(self, needed_min_size: int) -> None:
-        """Evict least recently used entries until at least `needed_min_size` bytes are available, if possible
-
-        Args:
-            needed_min_size (int): the minimum needed size
-        """
-        if needed_min_size > self.total_engine_cache_size:
-            _LOGGER.warning(
-                f"The needed minimum size {needed_min_size} is larger than the total cache size {self.total_engine_cache_size}. Nothing will be cleared."
-            )
-            return
-
-        entries = self._entries()
-        available = self.total_engine_cache_size - sum(size for _, size, _ in entries)
-        for _, size, path in entries:
-            if available >= needed_min_size:
-                break
-            try:
-                # missing_ok: another process evicted it first; its space is free either way.
-                path.unlink(missing_ok=True)
-            except OSError as e:
-                _LOGGER.warning(f"Failed to clear the engine cache at {path}: {e}")
-                continue
-            available += size
-            _LOGGER.debug(
-                f"Removed the engine cache at {path}, available cache size: {available} bytes."
-            )
+        return self.available_size
 
     def save(self, hash: str, blob: bytes, *args: Any, **kwargs: Any) -> None:
-        blob_size = len(blob)
-        if blob_size > self.total_engine_cache_size:
-            _LOGGER.warning(
-                f"The serialized engine cannot be saved because the size {blob_size} is larger than the total cache size {self.total_engine_cache_size}."
-            )
-            return
-
-        if not self.has_available_cache_size(blob_size):
-            self.clear_cache(blob_size)
-
-        if not self.has_available_cache_size(blob_size):
-            _LOGGER.warning(
-                f"The size {blob_size} is still larger than the available cache size {self.available_engine_cache_size}."
-            )
-            return
-
-        blob_path = self._path(hash)
-        # Write to a temporary file and rename it so a concurrent load never
-        # reads a partly written entry.
-        tmp_path: Optional[Path] = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                dir=self._dir, prefix=hash, suffix=self._TMP_SUFFIX, delete=False
-            ) as tmp:
-                tmp_path = Path(tmp.name)
-                tmp.write(blob)
-            tmp_path.replace(blob_path)
-            _LOGGER.debug(f"The engine added to cache, saved to {blob_path}")
-        except Exception as e:
-            if tmp_path is not None:
-                tmp_path.unlink(missing_ok=True)
-            _LOGGER.warning(f"Failed to save the blob to {blob_path}: {e}")
+        DiskBlobStore.save(self, hash, blob)
 
     def load(self, hash: str, *args: Any, **kwargs: Any) -> Optional[bytes]:
-        blob_path = self._path(hash)
-        try:
-            blob = blob_path.read_bytes()
-        except FileNotFoundError:
-            return None
-        try:
-            # Mark the entry as recently used for LRU eviction.
-            blob_path.touch()
-        except OSError as e:
-            _LOGGER.debug(f"Could not update the access time of {blob_path}: {e}")
-        _LOGGER.debug(f"Engine found in cache, loaded from {blob_path}")
-        return blob
+        return DiskBlobStore.load(self, hash)

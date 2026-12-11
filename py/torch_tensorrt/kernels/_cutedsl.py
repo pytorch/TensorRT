@@ -26,9 +26,10 @@ from typing import (
 )
 
 import torch
+from torch_tensorrt._cache import ArtifactCache, DiskBlobStore
+from torch_tensorrt.kernels import _common
 
 from packaging.version import InvalidVersion, Version
-from torch_tensorrt.kernels import _common
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,6 +39,8 @@ _TESTED_SERIES = "4.8"
 # Opt-in on-disk PTX cache. The key covers the kernel's defining module, so edits
 # to helpers imported from other modules require clearing the directory.
 CACHE_DIR_ENV = "TORCH_TENSORRT_CUTEDSL_CACHE_DIR"
+# Size limit of that directory; the least recently used PTX is evicted first.
+CACHE_SIZE = 1 << 30
 
 # Highest PTX ISA each CUDA driver release loads, from the PTX ISA release notes.
 # Releases between entries (e.g. 12.7) use the closest earlier entry; drivers
@@ -342,7 +345,26 @@ def _compile_within_driver_isa(compile_fn: Callable[[Optional[int]], str]) -> st
     return ptx
 
 
-def _cache_path(
+class _PtxCache(ArtifactCache[str]):
+    namespace = "cutedsl-ptx"
+    version = 1
+
+    def encode(self, ptx: str) -> bytes:
+        return ptx.encode("utf-8")
+
+    def decode(self, blob: bytes) -> str:
+        return blob.decode("utf-8")
+
+
+def _ptx_cache() -> Optional[_PtxCache]:
+    """The PTX cache, or ``None`` unless ``CACHE_DIR_ENV`` is set."""
+    directory = os.environ.get(CACHE_DIR_ENV)
+    if not directory:
+        return None
+    return _PtxCache(DiskBlobStore(directory, CACHE_SIZE))
+
+
+def _cache_key(
     kernel: Any,
     constants: Mapping[str, Any],
     layout: _common.SignatureLayout,
@@ -351,11 +373,8 @@ def _cache_path(
     alignments: Mapping[str, int],
     target: str,
     cutlass_version: str,
-) -> Optional[Path]:
-    """Where to cache this compilation, or ``None`` when caching is off or unsafe."""
-    directory = os.environ.get(CACHE_DIR_ENV)
-    if not directory:
-        return None
+) -> Optional[str]:
+    """The cache key of this compilation, or ``None`` when caching it is unsafe."""
     try:
         function = inspect.unwrap(kernel)
         source_file = inspect.getsourcefile(function)
@@ -383,37 +402,7 @@ def _cache_path(
     except (OSError, TypeError, ValueError, AttributeError) as exc:
         _LOGGER.debug("Not caching CuTe DSL PTX: %s", exc)
         return None
-    return Path(directory) / f"{hashlib.sha256(payload.encode()).hexdigest()}.ptx"
-
-
-def _read_cache(path: Optional[Path]) -> Optional[str]:
-    if path is None:
-        return None
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return None
-
-
-def _write_cache(path: Optional[Path], ptx: str) -> None:
-    if path is None:
-        return
-    temporary: Optional[str] = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            "w", dir=path.parent, suffix=".tmp", delete=False, encoding="utf-8"
-        ) as handle:
-            temporary = handle.name
-            handle.write(ptx)
-        os.replace(temporary, path)
-    except OSError as exc:
-        _LOGGER.debug("Could not write CuTe DSL PTX cache %s: %s", path, exc)
-        if temporary is not None:
-            try:
-                os.unlink(temporary)
-            except OSError:
-                pass
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def compile_to_ptx(
@@ -444,20 +433,29 @@ def compile_to_ptx(
     constants = dict(constants)
     arch = torch.cuda.get_device_capability()
     target = _target_arch(arch)
-    cache = _cache_path(
-        kernel,
-        constants,
-        layout,
-        block,
-        shared_mem,
-        alignments,
-        target,
-        str(cutlass.__version__),
+    ptx_cache = _ptx_cache()
+    cache_key = (
+        _cache_key(
+            kernel,
+            constants,
+            layout,
+            block,
+            shared_mem,
+            alignments,
+            target,
+            str(cutlass.__version__),
+        )
+        if ptx_cache is not None
+        else None
     )
-    cached = _read_cache(cache)
+    cached = (
+        ptx_cache.load(cache_key)
+        if ptx_cache is not None and cache_key is not None
+        else None
+    )
     fresh = cached is None
     if cached is not None:
-        _LOGGER.debug("Loaded CuTe DSL PTX from cache %s", cache)
+        _LOGGER.debug("Loaded CuTe DSL PTX from cache with key %s", cache_key)
         ptx = cached
     else:
 
@@ -519,8 +517,8 @@ def compile_to_ptx(
             "Use a CUDA driver and CuTe DSL toolchain that support this kernel's "
             "PTX ISA and target architecture."
         )
-    if fresh:
-        _write_cache(cache, ptx)
+    if fresh and ptx_cache is not None and cache_key is not None:
+        ptx_cache.save(cache_key, ptx)
     return CompiledCuteDSLArtifact(ptx.encode(), name, block, shared_mem, arch)
 
 

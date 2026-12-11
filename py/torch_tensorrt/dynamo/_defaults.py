@@ -4,28 +4,15 @@
 import os
 import platform
 import tempfile
-from pathlib import Path
 
 import torch
+from torch_tensorrt._cache import torchtrt_home
 from torch_tensorrt._Device import Device
 from torch_tensorrt._enums import EngineCapability, dtype
 from torch_tensorrt._features import has_complex_decomposition
 
-
-def _torchtrt_home() -> Path:
-    """Root directory of Torch-TensorRT's persistent caches.
-
-    Follows ``TORCH_HOME`` and ``HF_HOME``: ``$TORCHTRT_HOME`` if set, otherwise
-    ``$XDG_CACHE_HOME/torch_tensorrt``, otherwise ``~/.cache/torch_tensorrt``.
-    """
-    if home := os.environ.get("TORCHTRT_HOME"):
-        return Path(home).expanduser()
-    if xdg_cache_home := os.environ.get("XDG_CACHE_HOME"):
-        return Path(xdg_cache_home).expanduser() / "torch_tensorrt"
-    return Path.home() / ".cache" / "torch_tensorrt"
-
-
-TORCHTRT_HOME = _torchtrt_home()
+# Root of the persistent caches below; see torch_tensorrt._cache.torchtrt_home.
+TORCHTRT_HOME = torchtrt_home()
 
 DEVICE = None
 DISABLE_TF32 = False

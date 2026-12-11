@@ -8,9 +8,9 @@ import tempfile
 import pytest
 import torch
 import torch_tensorrt
-from torch_tensorrt._utils import _cache_root
 from torch_tensorrt.dynamo import _compiler
 from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
+from torch_tensorrt.dynamo.runtime._offloaded_engines import _offload_dir
 
 pytestmark = pytest.mark.skipif(
     platform.system() == "Windows",
@@ -36,7 +36,7 @@ def _engine_files(root):
 @pytest.mark.unit
 def test_exported_program_loads_the_engines_once_all_are_built(tmp_path, monkeypatch):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    offloaded = _cache_root() / "offloaded_engines"
+    offloaded = _offload_dir()
     built, setups = [], []
     real_convert = _compiler.convert_module
     real_setup = TorchTensorRTModule.setup_engine

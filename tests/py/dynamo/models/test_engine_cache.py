@@ -16,9 +16,19 @@ import pytest
 import torch
 import torch_tensorrt as torch_trt
 from torch.testing._internal.common_utils import TestCase
-from torch_tensorrt.dynamo import _defaults
-from torch_tensorrt.dynamo._defaults import TIMING_CACHE_PATH, _torchtrt_home
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache, DiskEngineCache
+from torch_tensorrt._cache import (
+    ArtifactCache,
+    DiskBlobStore,
+    MemoryBlobStore,
+    torchtrt_home,
+)
+from torch_tensorrt.dynamo import _defaults, _engine_cache
+from torch_tensorrt.dynamo._defaults import TIMING_CACHE_PATH
+from torch_tensorrt.dynamo._engine_cache import (
+    BaseEngineCache,
+    DiskEngineCache,
+    EngineCache,
+)
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.utils import (
     COSINE_THRESHOLD,
@@ -107,7 +117,7 @@ class TestHashFunction(TestCase):
         settings1 = CompilationSettings(
             immutable_weights=False, cache_built_engines=True, reuse_cached_engines=True
         )
-        hash1 = BaseEngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
+        hash1 = EngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
 
         exp_program2 = torch.export.export(
             pyt_model, args=example_inputs, dynamic_shapes={"x": {0: batch}}
@@ -122,7 +132,7 @@ class TestHashFunction(TestCase):
         settings2 = CompilationSettings(
             immutable_weights=False, cache_built_engines=True, reuse_cached_engines=True
         )
-        hash2 = BaseEngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
+        hash2 = EngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
 
         self.assertEqual(hash1, hash2)
 
@@ -147,7 +157,7 @@ class TestHashFunction(TestCase):
         settings1 = CompilationSettings(
             immutable_weights=False, cache_built_engines=True, reuse_cached_engines=True
         )
-        hash1 = BaseEngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
+        hash1 = EngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
 
         exp_program2 = torch.export.export(
             pyt_model, args=example_inputs, dynamic_shapes={"x": {0: batch}}
@@ -162,7 +172,7 @@ class TestHashFunction(TestCase):
         settings2 = CompilationSettings(
             immutable_weights=False, cache_built_engines=True, reuse_cached_engines=True
         )
-        hash2 = BaseEngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
+        hash2 = EngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
 
         self.assertNotEqual(hash1, hash2)
 
@@ -189,7 +199,7 @@ class TestHashFunction(TestCase):
             cache_built_engines=True,
             reuse_cached_engines=True,
         )
-        hash1 = BaseEngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
+        hash1 = EngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
 
         exp_program2 = torch.export.export(
             pyt_model, args=example_inputs, dynamic_shapes={"x": {0: batch}}
@@ -206,7 +216,7 @@ class TestHashFunction(TestCase):
             cache_built_engines=True,
             reuse_cached_engines=True,
         )
-        hash2 = BaseEngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
+        hash2 = EngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
 
         self.assertNotEqual(hash1, hash2)
 
@@ -685,8 +695,8 @@ class TestEngineCache(TestCase):
             cache_built_engines=True, reuse_cached_engines=True
         )
 
-        hash1 = BaseEngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
-        hash2 = BaseEngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
+        hash1 = EngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
+        hash2 = EngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
 
         assertions.assertEqual(hash1, hash2)
 
@@ -729,7 +739,7 @@ class TestEngineCache(TestCase):
         for name, models in pairs.items():
             with self.subTest(name):
                 hashes = {
-                    BaseEngineCache.get_hash(
+                    EngineCache.get_hash(
                         torch.export.export(model, (x,)).module(),
                         (torch_trt.Input(shape=(3, 3)),),
                         CompilationSettings(),
@@ -1211,8 +1221,8 @@ class TestAliasedIOCacheRoundTrip(TestCase):
         self.assertEqual(n_cached, n_fresh)
 
 
-class TestDiskEngineCacheStore(TestCase):
-    """Storage and LRU eviction of DiskEngineCache, without building engines."""
+class TestDiskBlobStore(TestCase):
+    """Storage and LRU eviction of DiskBlobStore, without building engines."""
 
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -1229,14 +1239,14 @@ class TestDiskEngineCacheStore(TestCase):
         os.utime(self.dir / f"{key}.blob", (stamp, stamp))
 
     def test_entries_are_flat_files(self):
-        cache = DiskEngineCache(self.dir, 1000)
+        cache = DiskBlobStore(self.dir, 1000)
         cache.save("a", b"x" * 10)
         self.assertEqual(self._names(), ["a.blob"])
         self.assertEqual(cache.load("a"), b"x" * 10)
         self.assertIsNone(cache.load("missing"))
 
     def test_load_updates_recency_so_eviction_is_lru(self):
-        cache = DiskEngineCache(self.dir, 100)
+        cache = DiskBlobStore(self.dir, 100)
         cache.save("a", b"x" * 40)
         cache.save("b", b"x" * 40)
         self._set_mtime("a", 200)
@@ -1247,38 +1257,38 @@ class TestDiskEngineCacheStore(TestCase):
         self.assertEqual(self._names(), ["a.blob", "c.blob"])
 
     def test_new_instance_accounts_for_existing_entries(self):
-        first = DiskEngineCache(self.dir, 100)
+        first = DiskBlobStore(self.dir, 100)
         first.save("a", b"x" * 40)
         first.save("b", b"x" * 40)
         self._set_mtime("a", 200)
         self._set_mtime("b", 100)
 
-        second = DiskEngineCache(self.dir, 100)
-        self.assertEqual(second.available_engine_cache_size, 20)
+        second = DiskBlobStore(self.dir, 100)
+        self.assertEqual(second.available_size, 20)
         second.save("c", b"x" * 40)
         # Evicting one earlier entry frees enough room; the other stays.
         self.assertEqual(self._names(), ["b.blob", "c.blob"])
-        self.assertEqual(second.available_engine_cache_size, 20)
+        self.assertEqual(second.available_size, 20)
 
     def test_other_files_in_the_directory_are_left_alone(self):
         timing_cache = self.dir / "timing_cache.bin"
         timing_cache.write_bytes(b"t" * 500)
-        cache = DiskEngineCache(self.dir, 100)
-        self.assertEqual(cache.available_engine_cache_size, 100)
+        cache = DiskBlobStore(self.dir, 100)
+        self.assertEqual(cache.available_size, 100)
         cache.save("a", b"x" * 60)
         cache.save("b", b"x" * 60)
         self.assertTrue(timing_cache.exists())
         self.assertEqual(self._names(), ["b.blob", "timing_cache.bin"])
 
     def test_save_leaves_no_temporary_files(self):
-        cache = DiskEngineCache(self.dir, 1000)
+        cache = DiskBlobStore(self.dir, 1000)
         cache.save("a", b"x" * 10)
         cache.save("a", b"y" * 10)
         self.assertEqual(self._names(), ["a.blob"])
         self.assertEqual(cache.load("a"), b"y" * 10)
 
     def test_blob_larger_than_cache_is_not_saved(self):
-        cache = DiskEngineCache(self.dir, 10)
+        cache = DiskBlobStore(self.dir, 10)
         cache.save("a", b"x" * 5)
         cache.save("big", b"x" * 11)
         self.assertEqual(self._names(), ["a.blob"])
@@ -1294,7 +1304,7 @@ class TestTorchTrtHome(TestCase):
             for name in names:
                 if not os.environ[name]:
                     del os.environ[name]
-            return _torchtrt_home()
+            return torchtrt_home()
 
     def test_torchtrt_home_wins(self):
         self.assertEqual(
@@ -1314,3 +1324,116 @@ class TestTorchTrtHome(TestCase):
         self.assertEqual(Path(_defaults.ENGINE_CACHE_DIR), home / "engine_cache")
         self.assertEqual(Path(_defaults.TIMING_CACHE_PATH).parent, home)
         self.assertEqual(Path(_defaults.RUNTIME_CACHE_PATH).parent, home)
+
+
+class _Doubler(torch.nn.Module):
+    def forward(self, x):
+        return x * 2
+
+
+class TestEngineCacheKey(TestCase):
+    """The engine key covers what a serialized engine depends on."""
+
+    def _hash(self):
+        gm = torch.export.export(_Doubler(), (torch.randn(2, 3),)).module()
+        specs = [torch_trt.Input((2, 3), dtype=torch.float32)]
+        return EngineCache.get_hash(gm, specs, CompilationSettings())
+
+    def test_key_changes_with_the_tensorrt_version(self):
+        base = self._hash()
+        with mock.patch.object(_engine_cache.trt, "__version__", "0.0.0"):
+            self.assertNotEqual(self._hash(), base)
+
+    def test_key_changes_with_the_torch_tensorrt_version(self):
+        base = self._hash()
+        with mock.patch.object(_engine_cache, "torch_tensorrt_version", "0.0.0"):
+            self.assertNotEqual(self._hash(), base)
+
+    def test_key_changes_with_the_gpu_architecture(self):
+        base = self._hash()
+        with mock.patch.object(
+            _engine_cache, "_device_capability", return_value=(1, 0)
+        ):
+            self.assertNotEqual(self._hash(), base)
+
+
+class _TextCache(ArtifactCache[str]):
+    namespace = "text"
+    version = 2
+
+    def encode(self, value):
+        return value.encode("ascii")
+
+    def decode(self, blob):
+        return blob.decode("ascii")
+
+
+class TestArtifactCache(TestCase):
+    def test_keys_are_namespaced_and_versioned(self):
+        store = MemoryBlobStore()
+        _TextCache(store).save("k", "value")
+        EngineCache(store)
+        self.assertEqual(list(store.blobs), ["text-v2-k"])
+        self.assertNotEqual(
+            _TextCache(store).store_key("k"), EngineCache(store).store_key("k")
+        )
+
+    def test_round_trip(self):
+        cache = _TextCache(MemoryBlobStore())
+        self.assertIsNone(cache.load("k"))
+        self.assertTrue(cache.save("k", "value"))
+        self.assertEqual(cache.load("k"), "value")
+
+    def test_unreadable_entry_is_a_miss(self):
+        store = MemoryBlobStore()
+        cache = _TextCache(store)
+        store.save(cache.store_key("k"), b"\xff")
+        self.assertIsNone(cache.load("k"))
+
+    def test_unencodable_value_is_not_saved(self):
+        store = MemoryBlobStore()
+        self.assertFalse(_TextCache(store).save("k", "\u00e9"))
+        self.assertEqual(store.blobs, {})
+
+
+class TestEngineCacheCompatibility(TestCase):
+    """Custom caches written against BaseEngineCache keep working."""
+
+    _ENTRY = (
+        b"engine",
+        ["input_0"],
+        ["output_0"],
+        (),
+        CompilationSettings(),
+        False,
+        False,
+        {},
+        [],
+    )
+
+    def test_base_engine_cache_subclass_insert_and_check(self):
+        class Legacy(BaseEngineCache):
+            def __init__(self):
+                self.blobs = {}
+
+            def save(self, hash, blob, *args, **kwargs):
+                self.blobs[hash] = blob
+
+            def load(self, hash, *args, **kwargs):
+                return self.blobs.get(hash)
+
+        cache = Legacy()
+        cache.insert("h", self._ENTRY)
+        self.assertEqual(cache.check("h")[0], b"engine")
+        # The library wraps the same store in an EngineCache.
+        self.assertEqual(EngineCache(cache).load("h")[0], b"engine")
+
+    def test_disk_engine_cache_keeps_its_attribute_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = DiskEngineCache(directory, 1 << 20)
+            self.assertIsInstance(cache, DiskBlobStore)
+            self.assertEqual(cache.engine_cache_dir, directory)
+            self.assertEqual(cache.total_engine_cache_size, 1 << 20)
+            cache.insert("h", self._ENTRY)
+            self.assertEqual(cache.check("h")[0], b"engine")
+            self.assertLess(cache.available_engine_cache_size, 1 << 20)
