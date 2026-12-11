@@ -96,8 +96,8 @@ new_whl_repository(
 new_git_repository(
     name = "executorch",
     build_file = "@//third_party/executorch:BUILD",
-    # executorch==1.6.0.dev20261202
-    commit = "0c1d31a9c598f08d380bae2d8b1de81927af3958",
+    # executorch==1.7.0.dev20261210
+    commit = "a8f690cb214e7ff6ae85f4f7def0735d3802222b",
     patch_cmds = [
         "find . -mindepth 2 \\( -name BUILD -o -name BUILD.bazel \\) -delete",
         "mkdir executorch && find . -mindepth 1 -maxdepth 1 ! -name executorch ! -name BUILD ! -name BUILD.bazel ! -name REPO.bazel -exec cp -a {} executorch/ \\;",
