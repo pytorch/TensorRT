@@ -67,24 +67,31 @@ class TestMaskedSelectEndToEnd(TestCase):
             exported, arg_inputs=list(inputs), min_block_size=1
         )
 
+    @staticmethod
+    def _torch_ops(compiled):
+        # TensorRT engines are TorchTensorRTModules. A GraphModule child, or the top-level
+        # graph, is code that still runs in PyTorch.
+        torch_graphs = [compiled] + [
+            m for m in compiled.children() if isinstance(m, torch.fx.GraphModule)
+        ]
+        return {
+            node.target
+            for graph_module in torch_graphs
+            for node in graph_module.graph.nodes
+            if node.op == "call_function"
+        }
+
     def _assert_runs_in_tensorrt(self, compiled):
         children = dict(compiled.named_children())
         self.assertTrue(
             any("_run_on_acc" in name for name in children),
             f"No TensorRT engine was built. Submodules: {list(children)}",
         )
-        # TensorRT engines are TorchTensorRTModules. A GraphModule child, or the top-level
-        # graph, is code that still runs in PyTorch.
-        torch_graphs = [compiled] + [
-            m for m in children.values() if isinstance(m, torch.fx.GraphModule)
-        ]
-        torch_ops = {
-            node.target
-            for graph_module in torch_graphs
-            for node in graph_module.graph.nodes
-            if node.op == "call_function"
-        }
+        # The decomposition turns masked_select into boolean indexing, so the selection
+        # runs in TensorRT only if neither op is left in the PyTorch graphs.
+        torch_ops = self._torch_ops(compiled)
         self.assertNotIn(torch.ops.aten.masked_select.default, torch_ops)
+        self.assertNotIn(torch.ops.aten.index.Tensor, torch_ops)
 
     def test_output_length_follows_the_mask(self):
         x = torch.tensor([[0.0, 1.0, 2.0], [3.0, 4.0, 5.0]], device="cuda")
@@ -118,6 +125,49 @@ class TestMaskedSelectEndToEnd(TestCase):
             xb = torch.randn(batch_size, 16, device="cuda")
             torch.testing.assert_close(
                 compiled(xb, xb > 0), torch.masked_select(xb, xb > 0)
+            )
+
+    @parameterized.expand(
+        [
+            ("export_operator", "export", torch.ops.aten.masked_select.default),
+            ("export_name", "export", "torch.ops.aten.masked_select.default"),
+            ("compile_operator", "compile", torch.ops.aten.masked_select.default),
+            ("compile_name", "compile", "torch.ops.aten.masked_select.default"),
+        ]
+    )
+    def test_torch_executed_ops_keeps_masked_select_in_pytorch(
+        self, _, entry_point, excluded
+    ):
+        # An excluded masked_select is not decomposed, so none of it goes to TensorRT.
+        class ScaleSelectShift(nn.Module):
+            def forward(self, x, mask):
+                return torch.ops.aten.masked_select.default(x * 2, mask) + 1
+
+        model = ScaleSelectShift().eval().cuda()
+        x = torch.randn(4, 16, device="cuda")
+        mask = x > 0
+        options = {"min_block_size": 1, "torch_executed_ops": {excluded}}
+        if entry_point == "export":
+            exported = torch.export.export(model, (x, mask))
+            compiled = torch_tensorrt.dynamo.compile(
+                exported, arg_inputs=[x, mask], **options
+            )
+        else:
+            compiled = torch_tensorrt.compile(
+                model, ir="dynamo", arg_inputs=[x, mask], **options
+            )
+
+        children = dict(compiled.named_children())
+        self.assertTrue(
+            any("_run_on_acc" in name for name in children),
+            f"No TensorRT engine was built. Submodules: {list(children)}",
+        )
+        torch_ops = self._torch_ops(compiled)
+        self.assertIn(torch.ops.aten.masked_select.default, torch_ops)
+        self.assertNotIn(torch.ops.aten.index.Tensor, torch_ops)
+        for m in (mask, ~mask):
+            torch.testing.assert_close(
+                compiled(x, m), torch.masked_select(x * 2, m) + 1
             )
 
     @parameterized.expand(

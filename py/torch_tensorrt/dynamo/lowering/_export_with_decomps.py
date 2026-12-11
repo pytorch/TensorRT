@@ -209,6 +209,7 @@ def maybe_run_decompositions(
         settings.decompose_attention,
         settings.use_distributed_mode_trace,
         settings.use_fp32_acc,
+        torch_executed_ops=settings.torch_executed_ops,
     )
     if not _is_post_dispatch_aten(exported_program):
         logger.info("Running run_decompositions: the graph is not yet ATen IR")
@@ -291,6 +292,7 @@ def export_with_tensorrt_decomps(
         settings.decompose_attention,
         settings.use_distributed_mode_trace,
         settings.use_fp32_acc,
+        torch_executed_ops=settings.torch_executed_ops,
     )
     logger.info(
         "export_with_tensorrt_decomps: exporting with decomp_table (%d entries)",

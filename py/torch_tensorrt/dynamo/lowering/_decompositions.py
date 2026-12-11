@@ -4,7 +4,7 @@
 import logging
 from enum import Enum, auto
 from functools import wraps
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Collection, Dict, List, Optional, Tuple, Union
 
 import torch
 from torch._decomp import register_decomposition
@@ -14,6 +14,7 @@ from torch._export.utils import (
 )
 from torch._ops import OpOverload
 from torch.fx.experimental.symbolic_shapes import statically_known_true
+from torch.fx.node import Target, _get_qualified_name
 from torch_tensorrt.dynamo._defaults import default_device
 from torch_tensorrt.dynamo.conversion.converter_utils import get_positive_dim
 from torch_tensorrt.dynamo.utils import to_torch_device
@@ -888,6 +889,7 @@ def get_decompositions(
     decompose_attention: bool = False,
     use_distributed_mode_trace: bool = False,
     use_fp32_acc: bool = False,
+    torch_executed_ops: Collection[Target] = (),
 ) -> Dict[OpOverload, Callable[[Any], Any]]:
     trt_decomps = (
         dict(TORCH_TRT_DECOMPOSITIONS)
@@ -933,6 +935,16 @@ def get_decompositions(
             **ENABLED_TORCH_DECOMPOSITIONS,
             **DECOMP_TABLE_FILTERED,
             **trt_decomps,
+        }
+
+    if torch_executed_ops:
+        # An operator that must run in PyTorch is not decomposed. Otherwise the ops it
+        # decomposes into (aten.masked_select into aten.index.Tensor) could go to TensorRT.
+        decompositions = {
+            op: decomposition
+            for op, decomposition in decompositions.items()
+            if op not in torch_executed_ops
+            and _get_qualified_name(op) not in torch_executed_ops
         }
 
     return decompositions
