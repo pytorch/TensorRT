@@ -1,0 +1,255 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Persistent caches shared across Torch-TensorRT.
+
+Two layers:
+
+* ``BlobStore`` maps string keys to bytes. ``DiskBlobStore`` keeps them in one
+  directory with LRU eviction; users implement ``BlobStore`` to cache somewhere
+  else, such as an object store.
+* ``ArtifactCache`` is a typed cache on top of a store. Each subclass owns the
+  encoding of one kind of artifact (TensorRT engines, lowered graphs, kernels)
+  and prefixes its keys with a namespace and format version, so several caches
+  can share one store and a format change simply misses.
+
+This module imports only the standard library, so any part of the package can
+use it.
+"""
+
+import logging
+import os
+import stat
+import tempfile
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import ClassVar, Dict, Generic, List, Optional, Tuple, TypeVar, Union
+
+_LOGGER: logging.Logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+
+def torchtrt_home() -> Path:
+    """Root directory of Torch-TensorRT's persistent caches.
+
+    Follows ``TORCH_HOME`` and ``HF_HOME``: ``$TORCHTRT_HOME`` if set, otherwise
+    ``$XDG_CACHE_HOME/torch_tensorrt``, otherwise ``~/.cache/torch_tensorrt``.
+    """
+    if home := os.environ.get("TORCHTRT_HOME"):
+        return Path(home).expanduser()
+    if xdg_cache_home := os.environ.get("XDG_CACHE_HOME"):
+        return Path(xdg_cache_home).expanduser() / "torch_tensorrt"
+    return Path.home() / ".cache" / "torch_tensorrt"
+
+
+class BlobStore(ABC):
+    """Key-value storage of bytes that ``ArtifactCache`` builds on.
+
+    Implement ``save`` and ``load`` to keep cache entries somewhere other than
+    the local disk. Keys are made of letters, digits, ``-`` and ``_``. Both
+    arguments are positional, so implementations may name them as they like.
+    """
+
+    @abstractmethod
+    def save(self, key: str, blob: bytes, /) -> None:
+        """Store ``blob`` under ``key``, replacing any existing entry."""
+
+    @abstractmethod
+    def load(self, key: str, /) -> Optional[bytes]:
+        """Return the blob stored under ``key``, or ``None`` on a miss."""
+
+
+class MemoryBlobStore(BlobStore):
+    """Keep entries in a dict for the life of the process. Useful in tests."""
+
+    def __init__(self) -> None:
+        self.blobs: Dict[str, bytes] = {}
+
+    def save(self, key: str, blob: bytes, /) -> None:
+        self.blobs[key] = blob
+
+    def load(self, key: str, /) -> Optional[bytes]:
+        return self.blobs.get(key)
+
+
+class DiskBlobStore(BlobStore):
+    """Store entries as ``{directory}/{key}.blob`` with LRU eviction.
+
+    A cache hit sets the entry's mtime to now, so eviction removes the least
+    recently used entry, not the oldest written one. mtime is used rather than
+    atime because relatime and noatime mounts do not keep atime current. Sizes
+    are read from disk on every save, so several processes can share a
+    directory and a store opened on an existing directory counts what is
+    already there. Files and directories that are not ``*.blob`` entries are
+    neither counted nor evicted.
+    """
+
+    # Not ".bin", so a timing or runtime cache file placed in this directory is
+    # never counted or evicted.
+    _SUFFIX = ".blob"
+    _TMP_SUFFIX = ".tmp"
+
+    def __init__(self, directory: Union[str, Path], max_size: int) -> None:
+        self.directory = Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.max_size = max_size
+        _LOGGER.debug(
+            f"Disk cache initialized (directory: {self.directory}, max size: {self.max_size})"
+        )
+
+    def _path(self, key: str) -> Path:
+        return self.directory / f"{key}{self._SUFFIX}"
+
+    def _entries(self) -> List[Tuple[int, int, Path]]:
+        """Return ``(mtime_ns, size, path)`` for every entry, oldest use first."""
+        entries = []
+        for path in self.directory.glob(f"*{self._SUFFIX}"):
+            try:
+                st = path.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                entries.append((st.st_mtime_ns, st.st_size, path))
+        entries.sort()
+        return entries
+
+    @property
+    def used_size(self) -> int:
+        return sum(size for _, size, _ in self._entries())
+
+    @property
+    def available_size(self) -> int:
+        return self.max_size - self.used_size
+
+    def has_available_cache_size(self, needed_size: int) -> bool:
+        """Whether ``needed_size`` more bytes fit without evicting anything."""
+        return needed_size <= self.available_size
+
+    def clear_cache(self, needed_min_size: int) -> None:
+        """Evict least recently used entries until ``needed_min_size`` bytes are available, if possible."""
+        if needed_min_size > self.max_size:
+            _LOGGER.warning(
+                f"The needed minimum size {needed_min_size} is larger than the total cache size {self.max_size}. Nothing will be cleared."
+            )
+            return
+
+        entries = self._entries()
+        available = self.max_size - sum(size for _, size, _ in entries)
+        for _, size, path in entries:
+            if available >= needed_min_size:
+                break
+            try:
+                # missing_ok: another process evicted it first; its space is free either way.
+                path.unlink(missing_ok=True)
+            except OSError as e:
+                _LOGGER.warning(f"Failed to remove cache entry {path}: {e}")
+                continue
+            available += size
+            _LOGGER.debug(
+                f"Removed cache entry {path}, available cache size: {available} bytes."
+            )
+
+    def save(self, key: str, blob: bytes, /) -> None:
+        blob_size = len(blob)
+        if blob_size > self.max_size:
+            _LOGGER.warning(
+                f"Cache entry {key} is not saved: its size {blob_size} is larger than the total cache size {self.max_size}."
+            )
+            return
+
+        if not self.has_available_cache_size(blob_size):
+            self.clear_cache(blob_size)
+
+        if not self.has_available_cache_size(blob_size):
+            _LOGGER.warning(
+                f"Cache entry {key} is not saved: its size {blob_size} is larger than the available cache size {self.available_size}."
+            )
+            return
+
+        blob_path = self._path(key)
+        # Write to a temporary file and rename it so a concurrent load never
+        # reads a partly written entry.
+        tmp_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=self.directory, prefix=key, suffix=self._TMP_SUFFIX, delete=False
+            ) as tmp:
+                tmp_path = Path(tmp.name)
+                tmp.write(blob)
+            tmp_path.replace(blob_path)
+            _LOGGER.debug(f"Saved cache entry {blob_path}")
+        except Exception as e:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+            _LOGGER.warning(f"Failed to save cache entry {blob_path}: {e}")
+
+    def load(self, key: str, /) -> Optional[bytes]:
+        blob_path = self._path(key)
+        try:
+            blob = blob_path.read_bytes()
+        except FileNotFoundError:
+            return None
+        try:
+            # Mark the entry as recently used for LRU eviction.
+            blob_path.touch()
+        except OSError as e:
+            _LOGGER.debug(f"Could not update the access time of {blob_path}: {e}")
+        _LOGGER.debug(f"Loaded cache entry {blob_path}")
+        return blob
+
+
+class ArtifactCache(ABC, Generic[T]):
+    """A typed cache of one kind of artifact on top of a ``BlobStore``.
+
+    Subclasses set ``namespace`` and ``version`` and implement ``encode`` and
+    ``decode``. Raise ``version`` whenever the encoding changes: old entries
+    then miss and age out of the store. Caching is best effort, so ``load``
+    and ``save`` log failures instead of raising them.
+    """
+
+    namespace: ClassVar[str]
+    version: ClassVar[int]
+
+    def __init__(self, store: BlobStore) -> None:
+        self.store = store
+
+    def store_key(self, key: str) -> str:
+        """The key this cache stores ``key`` under in its ``BlobStore``."""
+        return f"{self.namespace}-v{self.version}-{key}"
+
+    @abstractmethod
+    def encode(self, value: T) -> bytes:
+        """Serialize an artifact."""
+
+    @abstractmethod
+    def decode(self, blob: bytes) -> Optional[T]:
+        """Deserialize an artifact, or return ``None`` to treat the entry as a miss."""
+
+    def load(self, key: str) -> Optional[T]:
+        """Return the artifact cached under ``key``, or ``None`` on a miss."""
+        blob = self.store.load(self.store_key(key))
+        if blob is None:
+            _LOGGER.debug(f"{self.namespace} cache miss for key {key}")
+            return None
+        try:
+            value = self.decode(blob)
+        except Exception as e:
+            _LOGGER.warning(
+                f"Ignoring unreadable {self.namespace} cache entry {key}: {e}"
+            )
+            return None
+        if value is not None:
+            _LOGGER.debug(f"{self.namespace} cache hit for key {key}")
+        return value
+
+    def save(self, key: str, value: T) -> bool:
+        """Cache ``value`` under ``key``. Returns whether it was handed to the store."""
+        try:
+            blob = self.encode(value)
+            self.store.save(self.store_key(key), blob)
+        except Exception as e:
+            _LOGGER.warning(f"Failed to save {self.namespace} cache entry {key}: {e}")
+            return False
+        _LOGGER.debug(f"Saved {self.namespace} cache entry {key}")
+        return True

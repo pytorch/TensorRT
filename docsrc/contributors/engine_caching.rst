@@ -105,26 +105,39 @@ Implementation:
 Cache Operations
 ^^^^^^^^^^^^^^^^
 
-The ``BaseEngineCache`` abstract class defines the interface:
+Caching has two layers, in ``torch_tensorrt/_cache.py``:
 
-* ``get_hash(gm)`` — produce a stable hash from the GraphModule structure.
-* ``contains(hash)`` — check whether a serialized engine exists for this hash.
-* ``save(hash, serialized_engine, input_specs, device_info)`` — persist an engine.
-* ``load(hash)`` — retrieve a serialized engine; returns ``None`` on miss.
+* ``BlobStore`` — storage of bytes under string keys (``save(key, blob)``,
+  ``load(key)``). Users implement it for remote storage.
 
-Two concrete implementations are provided:
+  * ``DiskBlobStore`` — ``<directory>/<key>.blob`` files with LRU eviction. This is
+    the default.
+  * ``MemoryBlobStore`` — a ``dict``; useful for testing.
 
-* ``DiskEngineCache`` — stores engines as ``<cache_dir>/<hash>/engine.bin`` files
-  on the local filesystem.  This is the default.
-* ``MemoryEngineCache`` — stores engines in a Python ``dict`` keyed on hash; useful
-  for testing and short-lived workloads.
+* ``ArtifactCache[T]`` — a typed cache of one kind of artifact on top of a store. A
+  subclass sets ``namespace`` and ``version`` and implements ``encode`` and
+  ``decode``. Keys are stored as ``<namespace>-v<version>-<key>``, so several caches
+  share one store, and raising ``version`` makes old entries miss and age out.
+  Failures to decode or save are logged and treated as misses.
+
+  * ``EngineCache`` (``dynamo/_engine_cache.py``) — weight-stripped engines and
+    their metadata. ``get_hash`` covers the graph, input specs, engine-invariant
+    settings, TensorRT and Torch-TensorRT versions, and GPU architecture.
+  * ``LoweringCache`` (``dynamo/_lowering_cache.py``) — post-lowering GraphModules.
+  * ``_PtxCache`` (``kernels/_cutedsl.py``) — CuTe DSL PTX, when
+    ``TORCH_TENSORRT_CUTEDSL_CACHE_DIR`` is set.
+
+``BaseEngineCache`` and ``DiskEngineCache`` remain as compatibility names: the first
+is a ``BlobStore`` with the old ``get_hash``/``pack``/``insert``/``check`` helpers,
+the second is a ``DiskBlobStore``.
 
 Cache Eviction
 ^^^^^^^^^^^^^^
 
 The ``DiskEngineCache`` uses a **Least Recently Used (LRU)** eviction strategy with
 a configurable maximum cache directory size. When the limit is reached the least
-recently accessed engine is removed first.
+recently used entry is removed first. ``load`` sets the entry's mtime on every hit, and
+eviction orders entries by mtime, so recency does not depend on filesystem atime.
 
 Weight Refit on Cache Hit
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -140,9 +153,13 @@ Cache Structure on Disk
 
 .. code-block:: text
 
-    /tmp/torch_tensorrt_engine_cache/   (default, configurable)
-    └── <hash>/
-        └── engine.bin                  (serialized TRT engine bytes)
+    $TORCHTRT_HOME/                     (default ~/.cache/torch_tensorrt)
+    ├── engine_cache/                   (engine_cache_dir)
+    │   ├── engine-v1-<hash>.blob       (packed TRT engine and metadata)
+    │   └── lowering-v3-<hash>.blob     (lowered graph, if cache_lowered_graphs)
+    ├── trtllm/                         (downloaded TensorRT-LLM plugin)
+    ├── timing_cache.bin                (timing_cache_path)
+    └── runtime_cache.bin               (runtime_cache_path, TensorRT-RTX)
 
 Custom Cache Backends
 ^^^^^^^^^^^^^^^^^^^^^^

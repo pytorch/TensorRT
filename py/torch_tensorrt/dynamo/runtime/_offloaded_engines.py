@@ -3,7 +3,7 @@
 
 """Compiled engines kept on disk while ``torch_tensorrt.compile_and_save`` runs.
 
-Inside ``offload_engines_to_disk()``, ``convert_module`` writes each engine to a file in Torch-TensorRT's cache
+Inside ``offload_engines_to_disk()``, ``convert_module`` writes each engine to a file in a per-user temporary
 directory as soon as it is built, and gives its ``TorchTensorRTModule`` the file memory-mapped as the plan. The
 engines built so far are then held neither on the GPU nor in host memory while the next ones build.
 ``compile_module`` leaves them in their files: an ExecuTorch save streams each file into the program, and
@@ -11,16 +11,35 @@ engines built so far are then held neither on the GPU nor in host memory while t
 """
 
 import contextlib
+import getpass
 import logging
 import os
 import tempfile
 from contextvars import ContextVar
+from pathlib import Path
 from typing import Any, Dict, Iterator, Optional
 
 import torch
-from torch_tensorrt._utils import _cache_root
 
 logger = logging.getLogger(__name__)
+
+
+def _offload_dir() -> Path:
+    """Where offloaded engine files are written: scratch space under the temporary directory (``TMPDIR``).
+
+    Not ``TORCHTRT_HOME``: the files are deleted when the block ends, and not the engine cache's directory,
+    whose eviction removes the entries it finds there.
+    """
+    try:
+        username = getpass.getuser()
+    except (KeyError, OSError):
+        # A container can run under a uid that has no passwd entry. Python
+        # 3.13 and newer raise OSError here instead of KeyError.
+        username = str(os.getuid())
+    return (
+        Path(tempfile.gettempdir()) / f"torch_tensorrt_{username}" / "offloaded_engines"
+    )
+
 
 # The engine files of the enclosing offload_engines_to_disk() block, each with its mapping once it is written.
 # Holding the mapping keeps its address from naming another tensor until the block ends.
@@ -57,8 +76,7 @@ def offload_engine(serialized_engine: bytes, name: str) -> torch.Tensor:
     assert (
         files is not None
     ), "engines are offloaded only inside offload_engines_to_disk()"
-    # Not the engine cache's directory: its eviction removes whatever it finds there.
-    directory = _cache_root() / "offloaded_engines"
+    directory = _offload_dir()
     directory.mkdir(parents=True, exist_ok=True)
     fd, path = tempfile.mkstemp(
         suffix=".engine", prefix=f"{name or 'engine'}_", dir=directory

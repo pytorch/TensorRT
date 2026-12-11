@@ -148,18 +148,21 @@ def test_ptx_cache_is_opt_in_and_keyed_by_kernel_source(tmp_path, monkeypatch):
     )
 
     monkeypatch.delenv(_cutedsl.CACHE_DIR_ENV, raising=False)
-    assert _cutedsl._cache_path(*args) is None
+    assert _cutedsl._ptx_cache() is None
+
+    key = _cutedsl._cache_key(*args)
+    assert key is not None
+    assert _cutedsl._cache_key(*args) == key
+    assert _cutedsl._cache_key(*args[:1], {"block": 256}, *args[2:]) != key
+    assert _cutedsl._cache_key(*args[:6], "sm_100a", "4.8.1") != key
 
     monkeypatch.setenv(_cutedsl.CACHE_DIR_ENV, str(tmp_path))
-    path = _cutedsl._cache_path(*args)
-    assert path is not None and path.parent == tmp_path
-    assert _cutedsl._cache_path(*args) == path
-    assert _cutedsl._cache_path(*args[:1], {"block": 256}, *args[2:]) != path
-    assert _cutedsl._cache_path(*args[:6], "sm_100a", "4.8.1") != path
-
-    _cutedsl._write_cache(path, PTX)
-    assert _cutedsl._read_cache(path) == PTX
-    assert list(tmp_path.iterdir()) == [path]
+    cache = _cutedsl._ptx_cache()
+    assert cache is not None
+    assert cache.load(key) is None
+    assert cache.save(key, PTX)
+    assert cache.load(key) == PTX
+    assert list(tmp_path.iterdir()) == [tmp_path / f"{cache.store_key(key)}.blob"]
 
 
 @pytest.mark.parametrize(

@@ -13,8 +13,10 @@ pytest.importorskip("executorch.exir")
 import torch_tensorrt  # noqa: E402
 from executorch.exir._serialize._cord import FileBackedData  # noqa: E402
 from executorch.exir._serialize._named_data_store import NamedDataStore  # noqa: E402
-from torch_tensorrt._utils import _cache_root  # noqa: E402
 from torch_tensorrt.dynamo.runtime import TorchTensorRTModule  # noqa: E402
+from torch_tensorrt.dynamo.runtime._offloaded_engines import (  # noqa: E402
+    _offload_dir,
+)
 
 
 class _TwoEngines(torch.nn.Module):
@@ -65,7 +67,7 @@ def test_engines_stream_from_their_files_into_the_program(tmp_path, monkeypatch)
     # No engine was ever set up, and each one reached the program as its own file, from the cache directory.
     assert setups == []
     assert len(streamed) == 2
-    offloaded = str(_cache_root() / "offloaded_engines")
+    offloaded = str(_offload_dir())
     assert all(
         path.endswith(".engine") and os.path.dirname(path) == offloaded
         for path in streamed

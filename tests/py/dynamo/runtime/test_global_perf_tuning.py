@@ -706,24 +706,15 @@ class TestSweepReliability(unittest.TestCase):
         self.assertIs(insert.call_args.args[1].engine, engine)
 
     def test_engine_cache_round_trip_uses_weight_stripped_engine(self) -> None:
-        from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
+        from torch_tensorrt._cache import MemoryBlobStore
+        from torch_tensorrt.dynamo._engine_cache import EngineCache
         from torch_tensorrt.dynamo.conversion import _conversion
-
-        class MemoryEngineCache(BaseEngineCache):
-            def __init__(self):
-                self.blobs = {}
-
-            def save(self, hash, blob, *args, **kwargs):
-                self.blobs[hash] = blob
-
-            def load(self, hash, *args, **kwargs):
-                return self.blobs.get(hash)
 
         serialization_config = mock.Mock()
         engine = mock.Mock()
         engine.create_serialization_config.return_value = serialization_config
         engine.serialize_with_config.return_value = b"stripped"
-        engine_cache = MemoryEngineCache()
+        engine_cache = EngineCache(MemoryBlobStore())
         result = _conversion.TRTInterpreterResult(
             engine=engine,
             input_names=["x"],
@@ -741,7 +732,7 @@ class TestSweepReliability(unittest.TestCase):
         )
         self.assertTrue(inserted)
         serialization_config.set_flag.assert_called_once()
-        cache_entry = engine_cache.check(winner_hash)
+        cache_entry = engine_cache.load(winner_hash)
         self.assertIsNotNone(cache_entry)
         assert cache_entry is not None
         self.assertEqual(cache_entry[0], b"stripped")

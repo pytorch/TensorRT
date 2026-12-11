@@ -28,18 +28,21 @@ Pass ``cache_built_engines=True`` and ``reuse_cached_engines=True`` to
         reuse_cached_engines=True,
     )
 
-By default the cache lives at
-``/tmp/torch_tensorrt_engine_cache/`` with a 5 GB size limit.
+By default the cache lives at ``$TORCHTRT_HOME/engine_cache/`` with a 5 GB size
+limit. ``TORCHTRT_HOME`` defaults to ``$XDG_CACHE_HOME/torch_tensorrt``, or
+``~/.cache/torch_tensorrt`` when ``XDG_CACHE_HOME`` is not set, in the same way as
+``TORCH_HOME`` and ``HF_HOME``. Set ``TORCHTRT_HOME`` before importing
+``torch_tensorrt`` to move every default cache at once.
 
 Customize the cache location and size:
 
 .. code-block:: python
 
-    from torch_tensorrt.dynamo._engine_cache import DiskEngineCache
+    from torch_tensorrt._cache import DiskBlobStore
 
-    my_cache = DiskEngineCache(
-        engine_cache_dir="/data/trt_cache",
-        engine_cache_size=20 * 1024**3,  # 20 GB
+    my_cache = DiskBlobStore(
+        directory="/data/trt_cache",
+        max_size=20 * 1024**3,  # 20 GB
     )
 
     trt_gm = torch_tensorrt.dynamo.compile(
@@ -74,7 +77,10 @@ Each cache entry stores:
 * The weight name map (for refit support).
 * Whether the engine requires an output allocator (data-dependent shape ops).
 
-Cache entries are stored as ``{cache_dir}/{hash}/blob.bin``.
+Cache entries are stored as ``{cache_dir}/{hash}.blob``. Entries written by older
+releases as ``{cache_dir}/{hash}/blob.bin`` are not read; delete the old cache
+directory after upgrading. When ``cache_lowered_graphs`` is enabled, lowered graphs are stored in the
+same directory under a ``lowering-`` key prefix and share the size limit with engines.
 
 ----
 
@@ -102,9 +108,14 @@ LRU Eviction
 ------------
 
 When a new engine would exceed the configured ``engine_cache_size``,
-``DiskEngineCache`` evicts the least-recently-used entries (based on file modification
-time) until enough space is available. An engine larger than the total cache size is
-silently not cached (a warning is logged).
+``DiskEngineCache`` evicts the least-recently-used entries until enough space is
+available. Each cache hit sets the entry's modification time to the current time, so
+eviction follows use rather than creation and does not depend on the filesystem
+recording access times (``relatime`` and ``noatime`` mounts do not). Used space is
+measured from the directory on every save, so several processes can share one cache
+directory. Only ``*.blob`` entries are counted or evicted; other files in the
+directory are left alone. An engine larger than
+the total cache size is silently not cached (a warning is logged).
 
 ----
 
@@ -125,8 +136,7 @@ The timing cache is always active and persisted at ``timing_cache_path``:
         timing_cache_path="/data/trt_cache/timing_cache.bin",
     )
 
-The default path is
-``/tmp/torch_tensorrt_engine_cache/timing_cache.bin``.
+The default path is ``$TORCHTRT_HOME/timing_cache.bin``.
 
 .. note::
 
@@ -152,8 +162,7 @@ persisted to disk via ``runtime_cache_path``:
         runtime_cache_path="/data/trt_cache/runtime_cache.bin",
     )
 
-The default path is
-``/tmp/torch_tensorrt_engine_cache/runtime_cache.bin``.
+The default path is ``$TORCHTRT_HOME/runtime_cache.bin``.
 
 The cache is saved to disk when the module is destroyed (garbage collected) and
 loaded on subsequent compilations with the same path. File locking is used to
@@ -165,14 +174,14 @@ Custom Cache Backends
 -----------------------
 
 To store engines in a location other than the local disk (e.g., a shared object store,
-a database), implement the ``BaseEngineCache`` interface:
+a database), implement the ``BlobStore`` interface:
 
 .. code-block:: python
 
-    from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
+    from torch_tensorrt._cache import BlobStore
     from typing import Optional
 
-    class S3EngineCache(BaseEngineCache):
+    class S3EngineCache(BlobStore):
         def __init__(self, bucket: str, prefix: str = "trt_engines/"):
             import boto3
             self.s3 = boto3.client("s3")
@@ -180,11 +189,11 @@ a database), implement the ``BaseEngineCache`` interface:
             self.prefix = prefix
 
         def save(self, hash: str, blob: bytes) -> None:
-            key = f"{self.prefix}{hash}/blob.bin"
+            key = f"{self.prefix}{hash}.blob"
             self.s3.put_object(Bucket=self.bucket, Key=key, Body=blob)
 
         def load(self, hash: str) -> Optional[bytes]:
-            key = f"{self.prefix}{hash}/blob.bin"
+            key = f"{self.prefix}{hash}.blob"
             try:
                 resp = self.s3.get_object(Bucket=self.bucket, Key=key)
                 return resp["Body"].read()
@@ -201,16 +210,21 @@ a database), implement the ``BaseEngineCache`` interface:
 
 The two methods you must implement:
 
-``save(hash: str, blob: bytes) -> None``
-    Persist the packed blob (already serialized by ``BaseEngineCache.pack()``) under
-    the given hash key.
+``save(key: str, blob: bytes) -> None``
+    Persist the blob under the given key, replacing any existing entry.
 
-``load(hash: str) -> Optional[bytes]``
-    Return the packed blob for the given hash, or ``None`` on a cache miss.
+``load(key: str) -> Optional[bytes]``
+    Return the blob for the given key, or ``None`` on a cache miss.
     Returning ``None`` causes a normal engine build and subsequent ``save`` call.
 
-The base class provides ``get_hash()``, ``pack()``/``unpack()``, ``insert()``, and
-``check()`` — do not override these unless you understand the serialization format.
+The store only sees bytes. Keys start with the kind of artifact and its format
+version (``engine-v1-...``, ``lowering-v3-...``), so engines and lowered graphs can
+share one store, and entries in an older format are simply never read again. The
+engine key, format and checks live in ``torch_tensorrt.dynamo._engine_cache.EngineCache``,
+which wraps the store you pass.
+
+Custom caches that subclass the older ``BaseEngineCache`` and implement ``save`` and
+``load`` keep working: ``BaseEngineCache`` is now a ``BlobStore``.
 
 ----
 

@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import torch
 from torch_tensorrt._Input import Input
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
+from torch_tensorrt.dynamo._engine_cache import EngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.conversion._conversion import SerializedInterpreterResult
 from torch_tensorrt.dynamo.tuning import cache as tuning_cache
@@ -571,7 +571,7 @@ def tune_subgraph(
     module: torch.fx.GraphModule,
     inputs: Sequence[Input],
     settings: CompilationSettings,
-    engine_cache: Optional[BaseEngineCache] = None,
+    engine_cache: Optional[EngineCache] = None,
     *,
     input_binding_names: Optional[Sequence[str]] = None,
     output_binding_names: Optional[Sequence[str]] = None,
