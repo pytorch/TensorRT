@@ -1,0 +1,14 @@
+.. _exhale_define_TRTRuntimeConfig_8h_1aad1d21cdb7159f2494e714b5bedeac9e:
+
+Define TORCHTRT_HAS_IRUNTIME_CONFIG
+===================================
+
+- Defined in :ref:`file_core_runtime_TRTRuntimeConfig.h`
+
+
+Define Documentation
+--------------------
+
+
+.. doxygendefine:: TORCHTRT_HAS_IRUNTIME_CONFIG
+   :project: Torch-TensorRT

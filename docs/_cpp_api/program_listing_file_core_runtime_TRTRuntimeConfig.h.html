@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=96915efa"></script>
+    <script src="../_static/documentation_options.js?v=d0671eea"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -502,7 +502,31 @@ document.write(`
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">&lt;utility&gt;</span>
 
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">"NvInfer.h"</span>
+<span class="cp">#include</span><span class="w"> </span><span class="cpf">"NvInferVersion.h"</span>
 <span class="cp">#include</span><span class="w"> </span><span class="cpf">"core/runtime/RuntimeSettings.h"</span>
+
+<span class="c1">// nvinfer1::IRuntimeConfig, with ICudaEngine::createRuntimeConfig() and</span>
+<span class="c1">// createExecutionContext(IRuntimeConfig*), is in TensorRT 10.11 and later and in</span>
+<span class="c1">// TensorRT-RTX since 1.0. Decide from TensorRT's own version macros, so that all</span>
+<span class="c1">// code built against the same TensorRT agrees, whether built by Bazel or not.</span>
+<span class="c1">// TensorRT-RTX defines NV_TENSORRT_MAJOR as TRT_MAJOR_RTX, so test it first.</span>
+<span class="c1">// Test with `#if TORCHTRT_HAS_IRUNTIME_CONFIG()`: where this header is missing,</span>
+<span class="c1">// that fails to compile instead of reading as false, as `#ifdef` would.</span>
+<span class="cp">#if defined(TRT_MAJOR_RTX)</span>
+<span class="cp">#define TORCHTRT_HAS_IRUNTIME_CONFIG() 1</span>
+<span class="cp">#elif NV_TENSORRT_MAJOR &gt; 10 || (NV_TENSORRT_MAJOR == 10 &amp;&amp; NV_TENSORRT_MINOR &gt;= 11)</span>
+<span class="cp">#define TORCHTRT_HAS_IRUNTIME_CONFIG() 1</span>
+<span class="cp">#else</span>
+<span class="cp">#define TORCHTRT_HAS_IRUNTIME_CONFIG() 0</span>
+<span class="cp">#endif</span>
+
+<span class="cp">#if !TORCHTRT_HAS_IRUNTIME_CONFIG()</span>
+<span class="c1">// Declared only where TensorRT lacks it, so that a later TensorRT may redefine</span>
+<span class="c1">// it (as an alias, say) without conflicting. See TRTRuntimeConfig::config.</span>
+<span class="k">namespace</span><span class="w"> </span><span class="nn">nvinfer1</span><span class="w"> </span><span class="p">{</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">IRuntimeConfig</span><span class="p">;</span>
+<span class="p">}</span><span class="w"> </span><span class="c1">// namespace nvinfer1</span>
+<span class="cp">#endif</span>
 
 <span class="k">namespace</span><span class="w"> </span><span class="nn">torch_tensorrt</span><span class="w"> </span><span class="p">{</span>
 <span class="k">namespace</span><span class="w"> </span><span class="nn">core</span><span class="w"> </span><span class="p">{</span>
@@ -533,10 +557,10 @@ document.write(`
 <span class="w">      </span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">IExecutionContext</span><span class="o">*</span><span class="w"> </span><span class="n">exec_ctx</span><span class="p">,</span>
 <span class="w">      </span><span class="n">cudaStream_t</span><span class="w"> </span><span class="n">stream</span><span class="p">)</span><span class="w"> </span><span class="k">const</span><span class="p">;</span>
 
-<span class="cp">#ifdef TRT_HAS_IRUNTIME_CONFIG</span>
-<span class="w">  </span><span class="c1">// Lazy-constructed live config. `nullptr` until first `ensure_initialized`.</span>
+<span class="w">  </span><span class="c1">// Lazy-constructed live config. `nullptr` until first `ensure_initialized`,</span>
+<span class="w">  </span><span class="c1">// and always when TORCHTRT_HAS_IRUNTIME_CONFIG() is 0. Declared in every</span>
+<span class="w">  </span><span class="c1">// build, so that TRTEngine's layout does not depend on it (see TRTEngine.h).</span>
 <span class="w">  </span><span class="n">std</span><span class="o">::</span><span class="n">shared_ptr</span><span class="o">&lt;</span><span class="n">nvinfer1</span><span class="o">::</span><span class="n">IRuntimeConfig</span><span class="o">&gt;</span><span class="w"> </span><span class="n">config</span><span class="p">;</span>
-<span class="cp">#endif</span>
 
 <span class="w"> </span><span class="k">private</span><span class="o">:</span>
 <span class="w">  </span><span class="n">RuntimeSettings</span><span class="w"> </span><span class="n">settings_</span><span class="p">;</span>

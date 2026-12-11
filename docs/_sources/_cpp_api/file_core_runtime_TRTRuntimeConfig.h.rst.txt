@@ -32,6 +32,8 @@ Includes
 
 - ``NvInfer.h``
 
+- ``NvInferVersion.h``
+
 - ``core/runtime/RuntimeSettings.h`` (:ref:`file_core_runtime_RuntimeSettings.h`)
 
 - ``cuda_runtime.h``
@@ -59,6 +61,8 @@ Namespaces
 ----------
 
 
+- :ref:`namespace_nvinfer1`
+
 - :ref:`namespace_torch_tensorrt`
 
 - :ref:`namespace_torch_tensorrt__core`
@@ -78,4 +82,11 @@ Functions
 
 
 - :ref:`exhale_function_TRTRuntimeConfig_8h_1aac5c9dd1b64b80daa11cb63313ebb7bf`
+
+
+Defines
+-------
+
+
+- :ref:`exhale_define_TRTRuntimeConfig_8h_1aad1d21cdb7159f2494e714b5bedeac9e`
 

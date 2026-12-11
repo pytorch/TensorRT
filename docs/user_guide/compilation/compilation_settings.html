@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=96915efa"></script>
+    <script src="../../_static/documentation_options.js?v=d0671eea"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -715,6 +715,30 @@ decomposed FP16 scaled dot product attention calculation runs in FP32 and only
 its final output is cast back to FP16. This option has no effect on FP32 or
 BF16 inputs and may increase memory use or reduce throughput.</p></td>
 </tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">use_fp32_pointwise</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Compute chains of FP16 and BF16 pointwise ops and reductions, such as residual
+adds, an RMSNorm or a GELU, in FP32 inside each TensorRT engine, and round to 16
+bits only where a value leaves the chain. Views such as a reshape, a permute, a
+slice or an expand, concatenations and casts are part of a chain. A split or a
+chunk, a matrix multiply, a softmax, a reduction given its own <code class="docutils literal notranslate"><span class="pre">dtype</span></code> or any
+other op ends it. Values computed only from constants, such as the weights of an
+exported program, are folded before this setting applies, in their 16-bit dtype,
+so there <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">+</span> <span class="pre">weight</span></code> in an RMSNorm is still rounded to 16 bits. Casts between
+FP16 and BF16, and casts from int16, int32 or int64 to FP16 or BF16, keep their
+rounding, also through FP32 or FP64, views, splits, copies, a concatenation of
+one tensor and a multiply or divide by the number 1. Through other ops that do
+nothing, such as a repeat by 1, a roll by 0 or a multiply by a constant tensor of
+ones, that rounding can still be lost. A cast to 16 bits of a value from outside
+the chain keeps its rounding. A chain that casts to 16 bits, and whose 16-bit
+inputs, if it has any, all come from such casts, is left as written, as in fake
+quantization. In other chains, a cast to 16 bits of a value that FP32 math in the
+chain computes is computed in FP32 with the rest of the chain, so its rounding is
+lost. Code that runs in PyTorch is not changed. With <code class="docutils literal notranslate"><span class="pre">use_fp32_acc</span></code>, an FP16
+matrix multiply still rounds its result to FP16. Results are usually closer to an
+FP32 run, but run time and memory can grow (a decomposed attention casts its
+whole score matrix, and a BF16 weight can be stored in FP32), so measure it.</p></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -1149,13 +1173,35 @@ type and size limits are in the ExecuTorch guide.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">collapse_high_rank_permutes</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
-<td><p>Rewrite a reshape, permute, reshape chain over more than 8 dimensions
-(TensorRT’s limit) as reshapes and permutes of at most 8 dimensions that give
-the same values. Window and patch layouts, such as neighborhood attention and
-the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits
-the graph, and the partitioner can then hand many large tensors across one
-engine boundary. Only static shapes are rewritten. Fewer, larger engines can
-need much more time and memory to build and to run, so measure it.</p></td>
+<td><p>Rewrite chains over more than 8 dimensions (TensorRT’s limit) as chains of at
+most 8 dimensions that give the same values: a reshape, permute, reshape chain
+as reshapes and permutes, and an unsqueeze, expand, reshape chain as a reshape
+and an expand on 3 dimensions. Window and patch layouts build such chains, such
+as neighborhood attention and the patches made by the Qwen2-VL and Qwen3-VL
+processors in transformers. From 5.8 on, the Qwen2-VL image processor builds the
+expand chain instead of the permute chain. These patches are in the graph only
+when the preprocessing is exported with the model. Left in PyTorch, each chain
+splits the graph, and the partitioner can then hand many large tensors across
+one engine boundary.</p>
+<p>A chain stays in PyTorch when:</p>
+<ul class="simple">
+<li><p>the permuted or repeated tensor does not have a static shape, or has a size
+of 0;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code> lists one of its ops, which keeps every chain of that
+kind there, or a clone or a reshape, which keeps every chain there;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">torch_executed_modules</span></code> keeps the permute, or an op of an expand chain, in
+PyTorch;</p></li>
+<li><p>anything but a reshape or a clone reads the permuted or repeated tensor, a
+graph output included, or anything but a reshape reads such a clone;</p></li>
+<li><p>in a permute chain, the reshape before the permute has another reader;</p></li>
+<li><p>in an expand chain, the data is not float32, float16, bfloat16, int32, int64,
+uint8 or bool, the unsqueeze has another reader, the expand repeats more than
+the new dimension, or a reshape that reads it does not have a static shape or
+still has more than 8 dimensions after any permute rewrite.</p></li>
+</ul>
+<p>Fewer, larger engines can need much more time and memory to build and to run,
+so measure it.</p>
+</td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
@@ -1336,7 +1382,8 @@ rebuilt from scratch:</p>
 <code class="docutils literal notranslate"><span class="pre">fold_shared_kv_attention</span></code>, <code class="docutils literal notranslate"><span class="pre">store_repeated_constants_once</span></code>,
 <code class="docutils literal notranslate"><span class="pre">deduplicate_weights</span></code>, <code class="docutils literal notranslate"><span class="pre">build_route</span></code>,
 <code class="docutils literal notranslate"><span class="pre">fallback_pytorch_plugin_ops</span></code>, <code class="docutils literal notranslate"><span class="pre">collapse_high_rank_permutes</span></code>,
-<code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code>, <code class="docutils literal notranslate"><span class="pre">replace_interleave_stack_with_cat</span></code>.
+<code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code>, <code class="docutils literal notranslate"><span class="pre">replace_interleave_stack_with_cat</span></code>,
+<code class="docutils literal notranslate"><span class="pre">use_fp32_pointwise</span></code>.
 On TensorRT older than 10.14, <code class="docutils literal notranslate"><span class="pre">strip_engine_weights</span></code> also invalidates cached engines.</p>
 <p>Settings not in this list (e.g., <code class="docutils literal notranslate"><span class="pre">dryrun</span></code> and <code class="docutils literal notranslate"><span class="pre">pass_through_build_failures</span></code>)
 can be changed without invalidating the cache.</p>
