@@ -114,8 +114,8 @@ The ``BaseEngineCache`` abstract class defines the interface:
 
 Two concrete implementations are provided:
 
-* ``DiskEngineCache`` — stores engines as ``<cache_dir>/<hash>/engine.bin`` files
-  on the local filesystem.  This is the default.
+* ``DiskEngineCache`` — stores engines and lowered graphs as ``<cache_dir>/<hash>.blob``
+  files on the local filesystem.  This is the default.
 * ``MemoryEngineCache`` — stores engines in a Python ``dict`` keyed on hash; useful
   for testing and short-lived workloads.
 
@@ -124,7 +124,8 @@ Cache Eviction
 
 The ``DiskEngineCache`` uses a **Least Recently Used (LRU)** eviction strategy with
 a configurable maximum cache directory size. When the limit is reached the least
-recently accessed engine is removed first.
+recently used entry is removed first. ``load`` sets the entry's mtime on every hit, and
+eviction orders entries by mtime, so recency does not depend on filesystem atime.
 
 Weight Refit on Cache Hit
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -140,9 +141,12 @@ Cache Structure on Disk
 
 .. code-block:: text
 
-    /tmp/torch_tensorrt_engine_cache/   (default, configurable)
-    └── <hash>/
-        └── engine.bin                  (serialized TRT engine bytes)
+    $TORCHTRT_HOME/                     (default ~/.cache/torch_tensorrt)
+    ├── engine_cache/                   (engine_cache_dir)
+    │   ├── <hash>.blob                 (packed TRT engine and metadata)
+    │   └── lowering_<hash>.blob        (lowered graph, if cache_lowered_graphs)
+    ├── timing_cache.bin                (timing_cache_path)
+    └── runtime_cache.bin               (runtime_cache_path, TensorRT-RTX)
 
 Custom Cache Backends
 ^^^^^^^^^^^^^^^^^^^^^^

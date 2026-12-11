@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from typing import Dict, Optional
 from unittest.mock import patch
 
@@ -118,6 +119,28 @@ class TestDiskLoweringCache(unittest.TestCase):
             torch.testing.assert_close(compile_once()(*inputs), expected)
             decompose.assert_called_once()
             lower.assert_called_once()
+
+    @unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
+    def test_compile_stores_graphs_and_engines_in_one_directory(self) -> None:
+        model = _Linear().cuda().eval()
+        inputs = (self.inputs[0].cuda(),)
+        with tempfile.TemporaryDirectory() as directory:
+            _compiler.compile(
+                torch.export.export(model, inputs),
+                inputs,
+                require_full_compilation=True,
+                min_block_size=1,
+                immutable_weights=False,
+                cache_built_engines=True,
+                cache_lowered_graphs=True,
+                engine_cache_dir=directory,
+            )
+            names = sorted(path.name for path in Path(directory).iterdir())
+
+        self.assertTrue(all(name.endswith(".blob") for name in names), names)
+        lowering = [name for name in names if name.startswith("lowering_")]
+        self.assertEqual(len(lowering), 1, names)
+        self.assertEqual(len(names), 2, names)
 
     @unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
     def test_compile_keeps_dynamic_shapes_when_cache_is_enabled(self) -> None:
@@ -265,9 +288,9 @@ class TestDiskLoweringCache(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             cache = self._cache(directory)
             cache.save("b" * 64, LoweringCacheEntry(graph_module, ()))
-            artifact = os.path.join(directory, _blob_key("b" * 64), "blob.bin")
-            self.assertTrue(os.path.exists(artifact))
-            self.assertLess(os.path.getsize(artifact), 1_000_000)
+            artifact = Path(directory) / f"{_blob_key('b' * 64)}.blob"
+            self.assertTrue(artifact.exists())
+            self.assertLess(artifact.stat().st_size, 1_000_000)
             self.assertFalse(
                 os.path.exists(os.path.join(directory, "b" * 2, "b" * 64, "lowered.ep"))
             )

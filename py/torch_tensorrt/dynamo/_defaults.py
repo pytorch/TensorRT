@@ -4,11 +4,28 @@
 import os
 import platform
 import tempfile
+from pathlib import Path
 
 import torch
 from torch_tensorrt._Device import Device
 from torch_tensorrt._enums import EngineCapability, dtype
 from torch_tensorrt._features import has_complex_decomposition
+
+
+def _torchtrt_home() -> Path:
+    """Root directory of Torch-TensorRT's persistent caches.
+
+    Follows ``TORCH_HOME`` and ``HF_HOME``: ``$TORCHTRT_HOME`` if set, otherwise
+    ``$XDG_CACHE_HOME/torch_tensorrt``, otherwise ``~/.cache/torch_tensorrt``.
+    """
+    if home := os.environ.get("TORCHTRT_HOME"):
+        return Path(home).expanduser()
+    if xdg_cache_home := os.environ.get("XDG_CACHE_HOME"):
+        return Path(xdg_cache_home).expanduser() / "torch_tensorrt"
+    return Path.home() / ".cache" / "torch_tensorrt"
+
+
+TORCHTRT_HOME = _torchtrt_home()
 
 DEVICE = None
 DISABLE_TF32 = False
@@ -49,22 +66,15 @@ SUPPORTED_KERNEL_PRECISIONS = {
     dtype.f8,
     dtype.f4,
 }
-TIMING_CACHE_PATH = os.path.join(
-    tempfile.gettempdir(), "torch_tensorrt_engine_cache", "timing_cache.bin"
-)
+TIMING_CACHE_PATH = str(TORCHTRT_HOME / "timing_cache.bin")
 LAZY_ENGINE_INIT = False
 CACHE_BUILT_ENGINES = False
 REUSE_CACHED_ENGINES = False
-ENGINE_CACHE_DIR = os.path.join(tempfile.gettempdir(), "torch_tensorrt_engine_cache")
+ENGINE_CACHE_DIR = str(TORCHTRT_HOME / "engine_cache")
 ENGINE_CACHE_SIZE = 5368709120  # 5GB
 CUSTOM_ENGINE_CACHE = None
 CACHE_LOWERED_GRAPHS = False
 REUSE_CACHED_LOWERED_GRAPHS = False
-# Sibling of ENGINE_CACHE_DIR so DiskEngineCache LRU on the engine dir cannot
-# rmtree the lowering store as if it were an engine hash directory.
-LOWERING_CACHE_DIR = os.path.join(
-    tempfile.gettempdir(), "torch_tensorrt_lowering_cache"
-)
 USE_FP32_ACC = False
 REFIT_IDENTICAL_ENGINE_WEIGHTS = False
 STRIP_ENGINE_WEIGHTS = False
@@ -141,11 +151,9 @@ DEBUG_LOGGING_DIR = os.path.join(
 # ---------------------------------------------------------------------------
 DYNAMIC_SHAPES_KERNEL_SPECIALIZATION_STRATEGY = "lazy"
 CUDA_GRAPH_STRATEGY = "disabled"
-# Default to a per-user temp file (mirrors ENGINE_CACHE_DIR). Users can override
-# via ``RuntimeSettings(runtime_cache="/different/path")`` or a runtime CM.
-RUNTIME_CACHE_PATH = os.path.join(
-    tempfile.gettempdir(), f"torch_tensorrt_{current_user}/runtime_cache.bin"
-)
+# Per-user, next to ENGINE_CACHE_DIR. Users can override via
+# ``RuntimeSettings(runtime_cache="/different/path")`` or a runtime CM.
+RUNTIME_CACHE_PATH = str(TORCHTRT_HOME / "runtime_cache.bin")
 
 
 def default_device() -> Device:

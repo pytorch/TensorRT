@@ -5,12 +5,13 @@ import copy
 import functools
 import io
 import logging
-import os
 import pickle
 import pickletools
-import shutil
+import stat
+import tempfile
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import torch
 from torch._inductor.codecache import sha256_hash
@@ -289,38 +290,59 @@ class BaseEngineCache(ABC):
 
 
 class DiskEngineCache(BaseEngineCache):
-    dir2hash2size_map: Dict[str, Dict[str, int]] = (
-        {}
-    )  # dir2hash2size_map["engine_cache_dir"]["hash"] = size
+    """Store cache entries as ``{engine_cache_dir}/{hash}.blob`` with LRU eviction.
+
+    Engines and lowered graphs (keys prefixed ``lowering_``) share one directory
+    and one size budget. A cache hit sets the entry's mtime to now, so eviction
+    removes the least recently used entry, not the oldest written one. mtime is
+    used rather than atime because relatime and noatime mounts do not keep atime
+    current. Sizes are read from disk on every save, so several processes can
+    share a directory and an instance opened on an existing cache counts what is
+    already there. Files and directories that are not ``*.blob`` entries, such
+    as the default timing cache, are neither counted nor evicted.
+    """
+
+    # Not ".bin", so a timing or runtime cache file placed in this directory is
+    # never counted or evicted.
+    _SUFFIX = ".blob"
+    _TMP_SUFFIX = ".tmp"
 
     def __init__(
         self,
-        engine_cache_dir: str,
+        engine_cache_dir: Union[str, Path],
         engine_cache_size: int,
     ) -> None:
-        def get_dir_size(path: str) -> int:
-            total = 0
-            with os.scandir(path) as it:
-                for entry in it:
-                    if entry.is_file():
-                        total += entry.stat().st_size
-                    elif entry.is_dir():
-                        total += get_dir_size(entry.path)
-            return total
-
-        if not os.path.exists(engine_cache_dir):
-            os.makedirs(engine_cache_dir, exist_ok=True)
-        self.engine_cache_dir = engine_cache_dir
+        self._dir = Path(engine_cache_dir)
+        self._dir.mkdir(parents=True, exist_ok=True)
+        self.engine_cache_dir = str(self._dir)
         self.total_engine_cache_size = engine_cache_size
-        self.available_engine_cache_size = engine_cache_size - get_dir_size(
-            engine_cache_dir
-        )
-        if engine_cache_dir not in DiskEngineCache.dir2hash2size_map:
-            DiskEngineCache.dir2hash2size_map[engine_cache_dir] = {}
-
         _LOGGER.info(
             f"Disk engine cache initialized (cache directory:{self.engine_cache_dir}, max size: {self.total_engine_cache_size})"
         )
+
+    def _path(self, hash: str) -> Path:
+        return self._dir / f"{hash}{self._SUFFIX}"
+
+    def _entries(self) -> List[Tuple[int, int, Path]]:
+        """Return ``(mtime_ns, size, path)`` for every entry, oldest use first."""
+        entries = []
+        for path in self._dir.glob(f"*{self._SUFFIX}"):
+            try:
+                st = path.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(st.st_mode):
+                entries.append((st.st_mtime_ns, st.st_size, path))
+        entries.sort()
+        return entries
+
+    @property
+    def used_engine_cache_size(self) -> int:
+        return sum(size for _, size, _ in self._entries())
+
+    @property
+    def available_engine_cache_size(self) -> int:
+        return self.total_engine_cache_size - self.used_engine_cache_size
 
     def has_available_cache_size(self, needed_size: int) -> bool:
         """Check if the cache has available space for saving object
@@ -334,48 +356,32 @@ class DiskEngineCache(BaseEngineCache):
         return needed_size <= self.available_engine_cache_size
 
     def clear_cache(self, needed_min_size: int) -> None:
-        """Clear the cache to make sure at least `needed_min_size` bytes are available, if possible
+        """Evict least recently used entries until at least `needed_min_size` bytes are available, if possible
 
         Args:
             needed_min_size (int): the minimum needed size
         """
-
-        def LRU() -> None:
-            """Clear the Least Recently Used engine in the cache"""
-            # Get the list of engine directories
-            engines_hash_values = os.listdir(self.engine_cache_dir)
-            # Sort the engine directories by modification time (oldest first)
-            engines_hash_values.sort(
-                key=lambda x: os.path.getmtime(os.path.join(self.engine_cache_dir, x))
-            )
-            # Iterate over the engine directories and remove the oldest ones until enough space is available
-            for engine_hash in engines_hash_values:
-                if self.available_engine_cache_size >= needed_min_size:
-                    break
-                engine_path = os.path.join(self.engine_cache_dir, engine_hash)
-                try:
-                    # Remove the entire directory
-                    shutil.rmtree(engine_path)
-                    # Update the available cache size
-                    self.available_engine_cache_size += (
-                        DiskEngineCache.dir2hash2size_map[self.engine_cache_dir].pop(
-                            engine_hash, 0
-                        )
-                    )
-                    _LOGGER.debug(
-                        f"Removed the engine cache at {engine_path}, available cache size: {self.available_engine_cache_size} bytes."
-                    )
-                except Exception as e:
-                    _LOGGER.warning(
-                        f"Failed to clear the engine cache at {engine_path}: {e}"
-                    )
-
         if needed_min_size > self.total_engine_cache_size:
             _LOGGER.warning(
                 f"The needed minimum size {needed_min_size} is larger than the total cache size {self.total_engine_cache_size}. Nothing will be cleared."
             )
-        else:
-            LRU()
+            return
+
+        entries = self._entries()
+        available = self.total_engine_cache_size - sum(size for _, size, _ in entries)
+        for _, size, path in entries:
+            if available >= needed_min_size:
+                break
+            try:
+                # missing_ok: another process evicted it first; its space is free either way.
+                path.unlink(missing_ok=True)
+            except OSError as e:
+                _LOGGER.warning(f"Failed to clear the engine cache at {path}: {e}")
+                continue
+            available += size
+            _LOGGER.debug(
+                f"Removed the engine cache at {path}, available cache size: {available} bytes."
+            )
 
     def save(self, hash: str, blob: bytes, *args: Any, **kwargs: Any) -> None:
         blob_size = len(blob)
@@ -388,39 +394,39 @@ class DiskEngineCache(BaseEngineCache):
         if not self.has_available_cache_size(blob_size):
             self.clear_cache(blob_size)
 
-        if self.has_available_cache_size(blob_size):
-            DiskEngineCache.dir2hash2size_map[self.engine_cache_dir][hash] = blob_size
-            self.available_engine_cache_size -= blob_size
-            directory = os.path.join(self.engine_cache_dir, hash)
-            if not os.path.exists(directory):
-                os.makedirs(directory, exist_ok=True)
-
-            blob_path = os.path.join(
-                directory,
-                "blob.bin",
-            )
-            try:
-                with open(blob_path, "wb") as f:
-                    f.write(blob)
-                _LOGGER.debug(f"The engine added to cache, saved to {blob_path}")
-            except Exception as e:
-                del DiskEngineCache.dir2hash2size_map[self.engine_cache_dir][hash]
-                self.available_engine_cache_size += blob_size
-                shutil.rmtree(directory)
-                _LOGGER.warning(f"Failed to save the blob to {blob_path}: {e}")
-
-        else:
+        if not self.has_available_cache_size(blob_size):
             _LOGGER.warning(
                 f"The size {blob_size} is still larger than the available cache size {self.available_engine_cache_size}."
             )
+            return
+
+        blob_path = self._path(hash)
+        # Write to a temporary file and rename it so a concurrent load never
+        # reads a partly written entry.
+        tmp_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=self._dir, prefix=hash, suffix=self._TMP_SUFFIX, delete=False
+            ) as tmp:
+                tmp_path = Path(tmp.name)
+                tmp.write(blob)
+            tmp_path.replace(blob_path)
+            _LOGGER.debug(f"The engine added to cache, saved to {blob_path}")
+        except Exception as e:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+            _LOGGER.warning(f"Failed to save the blob to {blob_path}: {e}")
 
     def load(self, hash: str, *args: Any, **kwargs: Any) -> Optional[bytes]:
-        directory = os.path.join(self.engine_cache_dir, hash)
-        if os.path.exists(directory):
-            blob_path = os.path.join(directory, "blob.bin")
-            if os.path.exists(blob_path):
-                with open(blob_path, "rb") as f:
-                    blob = f.read()
-                _LOGGER.debug(f"Engine found in cache, loaded from {blob_path}")
-                return blob
-        return None
+        blob_path = self._path(hash)
+        try:
+            blob = blob_path.read_bytes()
+        except FileNotFoundError:
+            return None
+        try:
+            # Mark the entry as recently used for LRU eviction.
+            blob_path.touch()
+        except OSError as e:
+            _LOGGER.debug(f"Could not update the access time of {blob_path}: {e}")
+        _LOGGER.debug(f"Engine found in cache, loaded from {blob_path}")
+        return blob

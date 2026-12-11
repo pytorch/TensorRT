@@ -6,15 +6,19 @@ import importlib
 import os
 import shutil
 import tempfile
+import time
 import unittest
+from pathlib import Path
 from typing import Optional
+from unittest import mock
 
 import pytest
 import torch
 import torch_tensorrt as torch_trt
 from torch.testing._internal.common_utils import TestCase
-from torch_tensorrt.dynamo._defaults import TIMING_CACHE_PATH
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
+from torch_tensorrt.dynamo import _defaults
+from torch_tensorrt.dynamo._defaults import TIMING_CACHE_PATH, _torchtrt_home
+from torch_tensorrt.dynamo._engine_cache import BaseEngineCache, DiskEngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.utils import (
     COSINE_THRESHOLD,
@@ -1205,3 +1209,108 @@ class TestAliasedIOCacheRoundTrip(TestCase):
         n_fresh = len(fresh_out) if isinstance(fresh_out, tuple) else 1
         n_cached = len(cached_out) if isinstance(cached_out, tuple) else 1
         self.assertEqual(n_cached, n_fresh)
+
+
+class TestDiskEngineCacheStore(TestCase):
+    """Storage and LRU eviction of DiskEngineCache, without building engines."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _names(self):
+        return sorted(path.name for path in self.dir.iterdir())
+
+    def _set_mtime(self, key, seconds_ago):
+        stamp = time.time() - seconds_ago
+        os.utime(self.dir / f"{key}.blob", (stamp, stamp))
+
+    def test_entries_are_flat_files(self):
+        cache = DiskEngineCache(self.dir, 1000)
+        cache.save("a", b"x" * 10)
+        self.assertEqual(self._names(), ["a.blob"])
+        self.assertEqual(cache.load("a"), b"x" * 10)
+        self.assertIsNone(cache.load("missing"))
+
+    def test_load_updates_recency_so_eviction_is_lru(self):
+        cache = DiskEngineCache(self.dir, 100)
+        cache.save("a", b"x" * 40)
+        cache.save("b", b"x" * 40)
+        self._set_mtime("a", 200)
+        self._set_mtime("b", 100)
+        # "a" was written first but used last, so "b" is evicted.
+        self.assertIsNotNone(cache.load("a"))
+        cache.save("c", b"x" * 40)
+        self.assertEqual(self._names(), ["a.blob", "c.blob"])
+
+    def test_new_instance_accounts_for_existing_entries(self):
+        first = DiskEngineCache(self.dir, 100)
+        first.save("a", b"x" * 40)
+        first.save("b", b"x" * 40)
+        self._set_mtime("a", 200)
+        self._set_mtime("b", 100)
+
+        second = DiskEngineCache(self.dir, 100)
+        self.assertEqual(second.available_engine_cache_size, 20)
+        second.save("c", b"x" * 40)
+        # Evicting one earlier entry frees enough room; the other stays.
+        self.assertEqual(self._names(), ["b.blob", "c.blob"])
+        self.assertEqual(second.available_engine_cache_size, 20)
+
+    def test_other_files_in_the_directory_are_left_alone(self):
+        timing_cache = self.dir / "timing_cache.bin"
+        timing_cache.write_bytes(b"t" * 500)
+        cache = DiskEngineCache(self.dir, 100)
+        self.assertEqual(cache.available_engine_cache_size, 100)
+        cache.save("a", b"x" * 60)
+        cache.save("b", b"x" * 60)
+        self.assertTrue(timing_cache.exists())
+        self.assertEqual(self._names(), ["b.blob", "timing_cache.bin"])
+
+    def test_save_leaves_no_temporary_files(self):
+        cache = DiskEngineCache(self.dir, 1000)
+        cache.save("a", b"x" * 10)
+        cache.save("a", b"y" * 10)
+        self.assertEqual(self._names(), ["a.blob"])
+        self.assertEqual(cache.load("a"), b"y" * 10)
+
+    def test_blob_larger_than_cache_is_not_saved(self):
+        cache = DiskEngineCache(self.dir, 10)
+        cache.save("a", b"x" * 5)
+        cache.save("big", b"x" * 11)
+        self.assertEqual(self._names(), ["a.blob"])
+
+
+class TestTorchTrtHome(TestCase):
+    """Where the default caches live, following TORCH_HOME and HF_HOME."""
+
+    def _home(self, env):
+        names = ("TORCHTRT_HOME", "XDG_CACHE_HOME")
+        cleared = {name: "" for name in names}
+        with mock.patch.dict(os.environ, {**cleared, **env}):
+            for name in names:
+                if not os.environ[name]:
+                    del os.environ[name]
+            return _torchtrt_home()
+
+    def test_torchtrt_home_wins(self):
+        self.assertEqual(
+            self._home({"TORCHTRT_HOME": "/a", "XDG_CACHE_HOME": "/b"}), Path("/a")
+        )
+
+    def test_xdg_cache_home(self):
+        self.assertEqual(
+            self._home({"XDG_CACHE_HOME": "/b"}), Path("/b/torch_tensorrt")
+        )
+
+    def test_defaults_to_user_cache(self):
+        self.assertEqual(self._home({}), Path.home() / ".cache" / "torch_tensorrt")
+
+    def test_default_caches_live_under_home(self):
+        home = Path(_defaults.TORCHTRT_HOME)
+        self.assertEqual(Path(_defaults.ENGINE_CACHE_DIR), home / "engine_cache")
+        self.assertEqual(Path(_defaults.TIMING_CACHE_PATH).parent, home)
+        self.assertEqual(Path(_defaults.RUNTIME_CACHE_PATH).parent, home)

@@ -249,7 +249,7 @@ def cross_compile_for_windows(
         cache_built_engines (bool): Whether to save the compiled TRT engines to storage
         reuse_cached_engines (bool): Whether to load the compiled TRT engines from storage
         engine_cache_dir (Optional[str]): Directory to store the cached TRT engines
-        engine_cache_size (Optional[int]): Maximum hard-disk space (bytes) to use for the engine cache, default is 1GB. If the cache exceeds this size, the oldest engines will be removed by default
+        engine_cache_size (Optional[int]): Maximum hard-disk space (bytes) to use for the engine cache, default is 5GB. If the cache exceeds this size, the least recently used entries are removed
         custom_engine_cache (Optional[BaseEngineCache]): Engine cache instance to use for saving and loading engines. Users can provide their own engine cache by inheriting from BaseEngineCache. If used, engine_cache_dir and engine_cache_size will be ignored.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
             inputs and outputs. When combined with ``decompose_attention=True``, the complete
@@ -502,7 +502,6 @@ def compile(
     custom_engine_cache: Optional[BaseEngineCache] = _defaults.CUSTOM_ENGINE_CACHE,
     cache_lowered_graphs: bool = _defaults.CACHE_LOWERED_GRAPHS,
     reuse_cached_lowered_graphs: bool = _defaults.REUSE_CACHED_LOWERED_GRAPHS,
-    lowering_cache_dir: str = _defaults.LOWERING_CACHE_DIR,
     use_fp32_acc: bool = _defaults.USE_FP32_ACC,
     refit_identical_engine_weights: bool = _defaults.REFIT_IDENTICAL_ENGINE_WEIGHTS,
     strip_engine_weights: bool = _defaults.STRIP_ENGINE_WEIGHTS,
@@ -624,12 +623,11 @@ def compile(
         lazy_engine_init (bool): Defer setting up engines until the compilation of all engines is complete. Can allow larger models with multiple graph breaks to compile but can lead to oversubscription of GPU memory at runtime.
         cache_built_engines (bool): Whether to save the compiled TRT engines to storage
         reuse_cached_engines (bool): Whether to load the compiled TRT engines from storage
-        engine_cache_dir (str): Directory to store the cached TRT engines
-        engine_cache_size (int): Maximum hard-disk space (bytes) to use for the engine cache, default is 1GB. If the cache exceeds this size, the oldest engines will be removed by default
-        custom_engine_cache (Optional[BaseEngineCache]): Cache instance for engines and, if enabled, lowered graphs. Users can provide their own cache by inheriting from BaseEngineCache. If used, engine_cache_dir, engine_cache_size, and lowering_cache_dir will be ignored. Graph entries are stored under a ``lowering_`` key prefix.
+        engine_cache_dir (str): Directory to store the cached TRT engines and, if enabled, lowered graphs
+        engine_cache_size (int): Maximum hard-disk space (bytes) to use for the engine cache, default is 5GB. If the cache exceeds this size, the least recently used entries are removed
+        custom_engine_cache (Optional[BaseEngineCache]): Cache instance for engines and, if enabled, lowered graphs. Users can provide their own cache by inheriting from BaseEngineCache. If used, engine_cache_dir and engine_cache_size will be ignored. Graph entries are stored under a ``lowering_`` key prefix.
         cache_lowered_graphs (bool): Whether to save lowered graphs for warm compilation
         reuse_cached_lowered_graphs (bool): Whether to reuse lowered graphs before decomposition
-        lowering_cache_dir (str): Directory used by the default lowered-graph DiskEngineCache. Ignored if custom_engine_cache is set.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
             inputs and outputs. When combined with ``decompose_attention=True``, the complete
             decomposed FP16 scaled dot product attention calculation runs in FP32 and only its
@@ -875,10 +873,15 @@ def compile(
             # compile_module uses to validate and narrow dynamic input profiles.
             logger.info("Lowering cache bypassed for a dynamic exported program")
         else:
+            # Lowered graphs share the engine cache's directory and size budget.
             store = (
-                custom_engine_cache
-                if custom_engine_cache is not None
-                else DiskEngineCache(lowering_cache_dir, engine_cache_size)
+                engine_cache
+                if engine_cache is not None
+                else (
+                    custom_engine_cache
+                    if custom_engine_cache is not None
+                    else DiskEngineCache(engine_cache_dir, engine_cache_size)
+                )
             )
             lowering_cache = DiskLoweringCache(store)
             lowering_cache_key = lowering_cache.get_hash(
@@ -2295,7 +2298,7 @@ def convert_exported_program_to_serialized_trt_engine(
         cache_built_engines (bool): Whether to save the compiled TRT engines to storage
         reuse_cached_engines (bool): Whether to load the compiled TRT engines from storage
         engine_cache_dir (str): Directory to store the cached TRT engines
-        engine_cache_size (int): Maximum hard-disk space (bytes) to use for the engine cache, default is 1GB. If the cache exceeds this size, the oldest engines will be removed by default
+        engine_cache_size (int): Maximum hard-disk space (bytes) to use for the engine cache, default is 5GB. If the cache exceeds this size, the least recently used entries are removed
         custom_engine_cache (Optional[BaseEngineCache]): Engine cache instance to use for saving and loading engines. Users can provide their own engine cache by inheriting from BaseEngineCache. If used, engine_cache_dir and engine_cache_size will be ignored.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
             inputs and outputs. When combined with ``decompose_attention=True``, the complete
