@@ -450,6 +450,8 @@ class ConverterRegistry:
                 + "or use get_unvalidated to access without node validation."
             )
 
+        if node.meta.get("_trt_preserve_as_strided_storage"):
+            raise KeyError(f"{node.name} needs PyTorch's backing storage")
         self.validate_invariants()
         key = node.target
         assume_dynamic_shape_support = False
