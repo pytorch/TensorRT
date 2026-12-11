@@ -63,7 +63,7 @@ components:
 2. **Input specs** — the ``min/opt/max`` shapes and dtypes of each input tensor.
 3. **Engine-invariant settings** — the subset of
    :class:`~torch_tensorrt.dynamo.CompilationSettings` that affect the compiled engine
-   (see :ref:`engine-invariant-settings`). Settings like ``debug`` or ``dryrun`` do not
+   (see :ref:`engine-invariant-settings`). Settings like ``dryrun`` do not
    affect the cache key.
 
 Each cache entry stores:
@@ -91,20 +91,33 @@ The following changes always require a cache miss (engine rebuild):
 * ``engine_capability``
 * ``immutable_weights`` / ``refit_identical_engine_weights`` / ``enable_weight_streaming``
 * ``tiling_optimization_level`` / ``l2_limit_for_tiling``
-* All ``autocast_*`` settings
+* All ``autocast_*`` settings except ``autocast_calibration_dataloader``
 
-Changes to ``min_block_size``, ``torch_executed_ops``, ``debug``, ``dryrun``,
+Changes to ``min_block_size``, ``torch_executed_ops``, ``dryrun``,
 ``pass_through_build_failures``, etc. do **not** invalidate cached engines.
 
 ----
 
-LRU Eviction
-------------
+Eviction
+--------
 
 When a new engine would exceed the configured ``engine_cache_size``,
-``DiskEngineCache`` evicts the least-recently-used entries (based on file modification
-time) until enough space is available. An engine larger than the total cache size is
-silently not cached (a warning is logged).
+``DiskEngineCache`` evicts the entries saved longest ago first (a lookup does not make an entry
+newer) until enough space is available. It counts and evicts only cache entries (each a folder
+holding a ``blob.bin``, or the temporary file of a save), whichever process wrote them, so other
+files and folders in the cache folder are left alone. Before each save it counts the entries on
+disk again, so the entries other processes wrote to a shared folder also count against
+``engine_cache_size``. Saves are not locked against each other, so two processes that save at the
+same moment can go over it until a later save evicts again. Each blob is written to a temporary
+file and then renamed, so a lookup reads the old blob or the new one, never part of one, and an
+entry saved again becomes the newest. An entry that cannot be read is a miss, so its engine is
+built again. A subclass that overrides ``clear_cache`` still decides what a save evicts. An engine
+larger than the total cache size is silently not cached (a warning is logged).
+
+Cache entries are read back with ``pickle``, so anyone who can write to the cache folder can run
+code in every process that uses it. Use a folder that only you, or users you trust, can write to.
+The default folder, ``torch_tensorrt_engine_cache`` in the system temp directory, has the same
+name for every user of the machine.
 
 ----
 
@@ -150,7 +163,6 @@ persisted to disk via ``runtime_cache_path``:
         exported_program,
         arg_inputs=inputs,
         runtime_cache_path="/data/trt_cache/runtime_cache.bin",
-        use_python_runtime=True,
     )
 
 The default path is

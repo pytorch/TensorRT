@@ -9,6 +9,8 @@ import pytest
 import torch
 import torch.nn as nn
 import torch_tensorrt as torchtrt
+from torch_tensorrt import _compile
+from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
 from torch_tensorrt.dynamo.utils import COSINE_THRESHOLD, cosine_similarity
 
 assertions = unittest.TestCase()
@@ -19,7 +21,7 @@ if importlib.util.find_spec("torchvision"):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_base_full_compile(ir, tmpdir):
+def test_base_full_compile(tmpdir):
     """
     This tests export serde functionality on a base model
     which is fully TRT convertible
@@ -45,7 +47,6 @@ def test_base_full_compile(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -78,7 +79,7 @@ def test_base_full_compile(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_base_full_compile_multiple_outputs(ir, tmpdir):
+def test_base_full_compile_multiple_outputs(tmpdir):
     """
     This tests export serde functionality on a base model
     with multiple outputs which is fully TRT convertible
@@ -107,7 +108,6 @@ def test_base_full_compile_multiple_outputs(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -143,7 +143,7 @@ def test_base_full_compile_multiple_outputs(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_no_compile(ir, tmpdir):
+def test_no_compile(tmpdir):
     """
     This tests export serde functionality on a model
     which won't convert to TRT because of min_block_size=5 constraint
@@ -171,7 +171,6 @@ def test_no_compile(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
     }
@@ -205,7 +204,7 @@ def test_no_compile(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_hybrid_relu_fallback(ir, tmpdir):
+def test_hybrid_relu_fallback(tmpdir):
     """
     This tests export save and load functionality on a hybrid
     model with Pytorch and TRT segments. Relu (unweighted) layer is forced to
@@ -235,7 +234,6 @@ def test_hybrid_relu_fallback(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "torch_executed_ops": {"torch.ops.aten.relu.default"},
         "cache_built_engines": False,
@@ -273,7 +271,7 @@ def test_hybrid_relu_fallback(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18(ir, tmpdir):
+def test_resnet18(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model
     """
@@ -289,7 +287,6 @@ def test_resnet18(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -320,7 +317,7 @@ def test_resnet18(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_hybrid_conv_fallback(ir, tmpdir):
+def test_hybrid_conv_fallback(tmpdir):
     """
     This tests export save and load functionality on a hybrid
     model where a conv (a weighted layer)  has been forced to fallback to Pytorch.
@@ -349,7 +346,6 @@ def test_hybrid_conv_fallback(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "torch_executed_ops": {"torch.ops.aten.convolution.default"},
         "cache_built_engines": False,
@@ -384,7 +380,7 @@ def test_hybrid_conv_fallback(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_arange_export(ir, tmpdir):
+def test_arange_export(tmpdir):
     """
     This tests export save and load functionality on a arange static graph
     Here the arange output is a static constant (which is registered as input to the graph)
@@ -412,7 +408,6 @@ def test_arange_export(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -445,7 +440,7 @@ def test_arange_export(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18_dynamic(ir, tmpdir):
+def test_resnet18_dynamic(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model with dynamic shapes
     """
@@ -464,7 +459,6 @@ def test_resnet18_dynamic(ir, tmpdir):
                 name="x",
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -525,7 +519,7 @@ def test_resnet18_dynamic(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18_dynamic_manual_retrace(ir, tmpdir):
+def test_resnet18_dynamic_manual_retrace(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model with dynamic shapes
     """
@@ -544,7 +538,6 @@ def test_resnet18_dynamic_manual_retrace(ir, tmpdir):
                 name="x",
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -600,7 +593,7 @@ def test_resnet18_dynamic_manual_retrace(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18_dynamic_fallback(ir, tmpdir):
+def test_resnet18_dynamic_fallback(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model with dynamic shapes and fallback
     """
@@ -619,7 +612,6 @@ def test_resnet18_dynamic_fallback(ir, tmpdir):
                 name="x",
             )
         ],
-        "ir": ir,
         "torch_executed_ops": {"torch.ops.aten.convolution.default"},
         "min_block_size": 1,
         "cache_built_engines": False,
@@ -676,7 +668,7 @@ def test_resnet18_dynamic_fallback(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_bitwise_and_dynamic_fallback(ir, tmpdir):
+def test_bitwise_and_dynamic_fallback(tmpdir):
     """
     This tests export save and load functionality on a bitwise_and model with dynamic shapes and fallback
     """
@@ -698,7 +690,6 @@ def test_bitwise_and_dynamic_fallback(ir, tmpdir):
     model = bitwise_and()
     compile_spec = {
         "inputs": torchtrt_inputs,
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -759,7 +750,7 @@ def test_bitwise_and_dynamic_fallback(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_bitwise_and_dynamic_fallback_manual_reexport(ir, tmpdir):
+def test_bitwise_and_dynamic_fallback_manual_reexport(tmpdir):
     """
     This tests export save and load functionality on a bitwise_and model with dynamic shapes and fallback
     """
@@ -781,7 +772,6 @@ def test_bitwise_and_dynamic_fallback_manual_reexport(ir, tmpdir):
     model = bitwise_and()
     compile_spec = {
         "inputs": torchtrt_inputs,
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -840,7 +830,7 @@ def test_bitwise_and_dynamic_fallback_manual_reexport(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_random_dynamic_fallback(ir, tmpdir):
+def test_random_dynamic_fallback(tmpdir):
     """
     This tests export save and load functionality on a random model with dynamic shapes and fallback
     """
@@ -874,7 +864,6 @@ def test_random_dynamic_fallback(ir, tmpdir):
     torch_inputs_bs50 = (torch.randn((50, 784), dtype=torch.float32).cuda(),)
     compile_spec = {
         "inputs": inputs,
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -936,7 +925,7 @@ def test_random_dynamic_fallback(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_save_with_dynamic_shapes_api(ir, tmpdir):
+def test_save_with_dynamic_shapes_api(tmpdir):
     """
     This tests the torch_tensorrt.save() API with dynamic_shapes parameter
     to preserve dynamic shape specifications during serialization
@@ -956,7 +945,6 @@ def test_save_with_dynamic_shapes_api(ir, tmpdir):
                 name="x",
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -1280,7 +1268,7 @@ def test_save_mixed_static_dynamic_inputs(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_save_with_kwarg_inputs_dynamic(ir, tmpdir):
+def test_save_with_kwarg_inputs_dynamic(tmpdir):
     """
     Test saving with dynamic shapes in kwarg_inputs
 
@@ -1347,7 +1335,6 @@ def test_save_with_kwarg_inputs_dynamic(ir, tmpdir):
 
     compile_spec = {
         "inputs": compile_inputs,
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -1384,7 +1371,7 @@ def test_save_with_kwarg_inputs_dynamic(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_explicit_dynamic_shapes_takes_precedence(ir, tmpdir):
+def test_explicit_dynamic_shapes_takes_precedence(tmpdir):
     """
     Test that explicit dynamic_shapes parameter takes precedence over
     inferred dynamic shapes from Input objects
@@ -1424,7 +1411,6 @@ def test_explicit_dynamic_shapes_takes_precedence(ir, tmpdir):
 
     compile_spec = {
         "inputs": compile_inputs,
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -1512,3 +1498,202 @@ def test_save_static_inputs_no_dynamic_inference(ir, tmpdir):
         cos_sim > COSINE_THRESHOLD,
         msg=f"test_save_static_inputs_no_dynamic_inference outputs don't match. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
     )
+
+
+def _batch_range():
+    return torchtrt.Input(
+        min_shape=(1, 8), opt_shape=(4, 8), max_shape=(8, 8), dtype=torch.float
+    )
+
+
+def _dynamic_single_engine_module(model, inputs=("x",), dims=(0,)):
+    """compile(require_full_compilation=True) of a fully supported graph built for sizes 1..8
+    of dims of each (4, 8) input, which returns one engine module."""
+    example = (4, 8)
+    low = [1 if dim in dims else size for dim, size in enumerate(example)]
+    high = [8 if dim in dims else size for dim, size in enumerate(example)]
+    compiled = torchtrt.dynamo.compile(
+        torch.export.export(
+            model,
+            tuple(torch.randn(example, device="cuda") for _ in inputs),
+            dynamic_shapes={
+                name: {
+                    dim: torch.export.Dim(f"{name}_{dim}", min=1, max=8) for dim in dims
+                }
+                for name in inputs
+            },
+        ),
+        arg_inputs=[
+            torchtrt.Input(
+                min_shape=low, opt_shape=example, max_shape=high, dtype=torch.float
+            )
+            for _ in inputs
+        ],
+        min_block_size=1,
+        require_full_compilation=True,
+        cache_built_engines=False,
+        reuse_cached_engines=False,
+    )
+    assert isinstance(compiled, TorchTensorRTModule)
+    return compiled
+
+
+class _AddMul(torch.nn.Module):
+    def forward(self, x):
+        return x * x + x
+
+
+@pytest.mark.unit
+def test_a_dynamic_single_engine_module_keeps_its_shape_range_when_saved(
+    tmpdir, caplog
+):
+    model = _AddMul().eval().cuda()
+    path = os.path.join(tmpdir, "model.ep")
+    with caplog.at_level("WARNING", logger="torch_tensorrt._compile"):
+        torchtrt.save(
+            _dynamic_single_engine_module(model),
+            path,
+            output_format="exported_program",
+            arg_inputs=[
+                torchtrt.Input(
+                    min_shape=(1, 8),
+                    opt_shape=(4, 8),
+                    max_shape=(8, 8),
+                    dtype=torch.float,
+                )
+            ],
+        )
+    assert "built for a range of input shapes" not in caplog.text
+
+    loaded = torchtrt.load(path).module()
+    for batch in (1, 8):
+        x = torch.randn(batch, 8, device="cuda")
+        torch.testing.assert_close(loaded(x), model(x))
+
+
+class _OneOutputInATuple(torch.nn.Module):
+    def forward(self, x):
+        return (x * x + x,)
+
+
+class _DictOutput(torch.nn.Module):
+    def forward(self, x):
+        return {"square": x * x, "double": x + x}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("model", [_OneOutputInATuple, _DictOutput])
+def test_a_saved_single_engine_module_returns_the_models_output_structure(
+    tmpdir, model
+):
+    model = model().eval().cuda()
+    path = os.path.join(tmpdir, "model.ep")
+    torchtrt.save(
+        _dynamic_single_engine_module(model),
+        path,
+        output_format="exported_program",
+        arg_inputs=[_batch_range()],
+    )
+
+    x = torch.randn(2, 8, device="cuda")
+    expected, loaded = model(x), torchtrt.load(path).module()(x)
+    assert type(loaded) is type(expected)
+    torch.testing.assert_close(loaded, expected)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("static_input", ["tensor", "input", "int"])
+def test_saving_a_dynamic_single_engine_module_without_a_range_warns(
+    tmpdir, caplog, static_input
+):
+    """Without a shape range the retrace fixes the engine's dynamic dimension, and save()
+    says so. An int in dynamic_shapes is a static size."""
+    example = torch.randn(4, 8, device="cuda")
+    arg_input = (
+        torchtrt.Input(shape=(4, 8), dtype=torch.float)
+        if static_input == "input"
+        else example
+    )
+    with caplog.at_level("WARNING", logger="torch_tensorrt._compile"):
+        torchtrt.save(
+            _dynamic_single_engine_module(_AddMul().eval().cuda()),
+            os.path.join(tmpdir, "model.ep"),
+            output_format="exported_program",
+            arg_inputs=[arg_input],
+            dynamic_shapes={"x": {0: 4}} if static_input == "int" else None,
+        )
+    assert "built for a range of input shapes" in caplog.text
+
+
+class _TwoInputs(torch.nn.Module):
+    def forward(self, x, y):
+        return x * x, y + y
+
+
+@pytest.mark.unit
+def test_saving_a_dynamic_single_engine_module_warns_for_each_input_whose_range_is_lost(
+    tmpdir, caplog
+):
+    compiled = _dynamic_single_engine_module(
+        _TwoInputs().eval().cuda(), inputs=("x", "y")
+    )
+    x, y = torch.randn(4, 8, device="cuda"), torch.randn(3, 8, device="cuda")
+    with caplog.at_level("WARNING", logger="torch_tensorrt._compile"):
+        torchtrt.save(
+            compiled,
+            os.path.join(tmpdir, "partial.ep"),
+            output_format="exported_program",
+            arg_inputs=[x, y],
+            dynamic_shapes={
+                "x": {0: torch.export.Dim("batch", min=1, max=8)},
+                "y": None,
+            },
+        )
+    lost = [
+        r.getMessage() for r in caplog.records if "range of input" in r.getMessage()
+    ]
+    assert len(lost) == 1 and "'y'" in lost[0] and "'x'" not in lost[0]
+
+
+@pytest.mark.unit
+def test_saving_a_dynamic_single_engine_module_warns_for_each_dimension_whose_range_is_lost(
+    tmpdir, caplog
+):
+    compiled = _dynamic_single_engine_module(_AddMul().eval().cuda(), dims=(0, 1))
+    with caplog.at_level("WARNING", logger="torch_tensorrt._compile"):
+        torchtrt.save(
+            compiled,
+            os.path.join(tmpdir, "partial.ep"),
+            output_format="exported_program",
+            arg_inputs=[torch.randn(4, 8, device="cuda")],
+            dynamic_shapes={"x": {0: torch.export.Dim("batch", min=1, max=8)}},
+        )
+    lost = [
+        r.getMessage() for r in caplog.records if "range of input" in r.getMessage()
+    ]
+    assert len(lost) == 1
+    assert "dimension 1 of 'x'" in lost[0] and "dimension 0" not in lost[0]
+
+
+class _EngineStub(torch.nn.Module):
+    def __init__(self, input_binding_names):
+        super().__init__()
+        self.input_binding_names = input_binding_names
+
+    def forward(self, *inputs):
+        return inputs
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "name",
+    ["input.1", "x=__import__('os').environ.setdefault('TRT_NAME_RAN', '1')"],
+)
+def test_engine_input_names_are_not_written_into_code(monkeypatch, name):
+    monkeypatch.delenv("TRT_NAME_RAN", raising=False)
+    wrapped = _compile._engine_module_as_graph_module(_EngineStub(["y", name]))
+    assert "TRT_NAME_RAN" not in os.environ
+    a, b = torch.ones(1), torch.zeros(1)
+    outputs = wrapped(a, b)
+    assert outputs[0] is a and outputs[1] is b
+    assert "TRT_NAME_RAN" not in os.environ

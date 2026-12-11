@@ -1,0 +1,75 @@
+
+.. _file_core_runtime_Platform.h:
+
+File Platform.h
+===============
+
+|exhale_lsh| :ref:`Parent directory <dir_core_runtime>` (``core/runtime``)
+
+.. |exhale_lsh| unicode:: U+021B0 .. UPWARDS ARROW WITH TIP LEFTWARDS
+
+
+.. contents:: Contents
+   :local:
+   :backlinks: none
+
+Definition (``core/runtime/Platform.h``)
+----------------------------------------
+
+
+.. toctree::
+   :maxdepth: 1
+
+   program_listing_file_core_runtime_Platform.h.rst
+
+
+
+
+
+Includes
+--------
+
+
+- ``string``
+
+- ``unordered_map``
+
+
+
+Included By
+-----------
+
+
+- :ref:`file_core_runtime_runtime.h`
+
+
+
+
+Namespaces
+----------
+
+
+- :ref:`namespace_torch_tensorrt`
+
+- :ref:`namespace_torch_tensorrt__core`
+
+- :ref:`namespace_torch_tensorrt__core__runtime`
+
+
+Classes
+-------
+
+
+- :ref:`exhale_struct_structtorch__tensorrt_1_1core_1_1runtime_1_1Platform`
+
+
+Functions
+---------
+
+
+- :ref:`exhale_function_Platform_8h_1a7699ee49939561a9525a45fe8265e884`
+
+- :ref:`exhale_function_Platform_8h_1a2fb27dd055f5b61853952304070cb66a`
+
+- :ref:`exhale_function_Platform_8h_1a3577bf59d73f9af14d24c00f6b0e8219`
+

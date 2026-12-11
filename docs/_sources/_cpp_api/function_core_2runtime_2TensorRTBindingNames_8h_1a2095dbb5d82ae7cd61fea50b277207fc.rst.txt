@@ -1,0 +1,14 @@
+.. _exhale_function_core_2runtime_2TensorRTBindingNames_8h_1a2095dbb5d82ae7cd61fea50b277207fc:
+
+Function torch_tensorrt::core::runtime::infer_engine_binding_names
+==================================================================
+
+- Defined in :ref:`file_core_runtime_TensorRTBindingNames.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::infer_engine_binding_names(const nvinfer1::ICudaEngine&, TensorRTBindingNames&)
+   :project: Torch-TensorRT

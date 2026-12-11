@@ -1,0 +1,43 @@
+{
+  "cells": [
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "Validate and benchmark constant-boundary packed attention without model downloads.\n\nRun from a source build containing the packed-attention lowering::\n\n    python examples/dynamo/packed_varlen_attention.py --dtype fp16\n    python examples/dynamo/packed_varlen_attention.py --dtype bf16 --output /tmp/varlen.json\n\nBoth PyTorch's varlen kernel and the compiled engine are compared with an\nindependent, per-window FP32 SDPA reference. Full compilation is required.\nCompilation time and warmed GPU execution latency are reported separately.\n"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "collapsed": false
+      },
+      "outputs": [],
+      "source": [
+        "import argparse\nimport json\nimport platform\nimport statistics\nimport time\nfrom pathlib import Path\nfrom typing import Any, Callable\n\nimport torch\nimport torch.nn.functional as F\nimport torch_tensorrt\nfrom torch.nn.attention.varlen import varlen_attn\nfrom torch_tensorrt.dynamo.runtime import TorchTensorRTModule\n\n\nclass PackedWindows(torch.nn.Module):\n    def __init__(self) -> None:\n        super().__init__()\n        self.register_buffer(\"cu\", torch.tensor([0, 64, 96, 256], dtype=torch.int32))\n        self.qkv = torch.nn.Linear(512, 3 * 512)\n\n    def forward(self, x: torch.Tensor) -> torch.Tensor:\n        q, k, v = self.qkv(x).view(256, 3, 8, 64).unbind(1)\n        return varlen_attn(q, k, v, self.cu, self.cu, 160, 160).reshape(256, 512)\n\n    def reference(self, x: torch.Tensor) -> torch.Tensor:\n        q, k, v = self.qkv(x).view(256, 3, 8, 64).unbind(1)\n        windows = []\n        for start, end in ((0, 64), (64, 96), (96, 256)):\n            out = F.scaled_dot_product_attention(\n                q[start:end].float().transpose(0, 1).unsqueeze(0),\n                k[start:end].float().transpose(0, 1).unsqueeze(0),\n                v[start:end].float().transpose(0, 1).unsqueeze(0),\n            )\n            windows.append(out.squeeze(0).transpose(0, 1))\n        return torch.cat(windows).reshape(256, 512)\n\n\ndef measure(\n    run: Callable[[], torch.Tensor], warmup: int, iterations: int\n) -> dict[str, float]:\n    for _ in range(warmup):\n        run()\n    torch.cuda.synchronize()\n    events = [\n        (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))\n        for _ in range(iterations)\n    ]\n    for start, end in events:\n        start.record()\n        run()\n        end.record()\n    torch.cuda.synchronize()\n    timings = sorted(start.elapsed_time(end) for start, end in events)\n    return {\n        \"median_gpu_ms\": statistics.median(timings),\n        \"p95_gpu_ms\": timings[\n            min(len(timings) - 1, (95 * len(timings) + 99) // 100 - 1)\n        ],\n        \"mean_gpu_ms\": statistics.mean(timings),\n    }\n\n\ndef main() -> None:\n    # Import after torch_tensorrt has selected the standard or RTX backend.\n    import tensorrt as trt\n\n    parser = argparse.ArgumentParser(description=__doc__)\n    parser.add_argument(\"--dtype\", choices=(\"fp16\", \"bf16\"), default=\"fp16\")\n    parser.add_argument(\"--warmup\", type=int, default=20)\n    parser.add_argument(\"--iterations\", type=int, default=100)\n    parser.add_argument(\"--output\", type=Path)\n    args = parser.parse_args()\n    if args.warmup < 0 or args.iterations < 1:\n        parser.error(\"warmup must be nonnegative and iterations must be positive\")\n    if not torch.cuda.is_available():\n        parser.error(\n            \"a CUDA GPU and a compatible Torch-TensorRT installation are required\"\n        )\n    if torch.cuda.get_device_capability()[0] < 8:\n        parser.error(\"the PyTorch varlen reference requires SM80 or newer\")\n\n    dtype = torch.float16 if args.dtype == \"fp16\" else torch.bfloat16\n    torch.manual_seed(0)\n    module = PackedWindows().eval().to(device=\"cuda\", dtype=dtype)\n    inputs = torch.randn(256, 512, device=\"cuda\", dtype=dtype)\n    with torch.no_grad():\n        eager = module(inputs)\n        reference = module.reference(inputs)\n        torch.testing.assert_close(eager.float(), reference, atol=2e-2, rtol=2e-2)\n        exported = torch.export.export(module, (inputs,))\n        torch.cuda.synchronize()\n        start = time.perf_counter()\n        compiled = torch_tensorrt.dynamo.compile(\n            exported,\n            arg_inputs=(inputs,),\n            min_block_size=1,\n            require_full_compilation=True,\n        )\n        torch.cuda.synchronize()\n        compile_seconds = time.perf_counter() - start\n        actual = compiled(inputs)\n        torch.testing.assert_close(actual, eager, atol=2e-2, rtol=2e-2)\n        torch.testing.assert_close(actual.float(), reference, atol=2e-2, rtol=2e-2)\n        engines = {\n            name or \"<root>\": part\n            for name, part in compiled.named_modules()\n            if isinstance(part, TorchTensorRTModule)\n        }\n        if not engines:\n            raise AssertionError(\"compiled model contains no TensorRT partition\")\n        if any(\"_run_on_gpu\" in name for name, _ in compiled.named_modules()):\n            raise AssertionError(\"unexpected PyTorch partition in compiled model\")\n        eager_timings = measure(lambda: module(inputs), args.warmup, args.iterations)\n        compiled_timings = measure(\n            lambda: compiled(inputs), args.warmup, args.iterations\n        )\n\n    properties = torch.cuda.get_device_properties(torch.cuda.current_device())\n    result: dict[str, Any] = {\n        \"environment\": {\n            \"python\": platform.python_version(),\n            \"torch\": torch.__version__,\n            \"torch_tensorrt\": torch_tensorrt.__version__,\n            \"torch_tensorrt_source\": torch_tensorrt.__file__,\n            \"tensorrt\": trt.__version__,\n            \"tensorrt_backend\": trt._package_name,\n            \"cuda\": torch.version.cuda,\n            \"gpu\": properties.name,\n            \"compute_capability\": list(torch.cuda.get_device_capability()),\n            \"gpu_total_memory_mib\": properties.total_memory / 2**20,\n        },\n        \"dtype\": args.dtype,\n        \"sequence_lengths\": [64, 32, 160],\n        \"input_shape\": list(inputs.shape),\n        \"iterations\": args.iterations,\n        \"warmup\": args.warmup,\n        \"seed\": 0,\n        \"timing_method\": \"CUDA events around each call, including host dispatch gaps\",\n        \"compile_seconds\": compile_seconds,\n        \"correctness\": {\n            \"atol\": 2e-2,\n            \"rtol\": 2e-2,\n            \"reference_dtype\": str(reference.dtype),\n            \"max_abs_error_varlen_vs_fp32_reference\": (eager.float() - reference)\n            .abs()\n            .max()\n            .item(),\n            \"max_abs_error_vs_fp32_reference\": (actual.float() - reference.float())\n            .abs()\n            .max()\n            .item(),\n            \"max_abs_error_vs_varlen\": (actual.float() - eager.float())\n            .abs()\n            .max()\n            .item(),\n        },\n        \"pytorch_varlen\": eager_timings,\n        \"tensorrt\": compiled_timings,\n        \"median_speedup\": eager_timings[\"median_gpu_ms\"]\n        / compiled_timings[\"median_gpu_ms\"],\n        \"partitions\": list(engines),\n        \"engine_names\": [part.name for part in engines.values()],\n    }\n    report = json.dumps(result, indent=2)\n    print(report)\n    if args.output is not None:\n        args.output.write_text(report + \"\\n\", encoding=\"utf-8\")\n\n\nif __name__ == \"__main__\":\n    main()"
+      ]
+    }
+  ],
+  "metadata": {
+    "kernelspec": {
+      "display_name": "Python 3",
+      "language": "python",
+      "name": "python3"
+    },
+    "language_info": {
+      "codemirror_mode": {
+        "name": "ipython",
+        "version": 3
+      },
+      "file_extension": ".py",
+      "mimetype": "text/x-python",
+      "name": "python",
+      "nbconvert_exporter": "python",
+      "pygments_lexer": "ipython3",
+      "version": "3.11.18"
+    }
+  },
+  "nbformat": 4,
+  "nbformat_minor": 0
+}

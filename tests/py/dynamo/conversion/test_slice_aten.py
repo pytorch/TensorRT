@@ -19,6 +19,9 @@ class TestSliceConverter(DispatchTestCase):
             ("slice_dim_start_stop_step_max_int", 2, 0, 2**63 - 1, 1),
             ("slice_dim_start_stop_step_past_end", 2, 0, 2048, 1),
             ("slice_dim_start_stop_step_none", 2, None, None, 1),
+            ("slice_dim_start_before_begin", 1, -15, None, 1),
+            ("slice_dim_stop_before_begin", 1, 0, -15, 1),
+            ("slice_dim_start_after_stop", 1, 7, 3, 1),
         ]
     )
     def test_slice(self, _, dim, start, stop, step):
@@ -271,6 +274,29 @@ class TestSliceConverterDynamicShape(DispatchTestCase):
                 min_shape=(2, 16),
                 opt_shape=(2, 64),
                 max_shape=(2, 128),
+                dtype=torch.float32,
+                torch_tensor=runtime_input,
+            ),
+        ]
+        self.run_test_with_dynamic_shape(
+            TestModule(),
+            input_specs,
+            use_example_tensors=False,
+        )
+
+    def test_slice_negative_start_past_runtime_extent(self):
+        # A sliding-window cache keeps its last window - 1 positions, more than a
+        # short sequence has; the batch is dynamic too
+        class TestModule(torch.nn.Module):
+            def forward(self, input):
+                return torch.ops.aten.slice.Tensor(input, 1, -32, None, 1)
+
+        runtime_input = torch.randn(3, 16)
+        input_specs = [
+            Input(
+                min_shape=(1, 16),
+                opt_shape=(2, 64),
+                max_shape=(4, 128),
                 dtype=torch.float32,
                 torch_tensor=runtime_input,
             ),

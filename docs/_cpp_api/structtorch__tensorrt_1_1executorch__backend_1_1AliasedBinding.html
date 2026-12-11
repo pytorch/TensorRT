@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=ede72c6b"></script>
+    <script src="../_static/documentation_options.js?v=96915efa"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -59,7 +59,7 @@
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
     <link rel="next" title="Struct InputProfileBounds" href="structtorch__tensorrt_1_1executorch__backend_1_1InputProfileBounds.html" />
-    <link rel="prev" title="Struct Device" href="structtorch__tensorrt_1_1Device.html" />
+    <link rel="prev" title="Struct TRTRuntimeConfig" href="structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html" />
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   </head>
@@ -188,6 +188,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item current active">
-  <a class="nav-link nav-internal" href="../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" current active">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -334,6 +334,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -437,23 +437,33 @@ document.write(`
 <li class="toctree-l2"><a class="reference internal" href="../py_api/dynamo.html">torch_tensorrt.dynamo</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../py_api/logging.html">torch_tensorrt.logging</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../py_api/runtime.html">torch_tensorrt.runtime</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../py_api/region.html">torch_tensorrt.region</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../py_api/kernels.html">torch_tensorrt.kernels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../py_api/executorch.html">torch_tensorrt.executorch</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../cli/torchtrtc.html">torchtrtc</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../indices/supported_ops.html">Operators Supported</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../py_api/ts.html">torch_tensorrt.ts</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../py_api/ptq.html">torch_tensorrt.ts.ptq</a></li>
-<li class="toctree-l2"><a class="reference internal" href="../py_api/fx.html">torch_tensorrt.fx</a></li>
 </ul>
 </details></li>
 <li class="toctree-l1 current active has-children"><a class="reference internal" href="../cpp_api.html">C++ API</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
 <li class="toctree-l2 current active has-children"><a class="reference internal" href="torch_tensort_cpp.html">Torch-TensorRT C++ API</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
 <li class="toctree-l3"><a class="reference internal" href="namespace_torch_tensorrt.html">Namespace torch_tensorrt</a></li>
+<li class="toctree-l3"><a class="reference internal" href="namespace_torch_tensorrt__core.html">Namespace torch_tensorrt::core</a></li>
+<li class="toctree-l3"><a class="reference internal" href="namespace_torch_tensorrt__core__runtime.html">Namespace torch_tensorrt::core::runtime</a></li>
 <li class="toctree-l3"><a class="reference internal" href="namespace_torch_tensorrt__executorch_backend.html">Namespace torch_tensorrt::executorch_backend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="namespace_torch_tensorrt__executorch_backend__detail.html">Namespace torch_tensorrt::executorch_backend::detail</a></li>
 <li class="toctree-l3"><a class="reference internal" href="namespace_torch_tensorrt__logging.html">Namespace torch_tensorrt::logging</a></li>
-<li class="toctree-l3"><a class="reference internal" href="namespace_torch_tensorrt__torchscript.html">Namespace torch_tensorrt::torchscript</a></li>
-<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1Device.html">Struct Device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1AliasedIOSpec.html">Struct AliasedIOSpec</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1GlobalProfilingConfig.html">Struct GlobalProfilingConfig</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1Platform.html">Struct Platform</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1RTDevice.html">Struct RTDevice</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeSettings.html">Struct RuntimeSettings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1TensorRTBindingNames.html">Struct TensorRTBindingNames</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1TorchTRTRuntimeStates.html">Struct TorchTRTRuntimeStates</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine.html">Struct TRTEngine</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1DynamicProfileDim.html">Struct TRTEngine::DynamicProfileDim</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngine_1_1InputBindingInfo.html">Struct TRTEngine::InputBindingInfo</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler.html">Struct TRTEngineProfiler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1TRTEngineProfiler_1_1Record.html">Struct TRTEngineProfiler::Record</a></li>
+<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html">Struct TRTRuntimeConfig</a></li>
 <li class="toctree-l3 current active"><a class="current reference internal" href="#">Struct AliasedBinding</a></li>
 <li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1executorch__backend_1_1InputProfileBounds.html">Struct InputProfileBounds</a></li>
 <li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1executorch__backend_1_1OptimizationProfileGuard_1_1AutoTag.html">Struct OptimizationProfileGuard::AutoTag</a></li>
@@ -461,38 +471,83 @@ document.write(`
 <li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1executorch__backend_1_1TensorRTBlobHeader.html">Struct TensorRTBlobHeader</a></li>
 <li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1executorch__backend_1_1TRTDeleter.html">Struct TRTDeleter</a></li>
 <li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1executorch__backend_1_1WsBudget.html">Struct WsBudget</a></li>
-<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1GraphInputs.html">Struct GraphInputs</a></li>
-<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1Input.html">Struct Input</a></li>
-<li class="toctree-l3"><a class="reference internal" href="structtorch__tensorrt_1_1torchscript_1_1CompileSpec.html">Struct CompileSpec</a></li>
-<li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1DataType.html">Class DataType</a></li>
-<li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1Device_1_1DeviceType.html">Class Device::DeviceType</a></li>
+<li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1core_1_1runtime_1_1CudaGraphStrategy.html">Class CudaGraphStrategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1core_1_1runtime_1_1DeviceList.html">Class DeviceList</a></li>
+<li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator.html">Class DynamicOutputAllocator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicShapesKernelSpecializationStrategy.html">Class DynamicShapesKernelSpecializationStrategy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1core_1_1runtime_1_1RuntimeCacheHandle.html">Class RuntimeCacheHandle</a></li>
 <li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1executorch__backend_1_1OptimizationProfileGuard.html">Class OptimizationProfileGuard</a></li>
 <li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1executorch__backend_1_1TensorRTBackend.html">Class TensorRTBackend</a></li>
 <li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1executorch__backend_1_1TRTLogger.html">Class TRTLogger</a></li>
-<li class="toctree-l3"><a class="reference internal" href="classtorch__tensorrt_1_1TensorFormat.html">Class TensorFormat</a></li>
-<li class="toctree-l3"><a class="reference internal" href="enum_torch__tensorrt_8h_1a3fbe5d72e4fc624dbd038853079620eb.html">Enum EngineCapability</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enum_TRTEngine_8h_1a2c338f8fb4af573ff8161ee9ea027059.html">Enum AliasKind</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enum_runtime_8h_1ac49bd96b997911a31a2d5820ba00d801.html">Enum CudaGraphsMode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enum_runtime_8h_1afec8c69bd9b606e7e269c3bfe9051115.html">Enum SerializedInfoIndex</a></li>
+<li class="toctree-l3"><a class="reference internal" href="enum_TRTEngineProfiler_8h_1af8df8116fa1704c408334cae1a511fd0.html">Enum TraceFormat</a></li>
 <li class="toctree-l3"><a class="reference internal" href="enum_OptimizationProfileSelection_8h_1a5e828f9e4f3fea51423b5c701d803840.html">Enum ProfileRequest</a></li>
 <li class="toctree-l3"><a class="reference internal" href="enum_OptimizationProfileSelection_8h_1a327ad4db9a647e041f8c082b069975d8.html">Enum ProfileSelection</a></li>
 <li class="toctree-l3"><a class="reference internal" href="enum_logging_8h_1a130f65408ad8cbaee060f05e8db69558.html">Enum Level</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_torch__tensorrt_8h_1ad6a4ee8ca6c8f6e5519eb1128ec7f4a1.html">Function torch_tensorrt::dump_build_info</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_TRTEngine_8h_1a74149dbefaa4824aeddb1116cc68208f.html">Function torch_tensorrt::core::runtime::alias_kind_from_string</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_TRTEngine_8h_1a3367eec1db85e25ba803639214041ef7.html">Function torch_tensorrt::core::runtime::alias_kind_to_string</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_core_2runtime_2TensorRTBindingNames_8h_1afdc7ed8a56b21411e73d23931982b5a5.html">Function torch_tensorrt::core::runtime::all_binding_names_present</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_core_2runtime_2TensorRTBindingNames_8h_1a137a19c7db73080ae23f759151363621.html">Function torch_tensorrt::core::runtime::append_binding_name</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a5256b54efb87fcfed49e0610e8e89e6e.html">Function torch_tensorrt::core::runtime::base64_decode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a2ae4191c9b1a9b0d46de3c25554f82c3.html">Function torch_tensorrt::core::runtime::base64_encode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_CUDAGraphUtils_8h_1a9050047326e5a94f790057c399ab4491.html">Template Function torch_tensorrt::core::runtime::capture_cudagraph_safely</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1ac7368439320b9cf5931c9772055960bd.html">Function torch_tensorrt::core::runtime::deserialize_aliased_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a09109991bda0c69d69a52031f3bde76d.html">Function torch_tensorrt::core::runtime::execute_engine</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1aec77b832e84d2e08f8dfb5cac205139d.html">Function torch_tensorrt::core::runtime::find_compatible_devices</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a00d956755e490c96ae12d03b3dd53b62.html">Function torch_tensorrt::core::runtime::get_available_device_list</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a9cd5ed085f1bbdf23de39065f56cf830.html">Function torch_tensorrt::core::runtime::get_cudagraphs_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a69ff48e1e54cb1ef162c7aa6d1e56614.html">Function torch_tensorrt::core::runtime::get_current_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_Platform_8h_1a7699ee49939561a9525a45fe8265e884.html">Function torch_tensorrt::core::runtime::get_current_platform</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a2f122f23ebdd225bde4cae48bdbb26eb.html">Function torch_tensorrt::core::runtime::get_dla_supported_SMs</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a6c2e4142559ce1695e0c3dee55c76cb3.html">Function torch_tensorrt::core::runtime::get_global_profiling_config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a443edb93af6f35d4b89eeceaf151addd.html">Function torch_tensorrt::core::runtime::get_global_profiling_generation</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1afb26cc2194cd50214ec643dd6077833c.html">Function torch_tensorrt::core::runtime::get_most_compatible_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1aeec9e3dd08308e463e922968fe48891d.html">Function torch_tensorrt::core::runtime::get_multi_device_safe_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_Platform_8h_1a2fb27dd055f5b61853952304070cb66a.html">Function torch_tensorrt::core::runtime::get_platform_name_map</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a708e8b2df3ed2535f9ae66c4dc05317c.html">Function torch_tensorrt::core::runtime::get_profile_execution</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1ac6ea8da223ca02e35466d72aae3a8cce.html">Function torch_tensorrt::core::runtime::get_profile_format</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a09399fdd07a022679641a318a8fe1760.html">Function torch_tensorrt::core::runtime::get_profile_path_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_core_2runtime_2TensorRTBindingNames_8h_1a2095dbb5d82ae7cd61fea50b277207fc.html">Function torch_tensorrt::core::runtime::infer_engine_binding_names</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_Platform_8h_1a3577bf59d73f9af14d24c00f6b0e8219.html">Function torch_tensorrt::core::runtime::is_supported_on_current_platform</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a57b4510edfc0b879626f9b93ec5cdde7.html">Function torch_tensorrt::core::runtime::multi_gpu_device_check</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_RuntimeSettings_8h_1ab01c7d2f7107e5e11a86c1b7cdfa1718.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, DynamicShapesKernelSpecializationStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_RuntimeSettings_8h_1a55b64157300052885fb8ac60245112a1.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, CudaGraphStrategy)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_RuntimeSettings_8h_1aaa9c76c1c9c1fcae925899ad7909943a.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, RuntimeSettings const&amp;)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_TRTRuntimeConfig_8h_1aac5c9dd1b64b80daa11cb63313ebb7bf.html">Function torch_tensorrt::core::runtime::operator&lt;&lt;(std::ostream&amp;, const TRTRuntimeConfig&amp;)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_core_2runtime_2TensorRTBindingNames_8h_1aec47a18cf53f0acf0d344ed60ba43edc.html">Function torch_tensorrt::core::runtime::parse_binding_index</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1abe41b0bfd59cbbc6d1bd85f2254f2417.html">Function torch_tensorrt::core::runtime::serialize_aliased_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_core_2runtime_2TensorRTBindingNames_8h_1af321aea3d1463e3a45b8e96a13375100.html">Function torch_tensorrt::core::runtime::serialize_binding_names</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1ada1a55de2e74677bfa0d2e94665b02d5.html">Function torch_tensorrt::core::runtime::serialize_bindings</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a6f073a4225696273c0ed6470dbecb770.html">Function torch_tensorrt::core::runtime::set_cudagraphs_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a116a33d44e8e09622ac318a46ce66901.html">Function torch_tensorrt::core::runtime::set_multi_device_safe_mode</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a843b40099bba255daa1f746fe3202b24.html">Function torch_tensorrt::core::runtime::set_profile_execution</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1abdf065ff9354ba8f932fe1d1cb72661e.html">Function torch_tensorrt::core::runtime::set_profile_format</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1a1b326a7153f07df0b47639ff510b5ead.html">Function torch_tensorrt::core::runtime::set_profile_path_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_runtime_8h_1ae2d3db97374f9d79cc1f6dd627dcd1cc.html">Function torch_tensorrt::core::runtime::set_rt_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_core_2runtime_2TensorRTBindingNames_8h_1a4ac28a7de9598a9b662c7039ac921187.html">Function torch_tensorrt::core::runtime::split_serialized_binding_names</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_torch__tensorrt_8h_1ae0ca99c9f23e4f9184f1bcd2740308ba.html">Function torch_tensorrt::dump_build_info</a></li>
 <li class="toctree-l3"><a class="reference internal" href="function_OptimizationProfileSelection_8h_1a415ea7d183f608f93a9447eac6393135.html">Function torch_tensorrt::executorch_backend::dims_fit</a></li>
 <li class="toctree-l3"><a class="reference internal" href="function_WeightStreamingBudget_8h_1ad04b467472f3cbcb8d5d02a35ec73b40.html">Function torch_tensorrt::executorch_backend::parse_weight_streaming_budget</a></li>
 <li class="toctree-l3"><a class="reference internal" href="function_OptimizationProfileSelection_8h_1ab53602e32219b5bee50f56c8ac09d47e.html">Function torch_tensorrt::executorch_backend::profile_fits</a></li>
 <li class="toctree-l3"><a class="reference internal" href="function_OptimizationProfileSelection_8h_1a611c9746189bfa9db2efa54e2718cb92.html">Function torch_tensorrt::executorch_backend::select_profile</a></li>
 <li class="toctree-l3"><a class="reference internal" href="function_OptimizationProfileSelection_8h_1a4f6ab33f9a46a8df5d8e205ebe6cbf3c.html">Template Function torch_tensorrt::executorch_backend::to_profile_index</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_torch__tensorrt_8h_1ac4ab8313ae72c2c899ea31548b528528.html">Function torch_tensorrt::get_build_info</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1a56e110feaaba2c3fd44bd201fd21a76a.html">Function torch_tensorrt::logging::get_is_colored_output_on</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1a0593f776f469c20469e2f729fc7861a3.html">Function torch_tensorrt::logging::get_logging_prefix</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1a0c012cb374addd90eb1f42eaec570650.html">Function torch_tensorrt::logging::get_reportable_log_level</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1ac46ac0901cb97e3ae6e93b45f24e90b8.html">Function torch_tensorrt::logging::log</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1ad2efd47b6c3689e58ccc595680579ae5.html">Function torch_tensorrt::logging::set_is_colored_output_on</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1af8f3443813315af7901903d25dd495cc.html">Function torch_tensorrt::logging::set_logging_prefix</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1a7cb50492421ea9de4e3db895819df6f2.html">Function torch_tensorrt::logging::set_reportable_log_level</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_torch__tensorrt_8h_1ad1acd06eaeaffbbcf6e7ebf426891384.html">Function torch_tensorrt::set_device</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_torch__tensorrt_8h_1a5b405fd3bf3c8fc2e2a54cbbab979797.html">Function torch_tensorrt::torchscript::check_method_operator_support</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_torch__tensorrt_8h_1a6e19490a08fb1553c9dd347a5ae79db9.html">Function torch_tensorrt::torchscript::compile</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_torch__tensorrt_8h_1ae8d56472106eeef37fbe51ff7f40c9b2.html">Function torch_tensorrt::torchscript::convert_method_to_trt_engine</a></li>
-<li class="toctree-l3"><a class="reference internal" href="function_torch__tensorrt_8h_1a81f9783517335dda877d8cfcf38987c9.html">Function torch_tensorrt::torchscript::embed_engine_in_new_module</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_torch__tensorrt_8h_1a35b113afbad28f19f2e7ed826cf0384b.html">Function torch_tensorrt::get_build_info</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1aeb93445e09adb61f555ce216604f7801.html">Function torch_tensorrt::logging::get_is_colored_output_on</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1a8bc52ec4f6241943bc4aae86e824c7b3.html">Function torch_tensorrt::logging::get_logging_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1a8d1bf4b1bca2a745764ad3991b5e9719.html">Function torch_tensorrt::logging::get_reportable_log_level</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1a454927623b1ed12934c4bcc3122f2b71.html">Function torch_tensorrt::logging::log</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1a7bd49a73472520b526d2c17038691560.html">Function torch_tensorrt::logging::set_is_colored_output_on</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1a056f1e908007198b58fac21e695ce69d.html">Function torch_tensorrt::logging::set_logging_prefix</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_logging_8h_1af32f6d4ee79ba3ab12837488370677c6.html">Function torch_tensorrt::logging::set_reportable_log_level</a></li>
+<li class="toctree-l3"><a class="reference internal" href="function_torch__tensorrt_8h_1a796049b2f9f98beb39dbc13ef1f6cadb.html">Function torch_tensorrt::set_device</a></li>
+<li class="toctree-l3"><a class="reference internal" href="variable_runtime_8h_1a5b061c0da687a4f674d128d5be41be29.html">Variable torch_tensorrt::core::runtime::ABI_VERSION</a></li>
+<li class="toctree-l3"><a class="reference internal" href="variable_runtime_8h_1aac34e9336606ec11570fa7c636b9025a.html">Variable torch_tensorrt::core::runtime::CUDAGRAPHS_MODE</a></li>
+<li class="toctree-l3"><a class="reference internal" href="variable_RTDevice_8h_1aabe91743ee6de77b73d2311c6de73a13.html">Variable torch_tensorrt::core::runtime::DEVICE_INFO_DELIM</a></li>
+<li class="toctree-l3"><a class="reference internal" href="variable_core_2runtime_2TensorRTBindingNames_8h_1a79822c95e00210a54278b66a1832a305.html">Variable torch_tensorrt::core::runtime::kBindingNameDelimiter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="variable_runtime_8h_1a4ac284d95c0ad5edaf812acf613a5fdf.html">Variable torch_tensorrt::core::runtime::kSerializedInfoIndexNames</a></li>
+<li class="toctree-l3"><a class="reference internal" href="variable_runtime_8h_1af9215f1209fd0f10c9bb837d2cb47536.html">Variable torch_tensorrt::core::runtime::MULTI_DEVICE_SAFE_MODE</a></li>
 <li class="toctree-l3"><a class="reference internal" href="variable_TensorRTBackend_8h_1a27092406344aaf7c875381e8b55088b0.html">Variable torch_tensorrt::executorch_backend::kCudaGraphsKey</a></li>
 <li class="toctree-l3"><a class="reference internal" href="variable_TensorRTBackend_8h_1aaa620d42a4544b852fdf716ec5f90954.html">Variable torch_tensorrt::executorch_backend::kSharedActivationScratchKey</a></li>
 <li class="toctree-l3"><a class="reference internal" href="variable_TensorRTBackend_8h_1a76e2f00695cc5f8173af78f35180e3e9.html">Variable torch_tensorrt::executorch_backend::kSharedEnginesKey</a></li>
@@ -505,6 +560,8 @@ document.write(`
 <li class="toctree-l3"><a class="reference internal" href="define_macros_8h_1abd1465eb38256d3f22cc1426b23d516b.html">Define TORCHTRT_API</a></li>
 <li class="toctree-l3"><a class="reference internal" href="define_macros_8h_1ad19939408f7be171a74a89928b36eb59.html">Define TORCHTRT_HIDDEN</a></li>
 <li class="toctree-l3"><a class="reference internal" href="define_macros_8h_1abe87b341f562fd1cf40b7672e4d759da.html">Define XSTR</a></li>
+<li class="toctree-l3"><a class="reference internal" href="typedef_runtime_8h_1aa04e53ccffbdbc7f8b43452abbe93a65.html">Typedef torch_tensorrt::core::runtime::EngineID</a></li>
+<li class="toctree-l3"><a class="reference internal" href="typedef_TRTEngine_8h_1ac56f90618580c498449682b0a02b6ab8.html">Typedef torch_tensorrt::core::runtime::FlattenedState</a></li>
 <li class="toctree-l3"><a class="reference internal" href="typedef_TensorRTBackend_8h_1acdb398aaccae05cc399de3a885797c13.html">Typedef torch_tensorrt::executorch_backend::TRTUniquePtr</a></li>
 </ul>
 </details></li>
@@ -619,12 +676,12 @@ document.write(`
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="structtorch__tensorrt_1_1Device.html"
+       href="structtorch__tensorrt_1_1core_1_1runtime_1_1TRTRuntimeConfig.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Struct Device</p>
+        <p class="prev-next-title">Struct TRTRuntimeConfig</p>
       </div>
     </a>
     <a class="right-next"

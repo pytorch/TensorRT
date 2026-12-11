@@ -4,9 +4,13 @@
 from __future__ import annotations
 
 import collections.abc
+import contextlib
+import gc
 import importlib
 import inspect
+import keyword
 import logging
+import operator
 import os
 import platform
 import warnings
@@ -26,6 +30,9 @@ from typing import (
 )
 
 import torch
+import torch.utils._pytree as pytree
+from torch.export import ExportedProgram
+from torch.fx.graph import _PyTreeCodeGen, _PyTreeInfo
 from torch_tensorrt._enums import dtype
 from torch_tensorrt._features import ENABLED_FEATURES, needs_cross_compile
 from torch_tensorrt._Input import Input
@@ -33,27 +40,8 @@ from torch_tensorrt._utils import executorch_install_command
 from torch_tensorrt.dynamo.runtime._CudaGraphsTorchTensorRTModule import (
     CudaGraphsTorchTensorRTModule,
 )
-from typing_extensions import TypeGuard
-
-if ENABLED_FEATURES.fx_frontend:
-    import torch.fx
-    from torch_tensorrt.fx import InputTensorSpec
-    from torch_tensorrt.fx.lower import compile as fx_compile
-    from torch_tensorrt.fx.utils import LowerPrecision
-
-    InputType = Union[Input, torch.Tensor]
-else:
-    InputType = Union[Input, torch.Tensor]  # type: ignore
-
-if ENABLED_FEATURES.torchscript_frontend:
-    import torch_tensorrt.ts
-    from torch_tensorrt.ts._compiler import compile as torchscript_compile
-    from torch_tensorrt.ts._compiler import (
-        convert_method_to_trt_engine as ts_convert_method_to_trt_engine,
-    )
 
 if ENABLED_FEATURES.dynamo_frontend:
-    from torch.export import ExportedProgram
     from torch_tensorrt.dynamo._compiler import compile as dynamo_compile
     from torch_tensorrt.dynamo._compiler import (
         convert_exported_program_to_serialized_trt_engine as dynamo_convert_exported_program_to_serialized_trt_engine,
@@ -67,6 +55,9 @@ if ENABLED_FEATURES.dynamo_frontend:
     from torch_tensorrt.dynamo._compiler import (
         save_cross_compiled_exported_program as dynamo_save_cross_compiled_exported_program,
     )
+    from torch_tensorrt.dynamo._compiler import (
+        validate_compiler_kwargs,
+    )
     from torch_tensorrt.dynamo._defaults import default_device
     from torch_tensorrt.dynamo._tracer import (
         build_dim_registry,
@@ -74,18 +65,50 @@ if ENABLED_FEATURES.dynamo_frontend:
         get_dynamic_shapes_kwargs,
     )
     from torch_tensorrt.dynamo._tracer import trace as dynamo_trace
+    from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
+    from torch_tensorrt.dynamo.runtime._offloaded_engines import (
+        offload_engines_for_save,
+        offload_engines_to_disk,
+        prepare_engine_offload_dir,
+    )
     from torch_tensorrt.dynamo.utils import get_torch_inputs
 
 logger = logging.getLogger(__name__)
 
 __all__ = [
     "compile",
+    "compile_and_save",
     "cross_compile_for_windows",
     "load_cross_compiled_exported_program",
     "convert_method_to_trt_engine",
     "save",
     "load",
 ]
+
+
+def _reject_enabled_precisions_for_dynamo(
+    enabled_precisions: Optional[Set[Union[torch.dtype, dtype]]],
+) -> None:
+    if enabled_precisions is not None:
+        raise TypeError(
+            "`enabled_precisions` has been removed from Dynamo compilation. "
+            "Dynamo compilation is strongly typed and uses the "
+            "precisions in the model. Use the autocast options to change model "
+            "precision."
+        )
+
+
+def _prepare_dynamo_compiler_kwargs(
+    kwargs: Dict[str, Any],
+    compiler: Callable[..., Any],
+    *,
+    strip_strict: bool,
+) -> Dict[str, Any]:
+    compiler_kwargs = (
+        {k: v for k, v in kwargs.items() if k != "strict"} if strip_strict else kwargs
+    )
+    validate_compiler_kwargs(compiler_kwargs, compiler)
+    return compiler_kwargs
 
 
 def _has_executorch_exir() -> bool:
@@ -95,17 +118,9 @@ def _has_executorch_exir() -> bool:
         return False
 
 
-def _non_fx_input_interface(
-    inputs: Sequence[Input | torch.Tensor],
-) -> TypeGuard[List[Input | torch.Tensor]]:
-    return all(isinstance(i, (torch.Tensor, Input)) for i in inputs)
-
-
 class _IRType(Enum):
     """Enum to determine the type of IR selected for model compilation"""
 
-    ts = 0
-    fx = 1
     dynamo = 2
     torch_compile = 3
     exported_program = 4
@@ -115,18 +130,43 @@ class _ModuleType(Enum):
     """Enum to determine the type of model provided as input"""
 
     nn = 0
-    ts = 1
     fx = 2
     ep = 3
 
 
+def _trace_with_regions(
+    module: torch.nn.Module,
+    arg_inputs: Any,
+    kwarg_inputs: Any,
+    options: dict[str, Any],
+) -> tuple[torch.export.ExportedProgram, Any]:
+    """Trace a model for the Dynamo frontend, recording what its regions need.
+
+    Returns the program and the ``regions`` rules of ``options`` matched
+    against the model, which knows subclasses and every name of a shared module.
+    """
+    from torch_tensorrt.dynamo.region_compilation import (
+        resolve_rules,
+        validate_model_mode,
+    )
+
+    rules = options.get("regions")
+    trace_options = {key: value for key, value in options.items() if key != "regions"}
+    if rules:
+        validate_model_mode(module)
+        rules, replaced = resolve_rules(module, rules)
+        # Rules select modules in the program as torch.export records it.
+        trace_options["undecomposed"] = True
+        # A rule that replaces a module call binds its tensors by call order.
+        trace_options["preserve_module_call_signature"] = replaced
+    exp_program = dynamo_trace(
+        module, arg_inputs, kwarg_inputs=kwarg_inputs, **trace_options
+    )
+    return exp_program, rules
+
+
 def _parse_module_type(module: Any) -> _ModuleType:
-    if any(
-        isinstance(module, t)
-        for t in [torch.jit.ScriptModule, torch.jit.ScriptFunction]
-    ):
-        return _ModuleType.ts
-    elif isinstance(module, torch.fx.GraphModule):
+    if isinstance(module, torch.fx.GraphModule):
         return _ModuleType.fx
     elif isinstance(module, ExportedProgram):
         return _ModuleType.ep
@@ -137,42 +177,30 @@ def _parse_module_type(module: Any) -> _ModuleType:
 
 
 def _get_target_fe(module_type: _ModuleType, ir: str) -> _IRType:
-    module_is_tsable = any(module_type == t for t in [_ModuleType.nn, _ModuleType.ts])
-    module_is_fxable = any(module_type == t for t in [_ModuleType.nn, _ModuleType.fx])
+    module_is_traceable = any(
+        module_type == t for t in [_ModuleType.nn, _ModuleType.fx]
+    )
     module_is_exportable = module_type == _ModuleType.ep
 
-    ir_targets_torchscript = any(ir == opt for opt in ["torchscript", "ts"])
-    ir_targets_fx = ir == "fx"
     ir_targets_dynamo = ir == "dynamo"
     ir_targets_torch_compile = ir == "torch_compile"
 
-    if module_is_tsable and ir_targets_torchscript:
-        if ENABLED_FEATURES.torchscript_frontend:
-            return _IRType.ts
-        else:
-            raise ValueError(
-                "Requested using the TS frontend but the TS frontend is not available in this build of Torch-TensorRT"
-            )
-    elif module_is_fxable and ir_targets_fx:
-        warnings.warn(
-            "FX frontend is deprecated. Please use the Dynamo frontend instead.",
-            DeprecationWarning,
-            stacklevel=2,
+    if ir in {"ts", "torchscript"}:
+        raise ValueError(
+            "TorchScript support has been removed. Use ir='dynamo' instead."
         )
-        if ENABLED_FEATURES.fx_frontend:
-            return _IRType.fx
-        else:
-            raise ValueError(
-                "Requested using the FX frontend but the FX frontend is not available in this build of Torch-TensorRT"
-            )
-    elif (module_is_fxable or module_is_exportable) and ir_targets_dynamo:
+    if ir == "fx":
+        raise ValueError(
+            "FX frontend support has been removed. Use ir='dynamo' instead."
+        )
+    if (module_is_traceable or module_is_exportable) and ir_targets_dynamo:
         if ENABLED_FEATURES.dynamo_frontend:
             return _IRType.dynamo
         else:
             raise ValueError(
                 "Requested using the Dynamo frontend but the Dynamo frontend is not available in this build of Torch-TensorRT"
             )
-    elif module_is_fxable and ir_targets_torch_compile:
+    elif module_is_traceable and ir_targets_torch_compile:
         if ENABLED_FEATURES.dynamo_frontend:
             return _IRType.torch_compile
         else:
@@ -182,21 +210,15 @@ def _get_target_fe(module_type: _ModuleType, ir: str) -> _IRType:
     else:
         if ir == "default":
             # Options are listed in order of preference
-            if ENABLED_FEATURES.dynamo_frontend and module_is_fxable:
+            if ENABLED_FEATURES.dynamo_frontend and module_is_traceable:
                 logger.info("ir was set to default, using dynamo frontend")
                 return _IRType.dynamo
-            elif ENABLED_FEATURES.torchscript_frontend and module_is_tsable:
-                if ENABLED_FEATURES.dynamo_frontend:
-                    logger.warning(
-                        "Input is a torchscript module but the ir was not specified (default=dynamo), please set ir=torchscript to suppress the warning."
-                    )
-                return _IRType.ts
             elif ENABLED_FEATURES.dynamo_frontend and module_is_exportable:
                 logger.info("ir was set to default, using dynamo frontend")
                 return _IRType.dynamo
             else:
                 raise ValueError(
-                    f"Module was provided in an unsupported format\nInstalled frontends:\n\tDynamo - {ENABLED_FEATURES.dynamo_frontend}\n\tTorchScript - {ENABLED_FEATURES.torchscript_frontend}\n\tFX - {ENABLED_FEATURES.fx_frontend})"
+                    f"Module was provided in an unsupported format\nInstalled frontends:\n\tDynamo - {ENABLED_FEATURES.dynamo_frontend}"
                 )
         else:
             raise ValueError("Unknown ir was requested")
@@ -205,14 +227,12 @@ def _get_target_fe(module_type: _ModuleType, ir: str) -> _IRType:
 def compile(
     module: Any,
     ir: str = "default",
-    inputs: Optional[Sequence[InputType]] = None,
+    inputs: Optional[Sequence[Input | torch.Tensor]] = None,
     arg_inputs: Optional[Sequence[Sequence[Any]]] = None,
     kwarg_inputs: Optional[Dict[str, Any]] = None,
     enabled_precisions: Optional[Set[Union[torch.dtype, dtype]]] = None,
     **kwargs: Any,
-) -> (
-    torch.nn.Module | torch.jit.ScriptModule | torch.fx.GraphModule | Callable[..., Any]
-):
+) -> torch.nn.Module | torch.fx.GraphModule | Callable[..., Any]:
     """Compile a PyTorch module for NVIDIA GPUs using TensorRT
 
     Takes a existing PyTorch module and a set of settings to configure the compiler
@@ -222,7 +242,7 @@ def compile(
     Converts specifically the forward method of a Module
 
     Arguments:
-        module (Union(torch.nn.Module,torch.jit.ScriptModule): Source module
+        module (Union[torch.nn.Module, torch.fx.GraphModule, torch.export.ExportedProgram]): Source module
 
     Keyword Arguments:
         inputs (List[Union(torch_tensorrt.Input, torch.Tensor)]): **Required** List of specifications of input shape, dtype and memory layout for inputs to the module. This argument is required. Input Sizes can be specified as torch sizes, tuples or lists. dtypes can be specified using
@@ -242,77 +262,25 @@ def compile(
                 ]
         arg_inputs (Tuple[Any, ...]): Same as inputs. Alias for better understanding with kwarg_inputs.
         kwarg_inputs (dict[Any, ...]): Optional, kwarg inputs to the module forward function.
-        enabled_precision (Set(Union(torch.dtype, torch_tensorrt.dtype))): The set of datatypes that TensorRT can use when selecting kernels
-        ir (str): The requested strategy to compile. (Options: default - Let Torch-TensorRT decide, ts - TorchScript with scripting path)
+        enabled_precisions (Optional[Set[Union[torch.dtype, torch_tensorrt.dtype]]]): Removed option. Dynamo and ``torch_compile`` reject this option; express precision in the model or use the Dynamo autocast options instead.
+        ir (str): The requested strategy to compile. (Options: default - Let Torch-TensorRT decide, dynamo - torch.export, torch_compile - torch.compile)
+        regions (Mapping): With ``ir="dynamo"`` or ``ir="torch_compile"``, rules that place whole submodules in regions without editing their source, such as ``{"encoder.layers.*.mlp": torch_tensorrt.region.ExecuteInTorch()}``. See ``torch_tensorrt.dynamo.compile``.
         **kwargs: Additional settings for the specific requested strategy (See submodules for more info)
 
     Returns:
         torch.nn.Module: Compiled Module, when run it will execute via TensorRT
     """
 
-    input_list = inputs if inputs is not None else []
-    # Default for legacy FX/TS frontends; not used for the Dynamo path
-    enabled_precisions_set: Set[Union[torch.dtype, dtype]] = (
-        enabled_precisions if enabled_precisions is not None else {torch.float32}
-    )
-
     module_type = _parse_module_type(module)
     target_ir = _get_target_fe(module_type, ir)
-    if target_ir == _IRType.ts:
-        ts_mod = module
-        if module_type == _ModuleType.nn:
-            logger.info(
-                "Module was provided as a torch.nn.Module, trying to script the module with torch.jit.script. In the event of a failure please preconvert your module to TorchScript"
-            )
-            ts_mod = torch.jit.script(module)
-        assert _non_fx_input_interface(input_list)
-        compiled_ts_module: torch.jit.ScriptModule = torchscript_compile(
-            ts_mod,
-            inputs=input_list,
-            enabled_precisions=enabled_precisions_set,
-            **kwargs,
+    if target_ir == _IRType.dynamo:
+        _reject_enabled_precisions_for_dynamo(enabled_precisions)
+        compiler_kwargs = _prepare_dynamo_compiler_kwargs(
+            kwargs,
+            dynamo_compile,
+            strip_strict=module_type != _ModuleType.ep,
         )
-        return compiled_ts_module
-    elif target_ir == _IRType.fx:
-        warnings.warn(
-            "FX frontend is deprecated. Please use the Dynamo frontend instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        if not ENABLED_FEATURES.fx_frontend:
-            raise RuntimeError(
-                "FX frontend is not enabled, cannot compile with target_ir=fx"
-            )
 
-        if (
-            torch.float16 in enabled_precisions_set
-            or torch_tensorrt.dtype.half in enabled_precisions_set
-        ):
-            lower_precision = LowerPrecision.FP16
-        elif (
-            torch.float32 in enabled_precisions_set
-            or torch_tensorrt.dtype.float in enabled_precisions_set
-        ):
-            lower_precision = LowerPrecision.FP32
-        else:
-            raise ValueError(f"Precision {enabled_precisions_set} not supported on FX")
-
-        def _fx_input_interface(
-            inputs: Sequence[Input | torch.Tensor | InputTensorSpec],
-        ) -> TypeGuard[List[InputTensorSpec | torch.Tensor]]:
-            return all(isinstance(i, (torch.Tensor, InputTensorSpec)) for i in inputs)
-
-        assert _fx_input_interface(input_list)
-        compiled_fx_module: torch.nn.Module = fx_compile(
-            module,
-            input_list,
-            lower_precision=lower_precision,
-            explicit_batch_dimension=True,
-            dynamic_batch=False,
-            **kwargs,
-        )
-        return compiled_fx_module
-    elif target_ir == _IRType.dynamo:
         # Prepare torch and torchtrt inputs
         if arg_inputs is None and inputs is None and not kwarg_inputs:
             raise AssertionError("'arg_inputs' and 'inputs' should not both be None.")
@@ -341,28 +309,35 @@ def compile(
             kwarg_inputs, disable_memory_format_check=True
         )
 
+        from torch_tensorrt.dynamo.region_compilation import TRACED_MODEL
+
         if module_type == _ModuleType.ep:
             exp_program = module
         else:
-            exp_program = dynamo_trace(
-                module,
-                torchtrt_arg_inputs,
-                kwarg_inputs=torchtrt_kwarg_inputs,
-                **kwargs,
+            exp_program, rules = _trace_with_regions(
+                module, torchtrt_arg_inputs, torchtrt_kwarg_inputs, kwargs
             )
-        trt_graph_module = dynamo_compile(
-            exp_program,
-            arg_inputs=torchtrt_arg_inputs,
-            **kwargs,
-        )
+            if rules:
+                compiler_kwargs = {**compiler_kwargs, "regions": rules}
+        # Regions require eval mode, which the model says better than its trace.
+        token = TRACED_MODEL.set(None if module_type == _ModuleType.ep else module)
+        try:
+            trt_graph_module = dynamo_compile(
+                exp_program,
+                arg_inputs=torchtrt_arg_inputs,
+                **compiler_kwargs,
+            )
+        finally:
+            TRACED_MODEL.reset(token)
         return trt_graph_module
     elif target_ir == _IRType.torch_compile:
+        _reject_enabled_precisions_for_dynamo(enabled_precisions)
         return torch_compile(module, **kwargs)
     else:
         raise RuntimeError("Module is an unknown format or the ir requested is unknown")
 
 
-@needs_cross_compile  # type: ignore[misc]
+@needs_cross_compile
 def cross_compile_for_windows(
     module: torch.nn.Module,
     file_path: str,
@@ -403,10 +378,17 @@ def cross_compile_for_windows(
                 ]
         arg_inputs (Tuple[Any, ...]): Same as inputs. Alias for better understanding with kwarg_inputs.
         kwarg_inputs (dict[Any, ...]): Optional, kwarg inputs to the module forward function.
-        enabled_precision (Set(Union(torch.dtype, torch_tensorrt.dtype))): The set of datatypes that TensorRT can use when selecting kernels
+        enabled_precisions (Optional[Set[Union[torch.dtype, torch_tensorrt.dtype]]]): Removed from the Dynamo frontend used by cross-compilation. Passing this option raises ``TypeError``; express precision in the model or use the Dynamo autocast options instead.
         **kwargs: Additional settings for the specific requested strategy (See submodules for more info)
 
     """
+
+    _reject_enabled_precisions_for_dynamo(enabled_precisions)
+    compiler_kwargs = _prepare_dynamo_compiler_kwargs(
+        kwargs,
+        dynamo_cross_compile_for_windows,
+        strip_strict=True,
+    )
 
     if platform.system() != "Linux" or platform.architecture()[0] != "64bit":
         raise RuntimeError(
@@ -441,6 +423,7 @@ def cross_compile_for_windows(
         kwarg_inputs, disable_memory_format_check=True
     )
 
+    # The compile call below rejects scopes that the trace records.
     exp_program = dynamo_trace(
         module, torchtrt_arg_inputs, kwarg_inputs=torchtrt_kwarg_inputs, **kwargs
     )
@@ -450,7 +433,7 @@ def cross_compile_for_windows(
     trt_gm = dynamo_cross_compile_for_windows(
         exp_program,
         arg_inputs=torchtrt_arg_inputs,
-        **kwargs,
+        **compiler_kwargs,
     )
 
     dynamo_save_cross_compiled_exported_program(trt_gm, file_path)
@@ -464,6 +447,17 @@ def torch_compile(module: torch.nn.Module, **kwargs: Any) -> Any:
     sample inputs to compile the model to TRT.
     """
     from torch_tensorrt.dynamo.backend import torch_tensorrt_backend
+
+    if kwargs.get("regions"):
+        from torch_tensorrt.dynamo.region_compilation import (
+            bind_rules,
+            validate_model_mode,
+        )
+
+        # torch.compile traces at the first call: match the rules against the
+        # model now, so that a rule that selects nothing is reported here.
+        validate_model_mode(module)
+        kwargs["regions"] = bind_rules(module, kwargs["regions"])
 
     # TODO: Remove dynamic=False when SymInt Dynamic shape support is ready
     boxed_fn = torch.compile(
@@ -483,12 +477,12 @@ def convert_method_to_trt_engine(
     enabled_precisions: Optional[Set[Union[torch.dtype, dtype]]] = None,
     **kwargs: Any,
 ) -> bytes:
-    """Convert a TorchScript module method to a serialized TensorRT engine
+    """Convert a PyTorch module to a serialized TensorRT engine
 
-    Converts a specified method of a module to a serialized TensorRT engine given a dictionary of conversion settings
+    Converts the forward method of a module to a serialized TensorRT engine.
 
     Arguments:
-        module (Union(torch.nn.Module,torch.jit.ScriptModule): Source module
+        module (Union[torch.nn.Module, torch.fx.GraphModule, torch.export.ExportedProgram]): Source module
 
     Keyword Arguments:
         inputs (List[Union(torch_tensorrt.Input, torch.Tensor)]): **Required** List of specifications of input shape, dtype and memory layout for inputs to the module. This argument is required. Input Sizes can be specified as torch sizes, tuples or lists. dtypes can be specified using
@@ -509,17 +503,12 @@ def convert_method_to_trt_engine(
 
         arg_inputs (Tuple[Any, ...]): Same as inputs. Alias for better understanding with kwarg_inputs.
         kwarg_inputs (dict[Any, ...]): Optional, kwarg inputs to the module forward function.
-        enabled_precision (Set(Union(torch.dtype, torch_tensorrt.dtype))): The set of datatypes that TensorRT can use when selecting kernels
-        ir (str): The requested strategy to compile. (Options: default - Let Torch-TensorRT decide, ts - TorchScript with scripting path)
+        enabled_precisions (Optional[Set[Union[torch.dtype, torch_tensorrt.dtype]]]): Removed option. The Dynamo path rejects this option; express precision in the model or use the Dynamo autocast options instead.
+        ir (str): The requested strategy to compile. (Options: default - Let Torch-TensorRT decide, dynamo - torch.export, torch_compile - torch.compile)
         **kwargs: Additional settings for the specific requested strategy (See submodules for more info)
     Returns:
         bytes: Serialized TensorRT engine, can either be saved to a file or deserialized via TensorRT APIs
     """
-    # Default for legacy TS frontend; not used for the Dynamo path
-    enabled_precisions_set = (
-        enabled_precisions if enabled_precisions is not None else {torch.float}
-    )
-
     if arg_inputs is None and inputs is None:
         raise AssertionError("'arg_inputs' and 'inputs' should not both be None.")
 
@@ -531,26 +520,18 @@ def convert_method_to_trt_engine(
 
     module_type = _parse_module_type(module)
     target_ir = _get_target_fe(module_type, ir)
-    if target_ir == _IRType.ts:
-        ts_mod = module
-        if module_type == _ModuleType.nn:
-            logger.info(
-                "Module was provided as a torch.nn.Module, trying to script the module with torch.jit.script. In the event of a failure please preconvert your module to TorchScript"
-            )
-            ts_mod = torch.jit.script(module)
-        serialized_engine: bytes = ts_convert_method_to_trt_engine(
-            ts_mod,
-            inputs=arg_inputs,
-            method_name=method_name,
-            enabled_precisions=enabled_precisions_set,
-            **kwargs,
+    if method_name != "forward":
+        raise ValueError(
+            "Only method_name='forward' is supported by the Dynamo frontend."
         )
-        return serialized_engine
-    elif target_ir == _IRType.fx:
-        raise RuntimeError(
-            "convert_method_to_trt_engine call is not supported for ir=fx"
+    if target_ir == _IRType.dynamo:
+        _reject_enabled_precisions_for_dynamo(enabled_precisions)
+        compiler_kwargs = _prepare_dynamo_compiler_kwargs(
+            kwargs,
+            dynamo_convert_exported_program_to_serialized_trt_engine,
+            strip_strict=True,
         )
-    elif target_ir == _IRType.dynamo:
+
         # Prepare torch and torchtrt inputs
         if kwarg_inputs is None:
             kwarg_inputs = {}
@@ -571,6 +552,7 @@ def convert_method_to_trt_engine(
             kwarg_inputs, disable_memory_format_check=True
         )
 
+        # The conversion call below rejects scopes that the trace records.
         exp_program = dynamo_trace(
             module, torchtrt_arg_inputs, kwarg_inputs=torchtrt_kwarg_inputs, **kwargs
         )
@@ -581,7 +563,7 @@ def convert_method_to_trt_engine(
                 exp_program,
                 arg_inputs=tuple(normalized_arg_inputs),
                 kwarg_inputs=torchtrt_kwarg_inputs,
-                **kwargs,
+                **compiler_kwargs,
             ),
         )
     elif target_ir == _IRType.torch_compile:
@@ -613,12 +595,12 @@ def load(
     **kwargs: Any,
 ) -> Any:
     """
-    Load a TorchScript, ExportedProgram, or ExecuTorch program.
+    Load an ExportedProgram or ExecuTorch program.
 
     Arguments:
         file_path (str): Path to file on the disk
         extra_files (dict[str, Any]): Extra files to load with the model
-        format (Optional[str]): None detects TorchScript and ExportedProgram files.
+        format (Optional[str]): None loads an ExportedProgram file.
             The deprecated ``"executorch"`` option loads a ``.pte`` program.
 
     Example:
@@ -629,7 +611,7 @@ def load(
 
     Raises:
         ImportError: If ExecuTorch format is requested without its runtime dependencies
-        ValueError: If the format is unsupported or neither standard loader accepts the file
+        ValueError: If the format is unsupported or the ExportedProgram loader rejects the file
 
     Note:
         ``format="executorch"`` preserves the legacy ``method_names`` property,
@@ -683,32 +665,74 @@ def load(
         )
         return exp_program
 
-    except Exception:
-        import traceback
-
-        traceback.print_exc()
-        logger.info(
-            f"Loading the provided file {file_path} via torch.export.load() failed with the following error",
-            exc_info=True,
-        )
-
-    try:
-        logger.debug(f"Loading the provided file {file_path} using torch.jit.load()")
-        ts_module = function_overload_with_kwargs(
-            torch.jit.load,
-            file_path,
-            _extra_files=extra_files,
-            **kwargs,
-        )
-        return ts_module
     except Exception as e:
-        logger.info(
-            f"Loading the provided file {file_path} via torch.jit.load() (after failing to load with torch.export.load()) failed with the following error: {e}",
-            exc_info=True,
-        )
         raise ValueError(
-            f"The file {file_path} doesn't correspond to a valid Torchscript module or ExportedProgram. Please verify the file path."
+            f"The file {file_path} doesn't correspond to a valid ExportedProgram. "
+            "TorchScript loading is no longer supported."
+        ) from e
+
+
+def _engine_module_as_graph_module(
+    module: "TorchTensorRTModule",
+) -> torch.fx.GraphModule:
+    """Wrap one engine module in a GraphModule shaped like the one partitioning returns, which gives
+    back the model's output structure."""
+    names = list(module.input_binding_names)
+    # FX writes placeholder names into the Python source of forward(), so a binding name such as
+    # "input.1" would not compile, and a crafted one would run as code.
+    if not all(
+        name.isidentifier() and not keyword.iskeyword(name) and name != "self"
+        for name in names
+    ):
+        names = [f"input_{i}" for i in range(len(names))]
+    graph = torch.fx.Graph()
+    engine_inputs = [graph.placeholder(name) for name in names]
+    outputs = graph.call_module("_run_on_acc_0", tuple(engine_inputs))
+    out_spec = getattr(module, "_out_spec", None)
+    if out_spec is None:
+        graph.output(outputs)
+    else:
+        # The engine returns a single output bare and several as a tuple, so (y,) or a dict would be lost.
+        leaves = (
+            [outputs]
+            if out_spec.num_leaves == 1
+            else [
+                graph.call_function(operator.getitem, (outputs, index))
+                for index in range(out_spec.num_leaves)
+            ]
         )
+        graph.output(tuple(leaves))
+        in_spec = pytree.tree_structure((tuple(names), {}))
+        graph._codegen = _PyTreeCodeGen(_PyTreeInfo(names, in_spec, out_spec))
+    return torch.fx.GraphModule({"_run_on_acc_0": module}, graph)
+
+
+def _dims_marked_dynamic(spec: Any) -> Set[int]:
+    """The dimensions one input's dynamic_shapes entry marks dynamic. None, an int and
+    Dim.STATIC mark a dimension static; static torch_tensorrt.Input objects give empty dicts.
+    """
+    if isinstance(spec, dict):
+        dims = list(spec.items())
+    elif isinstance(spec, (list, tuple)):
+        dims = list(enumerate(spec))
+    else:
+        return set()
+    return {
+        dim
+        for dim, size in dims
+        if not (
+            size is None or isinstance(size, int) or size is torch.export.Dim.STATIC
+        )
+    }
+
+
+def _input_spec(dynamic_shapes: Any, index: int, name: str) -> Any:
+    """The dynamic_shapes entry of one input, keyed by its name or by its position."""
+    if isinstance(dynamic_shapes, dict):
+        return dynamic_shapes.get(name)
+    if isinstance(dynamic_shapes, (list, tuple)) and index < len(dynamic_shapes):
+        return dynamic_shapes[index]
+    return None
 
 
 # The keyword arguments save() consumes only for output_format="executorch",
@@ -726,6 +750,7 @@ _EXECUTORCH_SAVE_OPTIONS: Dict[str, Any] = {
     "use_cuda_graphs": None,
     "zero_copy_kv": False,
     "external_engine_data": None,
+    "engine_offload_dir": None,
 }
 
 
@@ -735,7 +760,7 @@ def save(
     *,
     extra_files: Optional[dict[str, str]] = None,
     output_format: Literal[
-        "exported_program", "torchscript", "aot_inductor", "executorch"
+        "exported_program", "aot_inductor", "executorch"
     ] = "exported_program",
     inputs: Optional[Sequence[torch.Tensor | Input]] = None,
     arg_inputs: Optional[Sequence[torch.Tensor | Input]] = None,
@@ -751,15 +776,18 @@ def save(
     Save the model to disk in the specified output format.
 
     Arguments:
-        module (Optional(torch.jit.ScriptModule | torch.export.ExportedProgram | torch.fx.GraphModule | CudaGraphsTorchTensorRTModule)): Compiled Torch-TensorRT module
+        module (Optional(torch.export.ExportedProgram | torch.fx.GraphModule | TorchTensorRTModule | CudaGraphsTorchTensorRTModule)): Compiled Torch-TensorRT module
         inputs (Union[torch.Tensor, torch_tensorrt.Input]): Torch input tensors or Input specifications
         arg_inputs (Tuple[Union[torch.Tensor, torch_tensorrt.Input], ...]): Same as inputs. Alias for better understanding with kwarg_inputs.
         kwarg_inputs (dict[str, Union[torch.Tensor, torch_tensorrt.Input]]): Optional, kwarg inputs to the module forward function.
-        output_format (str): Format to save the model. Options include exported_program | torchscript | aot_inductor | executorch.
+        output_format (str): Format to save the model. Options include exported_program | aot_inductor | executorch.
         retrace (Optional[bool]): When the module type is a fx.GraphModule, this option re-exports the graph using torch.export.export(strict=False) to save it.
 
                 Defaults to True, except for ``output_format="executorch"``, where it defaults to False:
                 the compiled graph is lowered as it is, so no example inputs are needed.
+                A single TensorRT engine module, as ``compile(require_full_compilation=True)``
+                returns for a fully supported graph, is always retraced, so it needs example inputs.
+                Give ``torch_tensorrt.Input`` ranges or ``dynamic_shapes`` to keep its shape range.
 
                 For TRT-compiled modules with dynamic shapes, both retrace=True and retrace=False are supported:
 
@@ -829,18 +857,20 @@ def save(
                   parameter takes precedence.
         use_cuda_graphs (Optional[bool]): Bake CUDA graph replay on (True) or off
                 (False) into every TensorRT delegate for ``output_format="executorch"``.
-                None leaves the choice unset so the runtime default applies. A load-time
-                option overrides this value. Non-booleans are rejected for ExecuTorch;
+                None leaves the choice unset so the runtime default applies. A load
+                option, or a process option set to False, overrides this value.
+                Non-booleans are rejected for ExecuTorch;
                 other formats ignore non-None values with a warning. Use this keyword,
                 not a raw ``CompileSpec("use_cuda_graphs", ...)``.
         kwargs: Additional format-specific kwargs. ``partitioners=``,
                 ``compile_specs=``, ``backend_config=``, ``constant_methods=``,
                 ``transform_passes=``, ``compile_config=``, ``generate_etrecord=``,
-                ``weight_streaming_budget_per_engine=``, ``zero_copy_kv=`` and
-                ``external_engine_data=`` are
+                ``weight_streaming_budget_per_engine=``, ``zero_copy_kv=``,
+                ``external_engine_data=`` and ``engine_offload_dir=`` are
                 only used with ``output_format="executorch"``; otherwise they are
-                ignored with a warning. Pass ``compile_specs=[CompileSpec("target_device",
-                b"cuda:<i>")]`` to override the default target device (``cuda:0``).
+                ignored with a warning. A ``CompileSpec("target_device", ...)`` in
+                ``compile_specs=`` only labels the delegate's inputs and outputs; each
+                engine runs on the GPU it was built on.
                 ``backend_config=`` takes an ``Optional[ExecutorchBackendConfig]``
                 and is forwarded to ``to_executorch(config=...)`` to customize
                 ExecuTorch lowering (e.g. memory planning or device placement).
@@ -848,9 +878,9 @@ def save(
                 boundary TensorRT needs for every input and output.
                 ``partitioners=`` appends caller partitioners after the TensorRT
                 partitioner, so ops TensorRT does not take can be routed to another
-                delegate -- e.g. a ``CudaPartitioner`` for a coalesced TensorRT +
-                CUDA ``.pte``. See :ref:`the ExecuTorch save guide
-                <executorch_save>` for the ``CudaPartitioner`` recipe, its
+                delegate, for example a ``CudaPartitioner`` for a coalesced TensorRT +
+                CUDA ``.pte``. See :ref:`the ExecuTorch deployment guide
+                <executorch_deployment>` for the ``CudaPartitioner`` recipe, its
                 export-time requirements (CUDA backend + nvcc), and the external
                 ``.ptd`` weight caveats.
                 ``constant_methods=``, ``transform_passes=`` and
@@ -863,7 +893,8 @@ def save(
                 TRT engines.
                 ``generate_etrecord=True`` writes an ETRecord to
                 ``<model>_etrecord.bin`` next to the ``.pte`` for use with the
-                ExecuTorch Inspector.
+                ExecuTorch Inspector. It does not work for a program with
+                TensorRT engines: writing the record raises a ``SerializeError``.
                 ``weight_streaming_budget_per_engine=`` takes an ``Optional[int]``
                 number of bytes of engine weights that may stay resident in GPU
                 memory, with the rest streamed from host memory. It applies to
@@ -893,15 +924,62 @@ def save(
                 has a CUDA backend part needs its own directory and
                 ``external_engine_data="aoti_cuda_blob"`` instead. See
                 :func:`torch_tensorrt.executorch.export`.
+                ``engine_offload_dir=`` (default ``None``, Linux only) takes a folder (``~`` is
+                expanded), created if missing but not its parents. Each TensorRT engine is written to a file in a
+                private ``torch_tensorrt_engines_*`` directory inside it and streamed into the
+                program from there. Each engine still passes through host memory once while it
+                is written to its file, but with the C++ runtime the save no longer keeps a
+                copy of every engine.
+                The folder needs room for every engine at once and should be on a disk. The
+                folder and every folder above it must belong to you or root, and others must not
+                be able to write to them unless they have the sticky bit, as ``/tmp`` does.
+                Otherwise the folder is refused, since another user could replace an engine file
+                before the save copies it.
+                The private directory is removed when the save returns or raises, and the folder and
+                its other files stay; a process killed during the save can leave the directory
+                behind. With ``None``, each engine is copied in memory.
     """
     if isinstance(module, CudaGraphsTorchTensorRTModule):
         module = module.compiled_module
+    engine_dynamic_dims: Dict[int, List[int]] = {}
+    if isinstance(module, TorchTensorRTModule):
+        # compile(require_full_compilation=True) returns a fully supported graph as one
+        # engine module. It keeps no graph to save as it is, so it is retraced.
+        if retrace is False:
+            raise ValueError(
+                "This module is a single TensorRT engine, as compile(require_full_compilation=True) "
+                "returns. It has no graph to save without retracing, so leave retrace unset or "
+                "pass retrace=True, and give arg_inputs."
+            )
+        if inputs is None and not arg_inputs and not kwarg_inputs:
+            raise ValueError(
+                "This module is a single TensorRT engine, as compile(require_full_compilation=True) "
+                "returns. save() retraces it, so it needs example inputs: pass arg_inputs as "
+                "torch.Tensor or torch_tensorrt.Input objects."
+            )
+        for index, info in enumerate(
+            (module.symbolic_shape_expressions or {}).get("inputs", [])
+        ):
+            dims = [
+                dim
+                for dim, size in enumerate(info.get("shape_exprs", []))
+                if not isinstance(size, int)
+            ]
+            if dims:
+                engine_dynamic_dims[index] = dims
+        module = _engine_module_as_graph_module(module)
+        retrace = True
     if retrace is None:
         # Match torch_tensorrt.executorch.export, which lowers a compiled GraphModule as it
         # is, so writing a .pte needs no example inputs.
         retrace = output_format != "executorch"
+    # No saved format preserves regions yet.
+    if getattr(module, "meta", {}).get("torch_tensorrt_regions"):
+        from torch_tensorrt.region import RegionError
+
+        raise RegionError("Saving a model compiled with regions is not supported yet")
     module_type = _parse_module_type(module)
-    accepted_formats = {"exported_program", "torchscript", "aot_inductor", "executorch"}
+    accepted_formats = {"exported_program", "aot_inductor", "executorch"}
     if arg_inputs is not None and not all(
         isinstance(input, (torch.Tensor, Input)) for input in arg_inputs
     ):
@@ -937,15 +1015,16 @@ def save(
     ]
     executorch_zero_copy_kv = executorch_options["zero_copy_kv"]
     executorch_external_engine_data = executorch_options["external_engine_data"]
+    executorch_engine_offload_dir = executorch_options["engine_offload_dir"]
 
     if output_format not in accepted_formats:
         raise ValueError(
-            f"Provided output_format {output_format} is not supported. Supported options are exported_program | torchscript | aot_inductor | executorch"
+            f"Provided output_format {output_format} is not supported. Supported options are exported_program | aot_inductor | executorch"
         )
     if output_format == "executorch" and not _has_executorch_exir():
         raise ImportError(
             "Saving with output_format='executorch' requires executorch.exir. "
-            "This CUDA integration supports Linux. Setup: "
+            "This CUDA integration supports Linux and Windows x86-64. Setup: "
             + executorch_install_command()
         )
     if output_format == "executorch":
@@ -988,6 +1067,10 @@ def save(
                 "program's data files as <name>.ptd beside it, so one of them could replace "
                 "the program. Use the .pte extension."
             )
+        # The same check the save runs when it lowers, so a folder it cannot use fails before
+        # the export or retrace. Windows ignores the folder.
+        if executorch_engine_offload_dir and platform.system() != "Windows":
+            prepare_engine_offload_dir(executorch_engine_offload_dir)
 
     def _all_are_input_objects(obj: Any) -> bool:
         """Recursively check if all elements in nested collections are Input objects."""
@@ -1053,8 +1136,11 @@ def save(
                     f"Inferred dynamic_shapes from torch_tensorrt.Input objects with min/opt/max specifications: {dynamic_shapes}"
                 )
 
+        assert arg_inputs is not None
         arg_tensors = tuple(get_torch_inputs(arg_inputs, default_device()))
-        kwarg_tensors = get_torch_inputs(kwarg_inputs, default_device())
+        kwarg_tensors = cast(
+            Dict[str, Any], get_torch_inputs(kwarg_inputs, default_device())
+        )
 
     else:
         # Mixed case: some inputs are Tensors, some are Input objects
@@ -1087,6 +1173,27 @@ def save(
         arg_tensors = _extract_tensor(arg_inputs) if arg_inputs is not None else ()
         kwarg_tensors = (
             _extract_tensor(kwarg_inputs) if kwarg_inputs is not None else {}
+        )
+
+    fixed_dims: List[str] = []
+    if engine_dynamic_dims:
+        names = [node.target for node in module.graph.nodes if node.op == "placeholder"]
+        for index, dims in engine_dynamic_dims.items():
+            marked = _dims_marked_dynamic(
+                _input_spec(dynamic_shapes, index, names[index])
+            )
+            fixed_dims += [
+                f"dimension {dim} of {names[index]!r}"
+                for dim in dims
+                if dim not in marked
+            ]
+    if fixed_dims:
+        logger.warning(
+            "This TensorRT engine was built for a range of input shapes, but these dimensions "
+            f"are not marked dynamic: {', '.join(fixed_dims)}. The saved program takes only their "
+            "example sizes. Pass dynamic_shapes, or pass every input in arg_inputs as "
+            "torch_tensorrt.Input(min_shape=..., opt_shape=..., max_shape=...), to keep the range. "
+            "Input ranges are used only when all inputs are torch_tensorrt.Input objects."
         )
 
     # Extract tensors from Input objects for actual execution
@@ -1152,6 +1259,11 @@ def save(
             "zero_copy_kv= is only used with output_format='executorch' and will "
             f"be ignored for output_format='{output_format}'."
         )
+    if executorch_engine_offload_dir and output_format != "executorch":
+        logger.warning(
+            "engine_offload_dir= is only used with output_format='executorch' and "
+            f"will be ignored for output_format='{output_format}'."
+        )
     if output_format == "aot_inductor" and platform.system() != "Linux":
         raise ValueError(
             f"The AOT Inductor format is only supported on Linux, {platform.system()} is not a supported platform for this format"
@@ -1167,49 +1279,143 @@ def save(
 
     if module_type == _ModuleType.nn:
         raise ValueError(
-            "Input model is of type nn.Module. Saving nn.Module directly is not supported. Supported model types torch.jit.ScriptModule | torch.fx.GraphModule | torch.export.ExportedProgram."
+            "Input model is of type nn.Module. Saving nn.Module directly is not supported. Supported model types torch.fx.GraphModule | torch.export.ExportedProgram."
         )
-    elif module_type == _ModuleType.ts:
-        if output_format != "torchscript":
-            raise ValueError(
-                "Provided model is a torch.jit.ScriptModule but the output_format specified is not torchscript. Other output formats are not supported"
+    elif module_type == _ModuleType.ep:
+        if arg_inputs is not None:
+            logger.warning(
+                "Provided model is a torch.export.ExportedProgram, inputs or arg_inputs is not necessary during save, it uses the inputs or arg_inputs provided during export and compile"
             )
-        else:
-            if arg_inputs is not None:
-                logger.warning(
-                    "Provided model is a torch.jit.ScriptModule, inputs or arg_inputs is not necessary during save."
-                )
+        if output_format == "exported_program":
+            from torch_tensorrt.dynamo._exporter import (
+                _declare_aliased_kv_mutations_on_ep,
+            )
+
+            # A retraced exported_program's signature omits the engines'
+            # aliased KV mutations, so declare them here -- before
+            # normalization, which rewrites the engine constants the pass
+            # reads aliased_io from.
+            module = _declare_aliased_kv_mutations_on_ep(module)
+            _normalize_engine_constants_to_python(module)
             function_overload_with_kwargs(
-                torch.jit.save,
+                torch.export.save,
                 module,
                 file_path,
-                _extra_files=extra_files,
+                pickle_protocol=pickle_protocol,
+                extra_files=extra_files,
                 **kwargs,
             )
-    elif module_type == _ModuleType.ep:
-        if output_format == "torchscript":
-            raise ValueError(
-                "Provided model is a torch.export.ExportedProgram but the output_format specified is torchscript. Please verify the output_format"
+        elif output_format == "aot_inductor":
+            if any(
+                getattr(sub, "aliased_io", None)
+                for _sub_name, sub in module.graph_module.named_modules()
+            ):
+                logger.warning(
+                    "Module has TensorRT engine(s) with aliased I/O (e.g. KV-cache), "
+                    "but output_format='aot_inductor' does not declare those aliased "
+                    "outputs as buffer mutations. The saved program's signature will "
+                    "not reflect the in-place update."
+                )
+            inductor_configs = {}
+            if "inductor_configs" in kwargs:
+                inductor_configs = kwargs["inductor_configs"]
+
+            torch._inductor.aoti_compile_and_package(
+                module,
+                inductor_configs=inductor_configs,
+                package_path=file_path,
+            )
+        elif output_format == "executorch":
+            _save_as_executorch(
+                module,
+                file_path,
+                partitioners=executorch_partitioners,
+                compile_specs=executorch_compile_specs,
+                backend_config=executorch_backend_config,
+                constant_methods=executorch_constant_methods,
+                transform_passes=executorch_transform_passes,
+                compile_config=executorch_compile_config,
+                generate_etrecord=executorch_generate_etrecord,
+                weight_streaming_budget_per_engine=executorch_weight_streaming_budget_per_engine,
+                use_cuda_graphs=use_cuda_graphs,
+                zero_copy_kv=executorch_zero_copy_kv,
+                external_engine_data=executorch_external_engine_data,
+                engine_offload_dir=executorch_engine_offload_dir,
             )
         else:
+            raise RuntimeError(
+                "Attempted to serialize an exported program with an unsupported format. Exported programs support exported_program and aot_inductor"
+            )
+    elif module_type == _ModuleType.fx:
+        # torch.export truncates the engines' aliased KV outputs at the fx
+        # boundary, so a retraced program's signature omits an update the engine
+        # performs unless the mutations are re-declared; the legacy exporter
+        # instead exposes them at transform time. The declaration pass skips
+        # buffers that already carry a spec, so every branch below can run it
+        # whichever exporter produced the program. aot_inductor is left
+        # undeclared: whether an aliased in-place mutation survives
+        # functionalization under inductor is unverified.
+        #
+        # Copy-back is gated per-branch below: the legacy exporter declares it
+        # itself and consumes the trailing values while doing so.
+        #
+        # The program is discarded once saved, so it can share the module's
+        # tensors instead of copying every weight. Not with a caller's partitioner:
+        # its backend may free what it lowers, as CudaBackend's low_memory_mode
+        # does, and that would free the module's weights.
+        share_tensors = output_format == "exported_program" or (
+            output_format == "executorch" and not executorch_partitioners
+        )
+        if not retrace:
+            from torch_tensorrt.dynamo._exporter import export
+
             if arg_inputs is not None:
                 logger.warning(
-                    "Provided model is a torch.export.ExportedProgram, inputs or arg_inputs is not necessary during save, it uses the inputs or arg_inputs provided during export and compile"
-                )
-            if output_format == "exported_program":
-                from torch_tensorrt.dynamo._exporter import (
-                    _declare_aliased_kv_mutations_on_ep,
+                    "Provided model is a torch.fx.GraphModule and retrace is False, inputs or arg_inputs is not necessary during save."
                 )
 
-                # A retraced exported_program's signature omits the engines'
-                # aliased KV mutations, so declare them here -- before
-                # normalization, which rewrites the engine constants the pass
-                # reads aliased_io from.
-                module = _declare_aliased_kv_mutations_on_ep(module)
-                _normalize_engine_constants_to_python(module)
+            # Default for retrace=False is the legacy exporter (pure graph surgery,
+            # no re-execution). Override with use_legacy_exporter if provided.
+            _use_legacy = (
+                use_legacy_exporter if use_legacy_exporter is not None else True
+            )
+            exp_program = export(
+                module,
+                arg_inputs=arg_tensors,
+                kwarg_inputs=kwarg_tensors,
+                dynamic_shapes=dynamic_shapes,
+                use_legacy_exporter=_use_legacy,
+                share_tensors=share_tensors,
+            )
+
+            from torch_tensorrt.dynamo._exporter import (
+                _declare_aliased_kv_mutations_on_ep,
+            )
+
+            # On this path the legacy exporter is what declares copy-back, except
+            # under output_format="executorch", where torch_tensorrt.executorch
+            # .export() declares it for whatever source shape it is handed. The
+            # remaining combination leaves it undeclared.
+            if (
+                not _use_legacy
+                and output_format != "executorch"
+                and module.meta.get("_copyback_mutation_buffers")
+            ):
+                logger.warning(
+                    "Module has non-KV mutable buffer(s) needing copy-back, but "
+                    "retrace=False with use_legacy_exporter=False does not declare "
+                    "them. The saved program's signature will not reflect those "
+                    "updates. Use the legacy exporter, or retrace=True."
+                )
+
+            if output_format == "exported_program":
+                # Must precede normalization, which rewrites the engine constants
+                # this pass reads aliased_io from.
+                exp_program = _declare_aliased_kv_mutations_on_ep(exp_program)
+                _normalize_engine_constants_to_python(exp_program)
                 function_overload_with_kwargs(
                     torch.export.save,
-                    module,
+                    exp_program,
                     file_path,
                     pickle_protocol=pickle_protocol,
                     extra_files=extra_files,
@@ -1218,7 +1424,7 @@ def save(
             elif output_format == "aot_inductor":
                 if any(
                     getattr(sub, "aliased_io", None)
-                    for _sub_name, sub in module.graph_module.named_modules()
+                    for _sub_name, sub in module.named_modules()
                 ):
                     logger.warning(
                         "Module has TensorRT engine(s) with aliased I/O (e.g. KV-cache), "
@@ -1231,13 +1437,14 @@ def save(
                     inductor_configs = kwargs["inductor_configs"]
 
                 torch._inductor.aoti_compile_and_package(
-                    module,
+                    exp_program,
                     inductor_configs=inductor_configs,
                     package_path=file_path,
                 )
             elif output_format == "executorch":
+                exp_program = _declare_aliased_kv_mutations_on_ep(exp_program)
                 _save_as_executorch(
-                    module,
+                    exp_program,
                     file_path,
                     partitioners=executorch_partitioners,
                     compile_specs=executorch_compile_specs,
@@ -1250,48 +1457,35 @@ def save(
                     use_cuda_graphs=use_cuda_graphs,
                     zero_copy_kv=executorch_zero_copy_kv,
                     external_engine_data=executorch_external_engine_data,
+                    engine_offload_dir=executorch_engine_offload_dir,
                 )
             else:
                 raise RuntimeError(
                     "Attempted to serialize an exported program with an unsupported format. Exported programs support exported_program and aot_inductor"
                 )
-    elif module_type == _ModuleType.fx:
-        # The module type is torch.fx.GraphModule
-        if output_format == "torchscript":
-            module_ts = torch.jit.trace(
-                module, arg_inputs, example_kwarg_inputs=kwarg_inputs
-            )
-            function_overload_with_kwargs(
-                torch.jit.save,
-                module_ts,
-                file_path,
-                _extra_files=extra_files,
-                **kwargs,
-            )
         else:
-            # torch.export truncates the engines' aliased KV outputs at the fx
-            # boundary, so a retraced program's signature omits an update the engine
-            # performs unless the mutations are re-declared; the legacy exporter
-            # instead exposes them at transform time. The declaration pass skips
-            # buffers that already carry a spec, so every branch below can run it
-            # whichever exporter produced the program. aot_inductor is left
-            # undeclared: whether an aliased in-place mutation survives
-            # functionalization under inductor is unverified.
-            #
-            # Copy-back is gated per-branch below: the legacy exporter declares it
-            # itself and consumes the trailing values while doing so.
-            if not retrace:
+            # When retrace=True with a TRT-compiled GraphModule that has dynamic shapes,
+            # use torch.export.export on the inlined graph to get a fully
+            # standards-compliant ExportedProgram. Override with use_legacy_exporter
+            # if provided.
+            has_symbolic_metadata = any(
+                isinstance(dim, torch.SymInt)
+                for node in module.graph.nodes
+                if node.op == "placeholder" and "val" in node.meta
+                for dim in getattr(node.meta["val"], "shape", [])
+            )
+            _use_legacy = False
+            if has_symbolic_metadata and dynamic_shapes is not None:
                 from torch_tensorrt.dynamo._exporter import export
 
                 if arg_inputs is not None:
-                    logger.warning(
-                        "Provided model is a torch.fx.GraphModule and retrace is False, inputs or arg_inputs is not necessary during save."
+                    logger.info(
+                        "Provided model is a torch.fx.GraphModule with dynamic shapes and retrace is True. "
+                        "Using existing symbolic metadata instead of retracing. Input specs are not necessary."
                     )
-
-                # Default for retrace=False is the legacy exporter (pure graph surgery,
-                # no re-execution). Override with use_legacy_exporter if provided.
+                # Default for this path is the non-legacy exporter.
                 _use_legacy = (
-                    use_legacy_exporter if use_legacy_exporter is not None else True
+                    use_legacy_exporter if use_legacy_exporter is not None else False
                 )
                 exp_program = export(
                     module,
@@ -1299,211 +1493,204 @@ def save(
                     kwarg_inputs=kwarg_tensors,
                     dynamic_shapes=dynamic_shapes,
                     use_legacy_exporter=_use_legacy,
+                    share_tensors=share_tensors,
                 )
-
-                from torch_tensorrt.dynamo._exporter import (
-                    _declare_aliased_kv_mutations_on_ep,
-                )
-
-                # On this path the legacy exporter is what declares copy-back, except
-                # under output_format="executorch", where torch_tensorrt.executorch
-                # .export() declares it for whatever source shape it is handed. The
-                # remaining combination leaves it undeclared.
-                if (
-                    not _use_legacy
-                    and output_format != "executorch"
-                    and module.meta.get("_copyback_mutation_buffers")
-                ):
-                    logger.warning(
-                        "Module has non-KV mutable buffer(s) needing copy-back, but "
-                        "retrace=False with use_legacy_exporter=False does not declare "
-                        "them. The saved program's signature will not reflect those "
-                        "updates. Use the legacy exporter, or retrace=True."
-                    )
-
-                if output_format == "exported_program":
-                    # Must precede normalization, which rewrites the engine constants
-                    # this pass reads aliased_io from.
-                    exp_program = _declare_aliased_kv_mutations_on_ep(exp_program)
-                    _normalize_engine_constants_to_python(exp_program)
-                    function_overload_with_kwargs(
-                        torch.export.save,
-                        exp_program,
-                        file_path,
-                        pickle_protocol=pickle_protocol,
-                        extra_files=extra_files,
-                        **kwargs,
-                    )
-                elif output_format == "aot_inductor":
-                    if any(
-                        getattr(sub, "aliased_io", None)
-                        for _sub_name, sub in module.named_modules()
-                    ):
-                        logger.warning(
-                            "Module has TensorRT engine(s) with aliased I/O (e.g. KV-cache), "
-                            "but output_format='aot_inductor' does not declare those aliased "
-                            "outputs as buffer mutations. The saved program's signature will "
-                            "not reflect the in-place update."
-                        )
-                    inductor_configs = {}
-                    if "inductor_configs" in kwargs:
-                        inductor_configs = kwargs["inductor_configs"]
-
-                    torch._inductor.aoti_compile_and_package(
-                        exp_program,
-                        inductor_configs=inductor_configs,
-                        package_path=file_path,
-                    )
-                elif output_format == "executorch":
-                    exp_program = _declare_aliased_kv_mutations_on_ep(exp_program)
-                    _save_as_executorch(
-                        exp_program,
-                        file_path,
-                        partitioners=executorch_partitioners,
-                        compile_specs=executorch_compile_specs,
-                        backend_config=executorch_backend_config,
-                        constant_methods=executorch_constant_methods,
-                        transform_passes=executorch_transform_passes,
-                        compile_config=executorch_compile_config,
-                        generate_etrecord=executorch_generate_etrecord,
-                        weight_streaming_budget_per_engine=executorch_weight_streaming_budget_per_engine,
-                        use_cuda_graphs=use_cuda_graphs,
-                        zero_copy_kv=executorch_zero_copy_kv,
-                        external_engine_data=executorch_external_engine_data,
-                    )
-                else:
-                    raise RuntimeError(
-                        "Attempted to serialize an exported program with an unsupported format. Exported programs support exported_program and aot_inductor"
-                    )
             else:
-                # When retrace=True with a TRT-compiled GraphModule that has dynamic shapes,
-                # use torch.export.export on the inlined graph to get a fully
-                # standards-compliant ExportedProgram. Override with use_legacy_exporter
-                # if provided.
-                has_symbolic_metadata = any(
-                    isinstance(dim, torch.SymInt)
-                    for node in module.graph.nodes
-                    if node.op == "placeholder" and "val" in node.meta
-                    for dim in getattr(node.meta["val"], "shape", [])
-                )
-                _use_legacy = False
-                if has_symbolic_metadata and dynamic_shapes is not None:
-                    from torch_tensorrt.dynamo._exporter import export
-
-                    if arg_inputs is not None:
-                        logger.info(
-                            "Provided model is a torch.fx.GraphModule with dynamic shapes and retrace is True. "
-                            "Using existing symbolic metadata instead of retracing. Input specs are not necessary."
-                        )
-                    # Default for this path is the non-legacy exporter.
-                    _use_legacy = (
-                        use_legacy_exporter
-                        if use_legacy_exporter is not None
-                        else False
-                    )
-                    exp_program = export(
-                        module,
-                        arg_inputs=arg_tensors,
-                        kwarg_inputs=kwarg_tensors,
-                        dynamic_shapes=dynamic_shapes,
-                        use_legacy_exporter=_use_legacy,
-                    )
-                else:
-                    # Regular GraphModule or no dynamic shapes - retrace normally
-                    if has_symbolic_metadata:
-                        logger.warning(
-                            "The provided module has symbolic metadata and retrace is True, however there is no dynamic shapes information available either explicitly or derived from arg/kwarg inputs (torch_tensorrt.Input) "
-                            "This may lead to incorrect tracing and overly restrictive shape guards when the exported program is loaded. Please specify the dynamic shapes either explicitly or derived from arg/kwarg inputs"
-                        )
-
-                    if (arg_inputs is None or arg_inputs == ()) and (
-                        kwarg_tensors is None or kwarg_tensors == {}
-                    ):
-                        raise ValueError(
-                            "Provided model is a torch.fx.GraphModule without existing shape metadata and retrace is True, however no inputs specs were provided. "
-                            "Please provide valid torch.Tensors or torch_tensorrt.Input objects as inputs to retrace and save the model"
-                        )
-                    exp_program = torch.export.export(
-                        module,
-                        args=tuple(arg_tensors),
-                        kwargs=kwarg_tensors,
-                        dynamic_shapes=dynamic_shapes,
-                        strict=False,
-                    )
-
-                from torch_tensorrt.dynamo._exporter import (
-                    _declare_aliased_kv_mutations_on_ep,
-                )
-
-                # create_trt_exp_program already declares the copy-back mutations and
-                # consumes their trailing outputs, so what trails the graph on that path
-                # is a genuine user output. Only the torch.export paths leave the values
-                # to be reclassified.
-                _copyback_bufs = (
-                    []
-                    if _use_legacy
-                    else module.meta.get("_copyback_mutation_buffers", [])
-                )
-
-                if output_format == "aot_inductor" and any(
-                    getattr(sub, "aliased_io", None)
-                    for _sub_name, sub in module.named_modules()
-                ):
+                # Regular GraphModule or no dynamic shapes - retrace normally
+                if has_symbolic_metadata:
                     logger.warning(
-                        "Module has TensorRT engine(s) with aliased I/O (e.g. KV-cache), "
-                        "but output_format='aot_inductor' does not declare those aliased "
-                        "outputs as buffer mutations. The saved program's signature will "
-                        "not reflect the in-place update."
+                        "The provided module has symbolic metadata and retrace is True, however there is no dynamic shapes information available either explicitly or derived from arg/kwarg inputs (torch_tensorrt.Input) "
+                        "This may lead to incorrect tracing and overly restrictive shape guards when the exported program is loaded. Please specify the dynamic shapes either explicitly or derived from arg/kwarg inputs"
                     )
 
-                if output_format == "exported_program":
-                    # Must precede normalization, which rewrites the engine constants
-                    # this pass reads aliased_io from.
-                    exp_program = _declare_aliased_kv_mutations_on_ep(
-                        exp_program, copyback_buffers=_copyback_bufs
+                if (arg_inputs is None or arg_inputs == ()) and (
+                    kwarg_tensors is None or kwarg_tensors == {}
+                ):
+                    raise ValueError(
+                        "Provided model is a torch.fx.GraphModule without existing shape metadata and retrace is True, however no inputs specs were provided. "
+                        "Please provide valid torch.Tensors or torch_tensorrt.Input objects as inputs to retrace and save the model"
                     )
-                    _normalize_engine_constants_to_python(exp_program)
-                    function_overload_with_kwargs(
-                        torch.export.save,
-                        exp_program,
-                        file_path,
-                        pickle_protocol=pickle_protocol,
-                        extra_files=extra_files,
-                        **kwargs,
-                    )
-                elif output_format == "aot_inductor":
-                    inductor_configs = {}
-                    if "inductor_configs" in kwargs:
-                        inductor_configs = kwargs["inductor_configs"]
+                exp_program = torch.export.export(
+                    module,
+                    args=tuple(arg_tensors),
+                    kwargs=kwarg_tensors,
+                    dynamic_shapes=dynamic_shapes,
+                    strict=False,
+                )
 
-                    torch._inductor.aoti_compile_and_package(
-                        exp_program,
-                        inductor_configs=inductor_configs,
-                        package_path=file_path,
-                    )
-                elif output_format == "executorch":
-                    exp_program = _declare_aliased_kv_mutations_on_ep(
-                        exp_program, copyback_buffers=_copyback_bufs
-                    )
-                    _save_as_executorch(
-                        exp_program,
-                        file_path,
-                        partitioners=executorch_partitioners,
-                        compile_specs=executorch_compile_specs,
-                        backend_config=executorch_backend_config,
-                        constant_methods=executorch_constant_methods,
-                        transform_passes=executorch_transform_passes,
-                        compile_config=executorch_compile_config,
-                        generate_etrecord=executorch_generate_etrecord,
-                        weight_streaming_budget_per_engine=executorch_weight_streaming_budget_per_engine,
-                        use_cuda_graphs=use_cuda_graphs,
-                        zero_copy_kv=executorch_zero_copy_kv,
-                        external_engine_data=executorch_external_engine_data,
-                    )
-                else:
-                    raise RuntimeError(
-                        "Attempted to serialize an exported program with an unsupported format. Exported programs support exported_program and aot_inductor"
-                    )
+            from torch_tensorrt.dynamo._exporter import (
+                _declare_aliased_kv_mutations_on_ep,
+            )
+
+            # create_trt_exp_program already declares the copy-back mutations and
+            # consumes their trailing outputs, so what trails the graph on that path
+            # is a genuine user output. Only the torch.export paths leave the values
+            # to be reclassified.
+            _copyback_bufs = (
+                [] if _use_legacy else module.meta.get("_copyback_mutation_buffers", [])
+            )
+
+            if output_format == "aot_inductor" and any(
+                getattr(sub, "aliased_io", None)
+                for _sub_name, sub in module.named_modules()
+            ):
+                logger.warning(
+                    "Module has TensorRT engine(s) with aliased I/O (e.g. KV-cache), "
+                    "but output_format='aot_inductor' does not declare those aliased "
+                    "outputs as buffer mutations. The saved program's signature will "
+                    "not reflect the in-place update."
+                )
+
+            if output_format == "exported_program":
+                # Must precede normalization, which rewrites the engine constants
+                # this pass reads aliased_io from.
+                exp_program = _declare_aliased_kv_mutations_on_ep(
+                    exp_program, copyback_buffers=_copyback_bufs
+                )
+                _normalize_engine_constants_to_python(exp_program)
+                function_overload_with_kwargs(
+                    torch.export.save,
+                    exp_program,
+                    file_path,
+                    pickle_protocol=pickle_protocol,
+                    extra_files=extra_files,
+                    **kwargs,
+                )
+            elif output_format == "aot_inductor":
+                inductor_configs = {}
+                if "inductor_configs" in kwargs:
+                    inductor_configs = kwargs["inductor_configs"]
+
+                torch._inductor.aoti_compile_and_package(
+                    exp_program,
+                    inductor_configs=inductor_configs,
+                    package_path=file_path,
+                )
+            elif output_format == "executorch":
+                exp_program = _declare_aliased_kv_mutations_on_ep(
+                    exp_program, copyback_buffers=_copyback_bufs
+                )
+                _save_as_executorch(
+                    exp_program,
+                    file_path,
+                    partitioners=executorch_partitioners,
+                    compile_specs=executorch_compile_specs,
+                    backend_config=executorch_backend_config,
+                    constant_methods=executorch_constant_methods,
+                    transform_passes=executorch_transform_passes,
+                    compile_config=executorch_compile_config,
+                    generate_etrecord=executorch_generate_etrecord,
+                    weight_streaming_budget_per_engine=executorch_weight_streaming_budget_per_engine,
+                    use_cuda_graphs=use_cuda_graphs,
+                    zero_copy_kv=executorch_zero_copy_kv,
+                    external_engine_data=executorch_external_engine_data,
+                    engine_offload_dir=executorch_engine_offload_dir,
+                )
+            else:
+                raise RuntimeError(
+                    "Attempted to serialize an exported program with an unsupported format. Exported programs support exported_program and aot_inductor"
+                )
+
+
+def compile_and_save(
+    exported_program: ExportedProgram,
+    file_path: Union[str, os.PathLike[str]],
+    *,
+    output_format: Literal[
+        "exported_program", "aot_inductor", "executorch"
+    ] = "exported_program",
+    arg_inputs: Optional[Sequence[Input | torch.Tensor]] = None,
+    kwarg_inputs: Optional[Dict[str, Any]] = None,
+    save_options: Optional[Dict[str, Any]] = None,
+    engine_offload_dir: Optional[Union[str, os.PathLike[str]]] = None,
+    **kwargs: Any,
+) -> None:
+    """Compile an ExportedProgram with TensorRT and save it, keeping each engine on disk instead of in
+    memory from its build to the save.
+
+    Equivalent to::
+
+        trt_gm = torch_tensorrt.dynamo.compile(
+            exported_program, arg_inputs=arg_inputs, kwarg_inputs=kwarg_inputs, **kwargs
+        )
+        torch_tensorrt.save(trt_gm, file_path, output_format=output_format, **save_options)
+
+    but each engine is written to a file as soon as it is built, so no built engine is held on the GPU
+    or in host memory while the next ones build. With ``output_format="executorch"`` the save streams
+    each file into the ``.pte`` (or the ``.ptd`` with ``external_engine_data``). It loads only an engine
+    marked as needing an output allocator, one at a time, to ask TensorRT whether its outputs have
+    fixed shapes.
+    The other formats save each engine from a loaded one, so their engines are loaded once all of them
+    are built, and their save needs as much memory as after ``compile``.
+
+    The files go to a private directory, made in ``engine_offload_dir`` or by default in the system
+    temporary directory (``TMPDIR``). Only that directory is removed, when the call returns or raises. It
+    needs room for every engine at once, and must be on a disk: on a RAM-backed ``tmpfs`` the files take
+    the memory this saves. Linux only, since Windows can't delete a file while it is memory-mapped.
+
+    Arguments:
+        exported_program (torch.export.ExportedProgram): The program to compile
+        file_path (Union[str, os.PathLike]): Where to save the compiled program
+
+    Keyword Arguments:
+        output_format (str): ``exported_program``, ``aot_inductor`` or ``executorch``
+        arg_inputs (Sequence[Union[torch_tensorrt.Input, torch.Tensor]]): The program's inputs, as for
+            :func:`torch_tensorrt.dynamo.compile`. The formats other than ``executorch`` re-export the
+            compiled module to save it, so the save gets them too.
+        kwarg_inputs (dict[str, Any]): The program's keyword inputs, passed on like ``arg_inputs``
+        save_options (dict[str, Any]): Keyword arguments for :func:`torch_tensorrt.save`, such as
+            ``external_engine_data`` or ``retrace``
+        engine_offload_dir (Union[str, os.PathLike]): The folder for the engine files (``~`` is expanded),
+            created if missing, but not its parents, and checked before the first build. The files go to
+            a private ``torch_tensorrt_engines_*`` directory inside it, removed when the call returns or
+            raises; a process killed during the call can leave it behind. The folder and anything else
+            in it stay. The folder and every folder above it must belong to you or root, and others must
+            not be able to write to them unless they have the sticky bit, as ``/tmp`` does. Otherwise the
+            folder is refused, since another user could replace an engine file before the program copies it.
+        **kwargs: Compilation settings for :func:`torch_tensorrt.dynamo.compile`
+    """
+    if output_format not in ("exported_program", "aot_inductor", "executorch"):
+        raise ValueError(
+            f"compile_and_save saves exported_program, aot_inductor or executorch, not {output_format!r}"
+        )
+    if platform.system() == "Windows":
+        raise NotImplementedError(
+            "compile_and_save keeps each engine in a memory-mapped file, which Windows can't delete; "
+            "use torch_tensorrt.dynamo.compile and torch_tensorrt.save instead."
+        )
+    save_kwargs = dict(save_options or {})
+    # The engines are in files from their builds on, so a folder given for the save is the folder for
+    # the whole call. Left in save_options, the save would open a second block, which is refused.
+    save_folder = save_kwargs.pop("engine_offload_dir", None)
+    if save_folder and engine_offload_dir:
+        raise ValueError(
+            "Pass engine_offload_dir to compile_and_save or in save_options, not both."
+        )
+    folder = engine_offload_dir or save_folder
+    if output_format != "executorch":
+        # These saves re-export the compiled module, so they need its inputs too.
+        save_kwargs.setdefault("arg_inputs", arg_inputs)
+        save_kwargs.setdefault("kwarg_inputs", kwarg_inputs)
+
+    with offload_engines_to_disk(folder):
+        trt_gm = dynamo_compile(
+            exported_program, arg_inputs=arg_inputs, kwarg_inputs=kwarg_inputs, **kwargs
+        )
+        try:
+            if output_format != "executorch":
+                # Only an ExecuTorch save streams an engine from its file. The other formats save each
+                # engine from a loaded one.
+                for module in trt_gm.modules():
+                    if isinstance(module, TorchTensorRTModule):
+                        module.setup_engine()
+            save(
+                trt_gm, os.fspath(file_path), output_format=output_format, **save_kwargs
+            )
+        finally:
+            # Its engine modules map the files, which the block removes when it ends. A file deleted
+            # while mapped stays on NFS and keeps the directory from being removed.
+            del trt_gm
+            gc.collect()
 
 
 def _write_external_tensor_data(executorch_program: Any, file_path: str) -> None:
@@ -1578,7 +1765,7 @@ def _with_tensorrt_alignment(backend_config: Any) -> Any:
 def _save_as_executorch(exp_program: Any, file_path: str, **kwargs: Any) -> None:
     """Save an engine-bearing ExportedProgram as an ExecuTorch program."""
     try:
-        from torch_tensorrt.executorch import (
+        from torch_tensorrt.executorch import (  # noqa: F401
             check_zero_copy_kv,
             export,
             zero_copy_backend_config,
@@ -1586,9 +1773,42 @@ def _save_as_executorch(exp_program: Any, file_path: str, **kwargs: Any) -> None
     except ImportError:
         raise ImportError(
             "Could not import the ExecuTorch export integration for "
-            "output_format='executorch'. This CUDA integration supports Linux. "
+            "output_format='executorch'. This CUDA integration supports Linux and "
+            "Windows x86-64. "
             "Setup: " + executorch_install_command()
         )
+    engine_offload_dir = kwargs.pop("engine_offload_dir", None)
+    # With a folder, each engine goes to a file there and is streamed into the program, so the
+    # save does not keep a copy of every engine. The program must be written before the block
+    # ends, since the files are deleted then.
+    if engine_offload_dir and platform.system() == "Windows":
+        logger.warning(
+            "engine_offload_dir= is ignored on Windows, which can't delete a mapped "
+            "file; each engine is copied in memory."
+        )
+        engine_offload_dir = None
+    keep_engines_in_files = (
+        offload_engines_for_save(engine_offload_dir)
+        if engine_offload_dir
+        else contextlib.nullcontext()
+    )
+    with keep_engines_in_files:
+        # Inside the block, so the engines' mappings are dropped before their files are removed.
+        try:
+            _lower_and_write_executorch(exp_program, file_path, **kwargs)
+        finally:
+            _release_lowering_caches(exp_program)
+
+
+def _lower_and_write_executorch(
+    exp_program: Any, file_path: str, **kwargs: Any
+) -> None:
+    from torch_tensorrt.executorch import (
+        check_zero_copy_kv,
+        export,
+        zero_copy_backend_config,
+    )
+
     # save() only ever lowers a single method, so keep rejecting the per-method
     # mappings that torch_tensorrt.executorch.export() accepts.
     for option in ("partitioners", "compile_specs"):
@@ -1650,6 +1870,51 @@ def _save_as_executorch(exp_program: Any, file_path: str, **kwargs: Any) -> None
         # persist the ETRecord as "<pte_base>_etrecord.bin" next to the .pte.
         etrecord_path = os.path.splitext(file_path)[0] + "_etrecord.bin"
         executorch_program.get_etrecord().save(etrecord_path)
+
+
+def _release_lowering_caches(exp_program: Any) -> None:
+    """Drop the cache entries that point at the lowered program once it is written, also when the save
+    failed.
+
+    to_backend's graph check memoizes ``is_same_node`` on FX nodes, and FakeTensorMode's
+    dispatch cache keys entries on the ``executorch_call_delegate`` arguments: in the class-wide
+    cache, or with symbolic shapes in the ShapeEnv of ``exp_program``'s fake mode, which the
+    compiled module keeps. They keep the lowered modules, and with them every serialized engine,
+    alive after save() returns, so each saved program stays resident until the process exits.
+    Clearing them frees nothing still in use; they refill on demand. The program is a web of
+    reference cycles (graph and nodes), so it is collected here rather than at some
+    later automatic collection, which can land in the middle of the next save. The freed
+    heap goes back to the system, which is what a Jetson shares with the GPU.
+    """
+    from torch._subclasses.fake_tensor import FakeTensorMode
+    from torch_tensorrt.dynamo.utils import trim_host_heap
+
+    # TODO: remove once ExecuTorch bounds or scopes the is_same_node memo (an unbounded lru_cache on FX
+    # nodes, exir/backend/utils.py), and PyTorch stops keying the negative cache entry it stores for
+    # executorch_call_delegate (registered skip_cache=True) on the lowered module itself.
+    try:
+        from executorch.exir.backend.utils import is_same_node
+
+        is_same_node.cache_clear()
+    except (ImportError, AttributeError):
+        logger.debug("ExecuTorch's is_same_node cache is gone; nothing to clear")
+    FakeTensorMode.cache_clear()
+    # The save may have failed on its arguments, so don't assume a program: an error here would hide that.
+    nodes = getattr(getattr(exp_program, "graph", None), "nodes", ())
+    shape_envs = {
+        id(env): env
+        for node in nodes
+        if (
+            env := getattr(
+                getattr(node.meta.get("val"), "fake_mode", None), "shape_env", None
+            )
+        )
+        is not None
+    }
+    for env in shape_envs.values():
+        getattr(env, "fake_tensor_cache", {}).clear()
+    gc.collect()
+    trim_host_heap()
 
 
 def _normalize_engine_constants_to_python(exp_program: "ExportedProgram") -> None:

@@ -17,43 +17,19 @@ Namespaces
 ----------
 
 
+- :ref:`namespace_torch_tensorrt__core`
+
 - :ref:`namespace_torch_tensorrt__executorch_backend`
 
 - :ref:`namespace_torch_tensorrt__logging`
-
-- :ref:`namespace_torch_tensorrt__torchscript`
-
-
-Classes
--------
-
-
-- :ref:`exhale_struct_structtorch__tensorrt_1_1Device`
-
-- :ref:`exhale_struct_structtorch__tensorrt_1_1GraphInputs`
-
-- :ref:`exhale_struct_structtorch__tensorrt_1_1Input`
-
-- :ref:`exhale_class_classtorch__tensorrt_1_1DataType`
-
-- :ref:`exhale_class_classtorch__tensorrt_1_1Device_1_1DeviceType`
-
-- :ref:`exhale_class_classtorch__tensorrt_1_1TensorFormat`
-
-
-Enums
------
-
-
-- :ref:`exhale_enum_torch__tensorrt_8h_1a3fbe5d72e4fc624dbd038853079620eb`
 
 
 Functions
 ---------
 
 
-- :ref:`exhale_function_torch__tensorrt_8h_1ad6a4ee8ca6c8f6e5519eb1128ec7f4a1`
+- :ref:`exhale_function_torch__tensorrt_8h_1ae0ca99c9f23e4f9184f1bcd2740308ba`
 
-- :ref:`exhale_function_torch__tensorrt_8h_1ac4ab8313ae72c2c899ea31548b528528`
+- :ref:`exhale_function_torch__tensorrt_8h_1a35b113afbad28f19f2e7ed826cf0384b`
 
-- :ref:`exhale_function_torch__tensorrt_8h_1ad1acd06eaeaffbbcf6e7ebf426891384`
+- :ref:`exhale_function_torch__tensorrt_8h_1a796049b2f9f98beb39dbc13ef1f6cadb`

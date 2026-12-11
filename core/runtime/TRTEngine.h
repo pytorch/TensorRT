@@ -178,8 +178,9 @@ class DynamicOutputAllocator : public nvinfer1::IOutputAllocator {
   std::unordered_map<std::string, nvinfer1::Dims> shapes;
 };
 
+/** @brief A deserialized TensorRT engine and its native runtime execution state. */
 struct TRTEngine : torch::CustomClassHolder {
-  // Resource Allocation Strategy
+  /** @brief Select static or dynamic execution context memory allocation. */
   typedef enum { kStatic = 0, kDynamic } ResourceAllocationStrategy;
   // Each engine needs it's own runtime object
   std::shared_ptr<nvinfer1::IRuntime> rt;
@@ -259,6 +260,11 @@ struct TRTEngine : torch::CustomClassHolder {
   void enable_profiling();
   void set_profile_format(std::string profile_format);
   void disable_profiling();
+  std::string get_profile_path_prefix();
+  void set_profile_path_prefix(const std::string& path);
+  // Apply process-global profiling settings when their generation changes.
+  // Called under ``mu`` before execution or a local profiling change.
+  void sync_global_profiling_state();
   std::string get_engine_layer_info();
   std::string get_serialized_metadata();
 
@@ -436,16 +442,20 @@ struct TRTEngine : torch::CustomClassHolder {
   std::string enqueue_profile_path;
   std::string trt_engine_profile_path;
   std::string cuda_graph_debug_path;
+  uint64_t applied_global_profiling_generation = 0;
   std::mutex mu;
   std::unique_ptr<TRTEngineProfiler> trt_engine_profiler;
   ResourceAllocationStrategy resource_allocation_strategy = kStatic;
+  /** @brief Set the context memory allocation strategy for subsequent execution. */
   void set_resource_allocation_strategy(ResourceAllocationStrategy new_strategy);
+  /** @brief Return the current context memory allocation strategy. */
   ResourceAllocationStrategy get_resource_allocation_strategy();
 
   // Owns the canonical `RuntimeSettings` plus the live `IRuntimeConfig` derived
   // from them.
   TRTRuntimeConfig runtime_cfg;
 
+  /** @brief Return this engine's current runtime settings. */
   [[nodiscard]] RuntimeSettings const& runtime_settings() const noexcept {
     return runtime_cfg.settings();
   }
@@ -454,6 +464,11 @@ struct TRTEngine : torch::CustomClassHolder {
   // read the diff result to decide whether to invalidate dependent state. On
   // change, invalidates the live ``IRuntimeConfig`` (the next ``exec_ctx()``
   // getter call rebuilds with the new settings).
+  /**
+   * @brief Update per-engine settings and invalidate dependent execution state.
+   * @param new_settings Settings to apply before the next execution.
+   * @return True if the settings changed; false if the update was a no-op.
+   */
   [[nodiscard]] bool runtime_settings(RuntimeSettings new_settings);
 
   // Whether the engine has any input binding with a dynamic dimension. Computed
@@ -492,6 +507,14 @@ struct TRTEngine : torch::CustomClassHolder {
   }
 
  private:
+  // These apply state without locking or synchronizing. Callers must hold mu,
+  // except during construction or an existing internal context rebuild.
+  void enable_profiling_impl();
+  void disable_profiling_impl();
+  void set_profile_format_impl(TraceFormat format);
+  // Retain the selected format while the profiler is disabled or recreated.
+  TraceFormat profile_format_ = TraceFormat::kPERFETTO;
+
   // Backing storage for the execution context. External code reaches it only
   // through ``exec_ctx()`` / ``invalidate_exec_ctx()`` / ``has_exec_ctx()``.
   std::shared_ptr<nvinfer1::IExecutionContext> exec_ctx_;

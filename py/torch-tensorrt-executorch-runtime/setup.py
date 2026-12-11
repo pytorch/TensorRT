@@ -19,7 +19,7 @@ import uuid
 
 import torch
 import yaml
-from setuptools import Distribution, find_packages, setup
+from setuptools import Distribution, setup
 from setuptools.command.build_py import build_py
 
 try:
@@ -43,6 +43,23 @@ DELEGATE_IMPORT_LIBRARY = "executorch_backend_tensorrt.lib"
 # Checked in rather than generated: it has no build-time inputs. Only the companion version file is
 # written at build time, because the version is not known until then.
 _CMAKE_CONFIG_SOURCE = HERE / "cmake" / "executorch_backend_tensorrt-config.cmake"
+USE_RTX = os.getenv("TORCH_TENSORRT_EXECUTORCH_USE_RTX", "").lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+PACKAGE_NAME = "torch_tensorrt_executorch_runtime"
+PROJECT_NAME = "torch-tensorrt-executorch-runtime"
+CMAKE_PACKAGE = "executorch_backend_tensorrt"
+if USE_RTX:
+    PACKAGE_NAME = "torch_tensorrt_executorch_rtx_runtime"
+    PROJECT_NAME = "torch-tensorrt-executorch-rtx-runtime"
+    CMAKE_PACKAGE = "executorch_backend_tensorrt_rtx"
+    DELEGATE_LIBRARY = DELEGATE_LIBRARY.replace("tensorrt", "tensorrt_rtx")
+    DELEGATE_IMPORT_LIBRARY = DELEGATE_IMPORT_LIBRARY.replace(
+        "tensorrt", "tensorrt_rtx"
+    )
 
 
 def pinned_executorch_version() -> str:
@@ -63,7 +80,7 @@ def pinned_executorch_version() -> str:
     ]
 
 
-def executorch_cmake_prefix_path() -> str:
+def executorch_cmake_prefix_path(runtime_version: str) -> str:
     """Locate the CMake package of the ExecuTorch wheel this delegate builds against.
 
     The delegate links the runtime out of the installed wheel, so the wheel that is present
@@ -99,6 +116,24 @@ def executorch_cmake_prefix_path() -> str:
     # processor-only build of the pinned date, which cannot supply the CUDA runtime the delegate
     # links, and the wheel this build then publishes requires the label it did not check.
     label = distribution.version.partition("+")[2]
+    unlabelled = not label
+    # PyPI refuses local labels, so the CUDA wheel ExecuTorch publishes there reports a bare version
+    # in its metadata. The wheel's version.py still records the full version it was built as.
+    shown = distribution.version
+    version_file = package_root / "version.py"
+    if unlabelled and version_file.is_file():
+        match = re.search(
+            r"^__version__[^=\n]*=\s*['\"]([^'\"]+)['\"]",
+            version_file.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        if match:
+            built = match.group(1)
+            if public_version(built) == installed:
+                label = built.partition("+")[2]
+                shown += f" (its version.py records {built})"
+            else:
+                shown += f" (its version.py records {built}, another version, so its label is ignored)"
     # The row too, not just the shape of the label. The delegate links CUDA 13, so a CUDA 12 build
     # of the pinned date passes a prefix test and then publishes a wheel requiring an ExecuTorch
     # that cannot run beside it. The major is the comparable part: the build row picks the minor.
@@ -107,15 +142,29 @@ def executorch_cmake_prefix_path() -> str:
     )["__cuda_version__"].split(".")[0]
     wrong_version = public_version(pinned) != installed
     wrong_build = not label.startswith(f"cu{cuda_major}")
-    if (wrong_version or wrong_build) and os.getenv(
+    enforced = os.getenv(
         "TORCH_TENSORRT_ALLOW_UNPINNED_EXECUTORCH", ""
-    ).lower() not in ("1", "true", "yes", "on"):
+    ).lower() not in ("1", "true", "yes", "on")
+    if (wrong_version or wrong_build) and enforced:
         raise RuntimeError(
-            f"The installed ExecuTorch is {distribution.version} but dev_dep_versions.yml pins "
+            f"The installed ExecuTorch is {shown} but dev_dep_versions.yml pins "
             f"{pinned} and the delegate needs a CUDA build. The delegate links this wheel's "
             "runtime and declares a dependency on it, so building against another version or "
             "another build ships a wheel that requires the wrong ExecuTorch. Install the pinned "
             "CUDA wheel, or set TORCH_TENSORRT_ALLOW_UNPINNED_EXECUTORCH=1 to build anyway."
+        )
+    # A CUDA label marks a wheel for the PyTorch indexes, whose requirement has to name the labelled
+    # ExecuTorch build it links. A metadata version with no label leaves nothing to name. Other
+    # labels, such as the default Git revision, mark a local build and require the bare version.
+    if unlabelled and runtime_version.partition("+")[2].startswith("cu") and enforced:
+        raise RuntimeError(
+            f"The runtime version {runtime_version} has a CUDA label, which marks a wheel for the "
+            "PyTorch indexes. That wheel has to require the labelled ExecuTorch build it links, but "
+            f"the installed ExecuTorch reports {distribution.version} with no label. Build a version "
+            "without a CUDA label, for example "
+            f"TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION={public_version(runtime_version)}, install the "
+            "labelled CUDA wheel from the PyTorch index, or set "
+            "TORCH_TENSORRT_ALLOW_UNPINNED_EXECUTORCH=1 to build anyway."
         )
     return str(prefix)
 
@@ -174,11 +223,11 @@ class BazelBuild(build_py):
     """
 
     def _generated_output_mapping(self) -> dict[str, str]:
-        package = "torch_tensorrt_executorch_runtime"
+        package = PACKAGE_NAME
         filenames = [
             f"lib/{DELEGATE_LIBRARY}",
-            "lib/cmake/executorch_backend_tensorrt/executorch_backend_tensorrt-config.cmake",
-            "lib/cmake/executorch_backend_tensorrt/executorch_backend_tensorrt-config-version.cmake",
+            f"lib/cmake/{CMAKE_PACKAGE}/{CMAKE_PACKAGE}-config.cmake",
+            f"lib/cmake/{CMAKE_PACKAGE}/{CMAKE_PACKAGE}-config-version.cmake",
         ]
         if sys.platform == "win32":
             filenames.append(f"lib/{DELEGATE_IMPORT_LIBRARY}")
@@ -248,9 +297,13 @@ class BazelBuild(build_py):
             "--config=python",
             f"--compilation_mode={compilation_mode}",
             f"--action_env=PYTHON_BIN_PATH={sys.executable}",
-            f"--action_env=EXECUTORCH_CMAKE_PREFIX_PATH={executorch_cmake_prefix_path()}",
+            f"--action_env=EXECUTORCH_CMAKE_PREFIX_PATH={executorch_cmake_prefix_path(self.distribution.get_version())}",
             f"--action_env=TORCH_TENSORRT_EXECUTORCH_BUILD_NONCE={BUILD_NONCE}",
+            "--action_env=TORCH_TENSORRT_EXECUTORCH_EDITABLE_BUILD="
+            + ("ON" if self.editable_mode else "OFF"),
         ]
+        if USE_RTX:
+            command.append("--config=rtx")
         dist_dir_arch = (
             "aarch64-linux-gnu"
             if platform.machine() in {"aarch64", "arm64"}
@@ -324,8 +377,14 @@ class BazelBuild(build_py):
             f"-DCMAKE_BUILD_TYPE={build_type}",
             f"-DCMAKE_INSTALL_PREFIX={install_dir.as_posix()}",
             f"-DTORCH_TENSORRT_SOURCE_DIR={REPO_ROOT.as_posix()}",
-            f"-DCMAKE_PREFIX_PATH={pathlib.Path(executorch_cmake_prefix_path()).as_posix()}",
+            f"-DCMAKE_PREFIX_PATH={pathlib.Path(executorch_cmake_prefix_path(self.distribution.get_version())).as_posix()}",
         ]
+        if USE_RTX:
+            command.append("-DTORCH_TENSORRT_EXECUTORCH_USE_RTX=ON")
+            if rtx_root := os.getenv("TensorRTRTX_ROOT"):
+                command.append(
+                    f"-DTensorRTRTX_ROOT={pathlib.Path(rtx_root).as_posix()}"
+                )
         # The main build already fetched the TensorRT SDK. Its import libraries
         # and headers are needed here; the installed TensorRT wheel supplies DLLs.
         if root := os.getenv("TensorRT_ROOT") or os.getenv("TENSORRT_ROOT"):
@@ -346,7 +405,7 @@ class BazelBuild(build_py):
         for artifact in (built, import_library):
             if artifact is not None and not artifact.is_file():
                 raise RuntimeError(f"Native build did not produce {artifact}")
-        package = "torch_tensorrt_executorch_runtime"
+        package = PACKAGE_NAME
         # Editable build_lib is temporary; generated package data must survive its removal.
         package_root = (
             pathlib.Path(self.get_package_dir(package))
@@ -401,9 +460,22 @@ class BazelBuild(build_py):
         The config is checked in; only the version file is generated, because the version is not
         known until the wheel is built.
         """
-        cmake_dir = package_dir / "lib" / "cmake" / "executorch_backend_tensorrt"
+        cmake_dir = package_dir / "lib" / "cmake" / CMAKE_PACKAGE
         cmake_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(_CMAKE_CONFIG_SOURCE, cmake_dir / _CMAKE_CONFIG_SOURCE.name)
+        config = _CMAKE_CONFIG_SOURCE.read_text()
+        if USE_RTX:
+            config = (
+                config.replace("backend_tensorrt", "backend_tensorrt_rtx")
+                .replace("BACKEND_TENSORRT", "BACKEND_TENSORRT_RTX")
+                .replace("torch_tensorrt_executorch_runtime", PACKAGE_NAME)
+                .replace(
+                    "torchtrt::executorch_backend", "torchtrt::executorch_rtx_backend"
+                )
+                .replace(
+                    "torchtrt_executorch_backend", "torchtrt_executorch_rtx_backend"
+                )
+            )
+        (cmake_dir / f"{CMAKE_PACKAGE}-config.cmake").write_text(config)
         version = self.distribution.get_version()
         # find_package compares dotted integers, so a dev suffix has to be dropped from the value
         # it reads while the full version stays visible for a human.
@@ -413,10 +485,10 @@ class BazelBuild(build_py):
         # one, so it is baked in here where it is known.
         major = public.split(".")[0]
         # SameMajorVersion bounds both endpoints, allowing only an exclusive next-major boundary.
-        (cmake_dir / "executorch_backend_tensorrt-config-version.cmake").write_text(
+        (cmake_dir / f"{CMAKE_PACKAGE}-config-version.cmake").write_text(
             "# Generated by setup.py. The version is only known when the wheel is built.\n"
             f'set(PACKAGE_VERSION "{public}")\n'
-            f'set(EXECUTORCH_BACKEND_TENSORRT_FULL_VERSION "{version}")\n'
+            f'set(EXECUTORCH_BACKEND_TENSORRT{"_RTX" if USE_RTX else ""}_FULL_VERSION "{version}")\n'
             "\n"
             f'if(PACKAGE_FIND_VERSION_MAJOR STREQUAL "{major}")\n'
             "  if(PACKAGE_VERSION VERSION_LESS PACKAGE_FIND_VERSION)\n"
@@ -456,6 +528,8 @@ class BazelBuild(build_py):
 
 
 TENSORRT_DISTRIBUTION = "tensorrt-cu13"
+if USE_RTX:
+    TENSORRT_DISTRIBUTION = "tensorrt-rtx-cu13"
 
 
 class WheelTag(bdist_wheel):
@@ -491,7 +565,7 @@ require_supported_cuda()
 runtime_version = get_runtime_version()
 executorch_version = installed_version("executorch")
 # A wheel for PyPI has no local label, because PyPI refuses one, and neither does PyPI's ExecuTorch,
-# so its requirement drops the label too. Every other build names the exact CUDA build it linked.
+# so its requirement drops the label too. Every other build names the installed version exactly.
 if "+" not in runtime_version:
     executorch_version = public_version(executorch_version)
 tensorrt_version = installed_version(TENSORRT_DISTRIBUTION)
@@ -504,26 +578,28 @@ if sys.platform != "win32":
         f"{CUDA_RUNTIME_DISTRIBUTION}=={public_version(cuda_runtime_version)}"
     ]
 setup(
-    name="torch-tensorrt-executorch-runtime",
+    name=PROJECT_NAME,
     version=runtime_version,
     description="Torch-TensorRT delegate for the ExecuTorch Python runtime",
-    packages=find_packages(),
+    packages=[PACKAGE_NAME],
+    package_dir={PACKAGE_NAME: "torch_tensorrt_executorch_runtime"},
     distclass=PlatformDistribution,
     package_data={
-        "torch_tensorrt_executorch_runtime": [
+        PACKAGE_NAME: [
             f"lib/{DELEGATE_LIBRARY}",
             *([f"lib/{DELEGATE_IMPORT_LIBRARY}"] if sys.platform == "win32" else []),
-            "lib/cmake/executorch_backend_tensorrt/*.cmake",
+            f"lib/cmake/{CMAKE_PACKAGE}/*.cmake",
         ]
     },
     cmdclass={"build_py": BazelBuild, "bdist_wheel": WheelTag},
     # Capped for the same reason the main manifest is: the pinned ExecuTorch ships no wheel
     # above 3.14, so declaring support past it promises something that cannot resolve.
     python_requires=">=3.11,<3.15",
-    # Exactly what the delegate library links, and nothing else. Each of these three is an ABI
-    # question: the shared object names libexecutorch, libnvinfer and libcudart in its own headers,
-    # so a different build of any of them is a different binary contract, and the local label is the
-    # only part of a version that names the CUDA row they have to share.
+    # Exactly what the delegate library links, and nothing else. Each of these is an ABI question:
+    # the shared object names libexecutorch, libnvinfer, libnvinfer_plugin (shipped by the same
+    # TensorRT wheel) and libcudart in its own headers, so a different build of any of them is a
+    # different binary contract, and the local label is the only part of a version that names the
+    # CUDA row they have to share.
     #
     # Neither PyTorch nor Torch-TensorRT is here, and neither is linked. Torch-TensorRT is needed
     # only by the deprecated forwarder in runtime.py, which imports it lazily and already says which

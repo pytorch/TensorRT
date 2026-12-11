@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+import tensorrt as trt
 import torch
 from torch_tensorrt._enums import dtype
 from torch_tensorrt._features import ENABLED_FEATURES
@@ -20,6 +21,10 @@ from torch_tensorrt.dynamo.conversion._TRTInterpreter import (
     TRTInterpreterResult,
 )
 from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
+from torch_tensorrt.dynamo.runtime._offloaded_engines import (
+    defer_engine_setup_to_load,
+    offload_engine,
+)
 from torch_tensorrt.dynamo.utils import (
     get_cpu_memory_usage,
     get_output_dtypes,
@@ -48,6 +53,7 @@ class SerializedInterpreterResult(NamedTuple):
     # and bind the same device pointer).
     aliased_io: Dict[str, Tuple[str, str]] = {}
     num_user_outputs: Optional[int] = None
+    pytorch_plugin_ops: List[str] = []
 
 
 def infer_module_output_dtypes(
@@ -106,6 +112,7 @@ def insert_engine_to_cache(
             interpreter_result.requires_output_allocator,
             interpreter_result.requires_native_multidevice,
             interpreter_result.aliased_io,
+            interpreter_result.pytorch_plugin_ops,
         ),
     )
     logger.info(f"Engine with hash: {hash_val} was successfully inserted into cache")
@@ -119,6 +126,8 @@ def pull_cached_engine(
     settings: CompilationSettings,
     inputs: Sequence[Input],
     symbolic_shape_expressions: Dict[str, List[Dict[str, Any]]],
+    *,
+    release_weights: Optional[Callable[[], int]] = None,
 ) -> Optional[SerializedInterpreterResult]:
     if hash_val is None:
         logger.warning(
@@ -144,6 +153,7 @@ def pull_cached_engine(
             requires_output_allocator,
             requires_native_multidevice,
             aliased_io,
+            pytorch_plugin_ops,
         ) = cached_data
 
         setting_compatiblity, incompattible_settings = settings_are_compatible(
@@ -182,6 +192,10 @@ def pull_cached_engine(
                 input_list=inputs,
                 settings=settings,
             )
+            # Return the freed memory before the serialize and the engine setup, as a build does: freed device
+            # memory stays in PyTorch's cache and freed host memory in the heap.
+            if release_weights is not None and release_weights():
+                release_host_and_device_memory()
 
             serialization_config = engine.create_serialization_config()
             serialization_config.clear_flag(trt.SerializationFlag.EXCLUDE_WEIGHTS)
@@ -192,7 +206,7 @@ def pull_cached_engine(
             # The serialization config keeps its engine alive, so free both.
             del engine, serialization_config
 
-        return SerializedInterpreterResult(
+        serialized_interpreter_result = SerializedInterpreterResult(
             serialized_engine=serialized_engine,
             input_names=input_names,
             output_names=output_names,
@@ -200,19 +214,24 @@ def pull_cached_engine(
             requires_native_multidevice=requires_native_multidevice,
             symbolic_shape_expressions=symbolic_shape_expressions,
             aliased_io=aliased_io,
+            pytorch_plugin_ops=pytorch_plugin_ops,
             # The cached graph is identical; recover its user-output boundary
-            # without changing the cache's on-disk tuple format.
+            # without changing the cache's on-disk tuple format. The interpreter
+            # marks one engine output per output position.
             num_user_outputs=len(
-                {
-                    id(value)
-                    for value in torch.utils._pytree.tree_leaves(
-                        next(
-                            node for node in module.graph.nodes if node.op == "output"
-                        ).args[0]
-                    )
-                }
+                torch.utils._pytree.tree_leaves(
+                    next(
+                        node for node in module.graph.nodes if node.op == "output"
+                    ).args[0]
+                )
             ),
         )
+        # Record a cache hit only after compatibility checks, refitting, and
+        # result reconstruction have all completed successfully.
+        from torch_tensorrt.dynamo._reporting import record_cache_hit
+
+        record_cache_hit()
+        return serialized_interpreter_result
     return None
 
 
@@ -224,6 +243,8 @@ def interpret_module_to_result(
     *,
     input_binding_names: Optional[Sequence[str]] = None,
     output_binding_names: Optional[Sequence[str]] = None,
+    skip_conversion_validation: bool = False,
+    release_weights: Optional[Callable[[], int]] = None,
 ) -> SerializedInterpreterResult:
     """Interpret an FX module to a TRTInterpreterResult
     Args:
@@ -231,6 +252,12 @@ def interpret_module_to_result(
         inputs: It requires a sequence of FLATTENED Inputs representing inputs to the module. It should include both arg_inputs and kwarg_inputs, if applicable.
         settings: Compilation settings
         engine_cache: Engine cache instance
+        skip_conversion_validation: If True, skip TRTInterpreter.validate_conversion.
+            Set by compile_module when require_full_compilation already proved full converter coverage.
+        release_weights: Callback that releases the source weights. Called once the engine holds its weights
+            (built, or refit from the engine cache), before it is serialized. Not called by a tuning sweep,
+            whose trial engines all read the same weights, nor on a cache hit with ``strip_engine_weights=True``,
+            which is not refit. It returns the bytes it released.
     Returns:
         SerializedInterpreterResult
     """
@@ -264,6 +291,8 @@ def interpret_module_to_result(
         engine_cache,
         input_binding_names=input_binding_names,
         output_binding_names=output_binding_names,
+        skip_conversion_validation=skip_conversion_validation,
+        release_weights=release_weights,
     )
 
 
@@ -275,6 +304,8 @@ def _interpret_module_to_result_impl(
     *,
     input_binding_names: Optional[Sequence[str]] = None,
     output_binding_names: Optional[Sequence[str]] = None,
+    skip_conversion_validation: bool = False,
+    release_weights: Optional[Callable[[], int]] = None,
 ) -> SerializedInterpreterResult:
     """Interpret an FX module to a TRTInterpreterResult (single build, no GPT sweep)."""
 
@@ -326,6 +357,7 @@ def _interpret_module_to_result_impl(
                 settings,
                 inputs,
                 symbolic_shape_expressions,
+                release_weights=release_weights,
             )
             if serialized_interpreter_result is not None:  # hit the cache
                 return serialized_interpreter_result
@@ -346,6 +378,7 @@ def _interpret_module_to_result_impl(
         engine_cache=engine_cache,
         input_binding_names=input_binding_names,
         output_binding_names=output_binding_names,
+        skip_conversion_validation=skip_conversion_validation,
     )
 
     interpreter_result = interpreter.run()
@@ -354,6 +387,9 @@ def _interpret_module_to_result_impl(
     for attr in dir(module):
         if attr.startswith("_frozen_param"):
             delattr(module, attr)
+    # The built engine has its own copy of the weights, so the source copy can go before serializing.
+    if release_weights is not None:
+        release_weights()
     release_host_and_device_memory()
     logger.debug(
         f"CPU memory usage after clearing frozen parameters and building memory in conversion: {get_cpu_memory_usage()} MB"
@@ -391,6 +427,7 @@ def _interpret_module_to_result_impl(
         symbolic_shape_expressions=symbolic_shape_expressions,
         aliased_io=interpreter_result.aliased_io,
         num_user_outputs=interpreter_result.num_user_outputs,
+        pytorch_plugin_ops=interpreter_result.pytorch_plugin_ops,
     )
 
     return serialized_interpreter_result
@@ -402,6 +439,9 @@ def convert_module(
     settings: CompilationSettings = CompilationSettings(),
     name: str = "",
     engine_cache: Optional[BaseEngineCache] = None,
+    skip_conversion_validation: bool = False,
+    *,
+    release_weights: Optional[Callable[[], int]] = None,
 ) -> TorchTensorRTModule:
     """Convert an FX module to a TRT module
     Args:
@@ -410,12 +450,22 @@ def convert_module(
         settings: Compilation settings
         name: TRT engine name
         engine_cache: Engine cache instance
+        skip_conversion_validation: If True, skip TRTInterpreter.validate_conversion.
+        release_weights: See ``interpret_module_to_result``
     Returns:
         TorchTensorRTModule
     """
     serialized_interpreter_result = interpret_module_to_result(
-        module, inputs, settings, engine_cache=engine_cache
+        module,
+        inputs,
+        settings,
+        engine_cache=engine_cache,
+        skip_conversion_validation=skip_conversion_validation,
+        release_weights=release_weights,
     )
+    from torch_tensorrt.dynamo._reporting import record_engine_metadata
+
+    record_engine_metadata(name, serialized_interpreter_result)
 
     if not ENABLED_FEATURES.torch_tensorrt_runtime:
         logger.info(
@@ -438,8 +488,12 @@ def convert_module(
                 "For TRT-LLM fallback, set TRTLLM_PLUGINS_PATH or USE_TRTLLM_PLUGINS=1."
             )
 
-    return TorchTensorRTModule(
-        serialized_engine=serialized_interpreter_result.serialized_engine,
+    module = TorchTensorRTModule(
+        serialized_engine=(
+            None
+            if defer_engine_setup_to_load()
+            else serialized_interpreter_result.serialized_engine
+        ),
         input_binding_names=list(serialized_interpreter_result.input_names),
         output_binding_names=list(serialized_interpreter_result.output_names),
         name=name,
@@ -449,4 +503,11 @@ def convert_module(
         symbolic_shape_expressions=serialized_interpreter_result.symbolic_shape_expressions,
         aliased_io=serialized_interpreter_result.aliased_io,
         num_user_outputs=serialized_interpreter_result.num_user_outputs,
+        pytorch_plugin_ops=serialized_interpreter_result.pytorch_plugin_ops,
     )
+    if defer_engine_setup_to_load():
+        # Inside compile_and_save: the engine stays in its file until the save.
+        module.serialized_engine = offload_engine(
+            serialized_interpreter_result.serialized_engine, name
+        )
+    return module

@@ -6,6 +6,7 @@ import importlib
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 import pytest
 import torch
@@ -79,6 +80,15 @@ def test_check_input_shape_dynamic():
     )
 
 
+# At module level so that saving the module can pickle it.
+class _DictInputNet(torch.nn.Module):
+    def forward(self, a, b, c=None):
+        x = torch.matmul(a, b)
+        x = torch.matmul(c["a"], c["b"][0].T)
+        x = 2 * c["b"][1]
+        return x
+
+
 @unittest.skipIf(
     not torch_trt.ENABLED_FEATURES.refit,
     "Refit feature is not supported in Python 3.13 or higher",
@@ -87,17 +97,7 @@ def test_check_input_shape_dynamic():
 def test_model_complex_dynamic_shape_with_saving():
     device = "cuda:0"
 
-    class Model(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-
-        def forward(self, a, b, c=None):
-            x = torch.matmul(a, b)
-            x = torch.matmul(c["a"], c["b"][0].T)
-            x = 2 * c["b"][1]
-            return x
-
-    model = Model().eval().to(device)
+    model = _DictInputNet().eval().to(device)
     inputs = [torch.rand(10, 3).to(device)]
     kwargs = {
         "b": torch.rand(3, 30).to(device),
@@ -120,12 +120,12 @@ def test_model_complex_dynamic_shape_with_saving():
     # Run inference
     trt_gm(*inputs, **kwargs)
 
-    try:
-        save_path = os.path.join(tempfile.gettempdir(), "mutable_module.pkl")
-        torch_trt.MutableTorchTensorRTModule.save(mutable_module, save_path)
-        model = torch_trt.MutableTorchTensorRTModule.load("mutable_module.pkl")
-    except Exception as e:
-        assert "Module saving and reloading with dynamic shape failed."
+    save_path = os.path.join(tempfile.gettempdir(), "mutable_module.pkl")
+    with mock.patch("torch.save", side_effect=OSError), pytest.raises(OSError):
+        torch_trt.MutableTorchTensorRTModule.save(trt_gm, save_path)
+    assert trt_gm.init_finished and not isinstance(trt_gm.arg_dynamic_shapes[0][1], str)
+    torch_trt.MutableTorchTensorRTModule.save(trt_gm, save_path)
+    torch_trt.MutableTorchTensorRTModule.load(save_path)
 
     inputs_2 = [torch.rand(10, 9).to(device)]
     kwargs_2 = {
@@ -525,7 +525,6 @@ def test_custom_model_with_kwarg():
         "pass_through_build_failures": True,
         "optimization_level": 1,
         "min_block_size": 1,
-        "ir": "dynamo",
         "immutable_weights": False,
     }
 
@@ -589,7 +588,6 @@ def test_custom_model_with_inplace_init():
         "pass_through_build_failures": True,
         "optimization_level": 1,
         "min_block_size": 1,
-        "ir": "dynamo",
         "immutable_weights": False,
     }
 
@@ -655,7 +653,6 @@ def test_custom_model_with_init_recompile():
         "pass_through_build_failures": True,
         "optimization_level": 1,
         "min_block_size": 1,
-        "ir": "dynamo",
         "immutable_weights": False,
     }
 
@@ -727,7 +724,6 @@ def test_custom_model_with_kwarg_different_input():
         "pass_through_build_failures": True,
         "optimization_level": 1,
         "min_block_size": 1,
-        "ir": "dynamo",
         "immutable_weights": False,
     }
 
@@ -783,7 +779,6 @@ _PARTIAL_FALLBACK_SPEC = {
     "pass_through_build_failures": True,
     "optimization_level": 1,
     "min_block_size": 1,
-    "ir": "dynamo",
     "immutable_weights": False,
     "torch_executed_ops": {
         "torch.ops.aten.linear.default",

@@ -24,13 +24,13 @@ from torch_tensorrt.dynamo.runtime._serialized_engine_layout import (
 from torch_tensorrt.dynamo.runtime._TorchTensorRTModule import DEVICE_IDX
 from torch_tensorrt.executorch.backend import (
     ZERO_COPY_KV_COMPILE_SPEC_KEY,
-    TensorRTBackend,
     _external_engine_tag,
     _get_engine_info_for_node,
     _get_engine_nodes_in,
     _get_str,
     _parse_device_id,
     _serialize_elided_output_names,
+    get_backend_id,
 )
 from torch_tensorrt.executorch.operator_support import TensorRTOperatorSupport
 
@@ -186,11 +186,10 @@ class TensorRTPartitioner(Partitioner):  # type: ignore[misc]
     each such node becomes its own partition so the backend can serialize
     the engine to the same format as the TRT runtime.
 
-    If `compile_specs` does not already contain a ``target_device`` entry,
-    one defaulting to ``cuda:0`` is auto-appended (mirroring CudaPartitioner).
-    Callers targeting a non-default GPU should pre-populate
-    ``compile_specs`` with the desired ``CompileSpec("target_device",
-    b"cuda:<index>")`` to override the default.
+    If `compile_specs` has no ``target_device`` entry, each partition gets one
+    naming the GPU its own engine was built on, or ``cuda:0`` if that cannot be
+    read. A ``CompileSpec("target_device", b"cuda:<index>")`` in
+    ``compile_specs`` sets it for every partition instead.
 
     Note: ``target_device`` is AOT metadata only -- it drives ExecuTorch's
     PropagateDevicePass tagging at export time. At runtime the C++ backend
@@ -256,7 +255,7 @@ class TensorRTPartitioner(Partitioner):  # type: ignore[misc]
         # export() checks this name too, but a caller can lower with this partitioner directly.
         _external_engine_tag(self.compile_specs)
         self.delegation_spec = DelegationSpec(
-            backend_id=TensorRTBackend.__name__,
+            backend_id=get_backend_id(),
             compile_specs=self.compile_specs,
         )
 
@@ -405,7 +404,7 @@ class TensorRTPartitioner(Partitioner):  # type: ignore[misc]
                         )
                     )
             partition_tags[tag] = DelegationSpec(
-                backend_id=TensorRTBackend.__name__,
+                backend_id=get_backend_id(),
                 compile_specs=specs,
             )
 

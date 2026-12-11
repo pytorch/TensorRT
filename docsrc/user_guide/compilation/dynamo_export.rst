@@ -35,9 +35,15 @@ Some of the frequently used options are as follows:
 
 * ``inputs`` - For static shapes, this can be a list of torch tensors or `torch_tensorrt.Input` objects. For dynamic shapes, this should be a list of ``torch_tensorrt.Input`` objects.
 * ``enable_autocast`` - For mixed precision, use ``enable_autocast=True`` with ``autocast_low_precision_type``. Strong typing (respecting model/input dtypes) is always enabled.
-* ``truncate_long_and_double`` - Truncates long and double values to int and floats respectively.
+* ``truncate_double`` - Truncates double values to float; int64 is supported natively.
 * ``torch_executed_ops`` - Operators which are forced to be executed by Torch.
 * ``min_block_size`` - Minimum number of consecutive operators required to be executed as a TensorRT segment.
+
+To keep a particular invocation or group of operations in PyTorch, see
+:ref:`execute_in_torch`. ``torch.export`` records region annotations, with
+``strict=True`` and with the default ``strict=False``, so a program you export
+yourself keeps them. The tutorial lists the compile paths that honor them and
+describes ``regions=`` rules, which select submodules when you compile.
 
 The complete list of options can be found `here <https://github.com/pytorch/TensorRT/blob/123a486d6644a5bbeeec33e2f32257349acc0b8f/py/torch_tensorrt/dynamo/compile.py#L51-L77>`_
 

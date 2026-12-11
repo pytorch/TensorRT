@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=ede72c6b"></script>
+    <script src="../_static/documentation_options.js?v=96915efa"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -188,6 +188,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -334,6 +334,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -588,46 +588,9 @@ and a hybrid subgraph is packed into an <a class="reference external" href="http
 </section>
 <section id="legacy-frontends">
 <h2>Legacy Frontends<a class="headerlink" href="#legacy-frontends" title="Link to this heading">#</a></h2>
-<p>As there has been a number of compiler technologies in the PyTorch ecosystem over the years
-Torch-TensorRT has some legacy features targeting them.</p>
-<section id="torchscript-torch-tensorrt-ts-compile">
-<h3>TorchScript (<cite>torch_tensorrt.ts.compile</cite>)<a class="headerlink" href="#torchscript-torch-tensorrt-ts-compile" title="Link to this heading">#</a></h3>
-<p>The TorchScript frontend was the original default frontend for Torch-TensorRT and targets models in the TorchScript format. The graph provided will be partitioned into supported and unsupported
-blocks. Supported blocks will be lowered to TensorRT and unsupported blocks will remain to run with LibTorch. The resultant graph is returned back to the user as a <code class="docutils literal notranslate"><span class="pre">ScriptModule</span></code> that can be loaded and saved
-with the Torch-TensorRT PyTorch runtime extension.</p>
-<section id="id5">
-<h4>Accepted Formats<a class="headerlink" href="#id5" title="Link to this heading">#</a></h4>
-<ul class="simple">
-<li><p>TorchScript Module (<code class="docutils literal notranslate"><span class="pre">torch.jit.ScriptModule</span></code>)</p></li>
-<li><p>PyTorch Module (<code class="docutils literal notranslate"><span class="pre">torch.nn.Module</span></code>) (via <code class="docutils literal notranslate"><span class="pre">torch.jit.script</span></code> or <code class="docutils literal notranslate"><span class="pre">torch.jit.trace</span></code>)</p></li>
-</ul>
-</section>
-<section id="id6">
-<h4>Returns<a class="headerlink" href="#id6" title="Link to this heading">#</a></h4>
-<ul class="simple">
-<li><p>TorchScript Module (<code class="docutils literal notranslate"><span class="pre">torch.jit.ScriptModule</span></code>)</p></li>
-</ul>
-</section>
-</section>
-<section id="fx-graph-modules-torch-tensorrt-fx-compile">
-<h3>FX Graph Modules (<cite>torch_tensorrt.fx.compile</cite>)<a class="headerlink" href="#fx-graph-modules-torch-tensorrt-fx-compile" title="Link to this heading">#</a></h3>
-<p>This frontend has almost entirely been replaced by the Dynamo frontend which is a superset of the
-features available though the FX frontend. The original FX frontend remains in the codebase for
-backwards compatibility reasons.</p>
-<section id="id7">
-<h4>Accepted Formats<a class="headerlink" href="#id7" title="Link to this heading">#</a></h4>
-<ul class="simple">
-<li><p>torch.fx GraphModule (<code class="docutils literal notranslate"><span class="pre">torch.fx.GraphModule</span></code>)</p></li>
-<li><p>PyTorch Module (<code class="docutils literal notranslate"><span class="pre">torch.nn.Module</span></code>) (via <code class="docutils literal notranslate"><span class="pre">torch.fx.trace</span></code>)</p></li>
-</ul>
-</section>
-<section id="id8">
-<h4>Returns<a class="headerlink" href="#id8" title="Link to this heading">#</a></h4>
-<ul class="simple">
-<li><p>torch.fx GraphModule (<code class="docutils literal notranslate"><span class="pre">torch.fx.GraphModule</span></code>)</p></li>
-</ul>
-</section>
-</section>
+<p>TorchScript and the legacy FX frontend have been removed. Use the Dynamo frontend
+with <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> or <code class="docutils literal notranslate"><span class="pre">torch.export</span></code>, and export with AOTInductor or ExecuTorch.
+Dynamo continues to accept and return <code class="docutils literal notranslate"><span class="pre">torch.fx.GraphModule</span></code> objects.</p>
 </section>
 <section id="torch-tensorrt-compile">
 <h2><code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code><a class="headerlink" href="#torch-tensorrt-compile" title="Link to this heading">#</a></h2>
@@ -639,8 +602,6 @@ Torch-TensorRT to try to lower the provided model through a specific intermediat
 <ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">torch_compile</span></code>: Use the <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> system. Immediately returns a boxed-function that will compile on first call</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">dynamo</span></code>: Run the graph through the <code class="docutils literal notranslate"><span class="pre">torch.export</span></code>/ torchdynamo stack. If the input module is a <code class="docutils literal notranslate"><span class="pre">torch.nn.Module</span></code>, it must be “export-traceable” as the module will be traced with <code class="docutils literal notranslate"><span class="pre">torch.export.export</span></code>. Returns a <code class="docutils literal notranslate"><span class="pre">torch.fx.GraphModule</span></code> which can be run immediately or saved via <code class="docutils literal notranslate"><span class="pre">torch.export.export</span></code> or <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.save</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">torchscript</span></code> or <code class="docutils literal notranslate"><span class="pre">ts</span></code>: Run graph through the TorchScript stack. If the input module is a <code class="docutils literal notranslate"><span class="pre">torch.nn.Module</span></code>, it must be “scriptable” as the module will be compiled with <code class="docutils literal notranslate"><span class="pre">torch.jit.script</span></code>. Returns a <code class="docutils literal notranslate"><span class="pre">torch.jit.ScriptModule</span></code> which can be run immediately or saved via <code class="docutils literal notranslate"><span class="pre">torch.save</span></code> or <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.save</span></code></p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">fx</span></code>: Run graph through the <code class="docutils literal notranslate"><span class="pre">torch.fx</span></code> stack. If the input module is a <code class="docutils literal notranslate"><span class="pre">torch.nn.Module</span></code>, it will be traced with <code class="docutils literal notranslate"><span class="pre">torch.fx.trace</span></code> and subject to its limitations.</p></li>
 </ul>
 </section>
 </section>
@@ -705,19 +666,7 @@ Torch-TensorRT to try to lower the provided model through a specific intermediat
 </li>
 </ul>
 </li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#legacy-frontends">Legacy Frontends</a><ul class="visible nav section-nav flex-column">
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torchscript-torch-tensorrt-ts-compile">TorchScript (<cite>torch_tensorrt.ts.compile</cite>)</a><ul class="nav section-nav flex-column">
-<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#id5">Accepted Formats</a></li>
-<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#id6">Returns</a></li>
-</ul>
-</li>
-<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#fx-graph-modules-torch-tensorrt-fx-compile">FX Graph Modules (<cite>torch_tensorrt.fx.compile</cite>)</a><ul class="nav section-nav flex-column">
-<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#id7">Accepted Formats</a></li>
-<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#id8">Returns</a></li>
-</ul>
-</li>
-</ul>
-</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#legacy-frontends">Legacy Frontends</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#torch-tensorrt-compile"><code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code></a><ul class="visible nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#ir-options"><code class="docutils literal notranslate"><span class="pre">ir</span></code> Options</a></li>
 </ul>

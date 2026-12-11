@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=ede72c6b"></script>
+    <script src="../_static/documentation_options.js?v=96915efa"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -58,8 +58,8 @@
         </script>
     <link rel="index" title="Index" href="../genindex.html" />
     <link rel="search" title="Search" href="../search.html" />
-    <link rel="next" title="HuggingFace Models" href="huggingface/index.html" />
-    <link rel="prev" title="Performance Tuning Guide" href="../user_guide/performance_tuning.html" />
+    <link rel="next" title="Region annotations: PyTorch, custom operators, and kernels" href="execute_in_torch.html" />
+    <link rel="prev" title="Evidence contracts and testing" href="../user_guide/agent_workflows/contracts_testing.html" />
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   </head>
@@ -187,6 +187,13 @@ document.write(`
 </li>
 
 
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="#">
     Advanced Usage
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -333,6 +333,13 @@ document.write(`
 </li>
 
 
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="#">
     Advanced Usage
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -432,6 +432,7 @@ document.write(`
      aria-label="Section Navigation">
   <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
   <div class="bd-toc-item navbar-nav"><ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="execute_in_torch.html">Region annotations: PyTorch, custom operators, and kernels</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="huggingface/index.html">HuggingFace Models</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l2"><a class="reference internal" href="huggingface/compile_hf_models.html">Compiling LLM models from Huggingface</a></li>
 <li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/torch_compile_stable_diffusion.html">Example: Compiling Stable Diffusion with torch.compile</a></li>
@@ -485,6 +486,7 @@ document.write(`
 <li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/weight_streaming_example.html">Example: Weight Streaming</a></li>
 <li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/dynamic_memory_allocation.html">Example: Dynamic Memory Allocation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/low_cpu_memory_compilation.html">Example: Low CPU Memory Compilation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/compile_from_mapped_weights.html">Example: Compiling from Memory-Mapped Weights</a></li>
 </ul>
 </details></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="compilation_analysis/index.html">Compilation &amp; Graph Analysis</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
@@ -597,6 +599,20 @@ document.write(`
 dynamic shapes, weight streaming, debugging, complex numerics, and more.</p>
 <div class="toctree-wrapper compound">
 <ul>
+<li class="toctree-l1"><a class="reference internal" href="execute_in_torch.html">Region annotations: PyTorch, custom operators, and kernels</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#mark-a-region-and-compile">Mark a region and compile</a></li>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#which-compile-paths-honor-regions">Which compile paths honor regions</a></li>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#compile-a-region-with-inductor">Compile a region with Inductor</a></li>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#replace-a-region-with-a-pytorch-custom-operator">Replace a region with a PyTorch custom operator</a></li>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#replace-a-region-with-a-custom-kernel-plugin">Replace a region with a custom-kernel plugin</a></li>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#write-the-body-of-a-region">Write the body of a region</a></li>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#select-submodules-with-rules">Select submodules with rules</a></li>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#use-regions-with-torch-compile">Use regions with torch.compile</a></li>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#export-first-compile-later">Export first, compile later</a></li>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#limitations">Limitations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="execute_in_torch.html#inspect-placement">Inspect placement</a></li>
+</ul>
+</li>
 <li class="toctree-l1"><a class="reference internal" href="huggingface/index.html">HuggingFace Models</a><ul>
 <li class="toctree-l2"><a class="reference internal" href="huggingface/compile_hf_models.html">Compiling LLM models from Huggingface</a></li>
 <li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/torch_compile_stable_diffusion.html">Example: Compiling Stable Diffusion with torch.compile</a></li>
@@ -622,6 +638,7 @@ dynamic shapes, weight streaming, debugging, complex numerics, and more.</p>
 <li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/weight_streaming_example.html">Example: Weight Streaming</a></li>
 <li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/dynamic_memory_allocation.html">Example: Dynamic Memory Allocation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/low_cpu_memory_compilation.html">Example: Low CPU Memory Compilation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="_rendered_examples/dynamo/compile_from_mapped_weights.html">Example: Compiling from Memory-Mapped Weights</a></li>
 </ul>
 </li>
 <li class="toctree-l1"><a class="reference internal" href="compilation_analysis/index.html">Compilation &amp; Graph Analysis</a><ul>
@@ -684,20 +701,20 @@ dynamic shapes, weight streaming, debugging, complex numerics, and more.</p>
                   
 <div class="prev-next-area">
     <a class="left-prev"
-       href="../user_guide/performance_tuning.html"
+       href="../user_guide/agent_workflows/contracts_testing.html"
        title="previous page">
       <i class="fa-solid fa-angle-left"></i>
       <div class="prev-next-info">
         <p class="prev-next-subtitle">previous</p>
-        <p class="prev-next-title">Performance Tuning Guide</p>
+        <p class="prev-next-title">Evidence contracts and testing</p>
       </div>
     </a>
     <a class="right-next"
-       href="huggingface/index.html"
+       href="execute_in_torch.html"
        title="next page">
       <div class="prev-next-info">
         <p class="prev-next-subtitle">next</p>
-        <p class="prev-next-title">HuggingFace Models</p>
+        <p class="prev-next-title">Region annotations: PyTorch, custom operators, and kernels</p>
       </div>
       <i class="fa-solid fa-angle-right"></i>
     </a>

@@ -13,23 +13,25 @@ torch_tensorrt.kernels
    ``>=10.7.0`` (and not ``10.14.x``) with Quick Deployable Plugin (QDP)
    support. CUDA C++ kernels require ``cuda-python`` and ``cuda-core``;
    :func:`triton_op` requires ``triton>=3.5.0`` while registering and compiling
-   the kernel. cuTile kernels additionally require ``cuda-tile`` and
-   ``tileiras`` as described below. From a source checkout, install all
-   frontend packages with ``pip install --group kernels``. A serialized AOT
-   engine embeds the resulting PTX and does not need Triton, cuTile, or the
-   Python registration callback to execute.
+   the kernel. CuTe DSL kernels require ``nvidia-cutlass-dsl>=4.8.1,<5``.
+   cuTile kernels additionally require ``cuda-tile`` and
+   ``tileiras`` as described below. From a source checkout, install the
+   frontend packages with ``pip install --group kernels``, or
+   ``pip install --group kernels-cutedsl`` to add CuTe DSL. A serialized AOT
+   engine embeds the resulting PTX and does not need Triton, CuTe DSL, cuTile,
+   or the Python registration callback to execute.
 
 Overview
 --------
 
 The ``kernels`` module registers custom kernels — CUDA C++ compiled with
-NVRTC, Triton, or cuTile — as TensorRT Quick Deployable Plugins. Tensor-only
+NVRTC, Triton, CuTe DSL, or cuTile — as TensorRT Quick Deployable Plugins. Tensor-only
 declarative kernels use Ahead-of-Time (AOT) plugin launches when
 available; kernels with ``ScalarInput`` compile through TensorRT's QDP JIT
 path because QDP AOT extra arguments currently support symbolic integer
 expressions, not arbitrary runtime floats.
 
-Four entry points share one registration funnel:
+Five entry points share one registration funnel:
 
 * :func:`cuda_kernel_op` handles both the declarative case (drive
   everything from a :class:`KernelSpec` dataclass) and the override case
@@ -38,8 +40,18 @@ Four entry points share one registration funnel:
 * :func:`ptx_op` registers kernels that are already compiled to PTX bytes.
 * :func:`triton_op` registers a ``@triton.jit`` kernel, compiling it to
   PTX and deriving the AOT launch for you.
+* :func:`cutedsl_op` registers a raw ``@cute.kernel`` CuTe DSL kernel,
+  compiling it to PTX and deriving the AOT launch for you.
 * :func:`cutile_op` registers a ``@ct.kernel`` cuTile program, compiling it
   to PTX and deriving the AOT launch for you.
+
+:func:`triton_op`, :func:`cutedsl_op`, and :func:`cutile_op` take the same
+``pointer_alignment`` option: the byte alignment, a power of two from 1 to 256,
+that the compiled kernel may assume for its tensor pointers. The default,
+``None``, assumes only each pointer's element alignment, which every tensor of
+its dtype meets. A larger value, such as 16 for 128-bit loads and stores, is a
+promise about every buffer the engine binds, which a view at a smaller offset
+of a larger buffer breaks.
 
 Entry points
 ------------
@@ -269,7 +281,7 @@ a positive launch grid and a kernel that masks every load and store.
    that this Triton launch behavior has been validated on every earlier release.
 
 Measuring and tuning configurations
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ``tools/benchmark_triton_op.py`` compares a bounded set of block sizes and warp
 counts. It checks correctness at each shape and reports compilation,
@@ -282,17 +294,72 @@ JSON. Use a fresh Triton cache directory to measure cold compilation::
 
 The benchmark uses a fused elementwise kernel; repeat the measurements with
 your workload before choosing a configuration. One configuration remains fixed
-for each registered operator. No alignment or divisibility assumptions are
-added automatically: a dynamic shape or an offset input pointer can invalidate
-them. All embedded PTX is exactly Triton's compiler output, including its hidden
-zero-sized scratch parameters. Compilation may select a compatible PTX ISA,
-but no generated PTX text or parameter lists are rewritten.
+for each registered operator. Pointers are assumed 16-byte aligned only with
+``pointer_alignment=16`` or more, a promise that an offset input pointer, such
+as one input of a concatenation TensorRT eliminated, breaks; Triton specializes
+no smaller pointer alignment. An ``i32`` extra gets Triton's
+multiple-of-16 hint only where the engine fixes its value: TensorRT asks for
+the launch once, while it builds the engine, and an extra that is then a
+constant multiple of 16 selects PTX compiled with that hint. A dimension that
+the input profile lets vary stays symbolic there, so extras derived from it
+keep the registered PTX. All embedded PTX is exactly Triton's compiler output,
+including its hidden zero-sized scratch parameters, compiled without source
+line information, which shortens TensorRT's per-enqueue module load.
+Compilation may select a compatible PTX ISA, but no generated PTX text or
+parameter lists are rewritten. Registration rejects a kernel that needs more
+shared memory than a TensorRT plugin launch provides, the device's default
+per-block amount of 48 KiB, because TensorRT does not opt plugin kernels into
+more: its engine would build and then fail at every enqueue.
 
 The fast CI suite ``kernels-triton`` covers registration and GPU integration.
 Nightly kernel tests also run against Triton 3.5.0 in an isolated subprocess.
 To reproduce that compatibility run without replacing the installed Triton::
 
     python -m tests.ci.triton_compat 3.5.0
+
+CuTe DSL entry point
+--------------------
+
+.. autofunction:: cutedsl_op
+
+See the :ref:`cutedsl_op` example for a complete kernel and dynamic-shape
+engine. Registration uses a generated ``@cute.jit`` host wrapper and the
+shared :func:`ptx_op` registration path. Inference launches embedded PTX
+without importing CuTe DSL.
+
+The current CUDA device determines the target, including architecture-specific
+instructions such as ``sm_90a``. Use ``with torch.cuda.device(device):`` to
+select another target. If CuTe emits a PTX ISA newer than the loaded driver
+supports, the frontend recompiles for that driver and verifies the result
+with a driver load. Kernels that require a newer ISA still need a compatible
+driver; serialized engines retain these compatibility requirements.
+
+Kernels index contiguous TensorRT buffers and must guard their loads and
+stores. ``meta_fn`` must describe contiguous outputs with the compiled dtypes.
+The caller must provide enough ``shared_mem`` for the kernel; launch limits
+and scalar ranges must hold throughout the input profile. Empty tensors
+require a positive grid. Native tensor arguments, TMA descriptors, clusters,
+and compiler-added workspaces are unsupported; kernels may construct CuTe
+tensors internally from pointers.
+
+By default each pointer assumes the alignment of its element type, such as 4
+bytes for ``float32``: every tensor of that dtype meets it, and CuTe's
+vectorized copies need at least that much. Pass ``pointer_alignment=16`` (or a
+mapping from pointer names to byte alignments, where unlisted pointers keep
+their element size) to let CuTe emit 128-bit loads and stores; every buffer
+TensorRT binds must then meet that alignment, or the kernel faults. TensorRT
+can bind a plugin to a view at a smaller offset of a larger buffer, such as one
+input of an eliminated concatenation. ``pointer_alignment=1`` assumes only
+byte alignment. Like :func:`triton_op`, the op is not lowered into
+``hardware_compatible=True`` engines, because its PTX targets the registering
+GPU's exact architecture.
+
+Registration compiles the kernel. Set ``TORCH_TENSORRT_CUTEDSL_CACHE_DIR`` to a
+directory to reuse compiled PTX across processes. The cache key covers the
+kernel's defining module, its constants, signature, launch configuration,
+target, driver PTX ISA, and the CuTe DSL version; clear the directory after
+editing helpers that the kernel imports from other modules. Cached PTX is
+still validated and loaded by the driver before use.
 
 cuTile entry point
 ------------------
@@ -426,12 +493,12 @@ are checked before TensorRT accepts the launch.
 Kernel signature convention
 ---------------------------
 
-The Triton and tensor-only precompiled AOT paths use this fixed order::
+The Triton, CuTe DSL, and tensor-only precompiled AOT paths use this fixed order::
 
     (input_ptrs..., extras..., output_ptrs...)
 
 This matches the order TensorRT passes tensor pointers and AOT extra
-arguments. In a Triton kernel, pointers are the ``*<dtype>`` parameters
+arguments. In a Triton or CuTe DSL kernel, pointers are the ``*<dtype>`` parameters
 specified in ``signature`` and extras follow the order returned by
 ``extra_args_fn``; no PTX rewriting is needed. A cuTile kernel declares its
 arrays in ``(inputs..., outputs...)`` order, and :func:`cutile_op` rewrites

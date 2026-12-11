@@ -3,11 +3,15 @@
 
 from typing import List, Optional, Sequence, Union
 
+import numpy as np
+import torch
 from tensorrt import ITensor as TRTTensor
 from torch.fx.node import Target
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion.converter_utils import (
+    get_positive_dim,
+    get_trt_tensor,
     has_dynamic_shape,
     set_layer_name,
 )
@@ -19,14 +23,12 @@ def split(
     target: Target,
     source_ir: Optional[SourceIR],
     name: str,
-    input: TRTTensor,
+    input: Union[TRTTensor, torch.Tensor, np.ndarray],
     split_size_or_sections: Union[int, List[int]],
     dim: int = 0,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-    if not isinstance(input, TRTTensor):
-        raise RuntimeError(
-            f"split received input {input} that is not part " "of the TensorRT region!"
-        )
+    input = get_trt_tensor(ctx, input, f"{name}_input")
+    dim = get_positive_dim(dim, len(input.shape))
 
     dynamic_shape = has_dynamic_shape(input.shape)
     if dynamic_shape > 0:

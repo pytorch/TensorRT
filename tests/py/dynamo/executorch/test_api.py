@@ -113,7 +113,9 @@ def test_the_install_script_does_not_install_the_companion_as_the_main_wheel(
         assert "RUNNER_ARTIFACT_DIR" in loop, loop
     for name in (
         "torch_tensorrt-2.15.0-cp312-cp312-linux_x86_64.whl",
+        "torch_tensorrt_rtx-2.15.0-cp312-cp312-linux_x86_64.whl",
         "torch_tensorrt_executorch_runtime-0.2.0-py3-none-linux_x86_64.whl",
+        "torch_tensorrt_executorch_rtx_runtime-0.2.0-py3-none-linux_x86_64.whl",
     ):
         (tmp_path / name).touch()
     result = subprocess.run(
@@ -124,7 +126,8 @@ def test_the_install_script_does_not_install_the_companion_as_the_main_wheel(
     assert result.returncode == 0, result.stderr
     selected = result.stdout.split()
     assert any("torch_tensorrt-2.15.0" in w for w in selected), selected
-    assert not any("executorch_runtime" in w for w in selected), selected
+    assert any("torch_tensorrt_rtx-2.15.0" in w for w in selected), selected
+    assert not any("executorch" in w for w in selected), selected
 
 
 @pytest.mark.unit
@@ -243,7 +246,7 @@ def test_lazy_import_error_when_executorch_missing(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
     module = importlib.import_module("torch_tensorrt.executorch")
 
-    with pytest.raises(ImportError, match=r"torch_tensorrt\[executorch\]"):
+    with pytest.raises(ImportError, match=r"torch_tensorrt(?:_rtx)?\[executorch\]"):
         _ = module.TensorRTBackend
 
     sys.modules.pop("torch_tensorrt.executorch", None)
@@ -269,7 +272,7 @@ def test_save_executorch_error_when_executorch_missing(monkeypatch, tmp_path):
 
     from torch_tensorrt._compile import save
 
-    with pytest.raises(ImportError, match=r"torch_tensorrt\[executorch\]"):
+    with pytest.raises(ImportError, match=r"torch_tensorrt(?:_rtx)?\[executorch\]"):
         save(
             torch.nn.Linear(1, 1),
             str(tmp_path / "model.pte"),
@@ -278,6 +281,7 @@ def test_save_executorch_error_when_executorch_missing(monkeypatch, tmp_path):
 
 
 _PUBLIC_API_SYMBOLS = (
+    "TensorRTRTXBackend",
     "get_edge_compile_config",
     "TensorRTPartitioner",
     "TensorRTBackend",
@@ -376,6 +380,16 @@ _GUARD_GOOD_RUNPATH = (
     "$ORIGIN:$ORIGIN/../../executorch/lib:$ORIGIN/../../tensorrt_libs"
     ":$ORIGIN/../../nvidia/cu13/lib"
 )
+# The same for a TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME build, which also reaches TensorRT's lean wheel.
+_GUARD_LEAN_RUNPATH = (
+    "$ORIGIN:$ORIGIN/../../executorch/lib:$ORIGIN/../../tensorrt_lean_libs"
+    ":$ORIGIN/../../tensorrt_libs:$ORIGIN/../../nvidia/cu13/lib"
+)
+_GUARD_LEAN_CASES = {
+    "lean_runtime",
+    "lean_build_links_libnvinfer",
+    "lean_runtime_without_build_runpath",
+}
 # Cases kept on the 3-argument invocation so the fallback branch (the elif in the guard that
 # spot-checks for '$ORIGIN/../../executorch/lib' when no expected RUNPATH is passed) and the
 # absolute-entry check below it stay covered. Everything else runs with the fourth argument the
@@ -385,6 +399,7 @@ _THREE_ARG_CASES = {
     "runpath_missing_executorch",
     "absolute_runpath",
     "runpath_fallback_reaches_executorch",
+    "lean_runtime_without_build_runpath",
 }
 
 
@@ -673,9 +688,21 @@ def test_runtime_workflows_filter_cuda_12_without_changing_main_releases(
     } == _executorch_cuda_rows()
 
 
-@pytest.mark.parametrize("arch,floor", [("x86_64", "2_28"), ("aarch64", "2_35")])
+@pytest.mark.parametrize(
+    "arch,is_jetpack,python_only,floor,retag",
+    [
+        ("x86_64", False, False, "2_28", None),
+        ("aarch64", False, False, "2_35", "manylinux_2_39_aarch64"),
+        # JetPack and Python-only wheels keep the manylinux_2_28 repair.
+        ("aarch64", True, False, "2_35", None),
+        ("aarch64", False, True, "2_35", None),
+    ],
+    ids=["x86_64", "aarch64", "aarch64_jetpack", "aarch64_python_only"],
+)
 @pytest.mark.unit
-def test_shared_repair_preserves_the_companion_payload(tmp_path, arch, floor):
+def test_shared_repair_preserves_the_companion_payload(
+    tmp_path, arch, is_jetpack, python_only, floor, retag
+):
     """Run the shared repair loop with real wheels and check tags, hashes, and routing."""
     from email.parser import BytesParser
 
@@ -697,15 +724,27 @@ def test_shared_repair_preserves_the_companion_payload(tmp_path, arch, floor):
             f"{name}.dist-info/METADATA",
             "Metadata-Version: 2.1\nName: torch-tensorrt-executorch-runtime\nVersion: 0.1.0\n",
         )
-    standard = dist / f"torch_tensorrt-2.15.0-cp312-cp312-linux_{arch}.whl"
-    standard.touch()
+    standard_name = "torch_tensorrt-2.15.0"
+    standard = dist / f"{standard_name}-cp312-cp312-linux_{arch}.whl"
+    with WheelFile(standard, "w") as archive:
+        archive.writestr(
+            f"{standard_name}.dist-info/WHEEL",
+            f"Wheel-Version: 1.0\nRoot-Is-Purelib: false\nTag: cp312-cp312-linux_{arch}\n",
+        )
+        archive.writestr(
+            f"{standard_name}.dist-info/METADATA",
+            "Metadata-Version: 2.1\nName: torch-tensorrt\nVersion: 2.15.0\n",
+        )
     repair = tmp_path / "test-infra/.github/scripts/repair_manylinux_2_28.sh"
     repair.parent.mkdir(parents=True)
     repair.write_text('#!/bin/sh\nprintf "%s\\n" "$1" >> "$REPAIR_CALLS"\n')
     repair.chmod(0o755)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    # The step installs a newer wheel package, which must not change the test environment.
+    (bin_dir / "python").write_text(
+        f'#!/bin/sh\n[ "$1 $2" = "-m pip" ] && exit 0\nexec "{sys.executable}" "$@"\n'
+    )
     (bin_dir / "python").chmod(0o755)
     build_env = tmp_path / "build-env"
     build_env.write_text("export CONDA_RUN=''\n")
@@ -715,7 +754,12 @@ def test_shared_repair_preserves_the_companion_payload(tmp_path, arch, floor):
         for step in _runtime_build_steps()
         if step.get("name") == "Repair Manylinux_2_28 Wheel"
     )
-    script = step["run"].replace("${{ inputs.repository }}", str(tmp_path))
+    script = (
+        step["run"]
+        .replace("${{ inputs.repository }}", str(tmp_path))
+        .replace("${{ inputs.is-jetpack }}", str(is_jetpack).lower())
+        .replace("${{ inputs.python-only }}", str(python_only).lower())
+    )
     result = subprocess.run(
         ["bash", "-c", script],
         cwd=tmp_path,
@@ -733,7 +777,12 @@ def test_shared_repair_preserves_the_companion_payload(tmp_path, arch, floor):
     (tmp_path / "stdout.log").write_text(result.stdout)
     (tmp_path / "stderr.log").write_text(result.stderr)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert calls.read_text().splitlines() == [str(standard)]
+    if retag:
+        # Built in manylinux_2_39, the SBSA wheel needs that floor rather than 2_28.
+        assert not calls.exists()
+        assert (dist / f"{standard_name}-cp312-cp312-{retag}.whl").exists()
+    else:
+        assert calls.read_text().splitlines() == [str(standard)]
     assert not wheel.exists()
     tag = f"py3-none-manylinux_{floor}_{arch}"
     with WheelFile(dist / f"{name}-{tag}.whl") as archive:
@@ -804,8 +853,9 @@ def test_the_build_script_never_imports_torch_tensorrt():
 
 
 @pytest.mark.unit
-def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships():
-    """Both Linux architectures build the companion inside the standard artifact job."""
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
+def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships(use_rtx):
+    """Both Linux architectures build each engine family's matching companion."""
     import yaml
 
     workflows = _REPO_ROOT / ".github/workflows"
@@ -814,10 +864,7 @@ def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships():
     ]
     assert shared["uses"] == "./.github/workflows/build_linux.yml"
     assert shared["with"]["architecture"] == "${{ inputs.architecture }}"
-    assert (
-        shared["with"]["build-executorch-runtime"]
-        == "${{ !inputs.python-only && !inputs.use-rtx }}"
-    )
+    assert shared["with"]["build-executorch-runtime"] == "${{ !inputs.python-only }}"
     for filename, arch, os_name in (
         ("ci-linux-x86_64.yml", "x86_64", "linux"),
         ("ci-sbsa.yml", "aarch64", "linux-aarch64"),
@@ -829,7 +876,7 @@ def test_the_delegate_is_built_for_every_architecture_the_main_wheel_ships():
             for job in jobs.values()
             if job.get("uses") == "./.github/workflows/_test-linux.yml"
             and not job["with"].get("python-only")
-            and not job["with"].get("use-rtx")
+            and job["with"].get("use-rtx", False) == use_rtx
         ]
         assert callers
         assert all(job["with"].get("architecture", "x86_64") == arch for job in callers)
@@ -987,7 +1034,7 @@ def test_the_wheel_ships_a_cmake_package_for_cpp_consumers():
     # setup.py has to actually ship both files, and put the library where the config looks.
     setup_text = (package_dir / "setup.py").read_text(encoding="utf-8")
     for fragment in (
-        "lib/cmake/executorch_backend_tensorrt/*.cmake",
+        "lib/cmake/{CMAKE_PACKAGE}/*.cmake",
         "lib/{DELEGATE_LIBRARY}",
     ):
         assert (
@@ -999,14 +1046,14 @@ def test_the_wheel_ships_a_cmake_package_for_cpp_consumers():
     # consumer fails at find_package. Asserting the path components rather than a joined string,
     # since setup.py builds it with pathlib.
     assert re.search(
-        r'cmake_dir\s*=\s*package_dir\s*/\s*"lib"\s*/\s*"cmake"\s*/\s*"executorch_backend_tensorrt"',
+        r'cmake_dir\s*=\s*package_dir\s*/\s*"lib"\s*/\s*"cmake"\s*/\s*CMAKE_PACKAGE',
         setup_text,
     ), (
         "setup.py writes the CMake package somewhere other than lib/cmake/executorch_backend_tensorrt, so "
         "it no longer agrees with the path package_data collects and the wheel would ship no "
         "CMake package"
     )
-    assert "executorch_backend_tensorrt-config-version.cmake" in setup_text, (
+    assert "{CMAKE_PACKAGE}-config-version.cmake" in setup_text, (
         "setup.py writes no version file, so find_package(executorch_backend_tensorrt 2.15) would match "
         "any version at all"
     )
@@ -1565,6 +1612,13 @@ def _assert_the_checker_is_reachable(prologue: str) -> None:
         ("no_needed_libstdcxx", False),
         ("cuda_12_runtime", False),
         ("cuda_13_runtime", True),
+        # A build with TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME links libnvinfer_lean instead, and only
+        # such a build may.
+        ("lean_runtime", True),
+        ("lean_build_links_libnvinfer", False),
+        ("lean_library_in_default_build", False),
+        # Lean is read from the library's own RUNPATH, so this passes on 3 arguments.
+        ("lean_runtime_without_build_runpath", True),
         ("runtime_only_imports_register_backend", False),
         ("runtime_exports_a_near_miss", False),
         ("elfutils_bare_rpath", False),
@@ -1621,7 +1675,9 @@ def test_the_guard_actually_rejects_a_bad_artifact(tmp_path, case, expect_pass):
         "dt_rpath": _GUARD_GOOD_RUNPATH,
         "elfutils_bare_rpath": _GUARD_GOOD_RUNPATH,
     }
-    default_runpath = _GUARD_GOOD_RUNPATH
+    default_runpath = (
+        _GUARD_LEAN_RUNPATH if case in _GUARD_LEAN_CASES else _GUARD_GOOD_RUNPATH
+    )
     tag = "RPATH" if case == "dt_rpath" else "RUNPATH"
     # No DT_NEEDED on the runtime means the delegate resolves register_backend from nowhere. This
     # case drops only this line and keeps the extension_cuda line below, so the libexecutorch.so
@@ -1650,6 +1706,15 @@ def test_the_guard_actually_rejects_a_bad_artifact(tmp_path, case, expect_pass):
         dyn += " 0x0000000000000001 (NEEDED) Shared library: [libcudart.so.12]\n"
     if case == "cuda_13_runtime":
         dyn += " 0x0000000000000001 (NEEDED) Shared library: [libcudart.so.13]\n"
+    if case in (
+        "lean_runtime",
+        "lean_build_links_libnvinfer",
+        "lean_library_in_default_build",
+        "lean_runtime_without_build_runpath",
+    ):
+        dyn += " 0x0000000000000001 (NEEDED) Shared library: [libnvinfer_lean.so.11]\n"
+    if case == "lean_build_links_libnvinfer":
+        dyn += " 0x0000000000000001 (NEEDED) Shared library: [libnvinfer.so.11]\n"
     rp = runpaths.get(case, default_runpath)
     if rp:
         if case == "elfutils_bare_rpath":
@@ -1802,7 +1867,7 @@ def test_the_guard_actually_rejects_a_bad_artifact(tmp_path, case, expect_pass):
     # fallback so it stays covered too.
     argv = ["sh", str(guard), str(stub), str(target), str(runtime)]
     if case not in _THREE_ARG_CASES:
-        argv.append(_GUARD_GOOD_RUNPATH)
+        argv.append(default_runpath)
         # The manylinux tag the row ships under. Without it the guard skips the symbol version
         # ceiling entirely, so every ceiling case would pass for the wrong reason.
         argv.append("manylinux_2_28_x86_64")
@@ -1825,6 +1890,8 @@ def test_the_guard_actually_rejects_a_bad_artifact(tmp_path, case, expect_pass):
         "no_needed_extension_cuda": "has no DT_NEEDED on libexecutorch_extension_cuda.so",
         "no_needed_libstdcxx": "has no DT_NEEDED on libstdc++",
         "cuda_12_runtime": "this delegate requires CUDA 13",
+        "lean_build_links_libnvinfer": "is a lean build but links",
+        "lean_library_in_default_build": "which only a lean build may link",
         "readelf_broken": "could not inspect",
         "readelf_v_broken": "could not read symbol versions of",
         "unversioned_cxx_undef": "unversioned undefined C++ runtime symbols",
@@ -2068,6 +2135,8 @@ def test_cmake_version_uses_the_companion_distribution(tmp_path, requested):
     )
     namespace = {
         "build_py": object,
+        "CMAKE_PACKAGE": "executorch_backend_tensorrt",
+        "USE_RTX": False,
         "pathlib": pathlib,
         "shutil": shutil,
         "re": re,
@@ -2325,7 +2394,7 @@ def test_ci_runtime_check_asserts_the_delegate_loads_and_registers():
     )
 
     for fragment in (
-        "torch_tensorrt_executorch_runtime",
+        "EXECUTORCH_COMPANION",
         "BACKEND_NAME",
         "Runtime",
         "is_available",
@@ -2465,8 +2534,8 @@ def test_packaging_declares_executorch_extra():
         assert extra_name in extras_by_name
         requirements = extras_by_name[extra_name]
         assert isinstance(requirements, ast.List)
-        # Authoring follows the source pin. The companion is installed explicitly
-        # because its published ABI pins can lag a new source dependency version.
+        # Authoring follows the source pin. A published build adds its companion after
+        # this literal, where its own index also carries the ExecuTorch the companion pins.
         named = [e.id for e in requirements.elts if isinstance(e, ast.Name)]
         assert named == ["EXECUTORCH_REQUIREMENT"], named
 
@@ -3152,6 +3221,9 @@ def _elf_object(architecture: str) -> bytes:
     "case,should_pass",
     [
         ("well_formed", True),
+        ("well_formed_rtx", True),
+        ("well_formed_rtx_aarch64", True),
+        ("rtx_with_standard_dependency", False),
         ("aarch64_tag", True),
         # A wheel for PyPI has no label, and its ExecuTorch requirement must not have one either.
         ("pypi_release", True),
@@ -3177,6 +3249,17 @@ def _elf_object(architecture: str) -> bytes:
         ("requires_an_unpinned_executorch", False),
         ("requires_no_executorch", False),
         ("requires_a_mismatched_executorch_pin", False),
+        # Only a PyPI wheel may be built against PyPI's unlabelled ExecuTorch.
+        ("labelled_wheel_built_against_unlabelled_executorch", False),
+        ("pypi_release_built_against_unlabelled_executorch", True),
+        # Only a CUDA build of the pinned major links. Its label comes from the metadata, or from
+        # version.py when the metadata has none, and version.py has to describe the same version.
+        ("pypi_release_built_against_unlabelled_cpu_executorch", False),
+        ("pypi_release_built_against_unlabelled_bare_executorch", False),
+        ("pypi_release_built_against_unlabelled_mismatched_executorch", False),
+        ("built_against_a_cpu_executorch", False),
+        ("built_against_a_cpu_executorch_whose_version_py_says_cuda", False),
+        ("built_against_a_cuda12_executorch", False),
         ("requires_torch_tensorrt", False),
         ("pins_torch", False),
         ("requires_no_tensorrt", False),
@@ -3230,6 +3313,7 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
     # itself. So a fixture standing in for a correct build has to agree with the pins too.
     tensorrt_version = f'{_pin("__tensorrt_version__")}.99'
     cuda_runtime_version = f'{_pin("__cuda_version__")}.131'
+    cuda_major = _pin("__cuda_version__").split(".")[0]
 
     # ExecuTorch belongs here with the others. The checker reads each of these through
     # importlib.metadata, and the subprocess below runs with this directory ahead of site-packages,
@@ -3238,6 +3322,28 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
     # an environment matching the pin, and why a change to the checker could reach CI with a green
     # local run behind it. The label is part of it because the checker compares the whole version.
     installed_executorch = f"{pin}+cu132"
+    if case == "built_against_a_cpu_executorch":
+        installed_executorch = f"{pin}+cpu"
+    elif case == "built_against_a_cpu_executorch_whose_version_py_says_cuda":
+        installed_executorch = f"{pin}+cpu"
+        (tmp_path / "executorch").mkdir()
+        (tmp_path / "executorch/version.py").write_text(
+            f'__version__ = "{pin}+cu132"\n'
+        )
+    elif case == "built_against_a_cuda12_executorch":
+        installed_executorch = f"{pin}+cu126"
+    elif "_built_against_unlabelled_" in case:
+        installed_executorch = pin
+        (tmp_path / "executorch").mkdir()
+        built_as = {"cpu": f"{pin}+cpu", "bare": pin, "mismatched": "0.0.1+cu132"}.get(
+            case.split("_")[-2], f"{pin}+cu132"
+        )
+        # The shape of the real file, where __version__ is not on the first line.
+        (tmp_path / "executorch/version.py").write_text(
+            "from typing import Optional\n"
+            '__all__ = ["__version__", "git_version"]\n'
+            f'__version__ = "{built_as}"\n'
+        )
     dependencies = {
         "executorch": installed_executorch,
         "tensorrt-cu13": tensorrt_version,
@@ -3263,7 +3369,7 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
     purelib, tag, arch = "false", "manylinux_2_28_x86_64", "x86_64"
     elf_machine = None
 
-    if case == "aarch64_tag":
+    if case in {"aarch64_tag", "well_formed_rtx_aarch64"}:
         tag, arch = "manylinux_2_35_aarch64", "aarch64"
     elif case == "payload_for_the_other_architecture":
         # The tag is a claim about the payload. Nothing read the payload to check it, so a wheel
@@ -3434,6 +3540,49 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
                 + "".join(f"Requires-Dist: {r}\n" for r in requires),
             )
 
+    if case in {
+        "well_formed_rtx",
+        "well_formed_rtx_aarch64",
+        "rtx_with_standard_dependency",
+    }:
+        import zipfile
+
+        rtx_version = _pin("__tensorrt_rtx_version__")
+        info = tmp_path / f"tensorrt_rtx_cu13-{rtx_version}.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: tensorrt-rtx-cu13\nVersion: {rtx_version}\n"
+        )
+        rtx_wheel = wheel.with_name(
+            wheel.name.replace("executorch_runtime", "executorch_rtx_runtime")
+        )
+        with zipfile.ZipFile(wheel) as source, WheelFile(rtx_wheel, "w") as destination:
+            for filename in source.namelist():
+                if filename.endswith("/RECORD"):
+                    continue
+                data = source.read(filename)
+                if filename.endswith("/METADATA"):
+                    text = data.decode().replace(
+                        "torch-tensorrt-executorch-runtime",
+                        "torch-tensorrt-executorch-rtx-runtime",
+                    )
+                    if case in {"well_formed_rtx", "well_formed_rtx_aarch64"}:
+                        text = re.sub(
+                            r"tensorrt-cu13==[^\n]+",
+                            f"tensorrt-rtx-cu13=={rtx_version}",
+                            text,
+                        )
+                    data = text.encode()
+                filename = filename.replace(
+                    "torch_tensorrt_executorch_runtime",
+                    "torch_tensorrt_executorch_rtx_runtime",
+                )
+                filename = filename.replace(
+                    "executorch_backend_tensorrt", "executorch_backend_tensorrt_rtx"
+                )
+                destination.writestr(filename, data)
+        wheel = rtx_wheel
+
     completed = subprocess.run(
         [sys.executable, str(checker), str(wheel), "--architecture", arch],
         cwd=_REPO_ROOT,
@@ -3466,6 +3615,21 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
         ),
         "requires_no_tensorrt": "the build used tensorrt-cu13==",
         "requires_an_unpinned_cuda_runtime": "the build used nvidia-cuda-runtime==",
+        "labelled_wheel_built_against_unlabelled_executorch": "which has no label to require",
+        "pypi_release_built_against_unlabelled_cpu_executorch": (
+            f"+cpu), which is not a CUDA {cuda_major} build"
+        ),
+        "pypi_release_built_against_unlabelled_bare_executorch": (
+            f"records {pin}), which is not a CUDA {cuda_major} build"
+        ),
+        "pypi_release_built_against_unlabelled_mismatched_executorch": (
+            "version.py records 0.0.1+cu132, another version"
+        ),
+        "built_against_a_cpu_executorch": f"+cpu, which is not a CUDA {cuda_major} build",
+        "built_against_a_cpu_executorch_whose_version_py_says_cuda": (
+            f"+cpu, which is not a CUDA {cuda_major} build"
+        ),
+        "built_against_a_cuda12_executorch": f"+cu126, which is not a CUDA {cuda_major} build",
     }
     expected_message = expected_messages.get(case)
     if expected_message is not None:
@@ -3509,9 +3673,10 @@ def test_the_wheel_checker_rejects_removed_exactness(tmp_path):
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
 @pytest.mark.parametrize("mutation", ["false-condition", "removed", "disabled-step"])
 def test_installed_check_rejects_disabled_resolution_guard(
-    tmp_path, monkeypatch, mutation
+    tmp_path, monkeypatch, mutation, use_rtx
 ):
     steps = _runtime_build_steps()
     step = next(
@@ -3536,17 +3701,18 @@ def test_installed_check_rejects_disabled_resolution_guard(
     )
     with pytest.raises(AssertionError):
         test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
-            tmp_path, "not found", "x86_64"
+            tmp_path, "not found", "x86_64", use_rtx
         )
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
 @pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
 @pytest.mark.parametrize(
     "failure", ["", "not found", "undefined symbol", "ldd", "import"]
 )
 def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
-    tmp_path, failure, arch
+    tmp_path, failure, arch, use_rtx
 ):
     """Execute the shared check step with fake tools to verify ordering and failure propagation."""
     step = next(
@@ -3557,19 +3723,25 @@ def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
     assert step["if"] == "${{ steps.executorch-runtime.outcome == 'success' }}"
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    test_the_wheel_checker_rejects_a_bad_wheel(
-        tmp_path, "aarch64_tag" if arch == "aarch64" else "well_formed", True
+    module = (
+        "torch_tensorrt_executorch_rtx_runtime"
+        if use_rtx
+        else "torch_tensorrt_executorch_runtime"
     )
+    case = "well_formed_rtx" if use_rtx else "well_formed"
+    if arch == "aarch64":
+        case = "well_formed_rtx_aarch64" if use_rtx else "aarch64_tag"
+    test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, True)
     dist = tmp_path / "dist"
     dist.mkdir()
-    wheel = next(tmp_path.glob("*.whl"))
+    wheel = next(tmp_path.glob(f"{module}-*.whl"))
     wheel.rename(dist / wheel.name)
     checker = tmp_path / ".github/scripts/check-executorch-runtime-wheel.py"
     checker.parent.mkdir(parents=True)
     checker.symlink_to(_REPO_ROOT / ".github/scripts/check-executorch-runtime-wheel.py")
     delegate = (
         tmp_path
-        / "installed/torch_tensorrt_executorch_runtime/lib/libexecutorch_backend_tensorrt.so"
+        / f"installed/{module}/lib/libexecutorch_backend_tensorrt{'_rtx' if use_rtx else ''}.so"
     )
     env_file = tmp_path / "build-env"
     env_file.write_text("export CONDA_RUN=''\n")
@@ -3587,12 +3759,12 @@ def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
         "elif args[:4] == ['-m', 'pip', 'install', '--no-deps']:\n"
         "    with WheelFile(args[4]) as wheel: wheel.extractall('installed')\n"
         "    event = 'installed'\n"
-        "elif args == ['-c', 'import torch_tensorrt_executorch_runtime as m; print(m._delegate_path())']:\n"
+        f"elif args == ['-c', 'import {module} as m; print(m._delegate_path())']:\n"
         "    assert os.environ.get('TORCH_TENSORRT_SKIP_DELEGATE_REGISTRATION') == '1'\n"
         "    assert delegate.is_file()\n"
         "    event = 'path'; print(delegate)\n"
         "else:\n"
-        "    assert args == ['-c', 'import torch_tensorrt_executorch_runtime']\n"
+        f"    assert args == ['-c', 'import {module}']\n"
         "    assert 'LD_LIBRARY_PATH' not in os.environ\n"
         # The prefix, not the whole file. The fixture's payload grew a full header when the checker
         # started reading the machine type, and comparing every byte made this fail for a reason that
@@ -3629,6 +3801,7 @@ def test_the_wheel_build_resolves_the_delegate_from_its_installed_location(
             "DELEGATE": str(delegate),
             "PYTHONPATH": str(tmp_path),
             "LD_LIBRARY_PATH": "/build-only",
+            "USE_TRT_RTX": "true" if use_rtx else "false",
         },
         timeout=30,
     )

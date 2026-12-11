@@ -27,8 +27,10 @@ def reshape(
     name: str,
     input: TRTTensor,
     shape: Sequence[int],
+    zero_is_placeholder: bool = True,
 ) -> TRTTensor:
     layer = ctx.net.add_shuffle(input)
+    layer.zero_is_placeholder = zero_is_placeholder
     if all(isinstance(s, int) for s in shape):
         layer.reshape_dims = tuple(shape)
     else:
@@ -54,6 +56,73 @@ def reshape(
 
     set_layer_name(layer, target, name, source_ir)
     return layer.get_output(0)
+
+
+def check_static_size_and_reshape(
+    ctx: ConversionContext,
+    target: Union[Target, str],
+    source_ir: Optional[SourceIR],
+    name: str,
+    input: TRTTensor,
+    sizes: Sequence[int],
+) -> TRTTensor:
+    """Reshape the trailing axes of ``input`` to ``sizes``, their static sizes in the
+    graph, if TensorRT sees any of them as -1, and make other sizes fail at run time.
+
+    TensorRT sees -1 when an input spec allows other sizes than the graph's, or when it
+    cannot infer a size, such as a crop whose start depends on the input size.
+    """
+    if all(size != -1 for size in input.shape[-len(sizes) :]):
+        return input
+    first = len(input.shape) - len(sizes)
+    # The graph holds the sample input's sizes, and a plain reshape would accept any
+    # sizes with the same product. TensorRT checks an assertion that a size equals a
+    # constant only when it can make the whole input shape fixed, so a wrong size
+    # instead turns its axis in the reshape target into 0, and the reshape fails
+    # because the element counts differ.
+    target_shape = [
+        impl.shape.shape(ctx, target, source_ir, f"{name}_size_{dim}", input, dim)
+        for dim in range(first)
+    ]
+    for dim, size in enumerate(sizes, start=first):
+        same_size = impl.elementwise.eq(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_same_size_{dim}",
+            impl.shape.shape(ctx, target, source_ir, f"{name}_size_{dim}", input, dim),
+            size,
+        )
+        target_shape.append(
+            impl.condition.where(
+                ctx,
+                target,
+                source_ir,
+                f"{name}_checked_size_{dim}",
+                np.array([size], dtype=np.int32),
+                np.array([0], dtype=np.int32),
+                same_size,
+            )
+        )
+    # TensorRT's error names only the layer, so the name carries the sizes it expects.
+    checked = reshape(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_checked_spatial_size_{'x'.join(map(str, sizes))}",
+        input,
+        target_shape,
+        zero_is_placeholder=False,
+    )
+    # The checked target is only known at run time, and converters need the sizes now.
+    return reshape(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_static_spatial_size",
+        checked,
+        [0] * first + list(sizes),
+    )
 
 
 def pixel_shuffle(
@@ -293,8 +362,9 @@ def resize(
     input_val = get_trt_tensor(ctx, input, f"{name}_input")
 
     # Calculate the total number of elements for new and current shape
-    new_num_elements = np.prod(sizes)
-    current_num_elements = np.prod(input_val.shape)
+    # np.prod of the empty shape of a 0-d tensor is the float 1.0.
+    new_num_elements = int(np.prod(sizes))
+    current_num_elements = int(np.prod(input_val.shape))
 
     if new_num_elements > current_num_elements:
         # Create a padding tensor with the required size and initialize new elements with zeros

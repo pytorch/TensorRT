@@ -74,6 +74,14 @@ class TestSignConverter(DispatchTestCase):
             check_dtype=False,
         )
 
+    def test_sign_bool(self):
+        # TensorRT's SIGN rejects bool.
+        class Sign(nn.Module):
+            def forward(self, input):
+                return torch.ops.aten.sign.default(input)
+
+        self.run_test(Sign(), [torch.tensor([True, False, True])])
+
 
 if __name__ == "__main__":
     run_tests()

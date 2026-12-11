@@ -1,0 +1,26 @@
+.. _exhale_class_classtorch__tensorrt_1_1core_1_1runtime_1_1DynamicOutputAllocator:
+
+Class DynamicOutputAllocator
+============================
+
+- Defined in :ref:`file_core_runtime_TRTEngine.h`
+
+
+Inheritance Relationships
+-------------------------
+
+Base Type
+*********
+
+- ``public IOutputAllocator``
+
+
+Class Documentation
+-------------------
+
+
+.. doxygenclass:: torch_tensorrt::core::runtime::DynamicOutputAllocator
+   :project: Torch-TensorRT
+   :members:
+   :protected-members:
+   :undoc-members:

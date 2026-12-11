@@ -8,6 +8,8 @@
 // policy alone. The engine has two profiles with disjoint ranges, so which one ran
 // is observable from which shapes succeed as well as from profiles.active.
 
+#include "test_engine_family.h"
+
 #include "torch_tensorrt/executorch/EngineHandle.h"
 #include "torch_tensorrt/executorch/TensorRTBackend.h"
 
@@ -100,7 +102,7 @@ std::vector<uint8_t> build_blob(bool two_profiles, bool softmax = false) {
   std::memcpy(blob.data() + 16, &engine_size, sizeof(engine_size));
   std::memcpy(blob.data() + metadata_offset, metadata.data(), metadata.size());
   std::memcpy(blob.data() + engine_offset, plan->data(), plan->size());
-  return blob;
+  return executorch_test::engine_family_blob(std::move(blob));
 }
 
 std::vector<float> expected_output(const std::vector<float>& x, int rows, int cols, bool softmax) {
@@ -170,8 +172,10 @@ class Engine {
   // before and after, so a fresh thread can call this with no CUDA call of its own.
   Error execute(int rows, int cols, std::optional<cudaStream_t> stream = std::nullopt) {
     SizesType sizes[] = {rows, cols};
-    TensorImpl in(ScalarType::Float, 2, sizes, input_);
-    TensorImpl out(ScalarType::Float, 2, sizes, output_);
+    DimOrderType dim_order[] = {0, 1};
+    StridesType strides[] = {cols, 1};
+    TensorImpl in(ScalarType::Float, 2, sizes, input_, dim_order, strides);
+    TensorImpl out(ScalarType::Float, 2, sizes, output_, dim_order, strides);
     EValue in_value{Tensor(&in)};
     EValue out_value{Tensor(&out)};
     EValue* args[] = {&in_value, &out_value};
@@ -412,6 +416,42 @@ TEST_F(ProfileBackendTest, AFreshThreadCanSwitchProfiles) {
     ASSERT_NO_FATAL_FAILURE(e.check(4, 16));
   }
   EXPECT_EQ(cudaStreamDestroy(caller), cudaSuccess);
+}
+
+// A switch of optimization profile changes the context for every later call, so a call that would need one while
+// its stream captures a CUDA graph is refused before it records anything, and the capture stays valid.
+TEST_F(ProfileBackendTest, ACallThatWouldSwitchProfilesDuringACaptureIsRefused) {
+  Engine e;
+  ASSERT_EQ(e.load(blob_), Error::Ok);
+  auto guard = OptimizationProfileGuard::automatic();
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  ASSERT_EQ(e.run(4, 16, 0.0f, stream), Error::Ok);
+  ASSERT_EQ(e.run(1, 8, 0.0f, stream), Error::Ok);
+  ASSERT_EQ(e.active(), kDecode);
+  void* captured_target = nullptr;
+  ASSERT_EQ(cudaMalloc(&captured_target, 16), cudaSuccess);
+
+  ASSERT_EQ(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal), cudaSuccess);
+  const cudaError_t memset_err = cudaMemsetAsync(captured_target, 0, 16, stream);
+  const Error refused = e.execute(4, 16, stream);
+  cudaGraph_t graph = nullptr;
+  const cudaError_t end_err = cudaStreamEndCapture(stream, &graph);
+  size_t nodes = 0;
+  if (graph != nullptr) {
+    cudaGraphGetNodes(graph, nullptr, &nodes);
+    cudaGraphDestroy(graph);
+  }
+
+  EXPECT_EQ(memset_err, cudaSuccess);
+  EXPECT_EQ(refused, Error::NotSupported) << "execute() did not refuse a profile switch on a capturing stream";
+  EXPECT_EQ(end_err, cudaSuccess) << "the refused run invalidated the capture: " << cudaGetErrorString(end_err);
+  EXPECT_EQ(nodes, 1u) << "the refused run recorded work into the caller's graph";
+  EXPECT_EQ(e.active(), kDecode);
+  EXPECT_EQ(e.run(4, 16, 0.0f, stream), Error::Ok) << "the engine does not switch after the refusal";
+
+  EXPECT_EQ(cudaFree(captured_target), cudaSuccess);
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
 }
 
 // Handles of one shared engine each have their own context, so each keeps its

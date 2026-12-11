@@ -110,9 +110,9 @@ jobs:
       trigger-event: ${{ github.event_name }}
       architecture: ${{ inputs.architecture }}
       use-rtx: ${{ inputs.use-rtx }}
-      # The runtime is a companion of the standard wheel, so ship it in the
-      # same artifact bundle. RTX and PYTHON_ONLY wheels intentionally omit it.
-      build-executorch-runtime: ${{ !inputs.python-only && !inputs.use-rtx }}
+      # Build the matching companion for both standard and RTX wheels so CI
+      # compiles and checks both native delegates. PYTHON_ONLY has no runtime.
+      build-executorch-runtime: ${{ !inputs.python-only }}
       pip-install-torch-extra-args: "--extra-index-url https://pypi.org/simple"
 
   # Suite list from the manifest. Skipped for build-only channels (SBSA).
@@ -161,4 +161,29 @@ jobs:
       fail-on-empty: true
       script: |
         set -euo pipefail
+        if [[ "${{ matrix.suite }}" == "executorch-rtx" ]]; then
+          shopt -s nullglob
+          runtime_wheels=(/opt/torch-tensorrt-builds/torch_tensorrt_executorch_rtx_runtime-*.whl)
+          if [[ ${#runtime_wheels[@]} -ne 1 ]]; then
+            echo "Expected one RTX ExecuTorch companion, found ${#runtime_wheels[@]}" >&2
+            exit 1
+          fi
+          python -m pip install pyyaml 'wheel>=0.40' \
+            --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" \
+            --extra-index-url "https://download.pytorch.org/whl/test/${CU_VERSION}" \
+            -r packaging/executorch_pin.txt
+          python -m pip install --no-deps "${runtime_wheels[0]}"
+          # Fail explicitly if the row cannot exercise the tests' optional dependencies.
+          python - <<'PY'
+        import torch
+        import torch_tensorrt
+        import executorch.exir
+        import torch_tensorrt_executorch_rtx_runtime
+        from executorch.runtime import Runtime
+
+        assert torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx, "Requires the RTX compiler"
+        assert torch.cuda.is_available(), "Requires CUDA"
+        assert Runtime.get().backend_registry.is_available("TensorRTRTXBackend")
+        PY
+        fi
         python -m tests.ci run "${{ matrix.suite }}" --variant "${{ matrix.variant }}"

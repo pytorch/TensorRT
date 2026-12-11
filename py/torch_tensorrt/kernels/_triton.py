@@ -3,18 +3,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import inspect
 import logging
 import operator
+import os
 import re
+import threading
+from collections import Counter
 from collections.abc import Mapping
-from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, NamedTuple, Optional, Tuple
 
 import torch
+from torch_tensorrt.kernels import _common
 
 from packaging.version import InvalidVersion, Version
-from torch_tensorrt.kernels import _common
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -24,46 +28,20 @@ _LOGGER = logging.getLogger(__name__)
 # us that scratch is zero; it only tells us that Triton did not report it, so
 # fail before compilation instead of weakening the launch validation.
 _MIN_TRITON_VERSION = Version("3.5.0")
-
-# Triton element-type spellings -> torch dtypes. This is deliberately a closed
-# set: accepting an unrecognized pointer type would disable the conversion-time
-# dtype guard and let TensorRT reinterpret a tensor's bytes with the wrong ABI.
-_TRITON_TO_TORCH_DTYPE: Dict[str, torch.dtype] = {
-    "fp16": torch.float16,
-    "bf16": torch.bfloat16,
-    "fp32": torch.float32,
-    "i1": torch.bool,
-    "i8": torch.int8,
-    "i32": torch.int32,
-    "i64": torch.int64,
-    "u8": torch.uint8,
-    "fp8e4nv": torch.float8_e4m3fn,
-}
-
-_TRITON_TYPE_NAMES = frozenset(
-    {
-        "fp16",
-        "bf16",
-        "fp32",
-        "fp64",
-        "fp8e4nv",
-        "fp8e5",
-        "i1",
-        "i8",
-        "i16",
-        "i32",
-        "i64",
-        "u8",
-        "u16",
-        "u32",
-        "u64",
-    }
+# The shared memory every CUDA GPU gives a block without an opt-in. TensorRT's
+# AOT plugin launch never opts in, so this is also the plugin limit; above it,
+# the engine builds but fails at enqueue.
+_DEFAULT_BLOCK_SHARED_MEMORY = 48 * 1024
+# Setting this environment variable, to any value, leaves plugin PTX line
+# information as Triton's own setting decides.
+_LINE_INFO_ENV = "TRITON_DISABLE_LINE_INFO"
+# Serializes the process-wide line-information setting; see _without_line_info.
+_LINE_INFO_LOCK = threading.RLock()
+# A TTGIR shared-memory buffer: ``ttg.local_alloc ... -> !ttg.memdesc<2x64x128xf16``.
+_LOCAL_ALLOC_RE = re.compile(
+    r"ttg\.local_alloc\b[^\n]*?->\s*!ttg\.memdesc<((?:\d+x)+)([A-Za-z]\w*)"
 )
-
-# TensorRT's AOT plugin API currently requires every extra kernel argument to be
-# a ``trtp.SymInt32``. Wider integers and floating-point values need a different
-# launch ABI and must not be accepted merely because Triton can compile them.
-_SUPPORTED_AOT_SCALAR_TYPES = frozenset({"i32"})
+_ELEMENT_BITS = {"i1": 8, "f8E4M3FN": 8, "f8E5M2": 8, "bf16": 16, "tf32": 32}
 
 
 class CompiledTritonArtifact(NamedTuple):
@@ -106,80 +84,12 @@ def validate_target(artifact: CompiledTritonArtifact, device: Any = None) -> Non
         )
 
 
-class SignatureParam(NamedTuple):
-    """One entry of a Triton ``signature``, decoded."""
-
-    name: str
-    is_pointer: bool
-    dtype: torch.dtype
-
-
-class SignatureLayout(NamedTuple):
-    """A ``signature`` split along the ``(inputs, extras, outputs)`` convention."""
-
-    inputs: Tuple[SignatureParam, ...]
-    scalars: Tuple[SignatureParam, ...]
-    outputs: Tuple[SignatureParam, ...]
-
-
-def _parse_signature(signature: Dict[str, str]) -> List[SignatureParam]:
-    """Decode each ``signature`` value into pointer-ness and a torch dtype.
-
-    Accepts exactly one ``*`` followed by a supported pointer element type, or
-    the single supported scalar spelling ``i32``. Specialization metadata must
-    be supplied through Triton's compiler APIs, not encoded into this type.
-    """
-    if not isinstance(signature, dict):
-        raise ValueError(
-            "triton_op signature must be an insertion-ordered dict mapping "
-            "parameter names to Triton type strings."
-        )
-
-    params: List[SignatureParam] = []
-    for name, type_str in signature.items():
-        if not isinstance(name, str) or not name:
-            raise ValueError(
-                f"triton_op signature keys must be non-empty strings; got {name!r}."
-            )
-        if not isinstance(type_str, str):
-            raise ValueError(
-                f"triton_op signature parameter '{name}' must use a string type; "
-                f"got {type(type_str).__name__}."
-            )
-        text = type_str.strip()
-        if text.startswith("*"):
-            match = re.fullmatch(r"\*([A-Za-z0-9_]+)", text)
-            if match is None:
-                raise ValueError(
-                    f"triton_op signature parameter '{name}' has malformed pointer "
-                    f"type {type_str!r}; expected exactly '*<dtype>'."
-                )
-            element = match.group(1)
-            dtype = _TRITON_TO_TORCH_DTYPE.get(element)
-            if dtype is None:
-                supported = ", ".join(sorted(_TRITON_TO_TORCH_DTYPE))
-                raise ValueError(
-                    f"triton_op signature parameter '{name}' has unsupported pointer "
-                    f"element type '{element}'. TensorRT-tested types: {supported}."
-                )
-            params.append(SignatureParam(name, True, dtype))
-            continue
-
-        element = text
-        if element not in _SUPPORTED_AOT_SCALAR_TYPES:
-            if element not in _TRITON_TYPE_NAMES:
-                raise ValueError(
-                    f"triton_op signature parameter '{name}' has unsupported scalar "
-                    f"type '{element}'."
-                )
-            supported = ", ".join(sorted(_SUPPORTED_AOT_SCALAR_TYPES))
-            raise ValueError(
-                f"triton_op signature parameter '{name}' uses scalar type "
-                f"'{element}', but TensorRT AOT extra arguments support only "
-                f"trtp.SymInt32 ({supported})."
-            )
-        params.append(SignatureParam(name, False, torch.int32))
-    return params
+# Triton spellings that compile but have no TensorRT AOT launch ABI, so the
+# error can say why they are rejected instead of calling them unknown.
+_TRITON_SCALAR_TYPE_NAMES = frozenset(
+    {"fp16", "bf16", "fp32", "fp64", "fp8e4nv", "fp8e5", "i1", "i8", "i16", "i64"}
+    | {"u8", "u16", "u32", "u64"}
+)
 
 
 def _validate_kernel_parameter_order(
@@ -283,65 +193,19 @@ def _validate_kernel_parameter_order(
 
 
 def analyze_signature(
-    signature: Dict[str, str],
-    arity: Tuple[int, int],
-) -> SignatureLayout:
-    """Split runtime parameters using the Torch schema's input/output counts.
-
-    TensorRT passes ``(input_ptrs..., extra_scalars..., output_ptrs...)``.
-    Reject a different layout before it can bind scalars as device pointers.
-    """
-    if (
-        not isinstance(arity, tuple)
-        or len(arity) != 2
-        or any(
-            isinstance(count, bool) or not isinstance(count, int) or count < 0
-            for count in arity
-        )
-    ):
-        raise ValueError(
-            "triton_op tensor arity must be a pair of non-negative integers."
-        )
-
-    params = _parse_signature(signature)
-    if not params:
-        raise ValueError(
-            "triton_op signature is empty; it must declare the kernel's "
-            "non-constexpr parameters in declaration order."
-        )
-
-    def convention() -> str:
-        order = ", ".join(
-            f"{p.name}={'ptr' if p.is_pointer else 'scalar'}" for p in params
-        )
-        return (
-            f"Expected (input_ptrs..., extra_scalars..., output_ptrs...); got {order}."
-        )
-
-    if not params[0].is_pointer or not params[-1].is_pointer:
-        raise ValueError(
-            f"triton_op signature must begin and end with pointer parameters. "
-            f"{convention()}"
-        )
-
-    num_inputs, num_outputs = arity
-    output_start = len(params) - num_outputs
-    layout = SignatureLayout(
-        inputs=tuple(params[:num_inputs]),
-        scalars=tuple(params[num_inputs:output_start]),
-        outputs=tuple(params[output_start:]),
-    )
-    if (
-        output_start < num_inputs
-        or not all(p.is_pointer for p in layout.inputs + layout.outputs)
-        or any(p.is_pointer for p in layout.scalars)
-    ):
-        raise ValueError(
-            f"triton_op signature must match {num_inputs} tensor input(s), "
-            f"followed by scalar extras and {num_outputs} tensor output(s). "
-            f"{convention()}"
-        )
-    return layout
+    signature: Dict[str, str], arity: Tuple[int, int]
+) -> _common.SignatureLayout:
+    """Split a Triton signature, explaining Triton scalars TensorRT cannot pass."""
+    if isinstance(signature, dict):
+        for name, type_str in signature.items():
+            text = type_str.strip() if isinstance(type_str, str) else None
+            if text in _TRITON_SCALAR_TYPE_NAMES:
+                raise ValueError(
+                    f"triton_op signature parameter '{name}' uses scalar type "
+                    f"'{text}', but TensorRT AOT extra arguments support only "
+                    "trtp.SymInt32 (i32)."
+                )
+    return _common.analyze_signature(signature, arity, frontend="triton_op")
 
 
 def validate_triton_config(
@@ -351,7 +215,7 @@ def validate_triton_config(
     constexprs: Dict[str, Any],
     arity: Tuple[int, int],
     extra_args_fn: Optional[Callable[..., Any]],
-) -> SignatureLayout:
+) -> _common.SignatureLayout:
     """Check a ``triton_op`` registration and return its signature layout.
 
     These checks bind the signature to the Torch schema and Triton declaration.
@@ -386,103 +250,38 @@ def validate_triton_config(
 
 def make_symint32_args(
     op_name: str,
-    scalar_params: Tuple[SignatureParam, ...],
-    values: Optional[Iterable[Any]],
+    scalar_params: Tuple[_common.SignatureParam, ...],
+    values: Any,
 ) -> Any:
-    """Validate and materialize the exact AOT scalar argument list."""
-    import tensorrt.plugin as trtp
-
-    try:
-        materialized = [] if values is None else list(values)
-    except TypeError as exc:
-        raise TypeError(
-            f"triton_op '{op_name}' extra_args_fn must return an iterable of "
-            "scalar values."
-        ) from exc
-    if len(materialized) != len(scalar_params):
-        names = [param.name for param in scalar_params]
-        raise ValueError(
-            f"triton_op '{op_name}' extra_args_fn returned {len(materialized)} "
-            f"value(s), but the signature declares {len(scalar_params)} scalar "
-            f"parameter(s) {names}."
-        )
-
-    for index, (param, value) in enumerate(zip(scalar_params, materialized)):
-        if isinstance(value, bool) or not isinstance(value, (int, trtp.SymInt32)):
-            raise TypeError(
-                f"triton_op '{op_name}' extra_args_fn value {index} for "
-                f"'{param.name}' must be an int or trtp.SymInt32; got "
-                f"{type(value).__name__}."
-            )
-        constant = _common.constant_int(value)
-        if constant is not None and not -(2**31) <= constant < 2**31:
-            raise ValueError(
-                f"triton_op '{op_name}' extra_args_fn value {index} for "
-                f"'{param.name}' is outside the signed i32 range: {constant}."
-            )
-    return _common.pack_symint32_args(materialized, trtp)
+    return _common.make_symint32_args(
+        op_name, scalar_params, values, frontend="triton_op"
+    )
 
 
 def validate_launch_grid(op_name: str, value: Any) -> Tuple[Any, ...]:
-    """Validate and normalize the 1-D to 3-D TensorRT launch grid."""
-    import tensorrt.plugin as trtp
-
-    dims = tuple(value) if isinstance(value, (tuple, list)) else (value,)
-    if not 1 <= len(dims) <= 3:
-        raise ValueError(
-            f"triton_op '{op_name}' grid returned {len(dims)} dimension(s); "
-            "TensorRT launches accept 1 to 3 (grid_x, grid_y, grid_z)."
-        )
-
-    symbolic_types = tuple(
-        cls
-        for cls in (getattr(trtp, "SymInt32", None), getattr(trtp, "ShapeExpr", None))
-        if isinstance(cls, type)
-    )
-    for index, dim in enumerate(dims):
-        if isinstance(dim, bool) or not isinstance(dim, (int, *symbolic_types)):
-            raise TypeError(
-                f"triton_op '{op_name}' grid dimension {index} must be an int or "
-                f"TensorRT symbolic integer; got {type(dim).__name__}."
-            )
-        constant = _common.constant_int(dim)
-        limit = 2**31 - 1 if index == 0 else 65535
-        if constant is not None and not 1 <= constant <= limit:
-            raise ValueError(
-                f"triton_op '{op_name}' grid dimension {index} must be between "
-                f"1 and {limit}; got {constant}."
-            )
-    return dims
+    return _common.validate_launch_grid(op_name, value, frontend="triton_op")
 
 
 def make_dtype_capability_validator(
     op_name: str,
-    layout: SignatureLayout,
+    layout: _common.SignatureLayout,
     user_validator: Optional[Callable[..., bool]] = None,
     *,
     artifact: Optional[CompiledTritonArtifact] = None,
 ) -> Callable[..., bool]:
     """Check tensor dtypes before enforcing Triton's compiled device target."""
-    validate_dtypes = _common.make_dtype_capability_validator(
+    return _common.make_dtype_capability_validator(
         op_name,
         "Triton",
         [param.dtype for param in layout.inputs],
         [param.dtype for param in layout.outputs],
         user_validator,
+        target_validator=(
+            None
+            if artifact is None
+            else lambda device: validate_target(artifact, device)
+        ),
     )
-    if artifact is None:
-        return validate_dtypes
-
-    def _validator(node: Any, settings: Any = None) -> bool:
-        if not validate_dtypes(node, settings):
-            return False
-        device = getattr(getattr(settings, "device", None), "gpu_id", None)
-        validate_target(
-            artifact, device if device is not None and device >= 0 else None
-        )
-        return True
-
-    return _validator
 
 
 @functools.lru_cache(maxsize=1)
@@ -593,6 +392,75 @@ def _triton_import() -> Any:
     return triton
 
 
+@contextlib.contextmanager
+def _without_line_info(triton: Any) -> Iterator[None]:
+    """Compile plugin PTX without source line information.
+
+    TensorRT 11.0 loads a plugin's PTX again on every enqueue, so smaller PTX
+    costs less host time per call. Triton reads the setting from the
+    ``TRITON_DISABLE_LINE_INFO`` environment variable and keys its cache on
+    that variable, so the scoped change cannot reuse or pollute the cache
+    entries of other compilations. An explicit setting, the variable or
+    ``triton.knobs.compilation.disable_line_info``, is left in charge.
+
+    The environment is process-wide: while the scope is open, a Triton
+    compilation in any other thread, such as one that Inductor or a JIT
+    launch starts, also omits line information. Scopes hold a lock for their
+    whole duration, and each removes on exit only the variable it set, and
+    only while it still holds the value the scope gave it. Changes that other
+    threads make meanwhile to other Triton settings therefore survive, which
+    ``triton.knobs.compilation.scope()`` would undo: it restores every
+    compilation knob and environment variable it covers.
+    """
+    with _LINE_INFO_LOCK:
+        compilation = getattr(getattr(triton, "knobs", None), "compilation", None)
+        if _LINE_INFO_ENV in os.environ or "disable_line_info" in getattr(
+            compilation, "__dict__", {}
+        ):
+            yield
+            return
+        os.environ[_LINE_INFO_ENV] = "1"
+        try:
+            yield
+        finally:
+            if os.environ.get(_LINE_INFO_ENV) == "1":
+                del os.environ[_LINE_INFO_ENV]
+
+
+def _divisibility_attrs(
+    kernel: Any,
+    signature: Dict[str, str],
+    pointer_alignment: Optional[int],
+    divisible_by_16: Tuple[str, ...],
+) -> Dict[Tuple[int, ...], Any]:
+    """``tt.divisibility=16`` hints, as Triton's JIT derives them at launch.
+
+    Pointers get the hint only with a ``pointer_alignment`` of 16 or more, the
+    only pointer alignment Triton specializes: TensorRT can pass a plugin a
+    view at an odd offset of a fused buffer. Named i32 arguments get it
+    because the caller knows their values.
+    """
+    unknown = [
+        name
+        for name in divisible_by_16
+        if not isinstance(signature.get(name), str) or signature[name].strip() != "i32"
+    ]
+    if unknown:
+        raise ValueError(
+            f"divisible_by_16 names {unknown}, which are not i32 signature entries."
+        )
+    aligned = pointer_alignment is not None and pointer_alignment >= 16
+    hinted = [
+        name
+        for name, type_str in signature.items()
+        if (aligned and type_str.strip().startswith("*")) or name in divisible_by_16
+    ]
+    return {
+        (list(kernel.arg_names).index(name),): [["tt.divisibility", 16]]
+        for name in hinted
+    }
+
+
 def _compile_within_driver_isa(
     triton: Any,
     kernel: Any,
@@ -600,6 +468,7 @@ def _compile_within_driver_isa(
     constexprs: Dict[str, Any],
     options: Dict[str, Any],
     target: Any,
+    attrs: Optional[Dict[Tuple[int, ...], Any]] = None,
 ) -> Any:
     """Compile ``kernel``, holding the PTX ISA to what the driver can load.
 
@@ -610,7 +479,8 @@ def _compile_within_driver_isa(
     with nothing in the message pointing at the ISA.
 
     The cap only ever lowers the ISA: a ``ptx_version`` above what the bundled
-    ``ptxas`` can assemble fails the compile outright.
+    ``ptxas`` can assemble fails the compile outright. ``attrs`` are ASTSource
+    argument attributes such as divisibility hints.
     """
 
     def _compile(ptx_version: Optional[int] = None) -> Any:
@@ -618,11 +488,13 @@ def _compile_within_driver_isa(
             fn=kernel,
             signature=dict(signature),
             constexprs=dict(constexprs),
+            attrs=dict(attrs) if attrs else None,
         )
         opts = dict(options)
         if ptx_version is not None:
             opts["ptx_version"] = ptx_version
-        return triton.compile(src, target=target, options=opts or None)
+        with _without_line_info(triton):
+            return triton.compile(src, target=target, options=opts or None)
 
     driver_max = _driver_max_ptx_version()
     if driver_max is None:
@@ -815,11 +687,17 @@ def compile_triton_to_ptx(
     constexprs: Dict[str, Any],
     num_warps: Optional[int] = None,
     num_stages: Optional[int] = None,
+    *,
+    pointer_alignment: Optional[int] = None,
+    divisible_by_16: Tuple[str, ...] = (),
 ) -> CompiledTritonArtifact:
     """Compile a ``@triton.jit`` kernel to PTX ahead of time.
 
     This mirrors what ``examples/dynamo/aot_plugin.py`` does by hand inside its
     ``@trtp.aot_impl`` body, but performs it once so callers don't have to.
+    The PTX carries no source line information, which keeps the per-enqueue
+    module load in TensorRT short; set ``TRITON_DISABLE_LINE_INFO`` or
+    ``triton.knobs.compilation.disable_line_info`` to decide this yourself.
 
     Args:
         kernel: the ``@triton.jit`` kernel function.
@@ -833,11 +711,41 @@ def compile_triton_to_ptx(
             Triton's own choice. Also sets the launch's threads-per-block.
         num_stages: software pipelining depth, forwarded to ``triton.compile``.
             Defaults to Triton's own choice.
+        pointer_alignment: byte alignment, a power of two, that every pointer
+            argument may be assumed to have; ``None`` assumes only element
+            alignment. 16 or more compiles the pointers as 16-byte aligned, as
+            Triton's JIT specializes aligned tensors, so loads and stores can
+            be vectorized; the launch must then never pass a pointer at a
+            smaller alignment. Triton specializes no smaller alignment.
+        divisible_by_16: names of ``i32`` arguments whose launch values are
+            multiples of 16.
 
     Returns:
         An immutable artifact containing unmodified PTX, the entry symbol,
         launch metadata, GPU target, and PTX ISA version.
     """
+    return _compile_triton(
+        kernel,
+        signature,
+        constexprs,
+        num_warps,
+        num_stages,
+        pointer_alignment=pointer_alignment,
+        divisible_by_16=divisible_by_16,
+    )[1]
+
+
+def _compile_triton(
+    kernel: Any,
+    signature: Dict[str, str],
+    constexprs: Dict[str, Any],
+    num_warps: Optional[int] = None,
+    num_stages: Optional[int] = None,
+    *,
+    pointer_alignment: Optional[int] = None,
+    divisible_by_16: Tuple[str, ...] = (),
+) -> Tuple[Any, CompiledTritonArtifact]:
+    """``compile_triton_to_ptx``, also returning Triton's compiled kernel."""
     validate_compile_options(num_warps, num_stages)
     triton = _triton_import()
     target = triton.runtime.driver.active.get_current_target()
@@ -854,8 +762,11 @@ def compile_triton_to_ptx(
     if num_stages is not None:
         options["num_stages"] = num_stages
 
+    attrs = _divisibility_attrs(
+        kernel, signature, pointer_alignment, tuple(divisible_by_16)
+    )
     compiled = _compile_within_driver_isa(
-        triton, kernel, signature, constexprs, options, target
+        triton, kernel, signature, constexprs, options, target, attrs
     )
     # Read back from metadata rather than trusting the request: Triton clamps
     # num_warps to what the kernel can actually use.
@@ -876,7 +787,7 @@ def compile_triton_to_ptx(
         compiled_warps,
         shared_mem,
     )
-    return CompiledTritonArtifact(
+    return compiled, CompiledTritonArtifact(
         ptx_bytes,
         kernel_name,
         compiled_warps,
@@ -884,3 +795,146 @@ def compile_triton_to_ptx(
         target,
         _parse_ptx_version(ptx),
     )
+
+
+def plugin_shared_memory_limit(device: Any = None) -> int:
+    """Shared memory a TensorRT AOT plugin launch can give one block, in bytes.
+
+    TensorRT 11.0 does not opt plugin kernels into more than the device's
+    default per-block amount, unlike Triton's own launcher.
+    """
+    if device is None:
+        device = torch.cuda.current_device()
+    return int(torch.cuda.get_device_properties(device).shared_memory_per_block)
+
+
+def check_plugin_shared_memory(
+    op_name: str, artifact: CompiledTritonArtifact, device: Any = None
+) -> None:
+    """Reject a kernel whose shared memory a plugin launch cannot provide.
+
+    Such a kernel registers, and its engine builds, but every enqueue fails.
+    """
+    if artifact.shared_mem <= _DEFAULT_BLOCK_SHARED_MEMORY:
+        return
+    limit = plugin_shared_memory_limit(device)
+    if artifact.shared_mem > limit:
+        raise ValueError(
+            f"triton_op '{op_name}' kernel '{artifact.kernel_name}' needs "
+            f"{artifact.shared_mem} bytes of shared memory, but a TensorRT plugin "
+            f"launch provides at most {limit}: TensorRT does not opt plugins into "
+            "more, so the engine would fail at enqueue. Use smaller tiles or "
+            "num_stages=1."
+        )
+
+
+def shared_memory_allocations(compiled: Any, limit: int = 4) -> Tuple[str, ...]:
+    """Describe the largest explicit shared-memory buffers of a compilation.
+
+    Reads ``ttg.local_alloc`` results from the TTGIR, such as
+    ``"7 x 64x128xf32 (32768 B each)"``. Scratch for layout conversions and
+    reductions is assigned later and is not listed. Returns nothing when the
+    IR is unavailable or its format changed.
+    """
+    asm = getattr(compiled, "asm", None)
+    ttgir = asm.get("ttgir") if isinstance(asm, Mapping) else None
+    if not isinstance(ttgir, str):
+        return ()
+    sizes: Counter[tuple[str, int]] = Counter()
+    for shape, element in _LOCAL_ALLOC_RE.findall(ttgir):
+        bits = _ELEMENT_BITS.get(element)
+        if bits is None:
+            match = re.fullmatch(r"[a-z]+(\d+)", element)
+            if match is None:
+                continue
+            bits = max(8, int(match.group(1)))
+        count = 1
+        for extent in shape.rstrip("x").split("x"):
+            count *= int(extent)
+        sizes[(f"{shape}{element}", count * bits // 8)] += 1
+    ranked = sorted(sizes.items(), key=lambda item: -item[0][1] * item[1])
+    return tuple(
+        f"{number} x {kind} ({size} B{' each' if number > 1 else ''})"
+        for (kind, size), number in ranked[:limit]
+    )
+
+
+def specialization_compiler(
+    op_name: str,
+    kernel: Any,
+    signature: Dict[str, str],
+    constexprs: Dict[str, Any],
+    artifact: CompiledTritonArtifact,
+    *,
+    num_warps: Optional[int],
+    num_stages: Optional[int],
+    pointer_alignment: Optional[int],
+) -> Callable[[Tuple[str, ...]], Optional[CompiledTritonArtifact]]:
+    """Compile, once per set of names, the kernel with those i32 extras hinted.
+
+    A specialization that fails to compile, renames its entry or needs more
+    shared memory than a plugin launch provides is not used.
+    """
+    compiled: Dict[Tuple[str, ...], Optional[CompiledTritonArtifact]] = {}
+
+    def compile_specialized(names: Tuple[str, ...]) -> Optional[CompiledTritonArtifact]:
+        if names not in compiled:
+            try:
+                candidate: Optional[CompiledTritonArtifact] = compile_triton_to_ptx(
+                    kernel,
+                    signature,
+                    constexprs,
+                    num_warps=num_warps,
+                    num_stages=num_stages,
+                    pointer_alignment=pointer_alignment,
+                    divisible_by_16=names,
+                )
+                assert candidate is not None
+                check_plugin_shared_memory(op_name, candidate)
+                if candidate.kernel_name != artifact.kernel_name:
+                    candidate = None
+            except Exception as exc:
+                _LOGGER.debug(
+                    "triton_op '%s' keeps its registered PTX; specializing on %s "
+                    "failed: %s",
+                    op_name,
+                    names,
+                    exc,
+                )
+                candidate = None
+            compiled[names] = candidate
+        return compiled[names]
+
+    return compile_specialized
+
+
+def specialize_on_constant_extras(
+    aot_fn: Callable[..., Any],
+    layout: _common.SignatureLayout,
+    compile_specialized: Callable[[Tuple[str, ...]], Optional[CompiledTritonArtifact]],
+) -> Callable[..., Any]:
+    """Launch PTX specialized on i32 extras that the engine build fixes.
+
+    When the shapes an extra derives from are static, its value is a constant
+    at engine build time. Constants divisible by 16 then get the hint Triton's
+    JIT would give them, which together with aligned pointers lets loads
+    vectorize. ``compile_specialized`` returns the artifact for those names,
+    or None to keep the registered PTX.
+    """
+
+    def specialized(inputs: Any, outputs: Any, tactic: int) -> Any:
+        launch, extras = aot_fn(inputs, outputs, tactic)
+        names = tuple(
+            param.name
+            for param, value in zip(layout.scalars, extras)
+            if (constant := _common.constant_int(value)) is not None
+            and constant % 16 == 0
+        )
+        artifact = compile_specialized(names) if names else None
+        if artifact is None:
+            return launch, extras
+        launch.block_x = artifact.num_warps * 32
+        launch.shared_mem = artifact.shared_mem
+        return launch, extras, (artifact.kernel_name, artifact.ptx.decode("utf-8"))
+
+    return specialized

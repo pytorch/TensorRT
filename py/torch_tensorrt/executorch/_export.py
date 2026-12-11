@@ -81,6 +81,7 @@ def _prepare_graph_module(
     kwarg_inputs: Mapping[str, Any] | None,
     dynamic_shapes: Any | None,
     retrace: bool,
+    share_tensors: bool = False,
 ) -> ExportedProgram:
     from torch_tensorrt.dynamo._defaults import default_device
     from torch_tensorrt.dynamo._exporter import export as export_graph_module
@@ -122,6 +123,7 @@ def _prepare_graph_module(
         kwarg_inputs=torch_keyword_arguments,
         dynamic_shapes=dynamic_shapes,
         use_legacy_exporter=not retrace,
+        share_tensors=share_tensors,
     )
 
 
@@ -155,6 +157,7 @@ def _prepare_programs(
     kwarg_inputs: Mapping[str, Any] | None,
     dynamic_shapes: Any | None,
     retrace: bool | None,
+    share_tensors: bool = False,
 ) -> tuple[ExportedProgram | dict[str, ExportedProgram], tuple[str, ...]]:
     """Normalize the source into the programs to export and their method names.
 
@@ -183,6 +186,7 @@ def _prepare_programs(
             kwarg_inputs=kwarg_inputs,
             dynamic_shapes=dynamic_shapes,
             retrace=False if retrace is None else retrace,
+            share_tensors=share_tensors,
         )
         return program, ("forward",)
 
@@ -593,7 +597,8 @@ def export(
             update discarded. ``torch_tensorrt.save(output_format="executorch",
             zero_copy_kv=True)`` owns both steps and needs only the one flag.
         generate_etrecord (bool): Ask ExecuTorch for an ETRecord for later debugging.
-            This copies the whole program, engines included.
+            This copies the whole program, engines included. Saving the record does not
+            work for a program with TensorRT engines: it raises a ``SerializeError``.
         weight_streaming_budget_per_engine (Optional[int]): Bytes of engine weights that
             may stay resident in GPU memory, with the rest streamed from host memory.
             It applies to **each** TensorRT engine separately, not as a total for the
@@ -608,9 +613,10 @@ def export(
             program total split proportionally across engines.
         use_cuda_graphs (Optional[bool]): Bake CUDA graph replay on (True) or off
             (False) into every method's TensorRT compile specs. None leaves the choice
-            unset so the runtime default applies. A load-time option overrides this
-            value. Non-booleans and raw ``CompileSpec("use_cuda_graphs", ...)`` entries
-            are rejected; use this keyword instead.
+            unset so the runtime default applies. A load option, or a process option
+            set to False, overrides this value. Non-booleans and raw
+            ``CompileSpec("use_cuda_graphs", ...)`` entries are rejected; use this
+            keyword instead.
         external_engine_data (Optional[str]): Write every TensorRT engine to an
             ExecuTorch data file named ``<external_engine_data>.ptd`` instead of into
             the ``.pte``, which then holds only a key per engine. Pass the name without
@@ -669,6 +675,14 @@ def export(
         kwarg_inputs=kwarg_inputs,
         dynamic_shapes=dynamic_shapes,
         retrace=retrace,
+        # A GraphModule's program is discarded after lowering, so it can share the
+        # module's tensors, unless a caller's partitioner lowers them: its backend may
+        # free what it lowers, as CudaBackend's low_memory_mode does.
+        share_tensors=not (
+            any(partitioners.values())
+            if isinstance(partitioners, Mapping)
+            else partitioners
+        ),
     )
     program_map = {"forward": programs} if not isinstance(programs, dict) else programs
     copyback_by_method = _copyback_buffers_by_method(source, method_names)

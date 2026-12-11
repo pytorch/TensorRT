@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import logging
+import operator
 from dataclasses import dataclass
 from typing import Collection, Dict, List, Optional, Tuple
 
@@ -24,17 +25,23 @@ from torch_tensorrt.dynamo._defaults import (
     MIN_BLOCK_SIZE,
     REQUIRE_FULL_COMPILATION,
 )
+from torch_tensorrt.dynamo.conversion import impl
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     DYNAMO_CONVERTERS as CONVERTERS,
 )
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     ConverterRegistry,
 )
+from torch_tensorrt.dynamo.conversion.converter_utils import (
+    makes_uint8_tensor,
+    reads_int8_or_int16_sum,
+)
 
 logger = logging.getLogger(__name__)
 
 NON_COMPUTE_NODES = {"torch.ops.aten.view", "_operator.getitem"}
 NON_ACC_BACKEND_NAME = "None"
+TRT_BACKEND_NAME = "tensorrt"
 
 
 @compatibility(is_backward_compatible=False)
@@ -64,6 +71,7 @@ class BackendOpSupportTester(ops.OperatorSupportBase):  # type: ignore
         # a random or in-place op was refused. Record those here so require_full_compilation
         # can reject them.
         self.fallback_operators: Dict[str, int] = {}
+        self._int8_or_int16_sums: Dict[torch.fx.Node, bool] = {}
         self.torch_executed_ops = torch_executed_ops
         # Map of backend names to sets of supported operators
         self.backend_support_map = backend_support_map
@@ -74,6 +82,10 @@ class BackendOpSupportTester(ops.OperatorSupportBase):  # type: ignore
         self, submodules: Dict[str, torch.nn.Module], node: torch.fx.Node
     ) -> Tuple[bool, str]:
         node_name = ConverterRegistry.qualified_name_or_str(node.target)
+        # A dequantize goes to TensorRT only with its quantize: TensorRT-RTX cannot take int8
+        # values from another block as an input. The rule holds on every build, for
+        # simplicity. Nodes are placed in graph order, so the quantize already has its backend.
+        quantize = impl.quantize.quantize_read_by(node)
 
         for i, backend_name in enumerate(self.backend_priority):
             supported_ops = self.backend_support_map.get(backend_name, set())
@@ -83,6 +95,20 @@ class BackendOpSupportTester(ops.OperatorSupportBase):  # type: ignore
 
             if (
                 (node_name in supported_ops or node.op == "get_attr")
+                # The converters build a TensorRT block, so a node whose converter
+                # validator refuses it, that would make a uint8 tensor inside it, or
+                # that reads an int8 or int16 sum, has to go to another backend.
+                and (
+                    backend_name != TRT_BACKEND_NAME
+                    or node.op == "get_attr"
+                    or (
+                        node in CONVERTERS
+                        and not makes_uint8_tensor(node)
+                        and not reads_int8_or_int16_sum(node, self._int8_or_int16_sums)
+                        and getattr(quantize, "backend", TRT_BACKEND_NAME)
+                        == TRT_BACKEND_NAME
+                    )
+                )
                 and node_name not in self.torch_executed_ops
                 and node.target not in self.torch_executed_ops
             ):
@@ -327,7 +353,20 @@ class HierarchicalAdjacencyPartitioner(_SplitterBase):  # type: ignore
         while current_cpu_nodes or current_acc_nodes:
             # Find the first node that should belong to the current subgraph and has all dependencies resolved
             current_nodes = current_acc_nodes if acc_subgraph else current_cpu_nodes
+            # Prefer a node of the current backend, so that a node joins its producer's block
+            # whenever it can, rather than when the set order happens to pick it first. A
+            # dequantize must join its quantize's block (see BackendOpSupportTester).
+            backend = (
+                current_subgraph_nodes[-1].backend if current_subgraph_nodes else None
+            )
             node = next(
+                (
+                    n
+                    for n in current_nodes
+                    if n.backend == backend and self.deps[n] <= visited_nodes
+                ),
+                None,
+            ) or next(
                 (n for n in current_nodes if self.deps[n] <= visited_nodes),
                 None,
             )
@@ -518,7 +557,10 @@ class FxNetAccNodesFinder:
             # Group non-compute nodes with previous compute nodes
             if ConverterRegistry.qualified_name_or_str(n.target) in NON_COMPUTE_NODES:
                 n.backend = backend
-                if backend != NON_ACC_BACKEND_NAME:
+                # A getitem reads a tuple, which cannot cross into another block.
+                if n.target is operator.getitem:
+                    n.backend = getattr(n.args[0], "backend", backend)
+                if n.backend != NON_ACC_BACKEND_NAME:
                     self.acc_nodes.add(n)
                 continue
 
@@ -559,7 +601,10 @@ def hierarchical_adjacency_partition(
     Args:
         gm: FX GraphModule to partition
         min_block_size: Minimum number of operators per TRT-Engine Block
-        backend_support_map: Dictionary mapping backend names to sets of supported operators
+        backend_support_map: Dictionary mapping backend names to sets of supported operators.
+            A node goes to the "tensorrt" backend only if a converter also accepts it, under
+            the settings last given to DYNAMO_CONVERTERS.set_compilation_settings, so set the
+            settings you will convert with before partitioning.
         backend_priority: Ordered list of backend names, from highest to lowest priority
         require_full_compilation: Require that all computational operators be run in TRT
         skip_fusion: Skip fusions found by FxNetAccFusionsFinder
@@ -574,13 +619,13 @@ def hierarchical_adjacency_partition(
     # Default backend support map if none provided
     if backend_support_map is None:
         backend_support_map = {
-            "tensorrt": CONVERTERS.keys(),
+            TRT_BACKEND_NAME: CONVERTERS.keys(),
             "inductor": set(),
         }
 
     # Default backend priority if none provided
     if backend_priority is None:
-        backend_priority = ["tensorrt", "inductor"]
+        backend_priority = [TRT_BACKEND_NAME, "inductor"]
 
     # Construct BackendOpSupportTester
     supported_ops = BackendOpSupportTester(

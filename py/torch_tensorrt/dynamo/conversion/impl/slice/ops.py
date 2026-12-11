@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import math
+import operator
 import sys
-from typing import Optional, Sequence, Union
+from typing import Any, Optional, Sequence, Union
 
 import numpy as np
 import tensorrt as trt
@@ -47,6 +48,7 @@ def slice_op(  # TODO: This should be slice not whatever is in base
     start: Optional[Union[int, TRTTensor]],
     stop: Optional[Union[int, TRTTensor]],
     step: int,
+    output_shape: Optional[Shape] = None,
 ) -> TRTTensor:
     # check if dim is same as dynamic shape dimension
     # this is required when stop is ITensor
@@ -154,11 +156,14 @@ def slice_op(  # TODO: This should be slice not whatever is in base
 
     stride_slice = [1] * len(input.shape)
     stride_slice[dim] = step
-    output_shape = list(input.shape)
+    input_shape = list(input.shape)
 
     if input.shape[dim] != -1 and isinstance(start, int) and isinstance(stop, int):
-        start = get_positive_dim(start, input.shape[dim])
-        stop = get_positive_dim(stop, input.shape[dim])
+        # Clamp out-of-range bounds like Python slicing instead of wrapping them
+        # like a dimension index: x[-15:] on a size-10 dim is the whole dim.
+        dim_size = input.shape[dim]
+        start = max(start + dim_size, 0) if start < 0 else min(start, dim_size)
+        stop = max(stop + dim_size, 0) if stop < 0 else min(stop, dim_size)
         start_slice[dim] = start
     else:
         # the start and stop or None is dynamic along dim or or start or stop is an ITensor
@@ -173,8 +178,21 @@ def slice_op(  # TODO: This should be slice not whatever is in base
         ):
             # special assignments for dynamic cases
             if isinstance(start, int) and start < 0:
-                start_slice = input.shape
-                start_slice[dim] = -1 * start
+                # Count from the end, clamped at 0 like Python: the axis can be
+                # shorter than -start (a sliding window longer than the sequence)
+                dim_size = get_shape(
+                    ctx, target, source_ir, name + "_start_dim_size", input, dim
+                )
+                start_slice[dim] = impl.elementwise.max(
+                    ctx,
+                    target,
+                    source_ir,
+                    name + "_start_from_end",
+                    impl.elementwise.add(
+                        ctx, target, source_ir, name + "_start_plus", dim_size, start
+                    ),
+                    0,
+                )
             if (isinstance(stop, int) and stop < 0) or stop_dynamic_None:
                 stop_slice = [0] * len(input.shape)
                 stop_slice[dim] = -1 * stop
@@ -208,24 +226,11 @@ def slice_op(  # TODO: This should be slice not whatever is in base
                 cast_dtype=trt.int32,
             )
 
-            if isinstance(start, int) and start < 0:
-                shape = get_shape_with_dynamic_shape(
-                    ctx, target, source_ir, name, output_shape, input
-                )
-                start_slice_tensor = convert_binary_elementwise(
-                    ctx,
-                    target,
-                    source_ir,
-                    name + "_sub_start",
-                    trt.ElementWiseOperation.SUB,
-                    shape,
-                    start_slice_tensor,
-                )
             if isinstance(stop, int) and (
                 (stop < 0) or stop_dynamic_None or stop == sys.maxsize
             ):
                 shape = get_shape_with_dynamic_shape(
-                    ctx, target, source_ir, name, output_shape, input
+                    ctx, target, source_ir, name, input_shape, input
                 )
                 stop_slice_tensor = convert_binary_elementwise(
                     ctx,
@@ -264,6 +269,37 @@ def slice_op(  # TODO: This should be slice not whatever is in base
                 output_shape_tensor_neg,
                 -1,
             )
+            if output_shape is not None and any(
+                size != DYNAMIC_DIM for size in output_shape
+            ):
+                # Runtime bound arithmetic can obscure constant extents such as
+                # min(1, n + 12) == 1 or (n + 12) - n == 12. Preserve the sizes
+                # proven by export, while retaining runtime values for symbols.
+                output_shape_tensor = cat(
+                    ctx,
+                    target,
+                    source_ir,
+                    name + "_output_shape",
+                    tuple(
+                        (
+                            np.array([size], dtype=np.int32)
+                            if size != DYNAMIC_DIM
+                            else slice(
+                                ctx,
+                                target,
+                                source_ir,
+                                name + f"_output_dim_{i}",
+                                output_shape_tensor,
+                                (i,),
+                                (1,),
+                                (1,),
+                            )
+                        )
+                        for i, size in enumerate(output_shape)
+                    ),
+                    0,
+                    cast_dtype=trt.int32,
+                )
             layer = ctx.net.add_slice(
                 input, start=trt.Dims(), shape=trt.Dims(), stride=trt.Dims()
             )
@@ -272,9 +308,9 @@ def slice_op(  # TODO: This should be slice not whatever is in base
             layer.set_input(3, stride_slice_tensor)
             return layer.get_output(0)
 
-    output_shape[dim] = math.ceil((stop - start) / step)
+    input_shape[dim] = max(math.ceil((stop - start) / step), 0)
     return slice(
-        ctx, target, source_ir, name, input, start_slice, output_shape, stride_slice
+        ctx, target, source_ir, name, input, start_slice, input_shape, stride_slice
     )
 
 
@@ -307,6 +343,14 @@ def expand(
     # After the above padding, the shape and tensor rank must be equal
     assert len(input_t.shape) == shape_rank
 
+    # PyTorch only expands a dim larger than 1 to its own size, so a runtime
+    # target there must equal the static input dim. Keep the dim instead of
+    # broadcasting its first element.
+    shape = [
+        i if isinstance(o, TRTTensor) and i not in (1, DYNAMIC_DIM) else o
+        for i, o in zip(input_t.shape, shape)
+    ]
+
     # Configure the start, strides and output shape tensors
     start = tuple([0] * shape_rank)
 
@@ -314,7 +358,7 @@ def expand(
     # stride should be 1 for all non-broadcasted dims
     stride = []
     input_tensor_shape = tuple(input_t.shape)
-    for i, o in zip(input_tensor_shape, shape):
+    for k, (i, o) in enumerate(zip(input_tensor_shape, shape)):
         # If input dim and target shape dim are static, broadcast if they are not equal
         # If input dim is known and target shape dim is dynamic we treat it as a broadcasted dim
         if (
@@ -326,6 +370,15 @@ def expand(
             stride.append(int(i == o))
         elif isinstance(i, int) and i != DYNAMIC_DIM and isinstance(o, TRTTensor):
             stride.append(0)
+        elif i == DYNAMIC_DIM and (isinstance(o, TRTTensor) or o != DYNAMIC_DIM):
+            # A runtime dim is either 1, and broadcasts, or already the target size.
+            size = get_shape(
+                ctx, target, source_ir, f"{name}_stride_dim{k}", input_t, k
+            )
+            is_full = impl.elementwise.gt(
+                ctx, target, source_ir, f"{name}_stride_gt{k}", size, 1
+            )
+            stride.append(cast_trt_tensor(ctx, is_full, trt.int32, f"{name}_stride{k}"))
         else:
             # No broadcasting is happening. The output should have the same size as input at this dimension.
             stride.append(1)
@@ -343,7 +396,7 @@ def expand(
 
     target_shape_t = target_shape
     # Handle dynamic shapes case where shape has dynamic dimension
-    if any(isinstance(ele, TRTTensor) for ele in target_shape_t):
+    if any(isinstance(ele, TRTTensor) for ele in (*target_shape_t, *stride)):
         target_shape_t = cat(
             ctx,
             target,
@@ -489,6 +542,11 @@ def cumsum(
     dim: int,
     dtype: Optional[torch.dtype] = None,
 ) -> TRTTensor:
+    if len(input.shape) == 0:
+        # Neither path takes a 0-d input, so sum it as shape (1,) and drop that dim again.
+        input = impl.shuffle.reshape(ctx, target, source_ir, f"{name}_1d", input, (1,))
+        result = cumsum(ctx, target, source_ir, name, input, 0, dtype)
+        return impl.shuffle.reshape(ctx, target, source_ir, f"{name}_0d", result, ())
     if not is_tensorrt_version_supported("10.8.0"):
         # No cumulative layer before this version, so build it out of a loop.
         return _cumsum_with_loop(ctx, target, source_ir, name, input, dim, dtype)
@@ -635,6 +693,9 @@ def flip(
     input: TRTTensor,
     dims: Sequence[int],
 ) -> TRTTensor:
+    # A 0-d tensor has nothing to flip.
+    if len(input.shape) == 0:
+        return input
     start_slice = []
     output_shape = list(input.shape)
     stride_slice = []
@@ -750,6 +811,45 @@ def diagonal(
     return diagonal_output
 
 
+# A graph that torch.fx.symbolic_trace makes has these for x * 2 and the like, and
+# they make a new tensor.
+_ARITHMETIC_OPERATORS = (
+    operator.add,
+    operator.sub,
+    operator.mul,
+    operator.truediv,
+    operator.floordiv,
+    operator.mod,
+    operator.pow,
+    operator.neg,
+)
+
+
+def has_storage_of_its_own(node: Any) -> bool:
+    """Whether the storage of the 0-d value of ``node`` holds that value only."""
+    # A 0-d value that a view op makes, such as x[1], is part of a larger tensor, and
+    # as_strided reads the storage of that tensor, which the converter does not have. A
+    # 0-d value that an op computes, such as x[1] * 2, has a storage of its own, and so
+    # does a view of it, such as (x[1] * 2).unsqueeze(0).squeeze(0).
+    viewed = False
+    while (
+        isinstance(node, torch.fx.Node)
+        and isinstance(node.target, torch._ops.OpOverload)
+        and any(r.alias_info is not None for r in node.target._schema.returns)
+    ):
+        node, viewed = node.args[0], True
+    if not (
+        isinstance(node, torch.fx.Node)
+        and (
+            node.target in _ARITHMETIC_OPERATORS
+            or isinstance(node.target, torch._ops.OpOverload)
+        )
+    ):
+        return False
+    value = node.meta.get("val")
+    return not viewed or (isinstance(value, torch.Tensor) and value.numel() == 1)
+
+
 def as_strided(
     ctx: ConversionContext,
     target: Target,
@@ -760,6 +860,15 @@ def as_strided(
     stride: Sequence[int],
     storage_offset: Optional[int],
 ) -> TRTTensor:
+    if len(input.shape) == 0:
+        if ctx.current_node is None or not has_storage_of_its_own(
+            ctx.current_node.args[0]
+        ):
+            raise RuntimeError(
+                f"{name}: as_strided of a 0-dim tensor is not supported, because the "
+                "tensor can be a view of a larger tensor whose storage as_strided reads."
+            )
+        input = impl.shuffle.reshape(ctx, target, source_ir, f"{name}_1d", input, (1,))
     # Ensure storage_offset is an integer before passing to nested
     if storage_offset is None:
         storage_offset = 0

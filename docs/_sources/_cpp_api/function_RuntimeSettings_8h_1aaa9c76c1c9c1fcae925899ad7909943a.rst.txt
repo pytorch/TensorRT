@@ -1,0 +1,14 @@
+.. _exhale_function_RuntimeSettings_8h_1aaa9c76c1c9c1fcae925899ad7909943a:
+
+Function torch_tensorrt::core::runtime::operator<<(std::ostream&, RuntimeSettings const&)
+=========================================================================================
+
+- Defined in :ref:`file_core_runtime_RuntimeSettings.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::operator<<(std::ostream&, RuntimeSettings const&)
+   :project: Torch-TensorRT

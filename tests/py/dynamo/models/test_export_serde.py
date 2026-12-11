@@ -22,7 +22,7 @@ if importlib.util.find_spec("torchvision"):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_base_full_compile(ir, tmpdir):
+def test_base_full_compile(tmpdir):
     """
     This tests export serde functionality on a base model
     which is fully TRT convertible
@@ -49,7 +49,6 @@ def test_base_full_compile(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -77,7 +76,7 @@ def test_base_full_compile(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_base_full_compile_multiple_outputs(ir, tmpdir):
+def test_base_full_compile_multiple_outputs(tmpdir):
     """
     This tests export serde functionality on a base model
     with multiple outputs which is fully TRT convertible
@@ -105,7 +104,6 @@ def test_base_full_compile_multiple_outputs(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -138,7 +136,7 @@ def test_base_full_compile_multiple_outputs(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_no_compile(ir, tmpdir):
+def test_no_compile(tmpdir):
     """
     This tests export serde functionality on a model
     which won't convert to TRT because of min_block_size=5 constraint
@@ -166,7 +164,6 @@ def test_no_compile(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
     }
@@ -198,7 +195,7 @@ def test_no_compile(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_hybrid_relu_fallback(ir, tmpdir):
+def test_hybrid_relu_fallback(tmpdir):
     """
     This tests export save and load functionality on a hybrid
     model with Pytorch and TRT segments. Relu (unweighted) layer is forced to
@@ -228,7 +225,6 @@ def test_hybrid_relu_fallback(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "torch_executed_ops": {"torch.ops.aten.relu.default"},
         "cache_built_engines": False,
@@ -263,7 +259,7 @@ def test_hybrid_relu_fallback(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18(ir, tmpdir):
+def test_resnet18(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model
     """
@@ -279,7 +275,6 @@ def test_resnet18(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -326,7 +321,6 @@ def test_resnet18_cpu_offload(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -365,7 +359,7 @@ def test_resnet18_cpu_offload(ir, tmpdir):
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
 )
-def test_resnet18_dynamic(ir, tmpdir):
+def test_resnet18_dynamic(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model
     """
@@ -385,7 +379,6 @@ def test_resnet18_dynamic(ir, tmpdir):
                 name="x",
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -408,7 +401,7 @@ def test_resnet18_dynamic(ir, tmpdir):
 @unittest.skipIf(
     not importlib.util.find_spec("torchvision"), "torchvision not installed"
 )
-def test_resnet18_torch_exec_ops_serde(ir, tmpdir):
+def test_resnet18_torch_exec_ops_serde(tmpdir):
     """
     This tests export save and load functionality on Resnet18 model
     """
@@ -420,7 +413,6 @@ def test_resnet18_torch_exec_ops_serde(ir, tmpdir):
 
     compile_spec = {
         "inputs": [input],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -442,7 +434,7 @@ def test_resnet18_torch_exec_ops_serde(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_hybrid_conv_fallback(ir, tmpdir):
+def test_hybrid_conv_fallback(tmpdir):
     """
     This tests export save and load functionality on a hybrid
     model where a conv (a weighted layer)  has been forced to fallback to Pytorch.
@@ -471,7 +463,6 @@ def test_hybrid_conv_fallback(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "torch_executed_ops": {"torch.ops.aten.convolution.default"},
         "cache_built_engines": False,
@@ -505,7 +496,7 @@ def test_hybrid_conv_fallback(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_hybrid_conv_fallback_cpu_offload(ir, tmpdir):
+def test_hybrid_conv_fallback_cpu_offload(tmpdir):
     """
     This tests export save and load functionality on a hybrid
     model where a conv (a weighted layer)  has been forced to fallback to Pytorch.
@@ -534,7 +525,6 @@ def test_hybrid_conv_fallback_cpu_offload(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "torch_executed_ops": {"torch.ops.aten.convolution.default"},
         "cache_built_engines": False,
@@ -569,7 +559,7 @@ def test_hybrid_conv_fallback_cpu_offload(ir, tmpdir):
 
 @pytest.mark.unit
 @pytest.mark.critical
-def test_arange_export(ir, tmpdir):
+def test_arange_export(tmpdir):
     """
     This tests export save and load functionality on a arange static graph
     Here the arange output is a static constant (which is registered as input to the graph)
@@ -597,7 +587,6 @@ def test_arange_export(ir, tmpdir):
                 input.shape, dtype=torch.float, format=torch.contiguous_format
             )
         ],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
@@ -636,54 +625,6 @@ def test_arange_export(ir, tmpdir):
 
 
 @pytest.mark.unit
-def test_save_load_ts(ir, tmp_path):
-    """
-    This tests save/load API on Torchscript format (model still compiled using dynamo workflow)
-    """
-
-    class MyModule(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.conv = torch.nn.Conv2d(3, 16, 3, stride=1, bias=True)
-            self.relu = torch.nn.ReLU()
-
-        def forward(self, x):
-            conv = self.conv(x)
-            relu = self.relu(conv)
-            mul = relu * 0.5
-            return mul
-
-    model = MyModule().eval().cuda()
-    input = torch.randn((1, 3, 224, 224)).to("cuda")
-
-    trt_gm = torchtrt.compile(
-        model,
-        ir=ir,
-        inputs=[input],
-        min_block_size=1,
-        cache_built_engines=False,
-        reuse_cached_engines=False,
-    )
-    assertions.assertTrue(
-        isinstance(trt_gm, torch.fx.GraphModule),
-        msg=f"test_save_load_ts output type does not match with torch.fx.GraphModule",
-    )
-    outputs_trt = trt_gm(input)
-    # Save it as torchscript representation
-    trt_file = tmp_path / "trt.ts"
-    torchtrt.save(trt_gm, trt_file, output_format="torchscript", inputs=[input])
-
-    trt_ts_module = torchtrt.load(trt_file)
-    outputs_trt_deser = trt_ts_module(input)
-
-    cos_sim = cosine_similarity(outputs_trt, outputs_trt_deser)
-    assertions.assertTrue(
-        cos_sim > COSINE_THRESHOLD,
-        msg=f"test_save_load_ts TRT outputs don't match with the original model. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
-    )
-
-
-@pytest.mark.unit
 @unittest.skipIf(
     platform.system() != "Linux",
     "Save and load in AOT Inductor format is only supported on Linux",
@@ -718,7 +659,7 @@ def test_save_load_aoti(ir, tmp_path):
     )
     assertions.assertTrue(
         isinstance(trt_gm, torch.fx.GraphModule),
-        msg=f"test_save_load_ts output type does not match with torch.fx.GraphModule",
+        msg=f"test_save_load_extra_files output type does not match with torch.fx.GraphModule",
     )
     outputs_trt = trt_gm(input)
     print(f"{tmp_path}/trt.pt2")
@@ -736,14 +677,74 @@ def test_save_load_aoti(ir, tmp_path):
     cos_sim = cosine_similarity(outputs_trt, outputs_trt_deser)
     assertions.assertTrue(
         cos_sim > COSINE_THRESHOLD,
-        msg=f"test_save_load_ts TRT outputs don't match with the original model. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
+        msg=f"test_save_load_extra_files TRT outputs don't match with the original model. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
     )
+
+
+@pytest.mark.unit
+@unittest.skipIf(
+    platform.system() != "Linux",
+    "Save and load in AOT Inductor format is only supported on Linux",
+)
+@unittest.skipIf(
+    not torchtrt.ENABLED_FEATURES.torch_tensorrt_runtime,
+    "Torch-TensorRT C++ runtime is not available",
+)
+def test_aoti_global_engine_profiling(ir, tmp_path):
+    """Global profiling reaches engines hidden inside an AOTI package."""
+
+    class Model(torch.nn.Module):
+        def forward(self, x):
+            return torch.sigmoid(x * 2.0 + 1.0)
+
+    model = Model().eval().cuda()
+    input_tensor = torch.randn((8, 16), device="cuda")
+    trt_gm = torchtrt.compile(
+        model,
+        ir=ir,
+        inputs=[input_tensor],
+        min_block_size=1,
+        cache_built_engines=False,
+        reuse_cached_engines=False,
+    )
+
+    package_path = tmp_path / "profiled_trt.pt2"
+    torchtrt.save(
+        trt_gm,
+        str(package_path),
+        output_format="aot_inductor",
+        arg_inputs=[input_tensor],
+        retrace=True,
+    )
+    runner = torch._inductor.aoti_load_package(str(package_path))
+
+    original_enabled = torch.ops.tensorrt.get_profile_execution()
+    original_format = torch.ops.tensorrt.get_profile_format()
+    original_path = torch.ops.tensorrt.get_profile_path_prefix()
+    try:
+        # Configure profiling after loading the opaque runner. The next engine
+        # execution must observe the new global generation without requiring an
+        # engine handle from the package.
+        torch.ops.tensorrt.set_profile_path_prefix(str(tmp_path))
+        torch.ops.tensorrt.set_profile_format("perfetto")
+        torch.ops.tensorrt.set_profile_execution(True)
+
+        runner(input_tensor)
+
+        assert list(tmp_path.glob("*_engine_execution_profile.trace"))
+        assert list(tmp_path.glob("*_input_profile.trace"))
+        assert list(tmp_path.glob("*_output_profile.trace"))
+        assert list(tmp_path.glob("*_enqueue_profile.trace"))
+    finally:
+        torch.ops.tensorrt.set_profile_execution(original_enabled)
+        torch.ops.tensorrt.set_profile_format(original_format)
+        torch.ops.tensorrt.set_profile_path_prefix(original_path)
 
 
 @pytest.mark.unit
 def test_save_load_extra_files(ir, tmpdir):
     """
-    This tests save/load API on Torchscript format (model still compiled using dynamo workflow)
+    This tests save/load API with extra files in ExportedProgram format
     """
 
     class MyModule(torch.nn.Module):
@@ -772,10 +773,10 @@ def test_save_load_extra_files(ir, tmpdir):
     )
     assertions.assertTrue(
         isinstance(trt_gm, torch.fx.GraphModule),
-        msg=f"test_save_load_ts output type does not match with torch.fx.GraphModule",
+        msg=f"test_save_load_extra_files output type does not match with torch.fx.GraphModule",
     )
     outputs_trt = trt_gm(input)
-    # Save it as torchscript representation
+    # Save it as an ExportedProgram
     torchtrt.save(
         trt_gm,
         ep_path,
@@ -795,5 +796,140 @@ def test_save_load_extra_files(ir, tmpdir):
     )
     assertions.assertTrue(
         cos_sim > COSINE_THRESHOLD,
-        msg=f"test_save_load_ts TRT outputs don't match with the original model. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
+        msg=f"test_save_load_extra_files TRT outputs don't match with the original model. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
+    )
+
+
+def _assert_user_inputs_match_export(loaded, ep):
+    """The saved program declares its user inputs as torch.export does: the
+    same argument types, names and folded values, and the same in_spec."""
+
+    def user_inputs(program):
+        return [
+            (type(s.arg).__name__, s.arg.name, getattr(s.arg, "value", None))
+            for s in program.graph_signature.input_specs
+            if s.kind == torch.export.graph_signature.InputKind.USER_INPUT
+        ]
+
+    assertions.assertEqual(user_inputs(loaded), user_inputs(ep))
+    assertions.assertEqual(loaded.call_spec.in_spec, ep.call_spec.in_spec)
+
+
+class _FoldedArgsModule(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.linear = torch.nn.Linear(8, 8)
+
+    def forward(self, x, scale: float = 1.0, mask=None, use_relu: bool = False):
+        out = self.linear(x)
+        if use_relu:
+            out = torch.relu(out)
+        out = out * scale
+        return out if mask is None else out * mask
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"scale": 2.0, "mask": None},
+        {"mask": None},
+        {"scale": 2.0},
+        {"use_relu": True},
+    ],
+    ids=["float_and_none", "none", "float", "bool"],
+)
+@pytest.mark.parametrize("dynamic", [False, True], ids=["static", "dynamic"])
+def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir):
+    """
+    Non-tensor user inputs that torch.export folds to constants must be saved
+    as ConstantArgument by save(retrace=False), not TensorArgument (#4941).
+    """
+    trt_ep_path = os.path.join(tmpdir, "trt.ep")
+    model = _FoldedArgsModule().eval().cuda()
+    x = torch.randn(4, 8, device="cuda")
+    dynamic_shapes = None
+    if dynamic:
+        dynamic_shapes = {"x": {0: torch.export.Dim("batch", min=1, max=8)}}
+        dynamic_shapes.update(dict.fromkeys(kwargs))
+    ep = torch.export.export(model, (x,), kwargs, dynamic_shapes=dynamic_shapes)
+    trt_gm = torchtrt.dynamo.compile(
+        ep,
+        arg_inputs=[x],
+        kwarg_inputs={k: v for k, v in kwargs.items() if v is not None},
+        min_block_size=1,
+        cache_built_engines=False,
+        reuse_cached_engines=False,
+    )
+
+    torchtrt.save(trt_gm, trt_ep_path, retrace=False)
+    loaded = torchtrt.load(trt_ep_path)
+
+    _assert_user_inputs_match_export(loaded, ep)
+
+    test_x = torch.randn(2 if dynamic else 4, 8, device="cuda")
+    out = loaded.module()(test_x, **kwargs)
+    out = out[0] if isinstance(out, (tuple, list)) else out
+    cos_sim = cosine_similarity(model(test_x, **kwargs), out)
+    assertions.assertTrue(
+        cos_sim > COSINE_THRESHOLD,
+        msg=f"test_save_load_folded_non_tensor_inputs outputs don't match. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
+    )
+
+    if "scale" in kwargs:
+        with pytest.raises(Exception, match="scale"):
+            loaded.module()(test_x, **{**kwargs, "scale": 3.0})
+
+
+@pytest.mark.unit
+def test_save_load_folded_input_before_tensor_input(tmpdir):
+    """
+    A folded non-tensor input ahead of the tensor input must still be found as
+    the first user input when lift() inserts the lifted parameters (#4941).
+    """
+
+    class MyModule(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.linear = torch.nn.Linear(8, 8)
+
+        def forward(self, scale: float, x):
+            return self.linear(x) * scale
+
+    trt_ep_path = os.path.join(tmpdir, "trt.ep")
+    model = MyModule().eval().cuda()
+    x = torch.randn(4, 8, device="cuda")
+    ep = torch.export.export(model, (2.0, x))
+    trt_gm = torchtrt.dynamo.compile(
+        ep,
+        arg_inputs=[2.0, x],
+        min_block_size=1,
+        cache_built_engines=False,
+        reuse_cached_engines=False,
+    )
+
+    torchtrt.save(trt_gm, trt_ep_path, retrace=False)
+    loaded = torchtrt.load(trt_ep_path)
+
+    _assert_user_inputs_match_export(loaded, ep)
+    placeholders = [n for n in loaded.graph.nodes if n.op == "placeholder"]
+    user_input_names = {
+        s.arg.name
+        for s in loaded.graph_signature.input_specs
+        if s.kind == torch.export.graph_signature.InputKind.USER_INPUT
+    }
+    first_user = next(
+        i for i, n in enumerate(placeholders) if n.name in user_input_names
+    )
+    assertions.assertTrue(
+        all(n.name in user_input_names for n in placeholders[first_user:]),
+        msg="Lifted placeholders were inserted after a user input",
+    )
+
+    out = loaded.module()(2.0, x)
+    out = out[0] if isinstance(out, (tuple, list)) else out
+    cos_sim = cosine_similarity(model(2.0, x), out)
+    assertions.assertTrue(
+        cos_sim > COSINE_THRESHOLD,
+        msg=f"test_save_load_folded_input_before_tensor_input outputs don't match. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
     )

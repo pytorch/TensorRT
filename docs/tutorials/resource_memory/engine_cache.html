@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=ede72c6b"></script>
+    <script src="../../_static/documentation_options.js?v=96915efa"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -187,6 +187,13 @@ document.write(`
 </li>
 
 
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="../advanced_usage.html">
     Advanced Usage
@@ -200,19 +207,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../debugging/index.html">
     Debugging
@@ -223,13 +230,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -333,6 +333,13 @@ document.write(`
 </li>
 
 
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
 <li class="nav-item current active">
   <a class="nav-link nav-internal" href="../advanced_usage.html">
     Advanced Usage
@@ -364,13 +371,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -432,6 +432,7 @@ document.write(`
      aria-label="Section Navigation">
   <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
   <div class="bd-toc-item navbar-nav"><ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../execute_in_torch.html">Region annotations: PyTorch, custom operators, and kernels</a></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../huggingface/index.html">HuggingFace Models</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
 <li class="toctree-l2"><a class="reference internal" href="../huggingface/compile_hf_models.html">Compiling LLM models from Huggingface</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../_rendered_examples/dynamo/torch_compile_stable_diffusion.html">Example: Compiling Stable Diffusion with torch.compile</a></li>
@@ -485,6 +486,7 @@ document.write(`
 <li class="toctree-l2"><a class="reference internal" href="../_rendered_examples/dynamo/weight_streaming_example.html">Example: Weight Streaming</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../_rendered_examples/dynamo/dynamic_memory_allocation.html">Example: Dynamic Memory Allocation</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../_rendered_examples/dynamo/low_cpu_memory_compilation.html">Example: Low CPU Memory Compilation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../_rendered_examples/dynamo/compile_from_mapped_weights.html">Example: Compiling from Memory-Mapped Weights</a></li>
 </ul>
 </details></li>
 <li class="toctree-l1 has-children"><a class="reference internal" href="../compilation_analysis/index.html">Compilation &amp; Graph Analysis</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
@@ -650,7 +652,7 @@ names are normalized so renaming inputs does not bust the cache).</p></li>
 <li><p><strong>Input specs</strong> — the <code class="docutils literal notranslate"><span class="pre">min/opt/max</span></code> shapes and dtypes of each input tensor.</p></li>
 <li><p><strong>Engine-invariant settings</strong> — the subset of
 <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.CompilationSettings</span></code> that affect the compiled engine
-(see <span class="xref std std-ref">engine-invariant-settings</span>). Settings like <code class="docutils literal notranslate"><span class="pre">debug</span></code> or <code class="docutils literal notranslate"><span class="pre">dryrun</span></code> do not
+(see <span class="xref std std-ref">engine-invariant-settings</span>). Settings like <code class="docutils literal notranslate"><span class="pre">dryrun</span></code> do not
 affect the cache key.</p></li>
 </ol>
 <p>Each cache entry stores:</p>
@@ -676,18 +678,30 @@ The following changes always require a cache miss (engine rebuild):</p>
 <li><p><code class="docutils literal notranslate"><span class="pre">engine_capability</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">immutable_weights</span></code> / <code class="docutils literal notranslate"><span class="pre">refit_identical_engine_weights</span></code> / <code class="docutils literal notranslate"><span class="pre">enable_weight_streaming</span></code></p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">tiling_optimization_level</span></code> / <code class="docutils literal notranslate"><span class="pre">l2_limit_for_tiling</span></code></p></li>
-<li><p>All <code class="docutils literal notranslate"><span class="pre">autocast_*</span></code> settings</p></li>
+<li><p>All <code class="docutils literal notranslate"><span class="pre">autocast_*</span></code> settings except <code class="docutils literal notranslate"><span class="pre">autocast_calibration_dataloader</span></code></p></li>
 </ul>
-<p>Changes to <code class="docutils literal notranslate"><span class="pre">min_block_size</span></code>, <code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code>, <code class="docutils literal notranslate"><span class="pre">debug</span></code>, <code class="docutils literal notranslate"><span class="pre">dryrun</span></code>,
+<p>Changes to <code class="docutils literal notranslate"><span class="pre">min_block_size</span></code>, <code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code>, <code class="docutils literal notranslate"><span class="pre">dryrun</span></code>,
 <code class="docutils literal notranslate"><span class="pre">pass_through_build_failures</span></code>, etc. do <strong>not</strong> invalidate cached engines.</p>
 </section>
 <hr class="docutils" />
-<section id="lru-eviction">
-<h2>LRU Eviction<a class="headerlink" href="#lru-eviction" title="Link to this heading">#</a></h2>
+<section id="eviction">
+<h2>Eviction<a class="headerlink" href="#eviction" title="Link to this heading">#</a></h2>
 <p>When a new engine would exceed the configured <code class="docutils literal notranslate"><span class="pre">engine_cache_size</span></code>,
-<code class="docutils literal notranslate"><span class="pre">DiskEngineCache</span></code> evicts the least-recently-used entries (based on file modification
-time) until enough space is available. An engine larger than the total cache size is
-silently not cached (a warning is logged).</p>
+<code class="docutils literal notranslate"><span class="pre">DiskEngineCache</span></code> evicts the entries saved longest ago first (a lookup does not make an entry
+newer) until enough space is available. It counts and evicts only cache entries (each a folder
+holding a <code class="docutils literal notranslate"><span class="pre">blob.bin</span></code>, or the temporary file of a save), whichever process wrote them, so other
+files and folders in the cache folder are left alone. Before each save it counts the entries on
+disk again, so the entries other processes wrote to a shared folder also count against
+<code class="docutils literal notranslate"><span class="pre">engine_cache_size</span></code>. Saves are not locked against each other, so two processes that save at the
+same moment can go over it until a later save evicts again. Each blob is written to a temporary
+file and then renamed, so a lookup reads the old blob or the new one, never part of one, and an
+entry saved again becomes the newest. An entry that cannot be read is a miss, so its engine is
+built again. A subclass that overrides <code class="docutils literal notranslate"><span class="pre">clear_cache</span></code> still decides what a save evicts. An engine
+larger than the total cache size is silently not cached (a warning is logged).</p>
+<p>Cache entries are read back with <code class="docutils literal notranslate"><span class="pre">pickle</span></code>, so anyone who can write to the cache folder can run
+code in every process that uses it. Use a folder that only you, or users you trust, can write to.
+The default folder, <code class="docutils literal notranslate"><span class="pre">torch_tensorrt_engine_cache</span></code> in the system temp directory, has the same
+name for every user of the machine.</p>
 </section>
 <hr class="docutils" />
 <section id="timing-cache">
@@ -723,7 +737,6 @@ persisted to disk via <code class="docutils literal notranslate"><span class="pr
     <span class="n">exported_program</span><span class="p">,</span>
     <span class="n">arg_inputs</span><span class="o">=</span><span class="n">inputs</span><span class="p">,</span>
     <span class="n">runtime_cache_path</span><span class="o">=</span><span class="s2">"/data/trt_cache/runtime_cache.bin"</span><span class="p">,</span>
-    <span class="n">use_python_runtime</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
 <span class="p">)</span>
 </pre></div>
 </div>
@@ -854,7 +867,7 @@ set on TRT &lt; 10.14 (different cache key), but handled automatically by TRT it
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#enabling-the-cache">Enabling the Cache</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#what-gets-cached">What Gets Cached</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#cache-invalidation">Cache Invalidation</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#lru-eviction">LRU Eviction</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#eviction">Eviction</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#timing-cache">Timing Cache</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#runtime-cache-tensorrt-rtx">Runtime Cache (TensorRT-RTX)</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#custom-cache-backends">Custom Cache Backends</a></li>

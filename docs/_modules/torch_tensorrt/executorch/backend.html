@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=ede72c6b"></script>
+    <script src="../../../_static/documentation_options.js?v=96915efa"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -185,6 +185,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../../../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -197,19 +204,19 @@ document.write(`
   </a>
 </li>
 
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../../api_reference.html">
-    API Reference
-  </a>
-</li>
-
             <li class="nav-item dropdown">
                 <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
                     More
                 </button>
                 <ul id="pst-nav-more-links" class="dropdown-menu">
                     
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../../../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../../debugging/index.html">
     Debugging
@@ -220,13 +227,6 @@ document.write(`
 <li class=" ">
   <a class="nav-link dropdown-item nav-internal" href="../../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class=" ">
-  <a class="nav-link dropdown-item nav-internal" href="../../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -329,6 +329,13 @@ document.write(`
 
 
 <li class="nav-item ">
+  <a class="nav-link nav-internal" href="../../../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
   <a class="nav-link nav-internal" href="../../../tutorials/advanced_usage.html">
     Advanced Usage
   </a>
@@ -359,13 +366,6 @@ document.write(`
 <li class="nav-item ">
   <a class="nav-link nav-internal" href="../../../contributing.html">
     Contributing
-  </a>
-</li>
-
-
-<li class="nav-item ">
-  <a class="nav-link nav-internal" href="../../../legacy.html">
-    Legacy Frontends
   </a>
 </li>
 
@@ -489,8 +489,10 @@ document.write(`
 <span class="kn">import</span><span class="w"> </span><span class="nn">operator</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Container</span><span class="p">,</span> <span class="n">Iterable</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Set</span><span class="p">,</span> <span class="n">final</span>
 
+<span class="kn">import</span><span class="w"> </span><span class="nn">tensorrt</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch.fx</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">executorch.exir._serialize._cord</span><span class="w"> </span><span class="kn">import</span> <span class="n">FileBackedData</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">executorch.exir._serialize._named_data_store</span><span class="w"> </span><span class="kn">import</span> <span class="n">NamedDataStore</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">executorch.exir.backend.backend_details</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">BackendDetails</span><span class="p">,</span>
@@ -498,7 +500,9 @@ document.write(`
     <span class="n">PreprocessResult</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch.export.exported_program</span><span class="w"> </span><span class="kn">import</span> <span class="n">ExportedProgram</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt._enums</span><span class="w"> </span><span class="kn">import</span> <span class="n">dtype</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._exporter</span><span class="w"> </span><span class="kn">import</span> <span class="n">_resolve_lifted_custom_obj</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.runtime._offloaded_engines</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_offloaded_engine_path</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.runtime._TorchTensorRTModule</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">ALIASED_IO_IDX</span><span class="p">,</span>
     <span class="n">DEVICE_IDX</span><span class="p">,</span>
@@ -506,12 +510,14 @@ document.write(`
     <span class="n">HW_COMPATIBLE_IDX</span><span class="p">,</span>
     <span class="n">INPUT_BINDING_NAMES_IDX</span><span class="p">,</span>
     <span class="n">OUTPUT_BINDING_NAMES_IDX</span><span class="p">,</span>
-    <span class="n">REQUIRES_OUTPUT_ALLOCATOR_IDX</span><span class="p">,</span>
     <span class="n">SERIALIZED_METADATA_IDX</span><span class="p">,</span>
     <span class="n">TARGET_PLATFORM_IDX</span><span class="p">,</span>
     <span class="n">deserialize_aliased_io</span><span class="p">,</span>
 <span class="p">)</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.executorch._export_utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">ENGINE_BYTES_ATTR</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.executorch._export_utils</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">ENGINE_BYTES_ATTR</span><span class="p">,</span>
+    <span class="n">validate_engine_info</span><span class="p">,</span>
+<span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.executorch.serialization</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">TensorRTBlobMetadata</span><span class="p">,</span>
     <span class="n">TensorRTIOBinding</span><span class="p">,</span>
@@ -720,14 +726,7 @@ document.write(`
             <span class="s2">"TensorRT ExecuTorch backend received incomplete engine "</span>
             <span class="s2">"serialization info."</span>
         <span class="p">)</span>
-    <span class="k">if</span> <span class="p">(</span>
-        <span class="nb">len</span><span class="p">(</span><span class="n">engine_info</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">REQUIRES_OUTPUT_ALLOCATOR_IDX</span>
-        <span class="ow">and</span> <span class="nb">str</span><span class="p">(</span><span class="n">engine_info</span><span class="p">[</span><span class="n">REQUIRES_OUTPUT_ALLOCATOR_IDX</span><span class="p">])</span> <span class="o">==</span> <span class="s2">"1"</span>
-    <span class="p">):</span>
-        <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
-            <span class="s2">"ExecuTorch export does not support TensorRT engines that require "</span>
-            <span class="s2">"an output allocator (data-dependent output shapes)."</span>
-        <span class="p">)</span>
+    <span class="n">validate_engine_info</span><span class="p">(</span><span class="n">engine_info</span><span class="p">)</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_split_binding_names</span><span class="p">(</span><span class="n">value</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
@@ -926,6 +925,44 @@ document.write(`
         <span class="p">)</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_validate_io_dtypes</span><span class="p">(</span>
+    <span class="n">engine_node</span><span class="p">:</span> <span class="n">Any</span><span class="p">,</span> <span class="n">input_names</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">output_names</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Refuse an engine input or output whose program dtype TensorRT cannot bind.</span>
+
+<span class="sd">    The engine then binds that tensor as another type, float32 for a float64</span>
+<span class="sd">    input compiled without ``truncate_double``. The PyTorch runtime and the</span>
+<span class="sd">    native delegate refuse such a tensor when the program runs; this refuses the</span>
+<span class="sd">    program before it is saved. ``input_names`` is in engine binding order, the</span>
+<span class="sd">    order of the engine node's input list.</span>
+<span class="sd">    """</span>
+    <span class="n">output_vals</span> <span class="o">=</span> <span class="n">engine_node</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"val"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">output_vals</span><span class="p">,</span> <span class="p">(</span><span class="nb">list</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)):</span>
+        <span class="n">output_vals</span> <span class="o">=</span> <span class="p">[</span><span class="n">output_vals</span><span class="p">]</span>
+    <span class="n">io</span> <span class="o">=</span> <span class="p">[</span>
+        <span class="p">(</span><span class="s2">"input"</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">node</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"val"</span><span class="p">))</span>
+        <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">node</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">input_names</span><span class="p">,</span> <span class="n">engine_node</span><span class="o">.</span><span class="n">args</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+    <span class="p">]</span> <span class="o">+</span> <span class="p">[(</span><span class="s2">"output"</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">val</span><span class="p">)</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">val</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">output_names</span><span class="p">,</span> <span class="n">output_vals</span><span class="p">)]</span>
+    <span class="k">for</span> <span class="n">kind</span><span class="p">,</span> <span class="n">name</span><span class="p">,</span> <span class="n">val</span> <span class="ow">in</span> <span class="n">io</span><span class="p">:</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">val</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">):</span>
+            <span class="k">continue</span>
+        <span class="k">try</span><span class="p">:</span>
+            <span class="n">dtype</span><span class="o">.</span><span class="n">_from</span><span class="p">(</span><span class="n">val</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">DataType</span><span class="p">)</span>
+        <span class="k">except</span> <span class="ne">TypeError</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"TensorRT ExecuTorch backend: engine </span><span class="si">{</span><span class="n">kind</span><span class="si">}</span><span class="s2"> '</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">' is "</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">val</span><span class="o">.</span><span class="n">dtype</span><span class="si">}</span><span class="s2"> in the program, but TensorRT has no binding type for "</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">val</span><span class="o">.</span><span class="n">dtype</span><span class="si">}</span><span class="s2">, so the engine was built with another type and would "</span>
+                <span class="s2">"misread the data."</span>
+                <span class="o">+</span> <span class="p">(</span>
+                    <span class="s2">" Compile with truncate_double=True to cast float64 to float32 "</span>
+                    <span class="s2">"around the engine."</span>
+                    <span class="k">if</span> <span class="n">val</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="n">torch</span><span class="o">.</span><span class="n">float64</span>
+                    <span class="k">else</span> <span class="s2">""</span>
+                <span class="p">)</span>
+            <span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_serialize_elided_output_names</span><span class="p">(</span><span class="n">names</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">bytes</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Encode the elided aliased-output binding names for the compile spec.</span>
 
@@ -1037,10 +1074,7 @@ document.write(`
     <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
 
 
-<div class="viewcode-block" id="TensorRTBackend">
-<a class="viewcode-back" href="../../../py_api/executorch.html#torch_tensorrt.executorch.TensorRTBackend">[docs]</a>
-<span class="nd">@final</span>
-<span class="k">class</span><span class="w"> </span><span class="nc">TensorRTBackend</span><span class="p">(</span><span class="n">BackendDetails</span><span class="p">):</span>  <span class="c1"># type: ignore[misc]</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">_TensorRTBackendImplementation</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Backend that serializes TensorRT engines for the native ExecuTorch runtime.</span>
 
 <span class="sd">    The partition contains a single execute_engine node; we extract the engine</span>
@@ -1064,21 +1098,32 @@ document.write(`
         <span class="p">}</span>
         <span class="k">return</span> <span class="n">copy</span><span class="o">.</span><span class="n">deepcopy</span><span class="p">(</span><span class="n">edge_program</span><span class="p">,</span> <span class="n">tensor_memo</span><span class="p">)</span>
 
-    <span class="nd">@staticmethod</span>
+    <span class="n">engine_family</span> <span class="o">=</span> <span class="s2">"tensorrt"</span>
+
+    <span class="nd">@classmethod</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">preprocess</span><span class="p">(</span>
+        <span class="bp">cls</span><span class="p">,</span>
         <span class="n">edge_program</span><span class="p">:</span> <span class="n">ExportedProgram</span><span class="p">,</span>
         <span class="n">compile_specs</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="n">CompileSpec</span><span class="p">],</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">PreprocessResult</span><span class="p">:</span>
+        <span class="n">active_family</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">tensorrt</span><span class="p">,</span> <span class="s2">"_package_name"</span><span class="p">,</span> <span class="s2">"tensorrt"</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">active_family</span> <span class="o">!=</span> <span class="bp">cls</span><span class="o">.</span><span class="n">engine_family</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">cls</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> requires </span><span class="si">{</span><span class="bp">cls</span><span class="o">.</span><span class="n">engine_family</span><span class="si">}</span><span class="s2">, but the active compiler uses </span><span class="si">{</span><span class="n">active_family</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
         <span class="n">engine_node</span> <span class="o">=</span> <span class="n">_get_single_engine_node</span><span class="p">(</span><span class="n">edge_program</span><span class="p">)</span>
         <span class="n">engine_info</span> <span class="o">=</span> <span class="n">_get_engine_info_for_node</span><span class="p">(</span><span class="n">edge_program</span><span class="p">,</span> <span class="n">engine_node</span><span class="p">)</span>
         <span class="n">engine_info</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">engine_info</span><span class="p">)</span>
         <span class="n">_validate_engine_info</span><span class="p">(</span><span class="n">engine_info</span><span class="p">)</span>
         <span class="n">serialized_engine</span> <span class="o">=</span> <span class="n">engine_info</span><span class="p">[</span><span class="n">ENGINE_IDX</span><span class="p">]</span>
-        <span class="c1"># ExecuTorch writes named data only from `bytes`, and an engine can be several</span>
-        <span class="c1"># gigabytes, so reuse the `bytes` the export staged the engine from</span>
-        <span class="c1"># (engine_bytes_tensor) and copy only a tensor that did not come from one.</span>
+        <span class="c1"># ExecuTorch writes named data from `bytes` or from a file. An engine in its file</span>
+        <span class="c1"># (save() with engine_offload_dir, or compile_and_save) is streamed from the file</span>
+        <span class="c1"># into the .pte in chunks, never held in memory whole. Otherwise reuse the `bytes` the export</span>
+        <span class="c1"># staged the engine from (engine_bytes_tensor), since an engine can be several</span>
+        <span class="c1"># gigabytes, and copy only a tensor that did not come from one.</span>
+        <span class="n">engine_file</span> <span class="o">=</span> <span class="n">get_offloaded_engine_path</span><span class="p">(</span><span class="n">serialized_engine</span><span class="p">)</span>
         <span class="n">engine_bytes</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">serialized_engine</span><span class="p">,</span> <span class="n">ENGINE_BYTES_ATTR</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">engine_bytes</span><span class="p">,</span> <span class="nb">bytes</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">engine_file</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">engine_bytes</span><span class="p">,</span> <span class="nb">bytes</span><span class="p">):</span>
             <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">serialized_engine</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">):</span>
                 <span class="n">_warn_engine_copy</span><span class="p">()</span>
                 <span class="c1"># `bytes(storage)` looks equivalent but iterates element by element in</span>
@@ -1094,14 +1139,16 @@ document.write(`
                 <span class="p">)</span>
             <span class="k">else</span><span class="p">:</span>
                 <span class="n">engine_bytes</span> <span class="o">=</span> <span class="nb">bytes</span><span class="p">(</span><span class="n">serialized_engine</span><span class="p">)</span>
+        <span class="n">engine_input_names</span> <span class="o">=</span> <span class="n">_split_binding_names</span><span class="p">(</span>
+            <span class="n">_get_str</span><span class="p">(</span><span class="n">engine_info</span><span class="p">,</span> <span class="n">INPUT_BINDING_NAMES_IDX</span><span class="p">)</span>
+        <span class="p">)</span>
         <span class="n">input_names</span> <span class="o">=</span> <span class="n">_reorder_input_names_for_executorch</span><span class="p">(</span>
-            <span class="n">edge_program</span><span class="p">,</span>
-            <span class="n">engine_node</span><span class="p">,</span>
-            <span class="n">_split_binding_names</span><span class="p">(</span><span class="n">_get_str</span><span class="p">(</span><span class="n">engine_info</span><span class="p">,</span> <span class="n">INPUT_BINDING_NAMES_IDX</span><span class="p">)),</span>
+            <span class="n">edge_program</span><span class="p">,</span> <span class="n">engine_node</span><span class="p">,</span> <span class="n">engine_input_names</span>
         <span class="p">)</span>
         <span class="n">output_names</span> <span class="o">=</span> <span class="n">_split_binding_names</span><span class="p">(</span>
             <span class="n">_get_str</span><span class="p">(</span><span class="n">engine_info</span><span class="p">,</span> <span class="n">OUTPUT_BINDING_NAMES_IDX</span><span class="p">)</span>
         <span class="p">)</span>
+        <span class="n">_validate_io_dtypes</span><span class="p">(</span><span class="n">engine_node</span><span class="p">,</span> <span class="n">engine_input_names</span><span class="p">,</span> <span class="n">output_names</span><span class="p">)</span>
         <span class="n">elidable_output_names</span> <span class="o">=</span> <span class="n">_elided_output_names</span><span class="p">(</span><span class="n">compile_specs</span><span class="p">)</span>
         <span class="n">_validate_output_binding_order</span><span class="p">(</span>
             <span class="n">edge_program</span><span class="p">,</span>
@@ -1136,6 +1183,14 @@ document.write(`
                 <span class="s2">"a mutated buffer."</span>
             <span class="p">)</span>
 
+        <span class="n">engine_data</span><span class="p">:</span> <span class="n">Any</span>
+        <span class="k">if</span> <span class="n">engine_file</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">engine_data</span> <span class="o">=</span> <span class="n">FileBackedData</span><span class="p">(</span><span class="n">engine_file</span><span class="p">)</span>
+            <span class="n">engine_data_sha256</span> <span class="o">=</span> <span class="n">engine_data</span><span class="o">.</span><span class="n">sha256</span><span class="p">()</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">assert</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">engine_bytes</span><span class="p">,</span> <span class="nb">bytes</span><span class="p">)</span>
+            <span class="n">engine_data</span> <span class="o">=</span> <span class="n">engine_bytes</span>
+            <span class="n">engine_data_sha256</span> <span class="o">=</span> <span class="n">hashlib</span><span class="o">.</span><span class="n">sha256</span><span class="p">(</span><span class="n">engine_bytes</span><span class="p">)</span><span class="o">.</span><span class="n">digest</span><span class="p">()</span>
         <span class="n">metadata</span> <span class="o">=</span> <span class="n">TensorRTBlobMetadata</span><span class="p">(</span>
             <span class="n">io_bindings</span><span class="o">=</span><span class="n">io_bindings</span><span class="p">,</span>
             <span class="n">aliased_io</span><span class="o">=</span><span class="n">aliased_io</span><span class="p">,</span>
@@ -1143,9 +1198,11 @@ document.write(`
             <span class="n">device_id</span><span class="o">=</span><span class="n">_parse_device_id</span><span class="p">(</span><span class="n">engine_info</span><span class="p">[</span><span class="n">DEVICE_IDX</span><span class="p">]),</span>
             <span class="n">serialized_metadata</span><span class="o">=</span><span class="n">_get_str</span><span class="p">(</span><span class="n">engine_info</span><span class="p">,</span> <span class="n">SERIALIZED_METADATA_IDX</span><span class="p">),</span>
             <span class="n">target_platform</span><span class="o">=</span><span class="n">_get_str</span><span class="p">(</span><span class="n">engine_info</span><span class="p">,</span> <span class="n">TARGET_PLATFORM_IDX</span><span class="p">),</span>
+            <span class="n">tensorrt_version</span><span class="o">=</span><span class="n">tensorrt</span><span class="o">.</span><span class="n">__version__</span><span class="p">,</span>
+            <span class="n">engine_family</span><span class="o">=</span><span class="bp">cls</span><span class="o">.</span><span class="n">engine_family</span><span class="p">,</span>
             <span class="c1"># Content-keyed, so identical engines in different methods share one</span>
             <span class="c1"># entry and different engines can never collide on a key.</span>
-            <span class="n">engine_key</span><span class="o">=</span><span class="s2">"tensorrt_engine_"</span> <span class="o">+</span> <span class="n">hashlib</span><span class="o">.</span><span class="n">sha256</span><span class="p">(</span><span class="n">engine_bytes</span><span class="p">)</span><span class="o">.</span><span class="n">hexdigest</span><span class="p">(),</span>
+            <span class="n">engine_key</span><span class="o">=</span><span class="s2">"tensorrt_engine_"</span> <span class="o">+</span> <span class="n">engine_data_sha256</span><span class="o">.</span><span class="n">hex</span><span class="p">(),</span>
         <span class="p">)</span>
         <span class="c1"># The engine goes to named data by reference and is streamed into the .pte, or</span>
         <span class="c1"># into &lt;external_engine_data&gt;.ptd when set, so the delegate blob holds only the</span>
@@ -1153,15 +1210,38 @@ document.write(`
         <span class="n">named_data</span> <span class="o">=</span> <span class="n">NamedDataStore</span><span class="p">()</span>
         <span class="n">named_data</span><span class="o">.</span><span class="n">add_named_data</span><span class="p">(</span>
             <span class="n">metadata</span><span class="o">.</span><span class="n">engine_key</span><span class="p">,</span>
-            <span class="n">engine_bytes</span><span class="p">,</span>
+            <span class="n">engine_data</span><span class="p">,</span>
             <span class="n">alignment</span><span class="o">=</span><span class="mi">16</span><span class="p">,</span>
             <span class="n">external_tag</span><span class="o">=</span><span class="n">_external_engine_tag</span><span class="p">(</span><span class="n">compile_specs</span><span class="p">),</span>
         <span class="p">)</span>
         <span class="k">return</span> <span class="n">PreprocessResult</span><span class="p">(</span>
             <span class="n">processed_bytes</span><span class="o">=</span><span class="n">serialize_engine</span><span class="p">(</span><span class="sa">b</span><span class="s2">""</span><span class="p">,</span> <span class="n">metadata</span><span class="p">),</span>
             <span class="n">data_store_output</span><span class="o">=</span><span class="n">named_data</span><span class="o">.</span><span class="n">get_named_data_store_output</span><span class="p">(),</span>
-        <span class="p">)</span></div>
+        <span class="p">)</span>
 
+
+<div class="viewcode-block" id="TensorRTBackend">
+<a class="viewcode-back" href="../../../py_api/executorch.html#torch_tensorrt.executorch.TensorRTBackend">[docs]</a>
+<span class="nd">@final</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">TensorRTBackend</span><span class="p">(</span><span class="n">_TensorRTBackendImplementation</span><span class="p">,</span> <span class="n">BackendDetails</span><span class="p">):</span>  <span class="c1"># type: ignore[misc]</span>
+<span class="w">    </span><span class="sd">"""Serialize standard TensorRT engines for the native TensorRT delegate."""</span></div>
+
+
+
+<span class="nd">@final</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">TensorRTRTXBackend</span><span class="p">(</span><span class="n">_TensorRTBackendImplementation</span><span class="p">,</span> <span class="n">BackendDetails</span><span class="p">):</span>  <span class="c1"># type: ignore[misc]</span>
+<span class="w">    </span><span class="sd">"""Serialize TensorRT-RTX engines for the distinct native RTX delegate."""</span>
+
+    <span class="n">engine_family</span> <span class="o">=</span> <span class="s2">"tensorrt_rtx"</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">get_backend_id</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Select the delegate matching the TensorRT package used by the compiler."""</span>
+    <span class="k">return</span> <span class="nb">str</span><span class="p">(</span>
+        <span class="n">TensorRTRTXBackend</span><span class="o">.</span><span class="vm">__name__</span>
+        <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">tensorrt</span><span class="p">,</span> <span class="s2">"_package_name"</span><span class="p">,</span> <span class="s2">"tensorrt"</span><span class="p">)</span> <span class="o">==</span> <span class="s2">"tensorrt_rtx"</span>
+        <span class="k">else</span> <span class="n">TensorRTBackend</span><span class="o">.</span><span class="vm">__name__</span>
+    <span class="p">)</span>
 </pre></div>
 
                 </article>

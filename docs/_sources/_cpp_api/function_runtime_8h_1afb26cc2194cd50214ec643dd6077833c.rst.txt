@@ -1,0 +1,14 @@
+.. _exhale_function_runtime_8h_1afb26cc2194cd50214ec643dd6077833c:
+
+Function torch_tensorrt::core::runtime::get_most_compatible_device
+==================================================================
+
+- Defined in :ref:`file_core_runtime_runtime.h`
+
+
+Function Documentation
+----------------------
+
+
+.. doxygenfunction:: torch_tensorrt::core::runtime::get_most_compatible_device(const RTDevice&, const RTDevice&, bool)
+   :project: Torch-TensorRT

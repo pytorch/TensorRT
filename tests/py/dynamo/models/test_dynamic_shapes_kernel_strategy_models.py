@@ -4,12 +4,15 @@
 import importlib
 import unittest
 
+import pytest
 import torch
 import torch_tensorrt as torchtrt
 from torch.testing._internal.common_utils import TestCase, run_tests
 from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt.dynamo.utils import COSINE_THRESHOLD, cosine_similarity
 from torch_tensorrt.runtime import RuntimeSettings, apply_runtime_settings
+
+pytestmark = [pytest.mark.trt_api, pytest.mark.trt_rtx_only]
 
 
 @unittest.skipIf(
@@ -39,7 +42,6 @@ class TestDynamicShapesKernelStrategyModels(TestCase):
                     dtype=torch.float32,
                 )
             ],
-            use_python_runtime=True,
             min_block_size=1,
         )
         apply_runtime_settings(
@@ -107,7 +109,6 @@ class TestDynamicShapesKernelStrategyDynamic(TestCase):
                     dtype=torch.float32,
                 )
             ],
-            use_python_runtime=True,
             min_block_size=1,
         )
         apply_runtime_settings(

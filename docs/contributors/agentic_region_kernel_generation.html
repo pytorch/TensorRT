@@ -1,0 +1,966 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Agentic Region Kernel Generation &#8212; Torch-TensorRT</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../_static/styles/bootstrap.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+
+  
+  <link href="../_static/vendor/fontawesome/6.5.2/css/all.min.css?digest=dfe6caa3a7d634c4db9b" rel="stylesheet" />
+  <link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-solid-900.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-brands-400.woff2" />
+<link rel="preload" as="font" type="font/woff2" crossorigin href="../_static/vendor/fontawesome/6.5.2/webfonts/fa-regular-400.woff2" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=03e43079" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/theme.css?v=72e443bf" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery.css?v=61a4c737" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-binder.css?v=f4aeca0c" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-dataframe.css?v=e5fbc548" />
+    <link rel="stylesheet" type="text/css" href="../_static/sg_gallery-rendered-html.css?v=1277b6f3" />
+    <link rel="stylesheet" type="text/css" href="../_static/collapsible-lists/css/tree_view.css?v=a885cde7" />
+    <link rel="stylesheet" type="text/css" href="https://cdn.jsdelivr.net/npm/katex@0.10.0-beta/dist/katex.min.css" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=0cb2b9ef" />
+  
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
+  <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+    <script src="../_static/documentation_options.js?v=96915efa"></script>
+    <script src="../_static/doctools.js?v=888ff710"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
+    <script src="../_static/collapsible-lists/js/apply-collapsible-lists.js?v=660e4f45"></script>
+    <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'contributors/agentic_region_kernel_generation';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.15.4';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://raw.githubusercontent.com/pytorch/TensorRT/refs/heads/main/docs/versions.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'main';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner = false;
+        </script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="prev" title="In-Place Operation Support" href="inplace_operations.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  </head>
+  
+  
+  <body data-bs-spy="scroll" data-bs-target=".bd-toc-nav" data-offset="180" data-bs-root-margin="0px 0px -60%" data-default-mode="">
+
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-primary-sidebar-checkbox"/>
+  <label class="overlay overlay-primary" for="pst-primary-sidebar-checkbox"></label>
+  
+  <input type="checkbox"
+          class="sidebar-toggle"
+          id="pst-secondary-sidebar-checkbox"/>
+  <label class="overlay overlay-secondary" for="pst-secondary-sidebar-checkbox"></label>
+  
+  <div class="search-button__wrapper">
+    <div class="search-button__overlay"></div>
+    <div class="search-button__search-container">
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         id="search-input"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form></div>
+  </div>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class=" navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Torch-TensorRT</p>
+  
+</a></div>
+    
+      <div class="navbar-item">
+<script>
+document.write(`
+  <div class="version-switcher__container dropdown">
+    <button id="pst-version-switcher-button-2"
+      type="button"
+      class="version-switcher__button btn btn-sm dropdown-toggle"
+      data-bs-toggle="dropdown"
+      aria-haspopup="listbox"
+      aria-controls="pst-version-switcher-list-2"
+      aria-label="Version switcher list"
+    >
+      Choose version  <!-- this text may get changed later by javascript -->
+      <span class="caret"></span>
+    </button>
+    <div id="pst-version-switcher-list-2"
+      class="version-switcher__menu dropdown-menu list-group-flush py-0"
+      role="listbox" aria-labelledby="pst-version-switcher-button-2">
+      <!-- dropdown will be populated by javascript on page load -->
+    </div>
+  </div>
+`);
+</script></div>
+    
+  </div>
+  
+  <div class=" navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+            <li class="nav-item dropdown">
+                <button class="btn dropdown-toggle nav-item" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-controls="pst-nav-more-links">
+                    More
+                </button>
+                <ul id="pst-nav-more-links" class="dropdown-menu">
+                    
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class=" ">
+  <a class="nav-link dropdown-item nav-internal" href="../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class=" current active">
+  <a class="nav-link dropdown-item nav-internal" href="../contributing.html">
+    Contributing
+  </a>
+</li>
+
+                </ul>
+            </li>
+            
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <div class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../getting_started/installation.html">
+    Installation
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/index.html">
+    User Guide
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../user_guide/agent_workflows/index.html">
+    Agent workflows
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/advanced_usage.html">
+    Advanced Usage
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../tutorials/model_zoo.html">
+    Model Zoo
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../api_reference.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../debugging/index.html">
+    Debugging
+  </a>
+</li>
+
+
+<li class="nav-item current active">
+  <a class="nav-link nav-internal" href="../contributing.html">
+    Contributing
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm pst-navbar-icon search-button search-button__button" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item">
+
+<script>
+document.write(`
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button" title="light/dark" aria-label="light/dark" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="theme-switch fa-solid fa-sun fa-lg" data-mode="light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg" data-mode="dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg" data-mode="auto"></i>
+  </button>
+`);
+</script></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/pytorch/TensorRT/" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i>
+            <span class="sr-only">GitHub</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+<nav class="bd-docs-nav bd-links"
+     aria-label="Section Navigation">
+  <p class="bd-links__title" role="heading" aria-level="1">Section Navigation</p>
+  <div class="bd-toc-item navbar-nav"><p aria-level="2" class="caption" role="heading"><span class="caption-text">Architecture</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="system_overview.html">System Overview</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="phases.html">Compiler Phases</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="lowering.html">Lowering Phase</a></li>
+<li class="toctree-l2"><a class="reference internal" href="partitioning.html">Partitioning Phase</a></li>
+<li class="toctree-l2"><a class="reference internal" href="conversion.html">Conversion Phase</a></li>
+<li class="toctree-l2"><a class="reference internal" href="runtime.html">Runtime Phase</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1"><a class="reference internal" href="lowering_passes.html">Built-in Dynamo Lowering Passes</a></li>
+<li class="toctree-l1"><a class="reference internal" href="observer.html">Observer / Callback System</a></li>
+<li class="toctree-l1"><a class="reference internal" href="useful_links.html">Useful Links for Torch-TensorRT Development</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Feature Design</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="engine_caching.html">Engine Caching</a></li>
+<li class="toctree-l1"><a class="reference internal" href="weight_refit.html">Weight Refit</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cuda_graphs.html">CUDAGraphs</a></li>
+<li class="toctree-l1"><a class="reference internal" href="runtime_settings.html">Runtime Settings</a></li>
+<li class="toctree-l1"><a class="reference internal" href="dynamic_shapes.html">Dynamic Shape Support</a></li>
+<li class="toctree-l1"><a class="reference internal" href="complex_number_support.html">Complex Number Support</a></li>
+<li class="toctree-l1"><a class="reference internal" href="dynamic_memory_allocation.html">Dynamic Memory Allocation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="autocast.html">Autocast and Precision Management</a></li>
+<li class="toctree-l1"><a class="reference internal" href="export_serialization.html">Export and Serialization</a></li>
+<li class="toctree-l1"><a class="reference internal" href="inplace_operations.html">In-Place Operation Support</a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">Agentic Region Kernel Generation</a></li>
+</ul>
+</div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+  </div>
+  
+  <div id="rtd-footer-container"></div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    
+    <li class="breadcrumb-item"><a href="../contributing.html" class="nav-link">Contributing</a></li>
+    
+    <li class="breadcrumb-item active" aria-current="page">Agentic...</li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="agentic-region-kernel-generation">
+<span id="agentic-region-kernel-generation-design"></span><h1>Agentic Region Kernel Generation<a class="headerlink" href="#agentic-region-kernel-generation" title="Link to this heading">#</a></h1>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>This page records the architecture and design goals of compile-time kernel
+generation for <code class="docutils literal notranslate"><span class="pre">fused_kernel</span></code> regions. The
+<a class="reference internal" href="../py_api/region.html#torch-tensorrt-region-py"><span class="std std-ref">region API documentation</span></a> describes
+configuration, replay commands, and extension contracts, and the
+<span class="xref std std-ref">runnable example</span> covers
+prerequisites and verifies execution inside the compiled engine.</p>
+</div>
+<p>Users mark a functional region with <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.region.fused_kernel</span></code> and a
+<code class="docutils literal notranslate"><span class="pre">KernelGenerator</span></code>. During compilation, an agent proposes GPU kernels and
+Torch-TensorRT compiles, checks, and measures them. The accepted kernel becomes a
+Quick Deployable Plugin (QDP) in the final TensorRT engine. Inference runs the
+compiled engine without an agent.</p>
+<section id="design-goals">
+<h2>Design goals<a class="headerlink" href="#design-goals" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p>Keep authoring, instructions, and evaluation separate, while using
+Torch-TensorRT’s own compiler and evaluator.</p></li>
+<li><p>Let users choose the model provider independently from the kernel language.
+Built-in providers use logged-in Claude or Codex CLIs; built-in backends are
+Triton, NVIDIA cuTile, CUDA C++ compiled through CUDA Python and NVRTC, and
+NVIDIA CuTe DSL.</p></li>
+<li><p>Let the controller decide acceptance from measured correctness and
+performance. The author can change source and launch settings, but cannot
+replace the evaluator or supply its own acceptance result.</p></li>
+<li><p>Make searches bounded, inspectable, and reusable. Save the task, exact
+instructions, proposals, and measured feedback; revalidate a cached winner
+before using it in another compilation.</p></li>
+</ul>
+</section>
+<section id="component-responsibilities">
+<h2>Component responsibilities<a class="headerlink" href="#component-responsibilities" title="Link to this heading">#</a></h2>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 30.0%" />
+<col style="width: 70.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Component</p></th>
+<th class="head"><p>Responsibility</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>Region capture</p></td>
+<td><p>Preserve the selected computation and its static tensor contract, and
+record real region inputs from validation batches</p></td>
+</tr>
+<tr class="row-odd"><td><p>Generation controller</p></td>
+<td><p>Own budgets, evidence access, tuning, ranking, resume, and final selection</p></td>
+</tr>
+<tr class="row-even"><td><p>Provider adapter</p></td>
+<td><p>Return proposals or evidence requests under the supplied response schema</p></td>
+</tr>
+<tr class="row-odd"><td><p>Backend adapter</p></td>
+<td><p>Define candidate syntax, validate launch settings, and compile and register kernels</p></td>
+</tr>
+<tr class="row-even"><td><p>Evaluation worker</p></td>
+<td><p>Check outputs and input immutability and measure execution, by direct
+launches during the search and in a trial plugin engine for finalists</p></td>
+</tr>
+<tr class="row-odd"><td><p>Existing plugin pipeline</p></td>
+<td><p>Register the accepted kernel and compile the surrounding TensorRT engine</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Provider and backend extensions use explicit, importable <code class="docutils literal notranslate"><span class="pre">module:attribute</span></code>
+adapters. Instructions alone cannot add a compiler or registration path.</p>
+<div class="highlight-text notranslate"><div class="highlight"><pre><span></span>Capture regions; check every generated one (error before any search)
+    │ then, region by region
+    ▼
+Snapshot instructions
+    │
+    ▼
+Cached candidate? ──── fresh validation passes ───────────────┐
+    │ miss, or validation fails (error if generation is off)  │
+    ▼                                                         │
+Author returns candidates or requests evidence ◄────┐         │
+    │                                               │         │
+    ▼                                               │ feedback│
+Controller expands tuning variants                  │ and     │
+    │                                               │ budget  │
+    ▼                                               │ remain  │
+Worker launches, checks, and measures ──────────────┘         │
+    │ budget exhausted, or policy, author, or provider stop   │
+    ▼                                                         │
+Fresh final validation of finalists in an engine              │
+    │ passes the objective     │ no finalist passes           │
+    │                          ▼                              │
+    │       RegionError: compilation fails, no fallback       │
+    ▼                                                         ▼
+Register the kernel plugin ──────────────► Build the final TensorRT engine
+</pre></div>
+</div>
+<p>Before the first search, <code class="docutils literal notranslate"><span class="pre">materialize_regions</span></code> checks every generated region
+for what generation requires and no agent can change: its boundaries and
+reference graph, the host, TensorRT’s QDP plugin support, the generator’s
+instructions and tuning choices, the backend’s toolchain, and whether
+generation is allowed. An invalid region therefore fails at once, not after the
+searches of the regions before it, and the error names it. A dry run makes the
+same checks, raises the same errors, and generates nothing: it registers a
+stand-in operator that runs the region’s reference and has the schema, fake
+implementation, and conversion check of the kernel’s plugin, so partitioning,
+the placement audit, and the dry-run report treat it as that plugin. Its
+converter refuses to build an engine.</p>
+<p>A generator reaches <code class="docutils literal notranslate"><span class="pre">materialize_regions</span></code> the way a kernel does: the scope
+or the rule keeps it in the process’s kernel table
+(<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.region._plugin</span></code>), and the traced program holds its key. The
+<code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> backend materializes regions inside its fake-tensor mode, so
+generation leaves that mode while it runs the model and the kernels on real
+tensors.</p>
+<p>A search that ends without an accepted kernel raises <code class="docutils literal notranslate"><span class="pre">RegionError</span></code>: nothing
+else runs the region, so the compilation fails, while kernels already accepted
+for other regions stay cached and the checkpoint lets
+<code class="docutils literal notranslate"><span class="pre">SearchPolicy(resume=True)</span></code> continue the search.</p>
+</section>
+<section id="search-and-author-protocol">
+<h2>Search and author protocol<a class="headerlink" href="#search-and-author-protocol" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">max_attempts</span></code> bounds <em>author rounds</em>. A round can return up to
+<code class="docutils literal notranslate"><span class="pre">SearchPolicy.batch_size</span></code> candidates, and the controller can expand each into
+bounded launch variants from explicit tuning domains. <code class="docutils literal notranslate"><span class="pre">max_candidates</span></code> limits
+actual search evaluations, including tuning, resumed candidates, and requested
+diagnostics; by default it allows <code class="docutils literal notranslate"><span class="pre">max_attempts</span></code> rounds of <code class="docutils literal notranslate"><span class="pre">batch_size</span></code>
+proposals, each with its tuning variants. Cache revalidation and
+final validation do not consume candidate slots. Final validation reserves time
+within the overall search timeout, and <code class="docutils literal notranslate"><span class="pre">finalists</span></code> bounds the ranked
+alternatives that can receive that check.</p>
+<p>An author round consists of turns: its first request, at most
+<code class="docutils literal notranslate"><span class="pre">max_context_requests</span></code> evidence reads or diagnostic requests, and at most
+<code class="docutils literal notranslate"><span class="pre">max_protocol_retries</span></code> repairs of a reply that broke the response protocol.
+Each turn has its own <code class="docutils literal notranslate"><span class="pre">author_timeout_s</span></code>, and every turn ends early enough to
+leave time to evaluate the round’s proposals: two <code class="docutils literal notranslate"><span class="pre">candidate_timeout_s</span></code>, or
+half the remaining search time if that is less. A turn that the remaining time
+shortened and that runs out of time ends the search, unless another full turn
+and the time to evaluate it still fit. <code class="docutils literal notranslate"><span class="pre">candidate_timeout_s</span></code> bounds each
+worker evaluation, including computing the expected outputs of every
+validation case; <code class="docutils literal notranslate"><span class="pre">timeout_s</span></code> bounds the search. Resuming restores compatible
+evidence and remeasures retained candidates with fresh invocation budgets.</p>
+<p>The response envelope contains <code class="docutils literal notranslate"><span class="pre">action</span></code>, <code class="docutils literal notranslate"><span class="pre">candidates</span></code>, <code class="docutils literal notranslate"><span class="pre">resource</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">offset</span></code>; unused fields are null. Candidate payloads follow the selected
+backend’s schema, and custom providers return the same envelope. A turn with no
+evidence reads left, or one repairing a reply, receives a schema that allows
+only <code class="docutils literal notranslate"><span class="pre">stop</span></code> or <code class="docutils literal notranslate"><span class="pre">propose</span></code> with a nonempty <code class="docutils literal notranslate"><span class="pre">candidates</span></code> batch. A reply that
+breaks the protocol is not used; the next turn names its defect. When a round
+fails on such a reply, the search history keeps the reply, as it keeps every
+proposal that the backend rejects, so the next prompt shows the author what it
+sent. When the <code class="docutils literal notranslate"><span class="pre">claude</span></code> CLI reports the model API temporarily unavailable,
+such as rate limited or overloaded, the controller waits and asks again, up to
+three times, before it reports a <code class="docutils literal notranslate"><span class="pre">provider</span></code> failure.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<colgroup>
+<col style="width: 20.0%" />
+<col style="width: 80.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Action</p></th>
+<th class="head"><p>Meaning</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">propose</span></code></p></td>
+<td><p>Supply a bounded <code class="docutils literal notranslate"><span class="pre">candidates</span></code> batch (one or more proposals)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">read</span></code></p></td>
+<td><p>Request a page of a named evidence resource at <code class="docutils literal notranslate"><span class="pre">offset</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">diagnose</span></code></p></td>
+<td><p>Request a measured diagnostic of the incumbent when diagnostics are enabled</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">stop</span></code></p></td>
+<td><p>End authoring; the controller still validates any selected finalist</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Evidence consists of immutable snapshots registered by the controller. Reads
+return bounded pages and continuation offsets, and cannot address arbitrary
+paths. Diagnostics share both context and evaluation budgets.</p>
+</section>
+<section id="instructions-acceptance-and-replay">
+<h2>Instructions, acceptance, and replay<a class="headerlink" href="#instructions-acceptance-and-replay" title="Link to this heading">#</a></h2>
+<p>The packaged author skill and backend references are loaded with
+<code class="docutils literal notranslate"><span class="pre">importlib.resources</span></code>, so installed wheels work without repository paths.
+Inline guidance and explicit instruction files are snapshotted with the packaged
+resources. The repository’s interactive Claude Code skill
+(<code class="docutils literal notranslate"><span class="pre">.claude/skills/torch-tensorrt-kernel/SKILL.md</span></code>) uses the same instructions
+and controller.</p>
+<p>Candidates share search validation cases. Finalists and cached candidates
+receive fresh validation. Unless explicit tolerances are configured, outputs
+are compared with the exact result: the reference with every floating dtype
+widened to float64, evaluated on the GPU or, when the GPU lacks the memory or a
+float64 kernel, on the CPU, and never with TF32 (regions whose boundaries are
+all float16 or bfloat16 may use float32). A candidate may err by a small
+multiple of eager PyTorch’s own error, element by element and over each whole
+output, so reductions and contractions are not held to a bit-exact summation
+order, while a small systematic error, such as a wrong scale, still fails.
+Eager PyTorch’s own error is measured with TF32 off for matmuls and cuDNN
+convolutions alike, and eager PyTorch is timed at PyTorch’s default TF32
+settings. <code class="docutils literal notranslate"><span class="pre">fp32_matmul_precision=&quot;high&quot;</span></code> also allows the error that TF32
+matmuls and convolutions give
+the reference. The evaluator never falls back to comparing with eager
+PyTorch: a reference that cannot be evaluated without rounding is a <code class="docutils literal notranslate"><span class="pre">setup</span></code>
+failure, and only explicit <code class="docutils literal notranslate"><span class="pre">rtol</span></code> and <code class="docutils literal notranslate"><span class="pre">atol</span></code> compare with eager PyTorch’s
+outputs. A guard-band launch places every tensor inside sentinel padding and
+rejects kernels that write outside their tensors or modify inputs, which the
+trial engine alone cannot observe; out-of-bounds reads are caught only when
+the sentinel values reach an output. Unless <code class="docutils literal notranslate"><span class="pre">aligned_io</span></code> is set, the
+guard-band launch, and under screening every direct launch, timed launches
+included, uses tensors aligned only to their element size, one element past a
+16-byte boundary: TensorRT can bind a plugin to a view at such an offset of a
+larger buffer. That rejects kernels that assume vector alignment, as CUDA
+C++ <code class="docutils literal notranslate"><span class="pre">float4</span></code> loads do, and makes Triton’s and cuTile’s own launchers, which
+specialize on the alignment of the pointers they are given, compile the code
+that the plugin, compiled without the 16-byte promise, runs. Trial engines keep aligned buffers: TensorRT requires 256-byte
+aligned engine inputs and outputs, and the engine runs the plugin’s own
+ahead-of-time binary, whatever its pointers are.</p>
+<p>Search evaluations screen candidates by default. The worker still compiles
+and registers each candidate as the QDP plugin an engine would embed, so the
+plugin path’s own checks apply: Triton’s, cuTile’s, and CuTe DSL’s
+ahead-of-time compilation and launch metadata checks, and, for Triton and CuTe
+DSL, the shared memory limit of a plugin launch, which Triton’s own launcher
+would lift by opting in to more. It then launches the kernel directly through
+the backend’s <code class="docutils literal notranslate"><span class="pre">launch</span></code> on the shared cases and times those launches in CUDA
+graphs, without building a TensorRT engine. Finalists, cache revalidation, and
+replayed evaluations always rebuild the kernel as a plugin in a trial engine
+and repeat every check there. A screened report records <code class="docutils literal notranslate"><span class="pre">execution:</span> <span class="pre">launch</span></code>
+and leaves <code class="docutils literal notranslate"><span class="pre">meets_objective</span></code> undecided under the <code class="docutils literal notranslate"><span class="pre">eager</span></code> and <code class="docutils literal notranslate"><span class="pre">tensorrt</span></code>
+objectives: screened candidates stay eligible as finalists, ranked by their
+screened latency, and only final engine measurements decide the speedup.
+Under <code class="docutils literal notranslate"><span class="pre">tensorrt</span></code>, screens still build the baseline engine until one search
+evaluation gets past it, because no proposal can fix a baseline failure and
+it ends the search. Problems that only an engine build reveals surface in
+final validation, where <code class="docutils literal notranslate"><span class="pre">finalists</span></code> bounds the alternatives tried; a
+screened finalist that fails there to compile or to build an engine also
+leaves the resume checkpoint, since that failure reproduces.
+<code class="docutils literal notranslate"><span class="pre">SearchPolicy(screening=&quot;engine&quot;)</span></code> restores an engine, and for the
+<code class="docutils literal notranslate"><span class="pre">tensorrt</span></code> objective a baseline engine, for every evaluation. In either
+mode, <code class="docutils literal notranslate"><span class="pre">SearchPolicy.auto_fit</span></code>, the default, has a search evaluation compile a
+Triton candidate over the shared memory limit again with one pipeline stage
+and then with halved <code class="docutils literal notranslate"><span class="pre">tl.arange</span></code> tile constants; the first variant that fits
+is checked, timed, and recorded in its place. Final validation and cache
+checks judge the exact kernel and never fit.</p>
+<p>Synthetic cases can miss values that real models produce. With
+<code class="docutils literal notranslate"><span class="pre">validation_inputs</span></code>, <code class="docutils literal notranslate"><span class="pre">materialize_regions</span></code> first runs the parent graph on
+up to 8 user batches with an FX interpreter, after flattening each batch by
+the exported input spec. A generator without them uses the compilation’s
+example inputs as one batch, when they hold data rather than <code class="docutils literal notranslate"><span class="pre">Input</span></code> shape
+specifications and the graph has no mutating operator; if that batch cannot
+run the graph, a warning is logged and its regions are validated on synthetic
+cases alone. No region has been replaced yet, so each region still executes
+its PyTorch reference with the model’s weights, and the interpreter copies the
+tensors at every generated region’s boundary to the CPU. Parameter
+and buffer operands are copied once for all batches, and capture stops early
+once the copies reach <code class="docutils literal notranslate"><span class="pre">MAX_SAMPLE_BYTES</span></code> (1 GiB). The first
+<code class="docutils literal notranslate"><span class="pre">validation_inputs</span></code> batch is always kept, since the user chose it. Copies
+from the example inputs stay within the limit, which they share with
+<code class="docutils literal notranslate"><span class="pre">validation_inputs</span></code>: a region whose copies would pass it is not copied at
+all, logs a warning with their size and the limit, and is validated as a
+region without samples. The controller checks these
+samples against the static region contract before any author call, saves them
+with the run as <code class="docutils literal notranslate"><span class="pre">samples.pt</span></code> (a list of per-batch tensor lists that loads
+with <code class="docutils literal notranslate"><span class="pre">weights_only=True</span></code>), and records their digest in the task. Every
+evaluation checks them after its synthetic cases, which it derives from them:
+random cases keep continuous values within each input’s sampled range,
+magnitude and constant cases keep each input’s sign, and the magnitude cases
+that leave the sampled range are robustness checks, which require finite
+outputs wherever eager PyTorch’s are finite but allow a larger error. Without
+samples, random cases are standard normal, and if eager PyTorch’s outputs are
+mostly NaN or infinite on all of them, the evaluation fails at <code class="docutils literal notranslate"><span class="pre">setup</span></code>. CLI
+replay and re-evaluation use a run’s samples only when they match that digest.
+A run that reuses a kernel deletes its copy after the check. Runs that search,
+and refused cache-only runs, keep theirs as artifacts, and old runs are not
+pruned: to reclaim space, delete a task’s <code class="docutils literal notranslate"><span class="pre">run-*</span></code> directories other than the
+one its <code class="docutils literal notranslate"><span class="pre">accepted.json</span></code> names (all of them for <code class="docutils literal notranslate"><span class="pre">use_cache=False</span></code>), once no
+compilation from that cache is running, because a cache hit registers its
+kernel from its own run and cuTile rereads kernel source from it. The captured
+tensors stay in host memory until every region is generated, so that a later
+identical region’s search can also check them, within the same budget; they
+are released before TensorRT engines build.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">candidate</span></code> objective ranks correct generated kernels and accepts the
+fastest even when it is slower than eager PyTorch, logging a warning then;
+<code class="docutils literal notranslate"><span class="pre">eager</span></code> and <code class="docutils literal notranslate"><span class="pre">tensorrt</span></code> also require the configured speedup against the
+corresponding region baseline, built with the user’s relevant compilation
+settings. Interleaved measurements and a median absolute deviation allowance
+reduce sensitivity to timing noise. These checks do not prove correctness for
+every input or establish whole-model speedup.</p>
+<p>Cache identity binds the captured computation, tensor contract, backend and
+toolchain, code-generation options (<code class="docutils literal notranslate"><span class="pre">aligned_io</span></code>), exact instruction
+contents, compilation settings, objective, evaluation policy, and the tuning
+domains (<code class="docutils literal notranslate"><span class="pre">search.tuning</span></code>), so that a cached candidate satisfies the current
+constraints; it does not depend on the other search settings, budgets, file
+locations, device indices, or validation samples, which change with the
+weights and upstream numerics: a cached kernel is reused only after a
+holdout check on the current samples.
+With generation disabled
+(<code class="docutils literal notranslate"><span class="pre">allow_generation=False</span></code> or <code class="docutils literal notranslate"><span class="pre">TORCH_TENSORRT_REGION_GENERATION=0</span></code>), a
+cache miss or failed revalidation ends compilation with a <code class="docutils literal notranslate"><span class="pre">RegionError</span></code>
+before any provider call, so CI and production builds rely on cached kernels
+alone. The error names the task fields in which a kernel cached for the same
+computation differs, or the failed revalidation’s stage and error or
+remeasured speedup. It advises a retry before a new search when the check
+could not complete or found a correct kernel too slow, unless evaluating again
+cannot change the outcome. A missing cache directory is reported rather than
+created.
+Identical regions in one compilation share one generated kernel through a
+memo keyed by the task. A region whose samples that kernel has not passed yet
+reuses it after a holdout check on them, also with <code class="docutils literal notranslate"><span class="pre">use_cache=False</span></code>. That
+check covers correctness only, since the kernel already met the objective in
+this compilation, and an inconclusive one is retried once unless evaluating
+again cannot change it. A region without samples, or with samples the kernel
+already passed, skips the check. So do samples taken from the example inputs
+when <code class="docutils literal notranslate"><span class="pre">_samples.covers</span></code> finds each input within the coverage of the kernel’s
+checks so far: per input, the union of the finite ranges that the input had
+in each sample the kernel passed, kept apart for integer-valued samples, whose
+ranges cover integers only, and the exact tensors with at most two distinct
+values, such as masks, which cover only themselves. A covered input lies
+within one interval of that union, never in a gap between two. The ranges
+are not widened by the magnitude cases, which scale every input at once and
+check values beyond the samples’ range only with the lenient robustness
+bounds. A passing check adds the region’s ranges to the union. If the check
+fails, the region’s search also validates on the samples of the identical
+regions before it, so the kernel it publishes passes them all, and its
+coverage starts from all of them. <code class="docutils literal notranslate"><span class="pre">materialize_regions</span></code> then
+registers that final kernel for every identical region generated for the same
+task, including those before it, without starting another search. Dry runs
+show the PyTorch reference instead of invoking an agent. Saved runs include
+the reference, task, instruction bundle, per-attempt feedback, and
+search history. Replay with the same backend and no guidance override uses the
+exact saved instruction bundle; a missing or mismatched snapshot fails before
+execution. Explicit backend or guidance changes start a new bundle.</p>
+<p>Current boundaries are static, contiguous, nonempty CUDA float32, float16, or
+bfloat16 tensors. Each candidate contains one kernel, and tensor constants must
+be boundary inputs. Generated code and extension adapters execute locally;
+subprocesses provide timeout and failure containment, not a hostile-code
+sandbox.</p>
+</section>
+</section>
+
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="inplace_operations.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">In-Place Operation Support</p>
+      </div>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <div class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="visible nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#design-goals">Design goals</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#component-responsibilities">Component responsibilities</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#search-and-author-protocol">Search and author protocol</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#instructions-acceptance-and-replay">Instructions, acceptance, and replay</a></li>
+</ul>
+  </nav></div>
+
+  <div class="sidebar-secondary-item">
+
+  
+  <div class="tocsection editthispage">
+    <a href="https://github.com/pytorch/TensorRT/edit/main/docsrc/contributors/agentic_region_kernel_generation.rst">
+      <i class="fa-solid fa-pencil"></i>
+      
+      
+        
+          Edit on GitHub
+        
+      
+    </a>
+  </div>
+</div>
+
+  <div class="sidebar-secondary-item">
+
+  <div class="tocsection sourcelink">
+    <a href="../_sources/contributors/agentic_region_kernel_generation.rst.txt">
+      <i class="fa-solid fa-file-lines"></i> Show Source
+    </a>
+  </div>
+</div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script src="../_static/scripts/bootstrap.js?digest=dfe6caa3a7d634c4db9b"></script>
+<script src="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2024, NVIDIA Corporation.
+      <br/>
+    
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+</div>
+
+  </footer>
+  </body>
+</html>

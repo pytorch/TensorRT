@@ -19,7 +19,20 @@ foreach(_torchtrt_cmake_module_dir IN ITEMS
     endif()
 endforeach()
 
-find_package(TensorRT REQUIRED)
+option(TORCH_TENSORRT_EXECUTORCH_USE_RTX "Build the TensorRT-RTX ExecuTorch delegate" OFF)
+if(TORCH_TENSORRT_EXECUTORCH_USE_RTX)
+    find_package(TensorRTRTX 1.7 REQUIRED)
+    set(_torchtrt_engine_libraries TensorRTRTX::runtime)
+else()
+    find_package(TensorRT REQUIRED)
+    set(_torchtrt_engine_libraries TensorRT::nvinfer TensorRT::nvinfer_plugin)
+endif()
+if(NOT TORCH_TENSORRT_EXECUTORCH_USE_RTX AND NOT TARGET TensorRT::nvinfer_plugin)
+    message(FATAL_ERROR
+        "Torch-TensorRT's ExecuTorch backend requires TensorRT's plugin library "
+        "(nvinfer_plugin), which was not found. Set TensorRT_ROOT to a TensorRT "
+        "installation that includes it, or TensorRT_nvinfer_plugin_LIBRARY to the library.")
+endif()
 find_package(CUDAToolkit 12.5 REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -161,7 +174,24 @@ elseif(_executorch_backend_tensorrt_source_root AND
     # than a copy of it, so this stays correct if ExecuTorch changes the target
     # and so a duplicate definition is a hard error instead of two libraries.
     if(NOT _common_include_directories)
-        set(_common_include_directories "${_executorch_include_parent}")
+        set(_common_include_directories
+            "${_executorch_include_parent}"
+            "${_executorch_backend_tensorrt_source_root}/runtime/core/portable_type/c10"
+        )
+    endif()
+    # extension_cuda links executorch_core. Built standalone, no ExecuTorch build in this project
+    # defines it, so stand in the prebuilt core that the delegate links below.
+    if(NOT TARGET executorch_core)
+        if(NOT DEFINED EXECUTORCH_CORE_LIBRARY)
+            set(EXECUTORCH_CORE_LIBRARY
+                "${_executorch_backend_tensorrt_source_root}/cmake-out/libexecutorch_core.a"
+                CACHE FILEPATH "Path to the ExecuTorch core static library")
+        endif()
+        if(NOT EXISTS "${EXECUTORCH_CORE_LIBRARY}")
+            message(FATAL_ERROR "EXECUTORCH_CORE_LIBRARY='${EXECUTORCH_CORE_LIBRARY}' does not exist")
+        endif()
+        add_library(executorch_core STATIC IMPORTED)
+        set_target_properties(executorch_core PROPERTIES IMPORTED_LOCATION "${EXECUTORCH_CORE_LIBRARY}")
     endif()
     add_subdirectory(
         "${_executorch_backend_tensorrt_source_root}/extension/cuda"
@@ -189,7 +219,7 @@ endif()
 
 set(_executorch_backend_tensorrt_link_libraries
     CUDA::cudart
-    TensorRT::nvinfer
+    ${_torchtrt_engine_libraries}
     Threads::Threads
     extension_cuda
 )

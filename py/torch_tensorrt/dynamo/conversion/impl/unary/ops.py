@@ -10,6 +10,7 @@ import torch_tensorrt.dynamo.conversion.impl as impl
 from tensorrt import DataType as TRTDataType
 from tensorrt import ITensor as TRTTensor
 from torch.fx.node import Target
+from torch_tensorrt import _enums
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion.converter_utils import (
@@ -39,7 +40,7 @@ def exp(
         TRTTensor: A TensorRT tensor represent the result of exp operator.
     """
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -82,7 +83,7 @@ def log(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -159,7 +160,7 @@ def sqrt(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -176,7 +177,7 @@ def recip(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -192,6 +193,18 @@ def abs(
     name: str,
     input_val: TRTTensor,
 ) -> TRTTensor:
+    if isinstance(input_val, TRTTensor) and input_val.dtype == trt.bool:
+        # TensorRT's ABS rejects bool, and abs of a bool is the bool itself.
+        return impl.cast.to_copy(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_copy",
+            input_val,
+            trt.bool,
+            force_layer=True,
+        )
+
     return convert_unary(
         ctx, target, source_ir, name, trt.UnaryOperation.ABS, input_val
     )
@@ -205,7 +218,7 @@ def sin(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -222,7 +235,7 @@ def cos(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -239,7 +252,7 @@ def tan(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -256,7 +269,7 @@ def sinh(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -273,7 +286,7 @@ def cosh(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -290,7 +303,7 @@ def asin(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -307,7 +320,7 @@ def acos(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -324,7 +337,7 @@ def atan(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -341,7 +354,7 @@ def asinh(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -358,7 +371,7 @@ def acosh(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -375,7 +388,7 @@ def atanh(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -390,11 +403,24 @@ def ceil(
     source_ir: Optional[SourceIR],
     name: str,
     input_val: TRTTensor,
+    output_dtype: Optional[torch.dtype] = None,
 ) -> TRTTensor:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+    if isinstance(input_val, TRTTensor) and input_val.dtype in (
+        trt.int8,
+        trt.int32,
+        trt.int64,
     ):
-        input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
+        # A whole number stays the same, and float32 would round it past 2**24. An
+        # int32 engine tensor can hold an int64 value, such as an argmax.
+        return impl.cast.to_copy(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_copy",
+            input_val,
+            trt.int64 if output_dtype in (None, torch.int64) else input_val.dtype,
+            force_layer=True,
+        )
 
     return convert_unary(
         ctx, target, source_ir, name, trt.UnaryOperation.CEIL, input_val
@@ -407,11 +433,24 @@ def floor(
     source_ir: Optional[SourceIR],
     name: str,
     input_val: TRTTensor,
+    output_dtype: Optional[torch.dtype] = None,
 ) -> TRTTensor:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+    if isinstance(input_val, TRTTensor) and input_val.dtype in (
+        trt.int8,
+        trt.int32,
+        trt.int64,
     ):
-        input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
+        # A whole number stays the same, and float32 would round it past 2**24. An
+        # int32 engine tensor can hold an int64 value, such as an argmax.
+        return impl.cast.to_copy(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_copy",
+            input_val,
+            trt.int64 if output_dtype in (None, torch.int64) else input_val.dtype,
+            force_layer=True,
+        )
 
     return convert_unary(
         ctx, target, source_ir, name, trt.UnaryOperation.FLOOR, input_val
@@ -425,7 +464,9 @@ def logical_not(
     name: str,
     input_val: TRTTensor,
 ) -> TRTTensor:
-    if (isinstance(input_val, TRTTensor)) and input_val.dtype != trt.bool:
+    # isnan of a constant hands its folded eq result here as a torch.Tensor.
+    input_val = get_trt_tensor(ctx, input_val, f"{name}_input")
+    if input_val.dtype != trt.bool:
         input_val = cast_trt_tensor(ctx, input_val, trt.bool, name)
 
     return convert_unary(
@@ -493,6 +534,18 @@ def sign(
     name: str,
     input_val: TRTTensor,
 ) -> TRTTensor:
+    if isinstance(input_val, TRTTensor) and input_val.dtype == trt.bool:
+        # TensorRT's SIGN rejects bool, and sign of a bool is the bool itself.
+        return impl.cast.to_copy(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_copy",
+            input_val,
+            trt.bool,
+            force_layer=True,
+        )
+
     return convert_unary(
         ctx, target, source_ir, name, trt.UnaryOperation.SIGN, input_val
     )
@@ -504,11 +557,24 @@ def round(
     source_ir: Optional[SourceIR],
     name: str,
     input_val: TRTTensor,
+    output_dtype: Optional[torch.dtype] = None,
 ) -> TRTTensor:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+    if isinstance(input_val, TRTTensor) and input_val.dtype in (
+        trt.int8,
+        trt.int32,
+        trt.int64,
     ):
-        input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
+        # A whole number stays the same, and float32 would round it past 2**24. An
+        # int32 engine tensor can hold an int64 value, such as an argmax.
+        return impl.cast.to_copy(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_copy",
+            input_val,
+            trt.int64 if output_dtype in (None, torch.int64) else input_val.dtype,
+            force_layer=True,
+        )
 
     return convert_unary(
         ctx, target, source_ir, name, trt.UnaryOperation.ROUND, input_val
@@ -523,7 +589,7 @@ def isinf(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -557,7 +623,7 @@ def erf(
     input_val: TRTTensor,
 ) -> TRTTensor:
     if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+        input_val.dtype in (trt.bool, trt.int8, trt.int32, trt.int64)
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
@@ -572,19 +638,22 @@ def trunc(
     source_ir: Optional[SourceIR],
     name: str,
     input_val: TRTTensor,
+    output_dtype: Optional[torch.dtype] = None,
 ) -> TRTTensor:
-    if input_val.dtype not in (trt.float16, trt.float32):
+    if input_val.dtype not in (trt.float16, trt.bfloat16, trt.float32):
+        # An int32 engine tensor can hold an int64 value, such as an argmax.
         return impl.cast.to_copy(
             ctx,
             target,
             source_ir,
             f"{name}_copy",
             input_val,
-            input_val.dtype,
+            trt.int64 if output_dtype in (None, torch.int64) else input_val.dtype,
             force_layer=True,
         )
 
-    dividend = get_trt_tensor(ctx, 1, f"{name}_dividend")
+    # Dividing by a 0-d 1 keeps a 0-d input 0-d.
+    dividend = get_trt_tensor(ctx, 1, f"{name}_dividend", min_rank=0)
     return impl.elementwise.trunc_div(
         ctx, target, source_ir, f"{name}_trunc", input_val, dividend
     )
@@ -595,10 +664,29 @@ def scalar_tensor(
     target: Target,
     source_ir: Optional[SourceIR],
     name: str,
-    scalar: Union[int, float, bool],
+    scalar: Union[int, float, bool, TRTTensor],
     dtype: Optional[Union[torch.dtype, np.dtype, TRTDataType]] = None,
 ) -> TRTTensor:
-    tensor = get_trt_tensor(ctx, scalar, f"{name}_scalar_tensor", dtype)
+    # Like PyTorch, return a rank-0 tensor that is float32 unless dtype says otherwise.
+    # A rank-1 result would not match the FX metadata across an engine boundary.
+    dtype = torch.float32 if dtype is None else dtype
+    if isinstance(scalar, TRTTensor):
+        # A SymInt arrives as the int32, length-1 output of sym_size. TensorRT has no
+        # float64, and allows uint8 only on network inputs and outputs, where the
+        # output cast of an engine output restores it.
+        tensor = impl.shuffle.reshape(
+            ctx, target, source_ir, f"{name}_rank0", scalar, ()
+        )
+        cast_dtype = _enums.dtype._from(dtype)
+        if cast_dtype == _enums.dtype.f64:
+            cast_dtype = _enums.dtype.f32
+        elif cast_dtype == _enums.dtype.u8:
+            cast_dtype = _enums.dtype.i32
+        tensor = cast_trt_tensor(
+            ctx, tensor, cast_dtype, f"{name}_cast", target, source_ir
+        )
+    else:
+        tensor = get_trt_tensor(ctx, scalar, f"{name}_scalar_tensor", dtype, min_rank=0)
     identity_layer = ctx.net.add_identity(tensor)
     set_layer_name(identity_layer, target, name, source_ir)
     return identity_layer.get_output(0)

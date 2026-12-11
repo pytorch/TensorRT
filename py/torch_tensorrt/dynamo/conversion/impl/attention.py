@@ -8,6 +8,7 @@ from typing import Optional, Tuple, Union
 import tensorrt as trt
 import torch
 from tensorrt import ITensor as TRTTensor
+from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch.fx.node import Target
 from torch_tensorrt import _enums
 from torch_tensorrt.dynamo._SourceIR import SourceIR
@@ -71,6 +72,70 @@ def _normalize_attention_mask_rank(
     return mask
 
 
+def _pad_odd_key_length(
+    ctx: ConversionContext,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    query: TRTTensor,
+    key: TRTTensor,
+    value: TRTTensor,
+    mask: TRTTensor,
+) -> Tuple[TRTTensor, TRTTensor, TRTTensor]:
+    """Pad an odd key length by one key that the mask blocks.
+
+    TensorRT's fused attention kernel with a mask is 1.5 to 3 times slower when the key length
+    is odd (https://github.com/pytorch/TensorRT/issues/5009). One extra key that the mask blocks
+    selects the fast kernel and keeps the result: its softmax weight is zero. The extra key and
+    value are a copy of the first ones, so they are finite and add nothing to the output.
+
+    Only a static odd key length is padded, with a mask that is not broadcast along the keys.
+    A single query uses a different kernel that has no slowdown, so it is not padded. Neither is
+    float32, which has no slowdown either: there the extra key made attention 1.35 times slower.
+    """
+    kv_len = key.shape[-2]
+    if (
+        key.dtype not in (trt.DataType.HALF, trt.DataType.BF16)
+        or kv_len < 0
+        or kv_len % 2 == 0
+        or value.shape[-2] != kv_len
+        or mask.shape[-1] != kv_len
+        or query.shape[-2] == 1
+    ):
+        return key, value, mask
+
+    def append_first(tensor: TRTTensor, dim: int, suffix: str) -> TRTTensor:
+        first = impl.slice.slice_op(
+            ctx, target, source_ir, f"{name}_{suffix}_first", tensor, dim, 0, 1, 1
+        )
+        return impl.cat.cat(
+            ctx, target, source_ir, f"{name}_{suffix}_pad", [tensor, first], dim
+        )
+
+    key = append_first(key, len(key.shape) - 2, "key")
+    value = append_first(value, len(value.shape) - 2, "value")
+
+    mask_rank = len(mask.shape)
+    mask_col = impl.slice.slice_op(
+        ctx, target, source_ir, f"{name}_mask_first", mask, mask_rank - 1, 0, 1, 1
+    )
+    if mask.dtype == trt.DataType.BOOL:
+        blocked = impl.elementwise.logical_and(
+            ctx, target, source_ir, f"{name}_mask_pad_block", mask_col, False
+        )
+    else:
+        neg_inf = get_trt_tensor(
+            ctx, float("-inf"), f"{name}_mask_pad_neg_inf", mask.dtype
+        )
+        blocked = impl.elementwise.min(
+            ctx, target, source_ir, f"{name}_mask_pad_block", mask_col, neg_inf
+        )
+    mask = impl.cat.cat(
+        ctx, target, source_ir, f"{name}_mask_pad", [mask, blocked], mask_rank - 1
+    )
+    return key, value, mask
+
+
 def _restore_static_query_heads(
     ctx: ConversionContext,
     target: Target,
@@ -123,6 +188,33 @@ def _restore_static_query_heads(
         query,
         query_shape,
     )
+
+
+def _causal_mask_kind(
+    ctx: ConversionContext, target: Target, query: TRTTensor, key: TRTTensor
+) -> trt.CausalMaskKind:
+    """Return the causal mask alignment that matches PyTorch.
+
+    When the query and key lengths differ, PyTorch aligns the mask to the top left, except in its
+    flash kernel, which aligns it to the bottom right. Lengths known to be equal keep LOWER_RIGHT.
+    """
+    if target == torch.ops.aten._scaled_dot_product_flash_attention.default:
+        return trt.CausalMaskKind.LOWER_RIGHT
+    q_len, k_len = query.shape[-2], key.shape[-2]
+    if q_len < 0 or k_len < 0:
+        # Dynamic in TensorRT, so ask the FX shapes whether the lengths are provably equal.
+        node = ctx.current_node
+        query_val, key_val = (
+            [getattr(arg, "meta", {}).get("val") for arg in node.args[:2]]
+            if node
+            else [None, None]
+        )
+        if query_val is None or key_val is None:
+            return trt.CausalMaskKind.UPPER_LEFT
+        q_len, k_len = query_val.shape[-2], key_val.shape[-2]
+    if statically_known_true(q_len == k_len):
+        return trt.CausalMaskKind.LOWER_RIGHT
+    return trt.CausalMaskKind.UPPER_LEFT
 
 
 def tril(
@@ -272,6 +364,10 @@ def scaled_dot_product_attention(
     Returns:
         TRTTensor: Attention output tensor with shape [batch, heads, seq_len, head_dim]
     """
+    query = get_trt_tensor(ctx, query, f"{name}_query")
+    key = get_trt_tensor(ctx, key, f"{name}_key")
+    value = get_trt_tensor(ctx, value, f"{name}_value")
+
     # When FP8 softmax normalization is active (modelopt FP8 MHA pattern) TRT's
     # FP8 MHA fusion requires the Q/DQ output to feed IAttention via a single
     # same-dtype Mul; any HALF<->FLOAT cast inserted by the default dynamic
@@ -281,7 +377,12 @@ def scaled_dot_product_attention(
         ctx.current_node is not None
         and ctx.current_node.meta.get("_fp8_softmax_scale") is not None
     )
-    if fp8_norm_active and scale is None and isinstance(query.shape[-1], int):
+    # Also BF16, where a dynamic scale costs accuracy; a constant was not clearly better in FP16.
+    if (
+        (fp8_norm_active or query.dtype == trt.DataType.BF16)
+        and scale is None
+        and query.shape[-1] > 0
+    ):
         scale = 1.0 / math.sqrt(query.shape[-1])
 
     query = _restore_static_query_heads(ctx, target, source_ir, name, query)
@@ -299,9 +400,39 @@ def scaled_dot_product_attention(
             ctx, target, source_ir, f"{name}_scaled_query", query, sqrt_q_dim
         )
     else:
-        scale = get_trt_tensor(ctx, scale, f"{name}_scale", query.dtype)
+        # At the query's rank the multiply broadcasts. Expanded to the query's shape, a constant
+        # scale is not folded into the attention by TensorRT-RTX, which then rounds the query.
+        scale = prepend_ones(
+            ctx,
+            get_trt_tensor(ctx, scale, f"{name}_scale", query.dtype),
+            f"{name}_scale_prepend_ones",
+            len(query.shape) - 1,
+        )
         scaled_query = impl.elementwise.mul(
             ctx, target, source_ir, f"{name}_scaled_query", query, scale
+        )
+
+    mask = None
+    if not is_causal and attn_mask is not None:
+        attn_mask = get_trt_tensor(ctx, attn_mask, f"{name}_attn_mask")
+        if attn_mask.dtype == trt.DataType.BOOL:
+            mask = attn_mask
+        elif attn_mask.dtype != query.dtype:
+            mask = cast_trt_tensor(
+                ctx,
+                attn_mask,
+                query.dtype,
+                f"{name}_cast_attn_mask",
+                target,
+                source_ir,
+            )
+        else:
+            mask = attn_mask
+        mask = _normalize_attention_mask_rank(
+            ctx, mask, query, f"{name}_normalize_attn_mask"
+        )
+        key, value, mask = _pad_odd_key_length(
+            ctx, target, source_ir, f"{name}_odd_kv", query, key, value, mask
         )
 
     attention_layer = ctx.net.add_attention_v2(
@@ -314,27 +445,9 @@ def scaled_dot_product_attention(
     assert attention_layer is not None, "attention layer is None"
 
     if is_causal:
-        attention_layer.causal_kind = trt.CausalMaskKind.LOWER_RIGHT
-    else:
-        if attn_mask is not None:
-            attn_mask = get_trt_tensor(ctx, attn_mask, f"{name}_attn_mask")
-            if attn_mask.dtype == trt.DataType.BOOL:
-                mask = attn_mask
-            elif attn_mask.dtype != query.dtype:
-                mask = cast_trt_tensor(
-                    ctx,
-                    attn_mask,
-                    query.dtype,
-                    f"{name}_cast_attn_mask",
-                    target,
-                    source_ir,
-                )
-            else:
-                mask = attn_mask
-            mask = _normalize_attention_mask_rank(
-                ctx, mask, query, f"{name}_normalize_attn_mask"
-            )
-            attention_layer.mask = mask
+        attention_layer.causal_kind = _causal_mask_kind(ctx, target, query, key)
+    elif mask is not None:
+        attention_layer.mask = mask
 
     fp8_norm = _maybe_set_fp8_softmax(ctx, name, attention_layer)
     attention_layer.decomposable = not fp8_norm
@@ -392,11 +505,19 @@ def scaled_dot_product_efficient_attention(
     is_causal: bool = False,
     scale: Optional[float] = None,
 ) -> Tuple[TRTTensor, Optional[TRTTensor], Optional[TRTTensor], Optional[TRTTensor]]:
+    query = get_trt_tensor(ctx, query, f"{name}_query")
+    key = get_trt_tensor(ctx, key, f"{name}_key")
+    value = get_trt_tensor(ctx, value, f"{name}_value")
+
     fp8_norm_active = (
         ctx.current_node is not None
         and ctx.current_node.meta.get("_fp8_softmax_scale") is not None
     )
-    if fp8_norm_active and scale is None and isinstance(query.shape[-1], int):
+    if (
+        (fp8_norm_active or query.dtype == trt.DataType.BF16)
+        and scale is None
+        and query.shape[-1] > 0
+    ):
         scale = 1.0 / math.sqrt(query.shape[-1])
 
     query = _restore_static_query_heads(ctx, target, source_ir, name, query)
@@ -414,9 +535,76 @@ def scaled_dot_product_efficient_attention(
             ctx, target, source_ir, f"{name}_scaled_query", query, sqrt_q_dim
         )
     else:
-        scale = get_trt_tensor(ctx, scale, f"{name}_scale", query.dtype)
+        # At the query's rank the multiply broadcasts. Expanded to the query's shape, a constant
+        # scale is not folded into the attention by TensorRT-RTX, which then rounds the query.
+        scale = prepend_ones(
+            ctx,
+            get_trt_tensor(ctx, scale, f"{name}_scale", query.dtype),
+            f"{name}_scale_prepend_ones",
+            len(query.shape) - 1,
+        )
         scaled_query = impl.elementwise.mul(
             ctx, target, source_ir, f"{name}_scaled_query", query, scale
+        )
+
+    mask = None
+    if is_causal and attn_bias is not None:
+        attn_bias = get_trt_tensor(ctx, attn_bias, f"{name}_attn_bias")
+
+        L = impl.shape.shape(ctx, target, source_ir, f"{name}_L", query, -2)
+        S = impl.shape.shape(ctx, target, source_ir, f"{name}_S", key, -2)
+        mask = tril(ctx, target, source_ir, f"{name}_tril", L, S)
+        # TODO: Whether explicitly prepend 1s to the mask shape is more performant or not?
+        # diff = len(query.shape) - len(mask.shape)
+        # if diff > 0:
+        #     mask = prepend_ones(ctx, mask, f"{name}_prepend_ones", diff)
+
+        # Convert causal bool mask to additive bias mask: True -> 0.0 (keep), False -> -inf (block)
+        zero_bias = get_trt_tensor(
+            ctx, 0.0, f"{name}_causal_additive_bias_zero", query.dtype
+        )
+        neg_inf_bias = get_trt_tensor(
+            ctx, float("-inf"), f"{name}_causal_additive_bias_neg_inf", query.dtype
+        )
+        additive_causal_mask = impl.condition.where(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_additive_causal_mask",
+            zero_bias,
+            neg_inf_bias,
+            mask,
+        )
+        mask = impl.elementwise.add(
+            ctx,
+            target,
+            source_ir,
+            f"{name}_attn_bias_add_causal_mask",
+            attn_bias,
+            additive_causal_mask,
+        )
+    elif not is_causal and attn_bias is not None:
+        attn_bias = get_trt_tensor(ctx, attn_bias, f"{name}_attn_bias")
+        if attn_bias.dtype == trt.DataType.BOOL:
+            mask = attn_bias
+        elif attn_bias.dtype != query.dtype:
+            mask = cast_trt_tensor(
+                ctx,
+                attn_bias,
+                query.dtype,
+                f"{name}_cast_attn_bias",
+                target,
+                source_ir,
+            )
+        else:
+            mask = attn_bias
+        mask = _normalize_attention_mask_rank(
+            ctx, mask, query, f"{name}_normalize_attn_bias"
+        )
+
+    if mask is not None:
+        key, value, mask = _pad_odd_key_length(
+            ctx, target, source_ir, f"{name}_odd_kv", query, key, value, mask
         )
 
     attention_layer = ctx.net.add_attention_v2(
@@ -428,67 +616,10 @@ def scaled_dot_product_efficient_attention(
     )
     assert attention_layer is not None, "attention layer is None"
 
-    if is_causal:
-        if attn_bias is not None:
-            # TRT's IAttention layer does not support passing in both attn_bias/mask and causal mask at the same time,
-            # so we convert causal mask to an additive causal mask and add it to the attn_bias
-            attn_bias = get_trt_tensor(ctx, attn_bias, f"{name}_attn_bias")
-
-            L = impl.shape.shape(ctx, target, source_ir, f"{name}_L", query, -2)
-            S = impl.shape.shape(ctx, target, source_ir, f"{name}_S", key, -2)
-            mask = tril(ctx, target, source_ir, f"{name}_tril", L, S)
-            # TODO: Whether explicitly prepend 1s to the mask shape is more performant or not?
-            # diff = len(query.shape) - len(mask.shape)
-            # if diff > 0:
-            #     mask = prepend_ones(ctx, mask, f"{name}_prepend_ones", diff)
-
-            # Convert causal bool mask to additive bias mask: True -> 0.0 (keep), False -> -inf (block)
-            zero_bias = get_trt_tensor(
-                ctx, 0.0, f"{name}_causal_additive_bias_zero", query.dtype
-            )
-            neg_inf_bias = get_trt_tensor(
-                ctx, float("-inf"), f"{name}_causal_additive_bias_neg_inf", query.dtype
-            )
-            additive_causal_mask = impl.condition.where(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_additive_causal_mask",
-                zero_bias,
-                neg_inf_bias,
-                mask,
-            )
-            mask = impl.elementwise.add(
-                ctx,
-                target,
-                source_ir,
-                f"{name}_attn_bias_add_causal_mask",
-                attn_bias,
-                additive_causal_mask,
-            )
-            attention_layer.mask = mask
-        else:
-            attention_layer.causal_kind = trt.CausalMaskKind.LOWER_RIGHT
-    else:
-        if attn_bias is not None:
-            attn_bias = get_trt_tensor(ctx, attn_bias, f"{name}_attn_bias")
-            if attn_bias.dtype == trt.DataType.BOOL:
-                mask = attn_bias
-            elif attn_bias.dtype != query.dtype:
-                mask = cast_trt_tensor(
-                    ctx,
-                    attn_bias,
-                    query.dtype,
-                    f"{name}_cast_attn_bias",
-                    target,
-                    source_ir,
-                )
-            else:
-                mask = attn_bias
-            mask = _normalize_attention_mask_rank(
-                ctx, mask, query, f"{name}_normalize_attn_bias"
-            )
-            attention_layer.mask = mask
+    if mask is not None:
+        attention_layer.mask = mask
+    elif is_causal:
+        attention_layer.causal_kind = _causal_mask_kind(ctx, target, query, key)
 
     fp8_norm = _maybe_set_fp8_softmax(ctx, name, attention_layer)
     attention_layer.decomposable = not fp8_norm

@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import logging
-from typing import Any
+import threading
+from contextlib import contextmanager
+from typing import Any, Iterator, List
 
 import tensorrt as trt
 import torch
 from torch_tensorrt._features import (
     has_torch_tensorrt_runtime,
-    has_torchscript_frontend,
 )
 
 logging.captureWarnings(True)
@@ -18,8 +19,32 @@ _LOGGER = logging.getLogger("torch_tensorrt [TensorRT Conversion Context]")
 class _TRTLogger(trt.ILogger):  # type: ignore[misc]
     def __init__(self) -> None:
         trt.ILogger.__init__(self)
+        self._error_captures: List[List[str]] = []
+        self._lock = threading.Lock()
+
+    @contextmanager
+    def capture_errors(self) -> Iterator[List[str]]:
+        """Collect the errors TensorRT reports, from any thread, while the block runs, so a failure can name them."""
+        errors: List[str] = []
+        with self._lock:
+            self._error_captures.append(errors)
+        try:
+            yield errors
+        finally:
+            with self._lock:
+                # By identity: two open captures can hold equal lists, for example both empty.
+                self._error_captures = [
+                    e for e in self._error_captures if e is not errors
+                ]
 
     def log(self, severity: trt.ILogger.Severity, msg: str) -> None:
+        if severity in (
+            trt.ILogger.Severity.INTERNAL_ERROR,
+            trt.ILogger.Severity.ERROR,
+        ):
+            with self._lock:
+                for errors in self._error_captures:
+                    errors.append(msg)
         # TODO: Move to match once py39 reaches EoL
         if severity == trt.ILogger.Severity.INTERNAL_ERROR:
             _LOGGER.critical(msg)
@@ -45,7 +70,6 @@ def set_level(level: int, logger: Any = None) -> None:
 
     This sets the log level for:
     - Specified Python logger (or root torch_tensorrt logger if None)
-    - TorchScript frontend C++ logger (if available)
     - Dynamo runtime C++ logger (if available)
 
     Args:
@@ -107,13 +131,7 @@ class internal_errors:
         self.external_lvl = _LOGGER.getEffectiveLevel()
         _LOGGER.setLevel(logging.CRITICAL)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            self.ts_level = ts_logging.get_reportable_log_level()
-            ts_logging.set_reportable_log_level(ts_logging.Level.InternalError)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             self.rt_level = torch.ops.tensorrt.get_logging_level()
             torch.ops.tensorrt.set_logging_level(
                 int(trt.ILogger.Severity.INTERNAL_ERROR)
@@ -122,12 +140,7 @@ class internal_errors:
     def __exit__(self, exc_type: Any, exc_value: Any, exc_tb: Any) -> None:
         _LOGGER.setLevel(self.external_lvl)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            ts_logging.set_reportable_log_level(self.ts_level)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             torch.ops.tensorrt.set_logging_level(self.rt_level)
 
 
@@ -146,25 +159,14 @@ class errors:
         self.external_lvl = _LOGGER.getEffectiveLevel()
         _LOGGER.setLevel(logging.ERROR)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            self.ts_level = ts_logging.get_reportable_log_level()
-            ts_logging.set_reportable_log_level(ts_logging.Level.Error)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             self.rt_level = torch.ops.tensorrt.get_logging_level()
             torch.ops.tensorrt.set_logging_level(int(trt.ILogger.Severity.ERROR))
 
     def __exit__(self, exc_type: Any, exc_value: Any, exc_tb: Any) -> None:
         _LOGGER.setLevel(self.external_lvl)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            ts_logging.set_reportable_log_level(self.ts_level)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             torch.ops.tensorrt.set_logging_level(self.rt_level)
 
 
@@ -183,25 +185,14 @@ class warnings:
         self.external_lvl = _LOGGER.getEffectiveLevel()
         _LOGGER.setLevel(logging.WARNING)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            self.ts_level = ts_logging.get_reportable_log_level()
-            ts_logging.set_reportable_log_level(ts_logging.Level.Warning)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             self.rt_level = torch.ops.tensorrt.get_logging_level()
             torch.ops.tensorrt.set_logging_level(int(trt.ILogger.Severity.WARNING))
 
     def __exit__(self, exc_type: Any, exc_value: Any, exc_tb: Any) -> None:
         _LOGGER.setLevel(self.external_lvl)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            ts_logging.set_reportable_log_level(self.ts_level)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             torch.ops.tensorrt.set_logging_level(self.rt_level)
 
 
@@ -220,25 +211,14 @@ class info:
         self.external_lvl = _LOGGER.getEffectiveLevel()
         _LOGGER.setLevel(logging.INFO)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            self.ts_level = ts_logging.get_reportable_log_level()
-            ts_logging.set_reportable_log_level(ts_logging.Level.Info)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             self.rt_level = torch.ops.tensorrt.get_logging_level()
             torch.ops.tensorrt.set_logging_level(int(trt.ILogger.Severity.INFO))
 
     def __exit__(self, exc_type: Any, exc_value: Any, exc_tb: Any) -> None:
         _LOGGER.setLevel(self.external_lvl)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            ts_logging.set_reportable_log_level(self.ts_level)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             torch.ops.tensorrt.set_logging_level(self.rt_level)
 
 
@@ -257,25 +237,14 @@ class debug:
         self.external_lvl = _LOGGER.getEffectiveLevel()
         _LOGGER.setLevel(logging.DEBUG)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            self.ts_level = ts_logging.get_reportable_log_level()
-            ts_logging.set_reportable_log_level(ts_logging.Level.Debug)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             self.rt_level = torch.ops.tensorrt.get_logging_level()
             torch.ops.tensorrt.set_logging_level(int(trt.ILogger.Severity.VERBOSE))
 
     def __exit__(self, exc_type: Any, exc_value: Any, exc_tb: Any) -> None:
         _LOGGER.setLevel(self.external_lvl)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            ts_logging.set_reportable_log_level(self.ts_level)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             torch.ops.tensorrt.set_logging_level(self.rt_level)
 
 
@@ -295,23 +264,12 @@ class graphs:
         self.external_lvl = _LOGGER.getEffectiveLevel()
         _LOGGER.setLevel(logging.NOTSET)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            self.ts_level = ts_logging.get_reportable_log_level()
-            ts_logging.set_reportable_log_level(ts_logging.Level.Graph)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             self.rt_level = torch.ops.tensorrt.get_logging_level()
             torch.ops.tensorrt.set_logging_level(int(trt.ILogger.Severity.VERBOSE) + 1)
 
     def __exit__(self, exc_type: Any, exc_value: Any, exc_tb: Any) -> None:
         _LOGGER.setLevel(self.external_lvl)
 
-        if has_torchscript_frontend():
-            from torch_tensorrt.ts import logging as ts_logging
-
-            ts_logging.set_reportable_log_level(self.ts_level)
-
-        elif has_torch_tensorrt_runtime():
+        if has_torch_tensorrt_runtime():
             torch.ops.tensorrt.set_logging_level(self.rt_level)

@@ -45,18 +45,12 @@ seconds per megabyte of engine, so its ~2 GB engine is a couple of hours.
 
 Prerequisites
 -------------
-Install Torch-TensorRT with the ExecuTorch extra before running this example.
+Install Torch-TensorRT with its ``executorch`` extra, as the ExecuTorch
+deployment guide shows:
+https://docs.pytorch.org/TensorRT/user_guide/runtime_performance/executorch.html#installation
+
 The Gemma-3 definition comes from ``transformers``, which that extra does not
-pull in::
-
-    pip install --pre -e ".[executorch]" "transformers>=5.4.0" \
-        --extra-index-url https://download.pytorch.org/whl/nightly/cu132
-
-``--pre`` is required: the ExecuTorch companion package has only prerelease
-versions on the nightly index, and without it pip falls back to the last
-release, which pins an older torch and fails to resolve.
-
-See https://pytorch.org/executorch/stable/getting-started-setup.html for details.
+install, so also install ``transformers>=5.4.0``.
 """
 
 # %%
@@ -99,9 +93,7 @@ DECODE_IDX, PREFILL_IDX = 0, 1
 # narrower and shallower. ``sliding_window`` keeps the 1B model's 512, which is
 # wider than MAX_SEQ, so as in the real model the window never binds over the
 # exported range and every layer attends to the whole prefix. Narrowing it below
-# MAX_SEQ would make the sliding layers genuinely windowed, and the engine would
-# then need ``attn_bias_is_causal=False`` to keep the mask instead of assuming
-# plain causality.
+# MAX_SEQ would make the sliding layers genuinely windowed.
 MINI_CONFIG = dict(
     vocab_size=2048,
     hidden_size=320,

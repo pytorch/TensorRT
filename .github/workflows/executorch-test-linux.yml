@@ -3,6 +3,10 @@ name: ExecuTorch Delegate Linux Test
 on:
   workflow_call:
     inputs:
+      use-rtx:
+        description: "Test the TensorRT-RTX compiler and companion instead of standard TensorRT"
+        type: boolean
+        default: false
       build-matrix:
         description: "Build matrix to utilize"
         default: ""
@@ -40,7 +44,7 @@ jobs:
           set -eou pipefail
           MATRIX_BLOB=${{ toJSON(inputs.build-matrix) }}
           LIMIT_PR=${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'false' || 'true' }}
-          MATRIX_BLOB="$(python3 .github/scripts/filter-matrix.py --executorch-runtime --use-rtx false --limit-pr-builds "${LIMIT_PR}" --matrix "${MATRIX_BLOB}")"
+          MATRIX_BLOB="$(python3 .github/scripts/filter-matrix.py --executorch-runtime --use-rtx ${{ inputs.use-rtx }} --limit-pr-builds "${LIMIT_PR}" --matrix "${MATRIX_BLOB}")"
           echo "${MATRIX_BLOB}"
           echo "matrix=${MATRIX_BLOB}" >> "${GITHUB_OUTPUT}"
 
@@ -48,7 +52,8 @@ jobs:
     needs: filter-matrix
     uses: ./.github/workflows/linux-test.yml
     with:
-      job-name: executorch-runtime-test
+      job-name: ${{ inputs.use-rtx && 'executorch-rtx-runtime-test' || 'executorch-runtime-test' }}
+      use-rtx: ${{ inputs.use-rtx }}
       repository: ${{ inputs.repository }}
       ref: ${{ inputs.ref }}
       test-infra-repository: ${{ inputs.test-infra-repository }}
@@ -62,22 +67,41 @@ jobs:
           -o "${RUNNER_TEMP}/bin/bazel"
         chmod +x "${RUNNER_TEMP}/bin/bazel"
         export PATH="${RUNNER_TEMP}/bin:${PATH}"
+        export TORCH_TENSORRT_EXECUTORCH_USE_RTX=${{ inputs.use-rtx && '1' || '0' }}
+        bazel_flags=(--config=linux)
+        export EXECUTORCH_COMPANION=torch_tensorrt_executorch_runtime
+        export EXECUTORCH_COMPANION_PROJECT=torch-tensorrt-executorch-runtime
+        export EXECUTORCH_COMPILER_PROJECT=torch-tensorrt
+        export EXECUTORCH_CMAKE_PACKAGE=executorch_backend_tensorrt
+        engine_soname=libnvinfer.so
+        cmake_rtx=OFF
+        if [[ "${TORCH_TENSORRT_EXECUTORCH_USE_RTX}" == 1 ]]; then
+          bazel_flags+=(--config=rtx)
+          export EXECUTORCH_COMPANION=torch_tensorrt_executorch_rtx_runtime
+          export EXECUTORCH_COMPANION_PROJECT=torch-tensorrt-executorch-rtx-runtime
+          export EXECUTORCH_COMPILER_PROJECT=torch-tensorrt-rtx
+          export EXECUTORCH_CMAKE_PACKAGE=executorch_backend_tensorrt_rtx
+          engine_soname=libtensorrt_rtx.so
+          cmake_rtx=ON
+        fi
 
-        # ExecuTorch's CUDA wheels live only on the PyTorch nightly index, so the channel is
-        # needed. No --pre: a specifier naming a prerelease admits prereleases by itself, and
-        # --pre would apply to every other requirement in the same command too. The version
-        # comes from the requirement file so a bump changes no file in this directory.
+        # ExecuTorch's CUDA wheels live only on the PyTorch indexes: a development build on the
+        # nightly one, a release on the test one. No --pre: a specifier naming a prerelease admits
+        # prereleases by itself, and --pre would apply to every other requirement in the same
+        # command too. The version comes from the requirement file so a bump changes no file in
+        # this directory.
         python -m pip install pyyaml "wheel>=0.40" \
           --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" \
+          --extra-index-url "https://download.pytorch.org/whl/test/${CU_VERSION}" \
           -r packaging/executorch_pin.txt
 
         # The shared artifact carries the matching core and companion wheels.
         shopt -s nullglob
-        runtime_wheels=(/opt/torch-tensorrt-builds/torch_tensorrt_executorch_runtime*.whl)
+        runtime_wheels=(/opt/torch-tensorrt-builds/"${EXECUTORCH_COMPANION}"-*.whl)
         echo "Downloaded wheel artifact contents:"
         find /opt/torch-tensorrt-builds -maxdepth 1 -type f -name '*.whl' -printf '  %f (%s bytes)\n' | sort
         if [[ ${#runtime_wheels[@]} -ne 1 ]]; then
-          echo "::error::Expected exactly one ExecuTorch runtime wheel in the standard artifact; found ${#runtime_wheels[@]}" >&2
+          echo "::error::Expected exactly one ${EXECUTORCH_COMPANION} wheel; found ${#runtime_wheels[@]}" >&2
           exit 1
         fi
         echo "Installing ExecuTorch runtime wheel: ${runtime_wheels[0]}"
@@ -91,7 +115,7 @@ jobs:
         # Importing the delegate package is the whole registration step; it exposes no runtime API,
         # so the registry is queried through ExecuTorch's own Runtime. Importing it for its side
         # effect only is exactly what a user does, so this also proves the side effect works.
-        runtime_check='import sys, torch; print(torch.__version__, torch.version.cuda); import torch_tensorrt_executorch_runtime; from torch_tensorrt_executorch_runtime import BACKEND_NAME; from executorch.runtime import Runtime; registry = Runtime.get().backend_registry; missing = [n for n in (BACKEND_NAME, "XnnpackBackend", "CudaBackend") if not registry.is_available(n)]; sys.exit("FATAL: backends not registered: " + ", ".join(missing)) if missing else None'
+        runtime_check='import importlib, os, sys, torch; print(torch.__version__, torch.version.cuda); companion = importlib.import_module(os.environ.get("EXECUTORCH_COMPANION", "torch_tensorrt_executorch_runtime")); from executorch.runtime import Runtime; registry = Runtime.get().backend_registry; missing = [n for n in (companion.BACKEND_NAME, "XnnpackBackend", "CudaBackend") if not registry.is_available(n)]; sys.exit("FATAL: backends not registered: " + ", ".join(missing)) if missing else None'
         check_status=0
         PYTHONFAULTHANDLER=1 python -u -X faulthandler -c "${runtime_check}" ||
           check_status=$?
@@ -108,44 +132,63 @@ jobs:
         # Resolve the user-facing range without reusing the build's installed pin.
         python -m venv "${RUNNER_TEMP}/range-check-venv"
         # pin-check: range-ok
-        "${RUNNER_TEMP}/range-check-venv/bin/python" -m pip install --no-deps --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" -r packaging/executorch_range.txt
+        "${RUNNER_TEMP}/range-check-venv/bin/python" -m pip install --no-deps --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" --extra-index-url "https://download.pytorch.org/whl/test/${CU_VERSION}" -r packaging/executorch_range.txt
 
         # pip does not fail when an extra cannot be satisfied; it quietly picks an older
-        # torch-tensorrt. So check here that the main wheel's executorch extra requires exactly the
-        # companion built beside it, and that pip resolves that extra for the version just built.
+        # torch-tensorrt. So check here that the executorch extra requires exactly the companion
+        # built beside it when this run's channel also carries the ExecuTorch build that companion
+        # pins (nightly for a development build, test for a release), that it requires none
+        # otherwise, and that pip resolves that extra for the version just built.
         python - <<'PY'
         import importlib.metadata as metadata
+        import os
         import sys
 
         from packaging.requirements import Requirement
 
-        companion = metadata.version("torch-tensorrt-executorch-runtime")
+        companion_project = os.environ.get("EXECUTORCH_COMPANION_PROJECT", "torch-tensorrt-executorch-runtime")
+        compiler_project = os.environ.get("EXECUTORCH_COMPILER_PROJECT", "torch-tensorrt")
+        companion = metadata.version(companion_project)
+        (executorch,) = [
+            r
+            for r in map(Requirement, metadata.requires(companion_project) or [])
+            if r.name == "executorch"
+        ]
+        executorch_channel = "nightly" if ".dev" in str(executorch.specifier) else "test"
         pins = [
             r
-            for r in map(Requirement, metadata.requires("torch-tensorrt") or [])
-            if r.name == "torch-tensorrt-executorch-runtime"
+            for r in map(Requirement, metadata.requires(compiler_project) or [])
+            if r.name == companion_project
             and r.marker is not None
             and r.marker.evaluate({"extra": "executorch"})
         ]
-        if [str(r.specifier) for r in pins] != [f"=={companion}"]:
-            sys.exit(f"the executorch extra requires {pins}, not the companion built beside it ({companion})")
+        # RTX extras remain unpinned until the first trusted companion is published.
+        expected = [f"=={companion}"] if compiler_project == "torch-tensorrt" and os.environ["CHANNEL"] == executorch_channel else []
+        if [str(r.specifier) for r in pins] != expected:
+            sys.exit(f"the executorch extra requires {pins}, not {expected} (companion {companion}, channel {os.environ['CHANNEL']}, {executorch})")
         PY
-        built="$(python -c 'import importlib.metadata as m; print(m.version("torch-tensorrt"))')"
+        built="$(python -c 'import importlib.metadata as m, os; print(m.version(os.environ["EXECUTORCH_COMPILER_PROJECT"]))')"
         python -m pip install --pre --dry-run --find-links /opt/torch-tensorrt-builds \
           --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" \
+          --extra-index-url "https://download.pytorch.org/whl/test/${CU_VERSION}" \
           --extra-index-url https://pypi.nvidia.com \
-          "torch-tensorrt[executorch]==${built}"
+          "${EXECUTORCH_COMPILER_PROJECT}[executorch]==${built}"
 
         source tests/py/utils/ci_helpers.sh
-        trt_tier_executorch
+        # Packaging unit tests select their own build flavor. Runtime tests detect
+        # the installed compiler, independently of this companion build switch.
+        (
+          export TORCH_TENSORRT_EXECUTORCH_USE_RTX=0
+          trt_tier_executorch
+        )
 
-        bazel build //:libtorchtrt --compilation_mode opt --config=linux
+        bazel build //:libtorchtrt --compilation_mode opt "${bazel_flags[@]}"
         # Execute the delegate C++ unit tests as well as building the Python
         # examples below. Bazel's cc_import provides unversioned CUDA/TensorRT
         # libraries, while the loader resolves versioned sonames, so expose the
         # directories containing those sonames to the test process.
         bazel_external="$(bazel info output_base)/external"
-        for _soname in libnvinfer.so libcudart.so; do
+        for _soname in "${engine_soname}" libcudart.so; do
           _dir="$(
             find -L "${bazel_external}" -path "*/lib*/${_soname}.*" -printf '%h\n' 2>/dev/null |
               sort -u | head -n1
@@ -188,9 +231,10 @@ jobs:
         # runner above drives the low level Method API and builds the delegate from source, so
         # nothing else here exercises the CMake package the wheel ships, or that C++ API.
         executorch_share="$(python -c 'import importlib.metadata as m, pathlib; print(pathlib.Path(str(m.distribution("executorch").locate_file("executorch"))) / "share" / "cmake")')"
-        delegate_cmake="$(TORCH_TENSORRT_SKIP_DELEGATE_REGISTRATION=1 python -c 'import pathlib, torch_tensorrt_executorch_runtime as r; print(pathlib.Path(r.__file__).parent / "lib" / "cmake" / "executorch_backend_tensorrt")')"
+        delegate_cmake="$(TORCH_TENSORRT_SKIP_DELEGATE_REGISTRATION=1 python -c 'import importlib, os, pathlib; r = importlib.import_module(os.environ["EXECUTORCH_COMPANION"]); print(pathlib.Path(r.__file__).parent / "lib" / "cmake" / os.environ["EXECUTORCH_CMAKE_PACKAGE"])')"
         cmake -S examples/executorch_module_consumer -B "${RUNNER_TEMP}/module-consumer" \
-          -DCMAKE_PREFIX_PATH="${executorch_share};${delegate_cmake}"
+          -DCMAKE_PREFIX_PATH="${executorch_share};${delegate_cmake}" \
+          -DTORCH_TENSORRT_EXECUTORCH_USE_RTX="${cmake_rtx}"
         cmake --build "${RUNNER_TEMP}/module-consumer" -j"$(nproc)"
         # Host outputs: the program plans them, so forward() alone is enough.
         "${RUNNER_TEMP}/module-consumer/executorch_module_consumer" \
@@ -224,7 +268,7 @@ jobs:
         # that covered nothing -- 27 of the suite's 96 cases, the whole of
         # test_shared_scratch_backend.
         bazel test //tests/cpp/executorch:executorch_backend_tests \
-          --compilation_mode opt --config=linux --test_output=errors \
+          --compilation_mode opt "${bazel_flags[@]}" --test_output=errors \
           --test_summary=detailed \
           --test_env=LD_LIBRARY_PATH \
           --test_env=TORCHTRT_EXECUTORCH_REQUIRE_CUDA=1

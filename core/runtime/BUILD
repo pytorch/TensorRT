@@ -4,7 +4,7 @@
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_pkg//:pkg.bzl", "pkg_tar")
 load("@rules_pkg//pkg:mappings.bzl", "pkg_files")
-load("//toolchains/torch_nccl:defs.bzl", "if_torch_nccl", "if_torch_nccl2")
+load("//toolchains/torch_nccl:defs.bzl", "if_torch_legacy_nccl", "if_torch_nccl", "if_torch_nccl2")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -136,6 +136,7 @@ cc_library(
         "TRTEngineProfiler.cpp",
         "TRTRuntimeConfig.cpp",
         "execute_engine.cpp",
+        "metadata.cpp",
         "runtime.cpp",
         "runtime_utils.cpp",
     ],
@@ -149,7 +150,7 @@ cc_library(
         "TensorRTBindingNames.h",
         "runtime.h",
     ],
-    defines = if_torch_nccl(["USE_C10D_NCCL"]) + if_torch_nccl2(["TORCHTRT_HAS_PROCESS_GROUP_NCCL2"]) + select({
+    defines = if_torch_nccl(["USE_C10D_NCCL"]) + if_torch_legacy_nccl(["TORCHTRT_HAS_LEGACY_PROCESS_GROUP_NCCL"]) + if_torch_nccl2(["TORCHTRT_HAS_PROCESS_GROUP_NCCL2"]) + select({
         # nvinfer1::IRuntimeConfig (and the matching ICudaEngine::createRuntimeConfig
         # / createExecutionContext(IRuntimeConfig*) overloads) was introduced in
         # TensorRT 10.11. The TensorRT shipped with the Jetpack l4t-r36.4 toolchain
@@ -171,6 +172,7 @@ cc_library(
         ":tensorrt_binding_names",
         "//core/plugins:torch_tensorrt_plugins",
         "//core/util:prelude",
+        "//cpp:api_headers",
     ] + if_torch_nccl(["@torch_nccl//:nccl_headers"]) + select({
         ":jetpack": ["@tensorrt_l4t//:nvinfer"],
         ":rtx_sbsa": ["@tensorrt_rtx_sbsa//:nvinfer"],
