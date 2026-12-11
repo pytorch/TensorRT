@@ -4,7 +4,9 @@
 """Exercise companion setup with controlled dependencies and native outputs."""
 
 import ast
+import importlib.machinery
 import importlib.metadata
+import importlib.util
 import json
 import os
 import re
@@ -79,10 +81,14 @@ def packaging_build(tmp_path, monkeypatch):
     cmake.mkdir(parents=True)
     (cmake / "executorch-config.cmake").touch()
     torch = types.ModuleType("torch")
+    # Installed setuptools plugins call importlib.util.find_spec("torch"), which raises
+    # for a module without a spec.
+    torch.__spec__ = importlib.machinery.ModuleSpec("torch", None)
     torch.__file__ = str(dependency_root / "torch/__init__.py")
     torch.__version__ = "2.15.0.dev20200103+cu130"
     torch.version = types.SimpleNamespace(cuda="13.0")
     monkeypatch.setitem(sys.modules, "torch", torch)
+    assert importlib.util.find_spec("torch") is torch.__spec__
     original_version = importlib.metadata.version
     original_distribution = importlib.metadata.distribution
     monkeypatch.setattr(

@@ -36,6 +36,9 @@ def _has_module(*names: str) -> bool:
 skip_no_triton = pytest.mark.skipif(
     not _has_module("triton"), reason="triton not installed"
 )
+skip_no_cuda_python = pytest.mark.skipif(
+    not _has_module("cuda.bindings", "cuda.cuda"), reason="cuda-python not installed"
+)
 
 
 def _cutile_skip_reason() -> str | None:
@@ -207,6 +210,18 @@ extern "C" __global__ void ttk_kp_sin_cos(
     }
 }
 """
+
+
+@pytest.fixture
+def fresh_shared_mem_limits():
+    """Forget the kernel shared memory limits read before and during the test."""
+    from torch_tensorrt.kernels import _common
+
+    _common._read_max_shared_mem.cache_clear()
+    _common._UNREAD_SHARED_MEM_LIMITS.clear()
+    yield
+    _common._read_max_shared_mem.cache_clear()
+    _common._UNREAD_SHARED_MEM_LIMITS.clear()
 
 
 _REGISTERED_OPS: set[str] = set()
