@@ -18,6 +18,8 @@ PASS_LOGGER = (
     "torch_tensorrt.dynamo.lowering.passes.split_sequence_first_attention_heads"
 )
 attention_pass = importlib.import_module(PASS_LOGGER)
+# TensorRT builds bfloat16 only from SM 8.0 on.
+BEFORE_SM80 = torch.cuda.is_available() and torch.cuda.get_device_capability() < (8, 0)
 
 
 class CrossAttention(torch.nn.Module):
@@ -307,6 +309,7 @@ class TestSplitSequenceFirstAttentionHeads(unittest.TestCase):
         torch.testing.assert_close(actual, expected, atol=tolerance, rtol=tolerance)
 
     @parameterized.expand([("bfloat16", torch.bfloat16)])
+    @unittest.skipIf(BEFORE_SM80, "bfloat16 needs SM 8.0")
     def test_low_precision_matches_pytorch(self, _, dtype) -> None:
         torch.manual_seed(0)
         self._check_low_precision(CrossAttention().cuda().eval(), _inputs(), dtype)
@@ -390,6 +393,8 @@ class TestSplitSequenceFirstAttentionHeads(unittest.TestCase):
     def test_torch_compile_matches_pytorch(
         self, _, make_module, count, autocast_dtype
     ) -> None:
+        if autocast_dtype == torch.bfloat16 and BEFORE_SM80:
+            self.skipTest("bfloat16 needs SM 8.0")
         torch.manual_seed(0)
         module = make_module().cuda().eval()
         inputs = _inputs()[:count]

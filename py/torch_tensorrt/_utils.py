@@ -551,6 +551,8 @@ def load_tensorrt_llm_for_nccl() -> bool:
 # --- TensorRT-RTX architecture targeting -------------------------------------
 
 TURING_COMPUTE_CAPABILITY = (7, 5)
+# TensorRT's attention layer (IAttention) builds only from this capability on.
+ATTENTION_LAYER_MIN_COMPUTE_CAPABILITY = (8, 0)
 
 
 def get_target_compute_capabilities(
@@ -578,3 +580,19 @@ def trt_rtx_targets_turing(settings: Optional[Any] = None) -> bool:
     if not ENABLED_FEATURES.tensorrt_rtx:
         return False
     return TURING_COMPUTE_CAPABILITY in get_target_compute_capabilities(settings)
+
+
+def attention_layer_unavailable(settings: Optional[Any] = None) -> bool:
+    """True when TensorRT (not TensorRT-RTX) targets a GPU older than SM 8.0.
+
+    TensorRT's IAttention layer fails to build there ("IAttention must be used on GPUs
+    with CUDA capability 8.0 or higher"), so attention must be decomposed instead.
+    """
+    from torch_tensorrt._features import ENABLED_FEATURES
+
+    if ENABLED_FEATURES.tensorrt_rtx or not torch.cuda.is_available():
+        return False
+    return (
+        min(get_target_compute_capabilities(settings))
+        < ATTENTION_LAYER_MIN_COMPUTE_CAPABILITY
+    )
