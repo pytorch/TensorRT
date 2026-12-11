@@ -52,10 +52,10 @@ install_cuda_aarch64() {
     dnf clean all
     # nvshmem version is from https://github.com/pytorch/pytorch/blame/main/.ci/docker/common/install_cuda.sh
     nvshmem_version=3.8.0
-    nvshmem_path="https://developer.download.nvidia.com/compute/redist/nvshmem/${nvshmem_version}/builds/cuda${CUDA_MAJOR_VERSION}/txz/agnostic/aarch64"
+    nvshmem_path="https://developer.download.nvidia.com/compute/nvshmem/redist/libnvshmem/linux-sbsa"
     nvshmem_prefix="libnvshmem-linux-sbsa-${nvshmem_version}_cuda${CUDA_MAJOR_VERSION}-archive"
     nvshmem_tarname="${nvshmem_prefix}.tar.xz"
-    curl -L ${nvshmem_path}/${nvshmem_tarname} -o nvshmem.tar.xz
+    curl --fail --location --retry 3 "${nvshmem_path}/${nvshmem_tarname}" -o nvshmem.tar.xz || return 1
     tar -xJf nvshmem.tar.xz
     cp -a ${nvshmem_prefix}/lib/* /usr/local/cuda/lib64/
     cp -a ${nvshmem_prefix}/include/* /usr/local/cuda/include/
