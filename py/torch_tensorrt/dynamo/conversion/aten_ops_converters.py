@@ -6628,13 +6628,26 @@ def _is_bf16(arg: Argument) -> bool:
     return bool(getattr(val, "dtype", None) == torch.bfloat16)
 
 
+# Set by the mark_merged_bf16_attention_queries lowering pass on attentions whose bfloat16 query is
+# computed by the same ops from the same inputs as another attention's, which TensorRT merges.
+MERGED_BF16_QUERY = "_merged_bf16_query"
+
+
+_ATTENTION_QUERY_TARGETS = {
+    torch.ops.aten.scaled_dot_product_attention.default,
+    torch.ops.aten._scaled_dot_product_efficient_attention.default,
+}
+
+
 def _shares_bf16_query_with_another_attention(node: Node) -> bool:
     if not _is_bf16(node.args[0]):
         return False
+    if node.meta.get(MERGED_BF16_QUERY, False):
+        return True
     query = _pass_through_source(node.args[0])
     return any(
         other is not node
-        and other.target == torch.ops.aten.scaled_dot_product_attention.default
+        and other.target in _ATTENTION_QUERY_TARGETS
         and _is_bf16(other.args[0])
         and _pass_through_source(other.args[0]) is query
         for other in node.graph.nodes
@@ -6711,7 +6724,8 @@ def scaled_dot_product_attention_validator(
         return False
 
     # TensorRT 11.3 and 11.4 crash or fail while building two attention layers that read the same
-    # bfloat16 query (float16 builds). Seen on a Jetson AGX Thor and an H100, and declined on every
+    # bfloat16 query (float16 builds), also when TensorRT merges two identical computations of the
+    # query into one. Seen on a Jetson AGX Thor, an H100 and an RTX 5090, and declined on every
     # version, because the decomposition is always correct.
     if _shares_bf16_query_with_another_attention(node):
         _LOGGER.debug(

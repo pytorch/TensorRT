@@ -48,6 +48,7 @@ from .fuse_pad_into_convolution import fuse_pad_into_convolution
 from .fuse_prims_broadcast import fuse_prims_broadcast
 from .inline_autocast_regions import inline_autocast_regions, log_kept_regions
 from .lower_associative_scan import lower_associative_scan
+from .mark_merged_bf16_attention_queries import mark_merged_bf16_attention_queries
 from .nodeclassifier import record_weight_magnitudes
 from .normalize_negative_slice_stop import normalize_negative_slice_stop  # noqa: F401
 from .pass_manager import DynamoPassManager
@@ -106,6 +107,7 @@ post_lowering_pass_list = [
     fold_shared_kv_attention,
     force_causal_efficient_attention,
     decompose_varlen_attention,
+    mark_merged_bf16_attention_queries,
     decompose_unsupported_attention,
     split_sequence_first_attention_heads,
     annotate_fp8_sdpa,
