@@ -28,8 +28,11 @@ Pass ``cache_built_engines=True`` and ``reuse_cached_engines=True`` to
         reuse_cached_engines=True,
     )
 
-By default the cache lives at
-``/tmp/torch_tensorrt_engine_cache/`` with a 5 GB size limit.
+By default the cache lives at ``$TORCHTRT_HOME/engine_cache/`` with a 5 GB size
+limit. ``TORCHTRT_HOME`` defaults to ``$XDG_CACHE_HOME/torch_tensorrt``, or
+``~/.cache/torch_tensorrt`` when ``XDG_CACHE_HOME`` is not set, in the same way as
+``TORCH_HOME`` and ``HF_HOME``. Set ``TORCHTRT_HOME`` before importing
+``torch_tensorrt`` to move every default cache at once.
 
 Customize the cache location and size:
 
@@ -74,7 +77,9 @@ Each cache entry stores:
 * The weight name map (for refit support).
 * Whether the engine requires an output allocator (data-dependent shape ops).
 
-Cache entries are stored as ``{cache_dir}/{hash}/blob.bin``.
+Cache entries are stored as ``{cache_dir}/{hash}.blob``. Entries written by older
+releases as ``{cache_dir}/{hash}/blob.bin`` are not read; delete the old cache
+directory after upgrading.
 
 ----
 
@@ -102,22 +107,14 @@ Eviction
 --------
 
 When a new engine would exceed the configured ``engine_cache_size``,
-``DiskEngineCache`` evicts the entries saved longest ago first (a lookup does not make an entry
-newer) until enough space is available. It counts and evicts only cache entries (each a folder
-holding a ``blob.bin``, or the temporary file of a save), whichever process wrote them, so other
-files and folders in the cache folder are left alone. Before each save it counts the entries on
-disk again, so the entries other processes wrote to a shared folder also count against
-``engine_cache_size``. Saves are not locked against each other, so two processes that save at the
-same moment can go over it until a later save evicts again. Each blob is written to a temporary
-file and then renamed, so a lookup reads the old blob or the new one, never part of one, and an
-entry saved again becomes the newest. An entry that cannot be read is a miss, so its engine is
-built again. A subclass that overrides ``clear_cache`` still decides what a save evicts. An engine
-larger than the total cache size is silently not cached (a warning is logged).
-
-Cache entries are read back with ``pickle``, so anyone who can write to the cache folder can run
-code in every process that uses it. Use a folder that only you, or users you trust, can write to.
-The default folder, ``torch_tensorrt_engine_cache`` in the system temp directory, has the same
-name for every user of the machine.
+``DiskEngineCache`` evicts the least-recently-used entries until enough space is
+available. Each cache hit sets the entry's modification time to the current time, so
+eviction follows use rather than creation and does not depend on the filesystem
+recording access times (``relatime`` and ``noatime`` mounts do not). Used space is
+measured from the directory on every save, so several processes can share one cache
+directory. Only ``*.blob`` entries are counted or evicted; other files in the
+directory are left alone. An engine larger than
+the total cache size is silently not cached (a warning is logged).
 
 ----
 
@@ -138,8 +135,7 @@ The timing cache is always active and persisted at ``timing_cache_path``:
         timing_cache_path="/data/trt_cache/timing_cache.bin",
     )
 
-The default path is
-``/tmp/torch_tensorrt_engine_cache/timing_cache.bin``.
+The default path is ``$TORCHTRT_HOME/timing_cache.bin``.
 
 .. note::
 
@@ -165,8 +161,7 @@ persisted to disk via ``runtime_cache_path``:
         runtime_cache_path="/data/trt_cache/runtime_cache.bin",
     )
 
-The default path is
-``/tmp/torch_tensorrt_engine_cache/runtime_cache.bin``.
+The default path is ``$TORCHTRT_HOME/runtime_cache.bin``.
 
 The cache is saved to disk when the module is destroyed (garbage collected) and
 loaded on subsequent compilations with the same path. File locking is used to
@@ -193,11 +188,11 @@ a database), implement the ``BaseEngineCache`` interface:
             self.prefix = prefix
 
         def save(self, hash: str, blob: bytes) -> None:
-            key = f"{self.prefix}{hash}/blob.bin"
+            key = f"{self.prefix}{hash}.blob"
             self.s3.put_object(Bucket=self.bucket, Key=key, Body=blob)
 
         def load(self, hash: str) -> Optional[bytes]:
-            key = f"{self.prefix}{hash}/blob.bin"
+            key = f"{self.prefix}{hash}.blob"
             try:
                 resp = self.s3.get_object(Bucket=self.bucket, Key=key)
                 return resp["Body"].read()

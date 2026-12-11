@@ -6,13 +6,13 @@ import copy
 import functools
 import io
 import logging
-import os
 import pickle
 import pickletools
-import shutil
-import uuid
+import stat
+import tempfile
 from abc import ABC, abstractmethod
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import torch
 from torch._inductor.codecache import sha256_hash
@@ -339,53 +339,58 @@ class BaseEngineCache(ABC):
 
 
 class DiskEngineCache(BaseEngineCache):
+    """Store cache entries as ``{engine_cache_dir}/{hash}.blob`` with LRU eviction.
+
+    A cache hit sets the entry's mtime to now, so eviction
+    removes the least recently used entry, not the oldest written one. mtime is
+    used rather than atime because relatime and noatime mounts do not keep atime
+    current. Sizes are read from disk on every save, so several processes can
+    share a directory and an instance opened on an existing cache counts what is
+    already there. Files and directories that are not ``*.blob`` entries, such
+    as the default timing cache, are neither counted nor evicted.
+    """
+
+    # Not ".bin", so a timing or runtime cache file placed in this directory is
+    # never counted or evicted.
+    _SUFFIX = ".blob"
+    _TMP_SUFFIX = ".tmp"
+
     def __init__(
         self,
-        engine_cache_dir: str,
+        engine_cache_dir: Union[str, Path],
         engine_cache_size: int,
     ) -> None:
-        if not os.path.exists(engine_cache_dir):
-            os.makedirs(engine_cache_dir, exist_ok=True)
-        self.engine_cache_dir = engine_cache_dir
+        self._dir = Path(engine_cache_dir)
+        self._dir.mkdir(parents=True, exist_ok=True)
+        self.engine_cache_dir = str(self._dir)
         self.total_engine_cache_size = engine_cache_size
-        self.available_engine_cache_size = self._available_size(self._entries())
-
         _LOGGER.info(
             f"Disk engine cache initialized (cache directory:{self.engine_cache_dir}, max size: {self.total_engine_cache_size})"
         )
 
-    def _entries(self) -> Dict[str, Tuple[int, float]]:
-        """The cache entries in the folder, each a folder holding a ``blob.bin`` or a temporary
-        ``blob.bin.*.tmp``, whichever process wrote it, with the size of those files and the time
-        the folder was last changed. Other files and folders in the cache folder are not the
-        cache's to count or delete. An entry another process removes while it is being read, or
-        one that cannot be read, is left out. A missing folder has no entries."""
-        try:
-            names = os.listdir(self.engine_cache_dir)
-        except FileNotFoundError:
-            return {}
-        entries = {}
-        for entry in names:
-            path = os.path.join(self.engine_cache_dir, entry)
+    def _path(self, hash: str) -> Path:
+        return self._dir / f"{hash}{self._SUFFIX}"
+
+    def _entries(self) -> List[Tuple[int, int, Path]]:
+        """Return ``(mtime_ns, size, path)`` for every entry, oldest use first."""
+        entries = []
+        for path in self._dir.glob(f"*{self._SUFFIX}"):
             try:
-                # A temporary blob that a killed save left behind counts too, so it is evicted.
-                blobs = [
-                    os.path.join(path, name)
-                    for name in os.listdir(path)
-                    if name == "blob.bin"
-                    or (name.startswith("blob.bin.") and name.endswith(".tmp"))
-                ]
-                if blobs:
-                    entries[entry] = (
-                        sum(os.path.getsize(blob) for blob in blobs),
-                        os.path.getmtime(path),
-                    )
-            except OSError:
+                st = path.lstat()
+            except FileNotFoundError:
                 continue
+            if stat.S_ISREG(st.st_mode):
+                entries.append((st.st_mtime_ns, st.st_size, path))
+        entries.sort()
         return entries
 
-    def _available_size(self, entries: Dict[str, Tuple[int, float]]) -> int:
-        return self.total_engine_cache_size - sum(size for size, _ in entries.values())
+    @property
+    def used_engine_cache_size(self) -> int:
+        return sum(size for _, size, _ in self._entries())
+
+    @property
+    def available_engine_cache_size(self) -> int:
+        return self.total_engine_cache_size - self.used_engine_cache_size
 
     def has_available_cache_size(self, needed_size: int) -> bool:
         """Check if the cache has available space for saving object
@@ -399,47 +404,32 @@ class DiskEngineCache(BaseEngineCache):
         return needed_size <= self.available_engine_cache_size
 
     def clear_cache(self, needed_min_size: int) -> None:
-        """Clear the cache to make sure at least `needed_min_size` bytes are available, if possible
+        """Evict least recently used entries until at least `needed_min_size` bytes are available, if possible
 
         Args:
             needed_min_size (int): the minimum needed size
         """
-        self._evict(self._entries(), needed_min_size)
-
-    def _evict(
-        self, entries: Dict[str, Tuple[int, float]], needed_min_size: int
-    ) -> None:
-        """Evict the oldest of ``entries`` until ``needed_min_size`` bytes are available, if possible."""
-        # Other processes can share the folder, so count what is on disk now rather than
-        # trusting the running count, which never saw their entries.
-        self.available_engine_cache_size = self._available_size(entries)
         if needed_min_size > self.total_engine_cache_size:
             _LOGGER.warning(
                 f"The needed minimum size {needed_min_size} is larger than the total cache size {self.total_engine_cache_size}. Nothing will be cleared."
             )
             return
-        # Oldest first.
-        for engine_hash, (engine_size, _) in sorted(
-            entries.items(), key=lambda item: item[1][1]
-        ):
-            if self.available_engine_cache_size >= needed_min_size:
+
+        entries = self._entries()
+        available = self.total_engine_cache_size - sum(size for _, size, _ in entries)
+        for _, size, path in entries:
+            if available >= needed_min_size:
                 break
-            engine_path = os.path.join(self.engine_cache_dir, engine_hash)
             try:
-                # Remove the entire directory
-                shutil.rmtree(engine_path)
-                # Update the available cache size
-                self.available_engine_cache_size += engine_size
-                _LOGGER.debug(
-                    f"Removed the engine cache at {engine_path}, available cache size: {self.available_engine_cache_size} bytes."
-                )
-            except FileNotFoundError:
-                # Another process evicted it first, which freed its size just the same.
-                self.available_engine_cache_size += engine_size
-            except Exception as e:
-                _LOGGER.warning(
-                    f"Failed to clear the engine cache at {engine_path}: {e}"
-                )
+                # missing_ok: another process evicted it first; its space is free either way.
+                path.unlink(missing_ok=True)
+            except OSError as e:
+                _LOGGER.warning(f"Failed to clear the engine cache at {path}: {e}")
+                continue
+            available += size
+            _LOGGER.debug(
+                f"Removed the engine cache at {path}, available cache size: {available} bytes."
+            )
 
     def save(self, hash: str, blob: bytes, *args: Any, **kwargs: Any) -> None:
         blob_size = len(blob)
@@ -469,52 +459,39 @@ class DiskEngineCache(BaseEngineCache):
                 # An override of clear_cache, also one set on the instance, still decides what a save evicts.
                 self.clear_cache(blob_size)
 
-        if self.has_available_cache_size(blob_size):
-            self.available_engine_cache_size -= blob_size
-            directory = os.path.join(self.engine_cache_dir, hash)
-            blob_path = os.path.join(
-                directory,
-                "blob.bin",
-            )
-            temp_path = f"{blob_path}.{uuid.uuid4().hex}.tmp"
-            try:
-                os.makedirs(directory, exist_ok=True)
-                with open(temp_path, "xb") as f:
-                    f.write(blob)
-                # Other processes then read the old blob or the new one, never part of one.
-                os.replace(temp_path, blob_path)
-                _LOGGER.debug(f"The engine added to cache, saved to {blob_path}")
-            except BaseException as e:
-                self.available_engine_cache_size += blob_size
-                # Also on an interrupt, since otherwise only an eviction of its entry removes it.
-                with contextlib.suppress(OSError):
-                    os.remove(temp_path)
-                # Removes the folder only if it is empty, so never another save's blob.
-                with contextlib.suppress(OSError):
-                    os.rmdir(directory)
-                if not isinstance(e, Exception):
-                    raise
-                _LOGGER.warning(f"Failed to save the blob to {blob_path}: {e}")
-
-        else:
+        if not self.has_available_cache_size(blob_size):
             _LOGGER.warning(
                 f"The size {blob_size} is still larger than the available cache size {self.available_engine_cache_size}."
             )
+            return
+
+        blob_path = self._path(hash)
+        # Write to a temporary file and rename it so a concurrent load never
+        # reads a partly written entry.
+        tmp_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                dir=self._dir, prefix=hash, suffix=self._TMP_SUFFIX, delete=False
+            ) as tmp:
+                tmp_path = Path(tmp.name)
+                tmp.write(blob)
+            tmp_path.replace(blob_path)
+            _LOGGER.debug(f"The engine added to cache, saved to {blob_path}")
+        except Exception as e:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+            _LOGGER.warning(f"Failed to save the blob to {blob_path}: {e}")
 
     def load(self, hash: str, *args: Any, **kwargs: Any) -> Optional[bytes]:
-        blob_path = os.path.join(self.engine_cache_dir, hash, "blob.bin")
+        blob_path = self._path(hash)
         try:
-            with open(blob_path, "rb") as f:
-                blob = f.read()
-        except (FileNotFoundError, NotADirectoryError):
-            # Also when another process evicts the entry just before it is read.
+            blob = blob_path.read_bytes()
+        except FileNotFoundError:
             return None
+        try:
+            # Mark the entry as recently used for LRU eviction.
+            blob_path.touch()
         except OSError as e:
-            _LOGGER.warning(
-                "Ignoring engine cache entry %s, which could not be read (%s). It will be rebuilt.",
-                hash,
-                e,
-            )
-            return None
+            _LOGGER.debug(f"Could not update the access time of {blob_path}: {e}")
         _LOGGER.debug(f"Engine found in cache, loaded from {blob_path}")
         return blob
