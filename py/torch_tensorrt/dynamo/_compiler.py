@@ -1366,6 +1366,21 @@ def _build_user_symbol_bounds(
                 exp_max,
             )
 
+    # Export records the real lower bound even when the tracing ShapeEnv
+    # specializes that dimension to >= 2. Keep it for derived engine shapes.
+    for symbol, bounds in getattr(gm, "range_constraints", {}).items():
+        if (
+            isinstance(symbol, sympy.Symbol)
+            and bounds.lower in (0, 1, 2)
+            and bounds.upper.is_Integer
+        ):
+            profile_min, profile_max = user_symbol_bounds.get(
+                symbol, (int(bounds.lower), int(bounds.upper))
+            )
+            user_symbol_bounds[symbol] = (
+                max(profile_min, int(bounds.lower)),
+                profile_max,
+            )
     return user_symbol_bounds
 
 
