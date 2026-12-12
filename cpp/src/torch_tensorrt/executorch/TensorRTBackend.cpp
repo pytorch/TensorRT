@@ -38,6 +38,7 @@
 #include <NvInfer.h>
 #if !defined(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME) && !defined(TRT_MAJOR_RTX)
 #include <NvInferPlugin.h>
+#include "core/plugins/impl/compiled_kernel_plugin.h"
 #endif
 #include <cuda_runtime.h>
 
@@ -367,6 +368,10 @@ nvinfer1::IRuntime* TensorRTBackend::shared_runtime() {
       // accumulating index_put, and their creators are only registered on request.
       // The lean library has no plugins, so a lean build cannot load such an engine.
       initLibNvInferPlugins(logger, "");
+      // Torch-TensorRT's own plugin, which runs its kernels that need more than 48 KiB of shared memory.
+      if (!torch_tensorrt::core::plugins::impl::registerCompiledKernelPlugin()) {
+        ET_LOG(Error, "TensorRTBackend: could not register the CompiledKernel plugin");
+      }
 #endif
     }
     runtime = nvinfer1::createInferRuntime(*logger);
