@@ -31,6 +31,7 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 )
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     ConverterRegistry,
+    with_new_validator_state,
 )
 from torch_tensorrt.dynamo.conversion.converter_utils import (
     makes_uint8_tensor,
@@ -586,6 +587,7 @@ class FxNetSplitterInternalError(Exception):
     pass
 
 
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def hierarchical_adjacency_partition(
     gm: torch.fx.GraphModule,
     min_block_size: int = MIN_BLOCK_SIZE,

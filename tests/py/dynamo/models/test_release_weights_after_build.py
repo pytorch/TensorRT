@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import copy
+import inspect
 import logging
 import weakref
 
@@ -476,7 +477,7 @@ def test_failure_after_the_release_says_to_reload_the_model(
         # after its build.
         options["lazy_engine_init"] = True
         monkeypatch.setitem(
-            _compiler.compile_module.__wrapped__.__kwdefaults__,
+            inspect.unwrap(_compiler.compile_module).__kwdefaults__,
             "_debugger_config",
             DebuggerConfig(save_layer_info=True, logging_dir=str(tmp_path)),
         )
