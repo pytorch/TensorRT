@@ -20,7 +20,7 @@ def test_windows_export_and_execute(tmp_path):
     assert (
         torch.cuda.is_available()
     ), "The Windows ExecuTorch lane requires a CUDA device"
-    assert torch.version.cuda in {"13.2", "13.4"}
+    assert torch.version.cuda in {"13.2", "13.4", "13.5"}
 
     from executorch.runtime import Runtime
 
