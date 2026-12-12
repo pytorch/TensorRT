@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=3de83758"></script>
+    <script src="../_static/documentation_options.js?v=37db5890"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -963,6 +963,29 @@ except <code class="docutils literal notranslate"><span class="pre">tl.constexpr
 <p>and <code class="docutils literal notranslate"><span class="pre">signature</span></code> must list those same parameters in the same order. This
 matches the order TensorRT passes tensor pointers and AOT extra args, so no
 PTX rewriting is needed.</p>
+<p>TensorRT’s AOT plugin launch gives a kernel at most 48 KiB of dynamic shared
+memory. A kernel that needs more runs through Torch-TensorRT’s own
+<code class="docutils literal notranslate"><span class="pre">CompiledKernel</span></code> plugin instead, which its runtime library registers. Its
+<code class="docutils literal notranslate"><span class="pre">grid</span></code> and <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> then get stand-ins for <code class="docutils literal notranslate"><span class="pre">trtp.TensorDesc</span></code>
+whose <code class="docutils literal notranslate"><span class="pre">shape_expr</span></code> supports <code class="docutils literal notranslate"><span class="pre">numel()</span></code> and whose dimensions support
+<code class="docutils literal notranslate"><span class="pre">is_fake</span></code>, <code class="docutils literal notranslate"><span class="pre">is_constant</span></code> and <code class="docutils literal notranslate"><span class="pre">constant_value()</span></code>, and <code class="docutils literal notranslate"><span class="pre">+</span></code>, <code class="docutils literal notranslate"><span class="pre">-</span></code>,
+<code class="docutils literal notranslate"><span class="pre">*</span></code>, <code class="docutils literal notranslate"><span class="pre">//</span></code>, <code class="docutils literal notranslate"><span class="pre">trtp.cdiv</span></code>, <code class="docutils literal notranslate"><span class="pre">trtp.max</span></code> and <code class="docutils literal notranslate"><span class="pre">trtp.min</span></code> with the
+dimension expression first, as in <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">+</span> <span class="pre">1</span></code> and <code class="docutils literal notranslate"><span class="pre">trtp.cdiv(x,</span> <span class="pre">64)</span></code>.
+Sizes that are static in the graph are constants there, as on the AOT
+path, so <code class="docutils literal notranslate"><span class="pre">is_constant</span></code> holds for them. A dimension cannot be
+compared or used as a condition, as in <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">==</span> <span class="pre">1</span></code> or <code class="docutils literal notranslate"><span class="pre">if</span> <span class="pre">x</span></code>.
+Return ints and these expressions themselves; a <code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code> wrapper
+is not supported there. Its <code class="docutils literal notranslate"><span class="pre">meta_fn</span></code> runs on symbolic sizes, and the
+output shape must not depend on a comparison of sizes: check the inputs with
+<code class="docutils literal notranslate"><span class="pre">torch._check</span></code> rather than <code class="docutils literal notranslate"><span class="pre">assert</span></code> or <code class="docutils literal notranslate"><span class="pre">if</span></code>, and use <code class="docutils literal notranslate"><span class="pre">torch.sym_min</span></code>
+and <code class="docutils literal notranslate"><span class="pre">torch.sym_max</span></code>. A launch outside these rules runs through the
+<code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>, and without one conversion fails. A comparison with 0 or 1,
+such as <code class="docutils literal notranslate"><span class="pre">a.shape[0]</span> <span class="pre">==</span> <span class="pre">1</span></code>, is checked only at the smallest input shapes
+the engine allows, so one that changes the output shape only when some
+sizes are 0 or 1 and others are above their minimum is not detected.
+Which path a kernel takes depends on the shared memory Triton gives it on
+the current GPU, so callables written to this contract work on every GPU;
+the AOT path accepts it too.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -986,9 +1009,9 @@ schema; kernel <code class="docutils literal notranslate"><span class="pre">i32<
 descriptors by <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code>.</p></li>
 <li><p><strong>extra_args_fn</strong> – optional <code class="docutils literal notranslate"><span class="pre">callable(inputs,</span> <span class="pre">outputs)</span> <span class="pre">-&gt;</span> <span class="pre">list</span></code> returning
 exactly one runtime argument per scalar signature entry. Every
-value must be an <code class="docutils literal notranslate"><span class="pre">int</span></code> or <code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code> and every scalar
-signature entry must be <code class="docutils literal notranslate"><span class="pre">i32</span></code>. Omit if the kernel has no scalar
-args.</p></li>
+value must be an <code class="docutils literal notranslate"><span class="pre">int</span></code> or a shape expression (on the AOT path
+also a <code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code>) and every scalar signature entry must be
+<code class="docutils literal notranslate"><span class="pre">i32</span></code>. Omit if the kernel has no scalar args.</p></li>
 <li><p><strong>eager_fn</strong> – optional CUDA eager implementation registered on the torch
 op. Omit if the op is only used through <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code>.</p></li>
 <li><p><strong>num_warps</strong> – warps per block for the compiled kernel, and hence the
@@ -1077,9 +1100,7 @@ PTX, and the Torch-TensorRT converter — replacing the hand-written
 <span class="w">    </span><span class="n">constexprs</span><span class="o">=</span><span class="p">{</span><span class="s">"BLOCK_SIZE"</span><span class="o">:</span><span class="w"> </span><span class="mi">256</span><span class="p">},</span>
 <span class="w">    </span><span class="n">grid</span><span class="o">=</span><span class="n">lambda</span><span class="w"> </span><span class="n">inputs</span><span class="p">,</span><span class="w"> </span><span class="n">outputs</span><span class="o">:</span><span class="w"> </span><span class="p">(</span><span class="n">trtp</span><span class="p">.</span><span class="n">cdiv</span><span class="p">(</span><span class="n">inputs</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">shape_expr</span><span class="p">.</span><span class="n">numel</span><span class="p">(),</span><span class="w"> </span><span class="mi">256</span><span class="p">),),</span>
 <span class="w">    </span><span class="n">meta_fn</span><span class="o">=</span><span class="n">add_one_meta</span><span class="p">,</span>
-<span class="w">    </span><span class="n">extra_args_fn</span><span class="o">=</span><span class="n">lambda</span><span class="w"> </span><span class="n">inputs</span><span class="p">,</span><span class="w"> </span><span class="n">outputs</span><span class="o">:</span><span class="w"> </span><span class="p">[</span>
-<span class="w">        </span><span class="n">trtp</span><span class="p">.</span><span class="n">SymInt32</span><span class="p">(</span><span class="n">inputs</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">shape_expr</span><span class="p">.</span><span class="n">numel</span><span class="p">())</span>
-<span class="w">    </span><span class="p">],</span>
+<span class="w">    </span><span class="n">extra_args_fn</span><span class="o">=</span><span class="n">lambda</span><span class="w"> </span><span class="n">inputs</span><span class="p">,</span><span class="w"> </span><span class="n">outputs</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="n">inputs</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">shape_expr</span><span class="p">.</span><span class="n">numel</span><span class="p">()],</span>
 <span class="p">)</span>
 </pre></div>
 </div>
@@ -1097,8 +1118,9 @@ order (pointers as an exact <code class="docutils literal notranslate"><span cla
 The signature keys must exactly match the kernel declaration after its
 <code class="docutils literal notranslate"><span class="pre">tl.constexpr</span></code> parameters are removed. The AOT ABI currently supports only
 <code class="docutils literal notranslate"><span class="pre">i32</span></code> scalar parameters; <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> must return exactly one <code class="docutils literal notranslate"><span class="pre">int</span></code> or
-<code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code> value for each scalar entry, and concrete integers must fit
-the signed 32-bit range. The Torch custom-op schema itself must be Tensor-only:
+shape expression, such as <code class="docutils literal notranslate"><span class="pre">inputs[0].shape_expr[0]</span></code>, for each scalar entry,
+and concrete integers must fit the signed 32-bit range. The Torch custom-op
+schema itself must be Tensor-only:
 these kernel scalars are launch metadata derived from <code class="docutils literal notranslate"><span class="pre">TensorDesc</span></code> shapes,
 not user-facing Torch scalar attributes.</p>
 <p><code class="docutils literal notranslate"><span class="pre">triton_op</span></code> declares dynamic-shape support by default, but one engine remains
@@ -1125,7 +1147,7 @@ differs from the kernel declaration, contains an unknown pointer dtype or a
 non-<code class="docutils literal notranslate"><span class="pre">i32</span></code> scalar, or declares scalars without an <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> to supply
 them. The launch is also rejected if <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> returns the wrong number
 or type of values. Constant scalar values must fit in signed 32-bit integers,
-including constants wrapped in <code class="docutils literal notranslate"><span class="pre">SymInt32</span></code>. <code class="docutils literal notranslate"><span class="pre">grid</span></code> must return one to three
+including symbolic constants. <code class="docutils literal notranslate"><span class="pre">grid</span></code> must return one to three
 dimensions: X must be between 1 and 2**31 - 1, and Y and Z between 1 and 65535.
 These limits are checked for ordinary integers and symbolic constants.</p>
 <p>For expressions that depend on input shapes, <code class="docutils literal notranslate"><span class="pre">grid</span></code> and <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code>
@@ -1530,13 +1552,42 @@ arrays from inline assembly lower the exact limit, so give such a Triton
 kernel an <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>. Without one, a kernel under 48 KiB but over its exact
 limit registers and then cannot run.</p>
 </li>
+<li><p><code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">triton_op()</span></code> with Torch-TensorRT’s <code class="docutils literal notranslate"><span class="pre">CompiledKernel</span></code> plugin, which the
+runtime library and the ExecuTorch delegate register: a kernel over 48 KiB
+of dynamic shared memory runs through this plugin instead of an AOT plugin.
+It opts the kernel in to the shared memory it needs, so the kernel is
+lowered to TensorRT. A kernel
+over the GPU’s limit for a block fails registration with <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.
+Conversion also counts static
+shared arrays from inline assembly, and declines a kernel they push over
+that limit, so give such a kernel an <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>. The plugin records the
+<code class="docutils literal notranslate"><span class="pre">meta_fn</span></code>, <code class="docutils literal notranslate"><span class="pre">grid</span></code> and <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> as expressions of the input
+sizes, with the sizes that are static in the graph as constants. A launch
+it cannot record, such as a <code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code> value, a
+<code class="docutils literal notranslate"><span class="pre">grid</span></code> or <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> that compares a size or branches on one, an
+output shape that depends on a comparison of sizes, or a callable that
+raises an error on symbolic sizes, runs through the
+<code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>, and without one conversion fails. Check the inputs in
+<code class="docutils literal notranslate"><span class="pre">meta_fn</span></code> with <code class="docutils literal notranslate"><span class="pre">torch._check</span></code> rather than <code class="docutils literal notranslate"><span class="pre">assert</span></code> or <code class="docutils literal notranslate"><span class="pre">if</span></code>. A
+comparison of a dynamic size with 0 or 1, such as <code class="docutils literal notranslate"><span class="pre">a.shape[0]</span> <span class="pre">==</span> <span class="pre">1</span></code>, is
+checked only at the
+smallest input shapes the engine allows, so one that changes the output
+shape only when some sizes are 0 or 1 and others are above their minimum
+is not detected. A
+serialized engine with such a kernel needs the plugin registered before it
+is deserialized, so load the runtime library or the ExecuTorch delegate
+first. The lean ExecuTorch delegate does not register the plugin, so it
+cannot load such an engine. Builds without the plugin, for a CUDA runtime
+older than 12.8 or for TensorRT-RTX, follow the rule above.</p></li>
 </ul>
 <p>The exact limit is read with <code class="docutils literal notranslate"><span class="pre">cuda-python</span></code>, once per kernel and GPU.
 <code class="docutils literal notranslate"><span class="pre">triton_op</span></code> and the engine build read it when a graph is converted or an
 engine is built. Without <code class="docutils literal notranslate"><span class="pre">cuda-python</span></code>, or when the driver cannot load the
 PTX, a warning says so, once per kernel and GPU, and the next build tries
 again. <code class="docutils literal notranslate"><span class="pre">triton_op</span></code> conversion then uses 48 KiB, the limit registration
-checked. The engine build does not check the launch. It does not assume
+checked. For a kernel the <code class="docutils literal notranslate"><span class="pre">CompiledKernel</span></code> plugin launches, it uses the
+kernel’s own size, because registration checked it against the GPU’s limit
+for a block. The engine build does not check the launch. It does not assume
 48 KiB, because a kernel with more than 48 KiB of static arrays can launch
 with more than 48 KiB on some GPUs.</p>
 </section>

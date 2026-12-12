@@ -189,9 +189,7 @@ PTX, and the Torch-TensorRT converter — replacing the hand-written
         constexprs={"BLOCK_SIZE": 256},
         grid=lambda inputs, outputs: (trtp.cdiv(inputs[0].shape_expr.numel(), 256),),
         meta_fn=add_one_meta,
-        extra_args_fn=lambda inputs, outputs: [
-            trtp.SymInt32(inputs[0].shape_expr.numel())
-        ],
+        extra_args_fn=lambda inputs, outputs: [inputs[0].shape_expr.numel()],
     )
 
 This entry point requires Triton ``>=3.5.0``. That is the first release whose
@@ -209,8 +207,9 @@ order (pointers as an exact ``*<dtype>`` spelling, scalars as the bare dtype) an
 The signature keys must exactly match the kernel declaration after its
 ``tl.constexpr`` parameters are removed. The AOT ABI currently supports only
 ``i32`` scalar parameters; ``extra_args_fn`` must return exactly one ``int`` or
-``trtp.SymInt32`` value for each scalar entry, and concrete integers must fit
-the signed 32-bit range. The Torch custom-op schema itself must be Tensor-only:
+shape expression, such as ``inputs[0].shape_expr[0]``, for each scalar entry,
+and concrete integers must fit the signed 32-bit range. The Torch custom-op
+schema itself must be Tensor-only:
 these kernel scalars are launch metadata derived from ``TensorDesc`` shapes,
 not user-facing Torch scalar attributes.
 
@@ -240,7 +239,7 @@ differs from the kernel declaration, contains an unknown pointer dtype or a
 non-``i32`` scalar, or declares scalars without an ``extra_args_fn`` to supply
 them. The launch is also rejected if ``extra_args_fn`` returns the wrong number
 or type of values. Constant scalar values must fit in signed 32-bit integers,
-including constants wrapped in ``SymInt32``. ``grid`` must return one to three
+including symbolic constants. ``grid`` must return one to three
 dimensions: X must be between 1 and 2**31 - 1, and Y and Z between 1 and 65535.
 These limits are checked for ordinary integers and symbolic constants.
 
@@ -535,13 +534,42 @@ the engine runs, and TensorRT gives no reason. The entry points check it:
   arrays from inline assembly lower the exact limit, so give such a Triton
   kernel an ``eager_fn``. Without one, a kernel under 48 KiB but over its exact
   limit registers and then cannot run.
+* :func:`triton_op` with Torch-TensorRT's ``CompiledKernel`` plugin, which the
+  runtime library and the ExecuTorch delegate register: a kernel over 48 KiB
+  of dynamic shared memory runs through this plugin instead of an AOT plugin.
+  It opts the kernel in to the shared memory it needs, so the kernel is
+  lowered to TensorRT. A kernel
+  over the GPU's limit for a block fails registration with ``ValueError``.
+  Conversion also counts static
+  shared arrays from inline assembly, and declines a kernel they push over
+  that limit, so give such a kernel an ``eager_fn``. The plugin records the
+  ``meta_fn``, ``grid`` and ``extra_args_fn`` as expressions of the input
+  sizes, with the sizes that are static in the graph as constants. A launch
+  it cannot record, such as a ``trtp.SymInt32`` value, a
+  ``grid`` or ``extra_args_fn`` that compares a size or branches on one, an
+  output shape that depends on a comparison of sizes, or a callable that
+  raises an error on symbolic sizes, runs through the
+  ``eager_fn``, and without one conversion fails. Check the inputs in
+  ``meta_fn`` with ``torch._check`` rather than ``assert`` or ``if``. A
+  comparison of a dynamic size with 0 or 1, such as ``a.shape[0] == 1``, is
+  checked only at the
+  smallest input shapes the engine allows, so one that changes the output
+  shape only when some sizes are 0 or 1 and others are above their minimum
+  is not detected. A
+  serialized engine with such a kernel needs the plugin registered before it
+  is deserialized, so load the runtime library or the ExecuTorch delegate
+  first. The lean ExecuTorch delegate does not register the plugin, so it
+  cannot load such an engine. Builds without the plugin, for a CUDA runtime
+  older than 12.8 or for TensorRT-RTX, follow the rule above.
 
 The exact limit is read with ``cuda-python``, once per kernel and GPU.
 ``triton_op`` and the engine build read it when a graph is converted or an
 engine is built. Without ``cuda-python``, or when the driver cannot load the
 PTX, a warning says so, once per kernel and GPU, and the next build tries
 again. ``triton_op`` conversion then uses 48 KiB, the limit registration
-checked. The engine build does not check the launch. It does not assume
+checked. For a kernel the ``CompiledKernel`` plugin launches, it uses the
+kernel's own size, because registration checked it against the GPU's limit
+for a block. The engine build does not check the launch. It does not assume
 48 KiB, because a kernel with more than 48 KiB of static arrays can launch
 with more than 48 KiB on some GPUs.
 
