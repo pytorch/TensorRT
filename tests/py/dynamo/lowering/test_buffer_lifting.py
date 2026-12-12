@@ -210,6 +210,47 @@ class TestLiftMutatedBuffers(TestCase):
             new_out = new_out[0]
         self.assertTrue(torch.allclose(new_out, original_out))
 
+    def test_returned_mutated_buffer_is_lifted(self):
+        """A buffer mutated in place and returned is still lifted.
+
+        ``aten.copy_`` returns its destination, so ``ep.module()`` leaves the
+        graph output reading the trailing ``copy_``. Erasing that node while
+        the output uses it raises. The written value is the buffer's new
+        contents, and the rebuilt forward must match the pre-lift module.
+        """
+
+        class M(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("state", torch.zeros(4))
+
+            def forward(self, x):
+                self.state.add_(x)
+                return self.state
+
+        x = torch.arange(4, dtype=torch.float32)
+        gm_original = _ep_module_decomposed(M(), (x.clone(),))
+        original_out = gm_original(x.clone())
+        if isinstance(original_out, tuple):
+            original_out = original_out[0]
+
+        gm_for_lift = _ep_module_decomposed(M(), (x.clone(),))
+        new_gm, lifted = lift_mutated_buffers(gm_for_lift)
+
+        self.assertEqual(len(lifted), 1)
+        ph_name, buf_name, buf_tensor = lifted[0]
+        self.assertEqual(buf_name, "state")
+        self.assertEqual(ph_name, "buf_state")
+        self.assertEqual(new_gm.meta["_copyback_mutation_buffers"], ["state"])
+        for node in new_gm.graph.nodes:
+            self.assertNotEqual(node.target, torch.ops.aten.copy_.default)
+
+        new_out = new_gm(x.clone(), buf_tensor.clone())
+        if isinstance(new_out, tuple):
+            new_out = new_out[0]
+        self.assertTrue(torch.allclose(new_out, original_out))
+        self.assertTrue(torch.allclose(new_out, buf_tensor + x))
+
 
 class TestInlineLiftedBuffers(TestCase):
     """``inline_lifted_buffers_into_gm`` should register each lifted
