@@ -35,9 +35,11 @@ from torch_tensorrt.dynamo.partitioning._global_partitioner import (
     TorchTensorRTOperatorSupport,
 )
 from torch_tensorrt.dynamo.partitioning.common import (
+    add_sort_key_fusions,
     get_node_module_types,
     node_in_torch_executed_module,
     recompute_input_only_nodes,
+    sort_keys_supported,
 )
 from torch_tensorrt.dynamo.utils import to_torch_device
 
@@ -77,6 +79,18 @@ class OpSupportTester(ops.OperatorSupportBase):  # type: ignore
                 self.fallback_operators.get(node_name, 0) + 1
             )
             self.fallback_reasons.setdefault(node_name, set()).add(reason)
+
+    def refuse(self, node: torch.fx.Node, reason: str) -> None:
+        """Records a supported node that partitioning keeps out of TensorRT after all."""
+        node_name = ConverterRegistry.qualified_name_or_str(node.target)
+        self.supported_operators[node_name] -= 1
+        if not self.supported_operators[node_name]:
+            del self.supported_operators[node_name]
+        self.unsupported_operators[node_name] = (
+            self.unsupported_operators.get(node_name, 0) + 1
+        )
+        self.node_support[node.name] = False
+        self._record_fallback(node, node_name, reason)
 
     def is_node_supported(
         self, submodules: Dict[str, torch.nn.Module], node: torch.fx.Node
@@ -181,6 +195,17 @@ class OpSupportTester(ops.OperatorSupportBase):  # type: ignore
                 node,
                 node_name,
                 "data-dependent output shape (fallback_data_dependent_ops=True)",
+            )
+            return False
+
+        if not sort_keys_supported(
+            node, lambda n: self.node_support.get(n.name, False)
+        ):
+            self.unsupported_operators[node_name] = (
+                self.unsupported_operators.get(node_name, 0) + 1
+            )
+            self._record_fallback(
+                node, node_name, "a key op of the stable sort runs in PyTorch"
             )
             return False
 
@@ -308,10 +333,27 @@ class TRTPartitioner(_SplitterBase):  # type: ignore
                 self.module, self.operator_support, self.settings.allow_non_tensor
             )()
 
-            if self.settings.skip_fusion:
-                self.fusions = {}
-            else:
-                self.fusions = FxNetAccFusionsFinder(module, set(self.acc_nodes))()
+            # A converted stable sort stays in the engine of the ops that make its keys. A sort
+            # refused for that leaves TensorRT like any op that runs in PyTorch, so the fusion
+            # groups are found again without it.
+            while True:
+                if self.settings.skip_fusion:
+                    self.fusions = {}
+                else:
+                    self.fusions = FxNetAccFusionsFinder(module, set(self.acc_nodes))()
+                refused = (
+                    add_sort_key_fusions(self.fusions, self.acc_nodes) & self.acc_nodes
+                )
+                if not refused:
+                    break
+                for node in refused:
+                    self.acc_nodes.remove(node)
+                    # Any OperatorSupportBase may be passed; only this one keeps the counts.
+                    if isinstance(self.operator_support, OpSupportTester):
+                        self.operator_support.refuse(
+                            node,
+                            "stable sort whose engine would hold an op outside TensorRT",
+                        )
 
             # Modify deps to add more deps for fused nodes
             self.deps = self.find_deps()

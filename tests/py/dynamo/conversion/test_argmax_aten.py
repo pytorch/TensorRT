@@ -16,6 +16,8 @@ class TestArgmaxConverter(DispatchTestCase):
             # input dimension == 1
             ("dim_1_keep_dim_true", (3,), 0, True),
             ("dim_1_keep_dim_false", (3,), 0, False),
+            ("dim_1_negative", (3,), -1, False),
+            ("dim_1_negative_keep_dim_true", (3,), -1, True),
             # dim == None
             ("dim_1_none_true", (3,), None, True),
             ("dim_2_none_true", (3, 3), None, True),
@@ -46,6 +48,7 @@ class TestArgmaxConverter(DispatchTestCase):
             # input dimension == 1
             ("dim_1_keep_dim_true", (1,), (3,), (3,), 0, True),
             ("dim_1_keep_dim_false", (1,), (3,), (3,), 0, False),
+            ("dim_1_negative", (1,), (3,), (3,), -1, False),
             # dim == None
             ("dim_1_none_true", (1,), (3,), (3,), None, True),
             ("dim_2_none_true", (1, 3), (3, 3), (3, 3), None, True),
