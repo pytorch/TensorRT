@@ -791,6 +791,73 @@ class TestProfilesWholeGraph(TestCase):
                 [profile["min_shape"], profile["opt_shape"], profile["max_shape"]],
             )
 
+    def test_tuple_kwarg_next_to_a_mutated_buffer(self):
+        class CountingPair(torch.nn.Module):
+            def __init__(self, mlp):
+                super().__init__()
+                self.mlp = mlp
+                self.register_buffer("calls", torch.zeros(1, device="cuda"))
+
+            def forward(self, x, pair):
+                self.calls.add_(1)
+                p, q = pair
+                return self.mlp(x).sum(1) + self.mlp(p).sum(1) + self.mlp(q).sum(1)
+
+        # Every example fits both profiles, so a profile on the wrong input still builds.
+        short = {
+            "min_shape": (4, 1, 16),
+            "opt_shape": (4, 4, 16),
+            "max_shape": (4, 32, 16),
+        }
+        long = {
+            "min_shape": (4, 1, 16),
+            "opt_shape": (4, 32, 16),
+            "max_shape": (4, 64, 16),
+        }
+
+        def example(profile):
+            return torch.randn(profile["opt_shape"], dtype=torch.float16, device="cuda")
+
+        def spec(profile):
+            return Input(dtype=torch.float16, profiles=[profile])
+
+        ep = torch.export.export(
+            CountingPair(self.model),
+            (example(long),),
+            {"pair": (example(short), example(long))},
+            dynamic_shapes={
+                "x": {1: torch.export.Dim("sx", min=1, max=64)},
+                "pair": (
+                    {1: torch.export.Dim("sp", min=1, max=64)},
+                    {1: torch.export.Dim("sq", min=1, max=64)},
+                ),
+            },
+        )
+        # The lifted buffer drops the input spec, and pair names no placeholder.
+        with self.assertRaisesRegex(ValueError, r"\['pair'\].*arg_inputs"):
+            torch_tensorrt.dynamo.compile(
+                ep,
+                arg_inputs=[spec(long)],
+                kwarg_inputs={"pair": (spec(short), spec(long))},
+                min_block_size=1,
+            )
+        trt_mod = torch_tensorrt.dynamo.compile(
+            ep,
+            arg_inputs=[spec(long), (spec(short), spec(long))],
+            min_block_size=1,
+        )
+        (engine_mod,) = [
+            m for m in trt_mod.modules() if isinstance(m, TorchTensorRTModule)
+        ]
+        engine = trt.Runtime(trt.Logger(trt.Logger.WARNING)).deserialize_cuda_engine(
+            bytes(engine_mod.serialized_engine)
+        )
+        for name, profile in (("x", long), ("pair_0", short), ("pair_1", long)):
+            self.assertEqual(
+                [tuple(s) for s in engine.get_tensor_profile_shape(name, 0)],
+                [profile["min_shape"], profile["opt_shape"], profile["max_shape"]],
+            )
+
     def test_profiles_of_an_argument_export_renames(self):
         class Upper(torch.nn.Module):
             def __init__(self, mlp):
