@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=d0671eea"></script>
+    <script src="../../../_static/documentation_options.js?v=37db5890"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -554,6 +554,15 @@ document.write(`
 
 <span class="sd">    The kernel must follow the calling convention</span>
 <span class="sd">    ``(input_ptrs..., scalar_inputs..., extras..., output_ptrs...)``.</span>
+
+<span class="sd">    TensorRT launches plugin kernels without CUDA's opt-in for large shared</span>
+<span class="sd">    memory (pytorch/TensorRT#5010), so the CUDA driver limits the dynamic</span>
+<span class="sd">    ``shared_mem`` of a launch, usually to 48 KiB minus the kernel's static shared</span>
+<span class="sd">    memory. A constant ``shared_mem`` from ``aot_fn`` over that limit fails the</span>
+<span class="sd">    engine build for the default tactic of an op without an autotune. For a</span>
+<span class="sd">    custom tactic or an op with an autotune, it only logs a warning. When the</span>
+<span class="sd">    limit cannot be read, a warning says so and the launch is not checked (see</span>
+<span class="sd">    :ref:`kernels_shared_memory_limit`).</span>
 <span class="sd">    """</span>
     <span class="n">_require_qdp_plugin</span><span class="p">()</span>
 
@@ -645,6 +654,15 @@ document.write(`
 
 <span class="sd">    Use this when the PTX comes from an external compiler (Triton, a cached</span>
 <span class="sd">    NVRTC output, etc.) and NVRTC compilation should be skipped.</span>
+
+<span class="sd">    TensorRT launches plugin kernels without CUDA's opt-in for large shared</span>
+<span class="sd">    memory (pytorch/TensorRT#5010), so the CUDA driver limits the dynamic</span>
+<span class="sd">    ``shared_mem`` of a launch, usually to 48 KiB minus the kernel's static shared</span>
+<span class="sd">    memory. A constant ``shared_mem`` from ``aot_fn`` over that limit fails the</span>
+<span class="sd">    engine build for the default tactic of an op without an autotune. For a</span>
+<span class="sd">    custom tactic or an op with an autotune, it only logs a warning. When the</span>
+<span class="sd">    limit cannot be read, a warning says so and the launch is not checked (see</span>
+<span class="sd">    :ref:`kernels_shared_memory_limit`).</span>
 <span class="sd">    """</span>
     <span class="n">_require_qdp_plugin</span><span class="p">()</span>
 
@@ -704,6 +722,30 @@ document.write(`
 <span class="sd">    matches the order TensorRT passes tensor pointers and AOT extra args, so no</span>
 <span class="sd">    PTX rewriting is needed.</span>
 
+<span class="sd">    TensorRT's AOT plugin launch gives a kernel at most 48 KiB of dynamic shared</span>
+<span class="sd">    memory. A kernel that needs more runs through Torch-TensorRT's own</span>
+<span class="sd">    ``CompiledKernel`` plugin instead, which its runtime library registers. Its</span>
+<span class="sd">    ``grid`` and ``extra_args_fn`` then get stand-ins for ``trtp.TensorDesc``</span>
+<span class="sd">    whose ``shape_expr`` supports ``numel()`` and whose dimensions support</span>
+<span class="sd">    ``is_fake``, ``is_constant`` and ``constant_value()``, and ``+``, ``-``,</span>
+<span class="sd">    ``*``, ``//``, ``trtp.cdiv``, ``trtp.max`` and ``trtp.min`` with the</span>
+<span class="sd">    dimension expression first, as in ``x + 1`` and ``trtp.cdiv(x, 64)``.</span>
+<span class="sd">    Sizes that are static in the graph are constants there, as on the AOT</span>
+<span class="sd">    path, so ``is_constant`` holds for them. A dimension cannot be</span>
+<span class="sd">    compared or used as a condition, as in ``x == 1`` or ``if x``.</span>
+<span class="sd">    Return ints and these expressions themselves; a ``trtp.SymInt32`` wrapper</span>
+<span class="sd">    is not supported there. Its ``meta_fn`` runs on symbolic sizes, and the</span>
+<span class="sd">    output shape must not depend on a comparison of sizes: check the inputs with</span>
+<span class="sd">    ``torch._check`` rather than ``assert`` or ``if``, and use ``torch.sym_min``</span>
+<span class="sd">    and ``torch.sym_max``. A launch outside these rules runs through the</span>
+<span class="sd">    ``eager_fn``, and without one conversion fails. A comparison with 0 or 1,</span>
+<span class="sd">    such as ``a.shape[0] == 1``, is checked only at the smallest input shapes</span>
+<span class="sd">    the engine allows, so one that changes the output shape only when some</span>
+<span class="sd">    sizes are 0 or 1 and others are above their minimum is not detected.</span>
+<span class="sd">    Which path a kernel takes depends on the shared memory Triton gives it on</span>
+<span class="sd">    the current GPU, so callables written to this contract work on every GPU;</span>
+<span class="sd">    the AOT path accepts it too.</span>
+
 <span class="sd">    Args:</span>
 <span class="sd">        op_name: qualified op name ``"ns::name"``. After registration</span>
 <span class="sd">            ``torch.ops.ns.name`` exists and is lowered to the QDP plugin</span>
@@ -725,9 +767,9 @@ document.write(`
 <span class="sd">            descriptors by ``extra_args_fn``.</span>
 <span class="sd">        extra_args_fn: optional ``callable(inputs, outputs) -&gt; list`` returning</span>
 <span class="sd">            exactly one runtime argument per scalar signature entry. Every</span>
-<span class="sd">            value must be an ``int`` or ``trtp.SymInt32`` and every scalar</span>
-<span class="sd">            signature entry must be ``i32``. Omit if the kernel has no scalar</span>
-<span class="sd">            args.</span>
+<span class="sd">            value must be an ``int`` or a shape expression (on the AOT path</span>
+<span class="sd">            also a ``trtp.SymInt32``) and every scalar signature entry must be</span>
+<span class="sd">            ``i32``. Omit if the kernel has no scalar args.</span>
 <span class="sd">        eager_fn: optional CUDA eager implementation registered on the torch</span>
 <span class="sd">            op. Omit if the op is only used through ``torch_tensorrt.compile``.</span>
 <span class="sd">        num_warps: warps per block for the compiled kernel, and hence the</span>
@@ -775,12 +817,16 @@ document.write(`
 <span class="sd">        conversion time, as are ``hardware_compatible=True`` engines, which</span>
 <span class="sd">        could run on architectures the PTX does not target. Such inputs can</span>
 <span class="sd">        fall back to PyTorch only when the surrounding partition and</span>
-<span class="sd">        ``eager_fn`` permit it. Multi-config</span>
+<span class="sd">        ``eager_fn`` permit it. A kernel whose static shared arrays from inline</span>
+<span class="sd">        assembly leave it less shared memory than it uses is declined too.</span>
+<span class="sd">        Registration does not see such arrays, so give such a kernel an</span>
+<span class="sd">        ``eager_fn`` (see :ref:`kernels_shared_memory_limit`). Multi-config</span>
 <span class="sd">        autotuning and dtype specialization are follow-up work.</span>
 <span class="sd">    """</span>
     <span class="n">_require_qdp_plugin</span><span class="p">()</span>
 
-    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.kernels</span><span class="w"> </span><span class="kn">import</span> <span class="n">_triton</span>
+    <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.kernels</span><span class="w"> </span><span class="kn">import</span> <span class="n">_native</span><span class="p">,</span> <span class="n">_triton</span>
     <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.kernels._register</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
         <span class="n">analyze_op_schema</span><span class="p">,</span>
         <span class="n">register_precompiled_qdp_plugin</span><span class="p">,</span>
@@ -827,6 +873,39 @@ document.write(`
         <span class="n">num_stages</span><span class="o">=</span><span class="n">num_stages</span><span class="p">,</span>
         <span class="n">pointer_alignment</span><span class="o">=</span><span class="n">pointer_alignment</span><span class="p">,</span>
     <span class="p">)</span>
+    <span class="c1"># The AOT launch cannot opt a kernel in to more than 48 KiB, and the plugin can.</span>
+    <span class="k">if</span> <span class="n">artifact</span><span class="o">.</span><span class="n">shared_mem</span> <span class="o">&gt;</span> <span class="n">_common</span><span class="o">.</span><span class="n">AOT_MAX_SHARED_MEM</span> <span class="ow">and</span> <span class="n">_native</span><span class="o">.</span><span class="n">available</span><span class="p">():</span>
+        <span class="n">max_shared_mem</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">cuda</span><span class="o">.</span><span class="n">get_device_properties</span><span class="p">(</span>
+            <span class="n">torch</span><span class="o">.</span><span class="n">cuda</span><span class="o">.</span><span class="n">current_device</span><span class="p">()</span>
+        <span class="p">)</span><span class="o">.</span><span class="n">shared_memory_per_block_optin</span>
+        <span class="k">if</span> <span class="n">artifact</span><span class="o">.</span><span class="n">shared_mem</span> <span class="o">&gt;</span> <span class="n">max_shared_mem</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"triton_op '</span><span class="si">{</span><span class="n">op_name</span><span class="si">}</span><span class="s2">' kernel '</span><span class="si">{</span><span class="n">artifact</span><span class="o">.</span><span class="n">kernel_name</span><span class="si">}</span><span class="s2">' "</span>
+                <span class="o">+</span> <span class="n">_common</span><span class="o">.</span><span class="n">shared_mem_limit_message</span><span class="p">(</span>
+                    <span class="n">artifact</span><span class="o">.</span><span class="n">shared_mem</span><span class="p">,</span> <span class="n">max_shared_mem</span><span class="p">,</span> <span class="n">opt_in</span><span class="o">=</span><span class="kc">True</span>
+                <span class="p">)</span>
+                <span class="o">+</span> <span class="s2">". Use smaller tiles or num_stages=1."</span>
+            <span class="p">)</span>
+        <span class="n">_native</span><span class="o">.</span><span class="n">register_triton_kernel</span><span class="p">(</span>
+            <span class="n">_native</span><span class="o">.</span><span class="n">TritonKernelLaunch</span><span class="p">(</span><span class="n">op_name</span><span class="p">,</span> <span class="n">artifact</span><span class="p">,</span> <span class="n">layout</span><span class="p">,</span> <span class="n">grid</span><span class="p">,</span> <span class="n">extra_args_fn</span><span class="p">),</span>
+            <span class="n">meta_fn</span><span class="p">,</span>
+            <span class="n">eager_fn</span><span class="p">,</span>
+            <span class="n">schema_info</span><span class="p">,</span>
+            <span class="n">capability_validator</span><span class="o">=</span><span class="n">_triton</span><span class="o">.</span><span class="n">make_dtype_capability_validator</span><span class="p">(</span>
+                <span class="n">op_name</span><span class="p">,</span> <span class="n">layout</span><span class="p">,</span> <span class="n">capability_validator</span><span class="p">,</span> <span class="n">artifact</span><span class="o">=</span><span class="n">artifact</span><span class="p">,</span> <span class="n">aot</span><span class="o">=</span><span class="kc">False</span>
+            <span class="p">),</span>
+            <span class="n">priority</span><span class="o">=</span><span class="n">priority</span><span class="p">,</span>
+            <span class="n">supports_dynamic_shapes</span><span class="o">=</span><span class="n">supports_dynamic_shapes</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">_LOGGER</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
+            <span class="s2">"triton_op '</span><span class="si">%s</span><span class="s2">' registered for the </span><span class="si">%s</span><span class="s2"> plugin (kernel: </span><span class="si">%s</span><span class="s2">, </span><span class="si">%d</span><span class="s2"> bytes of "</span>
+            <span class="s2">"shared memory)"</span><span class="p">,</span>
+            <span class="n">op_name</span><span class="p">,</span>
+            <span class="n">_native</span><span class="o">.</span><span class="n">PLUGIN_NAME</span><span class="p">,</span>
+            <span class="n">artifact</span><span class="o">.</span><span class="n">kernel_name</span><span class="p">,</span>
+            <span class="n">artifact</span><span class="o">.</span><span class="n">shared_mem</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="k">return</span>
     <span class="n">_triton</span><span class="o">.</span><span class="n">check_plugin_shared_memory</span><span class="p">(</span><span class="n">op_name</span><span class="p">,</span> <span class="n">artifact</span><span class="p">)</span>
 
     <span class="n">final_validator</span> <span class="o">=</span> <span class="n">_triton</span><span class="o">.</span><span class="n">make_dtype_capability_validator</span><span class="p">(</span>
@@ -1142,8 +1221,12 @@ document.write(`
 <span class="sd">    ``extra_args_fn(inputs, outputs)`` returns one int or ``trtp.SymInt32`` per</span>
 <span class="sd">    scalar parameter. Use symbolic shapes in both callbacks for dynamic inputs.</span>
 <span class="sd">    ``block_size`` is a static CUDA thread count or tuple. ``shared_mem`` is the</span>
-<span class="sd">    required dynamic shared-memory size in bytes. ``eager_fn`` optionally defines</span>
-<span class="sd">    the op's CUDA implementation outside TensorRT.</span>
+<span class="sd">    required dynamic shared-memory size in bytes. The CUDA driver limits it,</span>
+<span class="sd">    usually to 48 KiB minus the kernel's static ``.shared`` arrays, because</span>
+<span class="sd">    TensorRT launches plugin kernels without CUDA's opt-in (pytorch/TensorRT#5010).</span>
+<span class="sd">    A larger op is not lowered, and without an ``eager_fn`` registration raises</span>
+<span class="sd">    ``RuntimeError`` (see :ref:`kernels_shared_memory_limit`). ``eager_fn``</span>
+<span class="sd">    optionally defines the op's CUDA implementation outside TensorRT.</span>
 
 <span class="sd">    ``pointer_alignment`` is the byte alignment CuTe may assume for every tensor</span>
 <span class="sd">    pointer, a power of two from 1 to 256, or a mapping from pointer names to</span>
@@ -1206,6 +1289,13 @@ document.write(`
     <span class="p">)</span>
     <span class="n">artifact</span> <span class="o">=</span> <span class="n">_cutedsl</span><span class="o">.</span><span class="n">compile_to_ptx</span><span class="p">(</span>
         <span class="n">kernel</span><span class="p">,</span> <span class="n">constants</span><span class="p">,</span> <span class="n">layout</span><span class="p">,</span> <span class="n">block</span><span class="p">,</span> <span class="n">shared_mem</span><span class="p">,</span> <span class="n">alignments</span>
+    <span class="p">)</span>
+    <span class="n">_common</span><span class="o">.</span><span class="n">require_eager_fn_above_shared_mem_limit</span><span class="p">(</span>
+        <span class="n">op_name</span><span class="p">,</span>
+        <span class="s2">"cutedsl_op"</span><span class="p">,</span>
+        <span class="n">artifact</span><span class="o">.</span><span class="n">shared_mem</span><span class="p">,</span>
+        <span class="n">eager_fn</span><span class="p">,</span>
+        <span class="n">artifact</span><span class="o">.</span><span class="n">max_shared_mem</span><span class="p">,</span>
     <span class="p">)</span>
 
     <span class="n">ptx_op</span><span class="p">(</span>
@@ -1281,6 +1371,8 @@ document.write(`
     
   </p>
 </div>
+      
+        <div class="footer-item"><p class="legal-notice">The Linux Foundation has registered trademarks and uses trademarks. For more information, including terms of use, privacy policy, and trademark usage, please see our <a href="https://www.linuxfoundation.org/legal/policies">Policies</a> page. <a href="https://www.linuxfoundation.org/trademark-usage">Trademark Usage</a>. <a href="http://www.linuxfoundation.org/privacy">Privacy Policy</a>. <a href="https://www.linuxfoundation.org/legal/terms">Terms of Use</a>.</p></div>
       
     </div>
   

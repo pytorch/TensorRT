@@ -177,7 +177,7 @@ html_theme_options = {
     "show_version_warning_banner": False,
     "article_header_end": [],
     "article_footer_items": [],
-    "footer_start": ["copyright"],
+    "footer_start": ["copyright", "legal-notice"],
     "footer_end": [],
 }
 

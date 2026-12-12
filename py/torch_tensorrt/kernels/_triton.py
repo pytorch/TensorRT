@@ -237,7 +237,7 @@ def validate_triton_config(
             f"({names}) but no extra_args_fn was given, so TensorRT would launch "
             "the kernel with no extra arguments and those scalars would read as "
             "zero. Pass extra_args_fn=lambda inputs, outputs: [...] returning "
-            "one trtp.SymInt32 per scalar."
+            "one int or shape expression per scalar."
         )
     if not layout.scalars and extra_args_fn is not None:
         raise ValueError(
@@ -268,8 +268,13 @@ def make_dtype_capability_validator(
     user_validator: Optional[Callable[..., bool]] = None,
     *,
     artifact: Optional[CompiledTritonArtifact] = None,
+    aot: bool = True,
 ) -> Callable[..., bool]:
-    """Check tensor dtypes before enforcing Triton's compiled device target."""
+    """Check tensor dtypes, shared memory and Triton's compiled device target.
+
+    ``aot=False`` is for a kernel the ``CompiledKernel`` plugin launches, which
+    opts in to the GPU's limit for a block instead of TensorRT's AOT limit.
+    """
     return _common.make_dtype_capability_validator(
         op_name,
         "Triton",
@@ -281,7 +286,29 @@ def make_dtype_capability_validator(
             if artifact is None
             else lambda device: validate_target(artifact, device)
         ),
+        shared_mem=0 if artifact is None else artifact.shared_mem,
+        read_limit=(
+            None if artifact is None else lambda: _max_shared_mem(artifact, not aot)
+        ),
+        opt_in=not aot,
     )
+
+
+def _max_shared_mem(artifact: CompiledTritonArtifact, opt_in: bool = False) -> int:
+    """The kernel's dynamic shared memory limit in TensorRT, read at conversion.
+
+    Static shared arrays from inline assembly change it from 48 KiB, or with
+    ``opt_in`` from the GPU's limit for a block. When it cannot be read it is
+    48 KiB, the limit triton_op checks at registration, or with ``opt_in`` the
+    kernel's own size, because registration already checked it against the
+    GPU's limit.
+    """
+    limit = _common.read_max_shared_mem(
+        artifact.ptx.decode(), artifact.kernel_name, opt_in
+    )
+    if limit is not None:
+        return limit
+    return artifact.shared_mem if opt_in else _common.AOT_MAX_SHARED_MEM
 
 
 @functools.lru_cache(maxsize=1)
@@ -572,7 +599,7 @@ def _launch_metadata_bool(metadata: Any, field: str, kernel_name: str) -> bool:
     return value
 
 
-def _validate_launch_metadata(compiled: Any) -> Tuple[str, int, int]:
+def _validate_launch_metadata(compiled: Any, arch: int) -> Tuple[str, int, int]:
     """Refuse Triton launch features the QDP AOT path cannot reproduce.
 
     Triton appends ``global_scratch`` / ``profile_scratch`` pointer params to
@@ -645,6 +672,17 @@ def _validate_launch_metadata(compiled: Any) -> Tuple[str, int, int]:
             "to avoid Triton scratch buffers to use triton_op."
         )
 
+    # A tcgen05 kernel allocates its tensor memory itself (tcgen05.alloc), so an
+    # ordinary launch serves it up to the columns an SM has, which Triton's own
+    # loader gives as 576 on sm_107 and 512 elsewhere (triton/compiler/compiler.py
+    # in Triton 3.9).
+    tmem_columns = 576 if arch == 107 else 512
+    if not 0 <= numeric["tmem_size"] <= tmem_columns:
+        raise RuntimeError(
+            f"Triton kernel '{kernel_name}' needs {numeric['tmem_size']} tensor "
+            f"memory columns, but an SM on sm_{arch} has {tmem_columns}."
+        )
+
     unsupported = []
     if numeric["num_ctas"] != 1:
         unsupported.append(f"num_ctas={metadata.num_ctas}")
@@ -654,8 +692,6 @@ def _validate_launch_metadata(compiled: Any) -> Tuple[str, int, int]:
         unsupported.append("launch_cooperative_grid=True")
     if pdl:
         unsupported.append("launch_pdl=True")
-    if numeric["tmem_size"]:
-        unsupported.append(f"tmem_size={metadata.tmem_size}")
     if tensordesc_meta:
         unsupported.append("tensordesc_meta is non-empty")
     if unsupported:
@@ -770,7 +806,9 @@ def _compile_triton(
     )
     # Read back from metadata rather than trusting the request: Triton clamps
     # num_warps to what the kernel can actually use.
-    kernel_name, compiled_warps, shared_mem = _validate_launch_metadata(compiled)
+    kernel_name, compiled_warps, shared_mem = _validate_launch_metadata(
+        compiled, target.arch
+    )
 
     # Embedded exactly as Triton emitted it. TensorRT sizes the kernel argument
     # buffer from the kernel's own declared ABI and pads the slots it wasn't

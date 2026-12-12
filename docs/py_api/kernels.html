@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=d0671eea"></script>
+    <script src="../_static/documentation_options.js?v=37db5890"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -763,6 +763,14 @@ multi-output kernels, or anything outside the declarative DSL.</p></li>
 </ul>
 <p>The kernel must follow the calling convention
 <code class="docutils literal notranslate"><span class="pre">(input_ptrs...,</span> <span class="pre">scalar_inputs...,</span> <span class="pre">extras...,</span> <span class="pre">output_ptrs...)</span></code>.</p>
+<p>TensorRT launches plugin kernels without CUDA’s opt-in for large shared
+memory (pytorch/TensorRT#5010), so the CUDA driver limits the dynamic
+<code class="docutils literal notranslate"><span class="pre">shared_mem</span></code> of a launch, usually to 48 KiB minus the kernel’s static shared
+memory. A constant <code class="docutils literal notranslate"><span class="pre">shared_mem</span></code> from <code class="docutils literal notranslate"><span class="pre">aot_fn</span></code> over that limit fails the
+engine build for the default tactic of an op without an autotune. For a
+custom tactic or an op with an autotune, it only logs a warning. When the
+limit cannot be read, a warning says so and the launch is not checked (see
+<a class="reference internal" href="#kernels-shared-memory-limit"><span class="std std-ref">Shared memory limit</span></a>).</p>
 </dd></dl>
 
 <section id="kernelspec-dsl">
@@ -895,7 +903,7 @@ eager. Same positional signature as <code class="docutils literal notranslate"><
 <li><p><code class="docutils literal notranslate"><span class="pre">aot_fn</span></code> — TensorRT AOT impl with signature
 <code class="docutils literal notranslate"><span class="pre">(inputs,</span> <span class="pre">outputs,</span> <span class="pre">tactic)</span> <span class="pre">-&gt;</span> <span class="pre">(KernelLaunchParams,</span> <span class="pre">SymExprs</span> <span class="pre">|</span> <span class="pre">None)</span></code>.
 When both <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code> and <code class="docutils literal notranslate"><span class="pre">aot_fn</span></code> are supplied, <code class="docutils literal notranslate"><span class="pre">spec.geometry</span></code>
-may be omitted.</p></li>
+may be omitted. See <a class="reference internal" href="#kernels-shared-memory-limit"><span class="std std-ref">Shared memory limit</span></a> for <code class="docutils literal notranslate"><span class="pre">shared_mem</span></code>.</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">schema</span></code> — explicit Torch schema (for example
 <code class="docutils literal notranslate"><span class="pre">&quot;(Tensor</span> <span class="pre">x,</span> <span class="pre">float</span> <span class="pre">alpha)</span> <span class="pre">-&gt;</span> <span class="pre">Tensor&quot;</span></code>). Falls back to deriving from
 <code class="docutils literal notranslate"><span class="pre">spec.inputs</span></code> / <code class="docutils literal notranslate"><span class="pre">spec.outputs</span></code> if both are present, else to
@@ -919,6 +927,14 @@ path explicitly.</p>
 <dd><p>Register a pre-compiled PTX kernel as a TensorRT QDP plugin.</p>
 <p>Use this when the PTX comes from an external compiler (Triton, a cached
 NVRTC output, etc.) and NVRTC compilation should be skipped.</p>
+<p>TensorRT launches plugin kernels without CUDA’s opt-in for large shared
+memory (pytorch/TensorRT#5010), so the CUDA driver limits the dynamic
+<code class="docutils literal notranslate"><span class="pre">shared_mem</span></code> of a launch, usually to 48 KiB minus the kernel’s static shared
+memory. A constant <code class="docutils literal notranslate"><span class="pre">shared_mem</span></code> from <code class="docutils literal notranslate"><span class="pre">aot_fn</span></code> over that limit fails the
+engine build for the default tactic of an op without an autotune. For a
+custom tactic or an op with an autotune, it only logs a warning. When the
+limit cannot be read, a warning says so and the launch is not checked (see
+<a class="reference internal" href="#kernels-shared-memory-limit"><span class="std std-ref">Shared memory limit</span></a>).</p>
 </dd></dl>
 
 <p><code class="docutils literal notranslate"><span class="pre">ptx_op</span></code> validates that <code class="docutils literal notranslate"><span class="pre">ptx</span></code> is non-empty UTF-8 text containing the
@@ -947,6 +963,29 @@ except <code class="docutils literal notranslate"><span class="pre">tl.constexpr
 <p>and <code class="docutils literal notranslate"><span class="pre">signature</span></code> must list those same parameters in the same order. This
 matches the order TensorRT passes tensor pointers and AOT extra args, so no
 PTX rewriting is needed.</p>
+<p>TensorRT’s AOT plugin launch gives a kernel at most 48 KiB of dynamic shared
+memory. A kernel that needs more runs through Torch-TensorRT’s own
+<code class="docutils literal notranslate"><span class="pre">CompiledKernel</span></code> plugin instead, which its runtime library registers. Its
+<code class="docutils literal notranslate"><span class="pre">grid</span></code> and <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> then get stand-ins for <code class="docutils literal notranslate"><span class="pre">trtp.TensorDesc</span></code>
+whose <code class="docutils literal notranslate"><span class="pre">shape_expr</span></code> supports <code class="docutils literal notranslate"><span class="pre">numel()</span></code> and whose dimensions support
+<code class="docutils literal notranslate"><span class="pre">is_fake</span></code>, <code class="docutils literal notranslate"><span class="pre">is_constant</span></code> and <code class="docutils literal notranslate"><span class="pre">constant_value()</span></code>, and <code class="docutils literal notranslate"><span class="pre">+</span></code>, <code class="docutils literal notranslate"><span class="pre">-</span></code>,
+<code class="docutils literal notranslate"><span class="pre">*</span></code>, <code class="docutils literal notranslate"><span class="pre">//</span></code>, <code class="docutils literal notranslate"><span class="pre">trtp.cdiv</span></code>, <code class="docutils literal notranslate"><span class="pre">trtp.max</span></code> and <code class="docutils literal notranslate"><span class="pre">trtp.min</span></code> with the
+dimension expression first, as in <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">+</span> <span class="pre">1</span></code> and <code class="docutils literal notranslate"><span class="pre">trtp.cdiv(x,</span> <span class="pre">64)</span></code>.
+Sizes that are static in the graph are constants there, as on the AOT
+path, so <code class="docutils literal notranslate"><span class="pre">is_constant</span></code> holds for them. A dimension cannot be
+compared or used as a condition, as in <code class="docutils literal notranslate"><span class="pre">x</span> <span class="pre">==</span> <span class="pre">1</span></code> or <code class="docutils literal notranslate"><span class="pre">if</span> <span class="pre">x</span></code>.
+Return ints and these expressions themselves; a <code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code> wrapper
+is not supported there. Its <code class="docutils literal notranslate"><span class="pre">meta_fn</span></code> runs on symbolic sizes, and the
+output shape must not depend on a comparison of sizes: check the inputs with
+<code class="docutils literal notranslate"><span class="pre">torch._check</span></code> rather than <code class="docutils literal notranslate"><span class="pre">assert</span></code> or <code class="docutils literal notranslate"><span class="pre">if</span></code>, and use <code class="docutils literal notranslate"><span class="pre">torch.sym_min</span></code>
+and <code class="docutils literal notranslate"><span class="pre">torch.sym_max</span></code>. A launch outside these rules runs through the
+<code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>, and without one conversion fails. A comparison with 0 or 1,
+such as <code class="docutils literal notranslate"><span class="pre">a.shape[0]</span> <span class="pre">==</span> <span class="pre">1</span></code>, is checked only at the smallest input shapes
+the engine allows, so one that changes the output shape only when some
+sizes are 0 or 1 and others are above their minimum is not detected.
+Which path a kernel takes depends on the shared memory Triton gives it on
+the current GPU, so callables written to this contract work on every GPU;
+the AOT path accepts it too.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -970,9 +1009,9 @@ schema; kernel <code class="docutils literal notranslate"><span class="pre">i32<
 descriptors by <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code>.</p></li>
 <li><p><strong>extra_args_fn</strong> – optional <code class="docutils literal notranslate"><span class="pre">callable(inputs,</span> <span class="pre">outputs)</span> <span class="pre">-&gt;</span> <span class="pre">list</span></code> returning
 exactly one runtime argument per scalar signature entry. Every
-value must be an <code class="docutils literal notranslate"><span class="pre">int</span></code> or <code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code> and every scalar
-signature entry must be <code class="docutils literal notranslate"><span class="pre">i32</span></code>. Omit if the kernel has no scalar
-args.</p></li>
+value must be an <code class="docutils literal notranslate"><span class="pre">int</span></code> or a shape expression (on the AOT path
+also a <code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code>) and every scalar signature entry must be
+<code class="docutils literal notranslate"><span class="pre">i32</span></code>. Omit if the kernel has no scalar args.</p></li>
 <li><p><strong>eager_fn</strong> – optional CUDA eager implementation registered on the torch
 op. Omit if the op is only used through <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code>.</p></li>
 <li><p><strong>num_warps</strong> – warps per block for the compiled kernel, and hence the
@@ -1025,7 +1064,10 @@ Inputs whose dtypes don’t match the compiled ones are declined at
 conversion time, as are <code class="docutils literal notranslate"><span class="pre">hardware_compatible=True</span></code> engines, which
 could run on architectures the PTX does not target. Such inputs can
 fall back to PyTorch only when the surrounding partition and
-<code class="docutils literal notranslate"><span class="pre">eager_fn</span></code> permit it. Multi-config
+<code class="docutils literal notranslate"><span class="pre">eager_fn</span></code> permit it. A kernel whose static shared arrays from inline
+assembly leave it less shared memory than it uses is declined too.
+Registration does not see such arrays, so give such a kernel an
+<code class="docutils literal notranslate"><span class="pre">eager_fn</span></code> (see <a class="reference internal" href="#kernels-shared-memory-limit"><span class="std std-ref">Shared memory limit</span></a>). Multi-config
 autotuning and dtype specialization are follow-up work.</p>
 </div>
 </dd></dl>
@@ -1058,9 +1100,7 @@ PTX, and the Torch-TensorRT converter — replacing the hand-written
 <span class="w">    </span><span class="n">constexprs</span><span class="o">=</span><span class="p">{</span><span class="s">"BLOCK_SIZE"</span><span class="o">:</span><span class="w"> </span><span class="mi">256</span><span class="p">},</span>
 <span class="w">    </span><span class="n">grid</span><span class="o">=</span><span class="n">lambda</span><span class="w"> </span><span class="n">inputs</span><span class="p">,</span><span class="w"> </span><span class="n">outputs</span><span class="o">:</span><span class="w"> </span><span class="p">(</span><span class="n">trtp</span><span class="p">.</span><span class="n">cdiv</span><span class="p">(</span><span class="n">inputs</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">shape_expr</span><span class="p">.</span><span class="n">numel</span><span class="p">(),</span><span class="w"> </span><span class="mi">256</span><span class="p">),),</span>
 <span class="w">    </span><span class="n">meta_fn</span><span class="o">=</span><span class="n">add_one_meta</span><span class="p">,</span>
-<span class="w">    </span><span class="n">extra_args_fn</span><span class="o">=</span><span class="n">lambda</span><span class="w"> </span><span class="n">inputs</span><span class="p">,</span><span class="w"> </span><span class="n">outputs</span><span class="o">:</span><span class="w"> </span><span class="p">[</span>
-<span class="w">        </span><span class="n">trtp</span><span class="p">.</span><span class="n">SymInt32</span><span class="p">(</span><span class="n">inputs</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">shape_expr</span><span class="p">.</span><span class="n">numel</span><span class="p">())</span>
-<span class="w">    </span><span class="p">],</span>
+<span class="w">    </span><span class="n">extra_args_fn</span><span class="o">=</span><span class="n">lambda</span><span class="w"> </span><span class="n">inputs</span><span class="p">,</span><span class="w"> </span><span class="n">outputs</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="n">inputs</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">shape_expr</span><span class="p">.</span><span class="n">numel</span><span class="p">()],</span>
 <span class="p">)</span>
 </pre></div>
 </div>
@@ -1078,8 +1118,9 @@ order (pointers as an exact <code class="docutils literal notranslate"><span cla
 The signature keys must exactly match the kernel declaration after its
 <code class="docutils literal notranslate"><span class="pre">tl.constexpr</span></code> parameters are removed. The AOT ABI currently supports only
 <code class="docutils literal notranslate"><span class="pre">i32</span></code> scalar parameters; <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> must return exactly one <code class="docutils literal notranslate"><span class="pre">int</span></code> or
-<code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code> value for each scalar entry, and concrete integers must fit
-the signed 32-bit range. The Torch custom-op schema itself must be Tensor-only:
+shape expression, such as <code class="docutils literal notranslate"><span class="pre">inputs[0].shape_expr[0]</span></code>, for each scalar entry,
+and concrete integers must fit the signed 32-bit range. The Torch custom-op
+schema itself must be Tensor-only:
 these kernel scalars are launch metadata derived from <code class="docutils literal notranslate"><span class="pre">TensorDesc</span></code> shapes,
 not user-facing Torch scalar attributes.</p>
 <p><code class="docutils literal notranslate"><span class="pre">triton_op</span></code> declares dynamic-shape support by default, but one engine remains
@@ -1106,7 +1147,7 @@ differs from the kernel declaration, contains an unknown pointer dtype or a
 non-<code class="docutils literal notranslate"><span class="pre">i32</span></code> scalar, or declares scalars without an <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> to supply
 them. The launch is also rejected if <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> returns the wrong number
 or type of values. Constant scalar values must fit in signed 32-bit integers,
-including constants wrapped in <code class="docutils literal notranslate"><span class="pre">SymInt32</span></code>. <code class="docutils literal notranslate"><span class="pre">grid</span></code> must return one to three
+including symbolic constants. <code class="docutils literal notranslate"><span class="pre">grid</span></code> must return one to three
 dimensions: X must be between 1 and 2**31 - 1, and Y and Z between 1 and 65535.
 These limits are checked for ordinary integers and symbolic constants.</p>
 <p>For expressions that depend on input shapes, <code class="docutils literal notranslate"><span class="pre">grid</span></code> and <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code>
@@ -1126,6 +1167,9 @@ They can run as a PyTorch fallback only if the surrounding partition and
 <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code> allow it; otherwise compilation fails instead of installing an
 unchecked pointer binding. Register a second op for a second dtype —
 multi-config autotuning and dtype specialization are not yet supported.</p>
+<p>A kernel whose static shared arrays leave it less dynamic shared memory than
+it needs is declined the same way (see <a class="reference internal" href="#kernels-shared-memory-limit"><span class="std std-ref">Shared memory limit</span></a>).
+Fewer <code class="docutils literal notranslate"><span class="pre">num_stages</span></code> or smaller tiles reduce the requirement.</p>
 <p>Triton emits PTX at the ISA version of its own bundled <code class="docutils literal notranslate"><span class="pre">ptxas</span></code>, which
 can be newer than the installed CUDA driver accepts.  <code class="docutils literal notranslate"><span class="pre">triton_op</span></code>
 attempts to detect the driver’s maximum ISA and recompiles at that version
@@ -1135,12 +1179,17 @@ Triton produced it.</p>
 <p>The AOT launcher currently supports ordinary, non-clustered CUDA launches.
 Registration fails closed if Triton’s compiler metadata layout is incomplete
 or reports non-zero global/profile scratch, multiple CTAs per cluster, a
-non-32 warp size, cooperative launch, programmatic dependent launch, tensor
-memory, or tensor-descriptor metadata. Zero-sized scratch parameters are
-retained in Triton’s PTX and rely on TensorRT padding unused arguments with
-null. This launch behavior has been validated with TensorRT 11.2 and Triton
-3.5.0 and 3.8.0. The general QDP API version requirement above does not imply
-that this Triton launch behavior has been validated on every earlier release.</p>
+non-32 warp size, cooperative launch, programmatic dependent launch, more
+tensor memory columns than an SM has (512, or 576 on sm_107, as in the
+loader of Triton 3.9), or tensor-descriptor metadata. A kernel that uses tensor memory
+(<code class="docutils literal notranslate"><span class="pre">tcgen05</span></code> code) allocates it itself, so an ordinary launch serves it.
+Zero-sized scratch parameters are retained in Triton’s PTX and rely on
+TensorRT padding unused arguments with null. This launch behavior has been
+validated with TensorRT 11.2 and Triton 3.5.0 and 3.8.0. Kernels that use
+tensor memory have been run only on Jetson Thor (sm_110), with TensorRT 11.4
+and Triton 3.9.0. The general QDP API version requirement above does not
+imply that this Triton launch behavior has been validated on every earlier
+release.</p>
 </div>
 <section id="measuring-and-tuning-configurations">
 <h3>Measuring and tuning configurations<a class="headerlink" href="#measuring-and-tuning-configurations" title="Link to this heading">#</a></h3>
@@ -1194,8 +1243,12 @@ then output pointers. For example, <code class="docutils literal notranslate"><s
 <code class="docutils literal notranslate"><span class="pre">extra_args_fn(inputs,</span> <span class="pre">outputs)</span></code> returns one int or <code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code> per
 scalar parameter. Use symbolic shapes in both callbacks for dynamic inputs.
 <code class="docutils literal notranslate"><span class="pre">block_size</span></code> is a static CUDA thread count or tuple. <code class="docutils literal notranslate"><span class="pre">shared_mem</span></code> is the
-required dynamic shared-memory size in bytes. <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code> optionally defines
-the op’s CUDA implementation outside TensorRT.</p>
+required dynamic shared-memory size in bytes. The CUDA driver limits it,
+usually to 48 KiB minus the kernel’s static <code class="docutils literal notranslate"><span class="pre">.shared</span></code> arrays, because
+TensorRT launches plugin kernels without CUDA’s opt-in (pytorch/TensorRT#5010).
+A larger op is not lowered, and without an <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code> registration raises
+<code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code> (see <a class="reference internal" href="#kernels-shared-memory-limit"><span class="std std-ref">Shared memory limit</span></a>). <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>
+optionally defines the op’s CUDA implementation outside TensorRT.</p>
 <p><code class="docutils literal notranslate"><span class="pre">pointer_alignment</span></code> is the byte alignment CuTe may assume for every tensor
 pointer, a power of two from 1 to 256, or a mapping from pointer names to
 alignments. The default, None, and a mapping’s unlisted pointers assume
@@ -1227,10 +1280,11 @@ driver; serialized engines retain these compatibility requirements.</p>
 <p>Kernels index contiguous TensorRT buffers and must guard their loads and
 stores. <code class="docutils literal notranslate"><span class="pre">meta_fn</span></code> must describe contiguous outputs with the compiled dtypes.
 The caller must provide enough <code class="docutils literal notranslate"><span class="pre">shared_mem</span></code> for the kernel; launch limits
-and scalar ranges must hold throughout the input profile. Empty tensors
-require a positive grid. Native tensor arguments, TMA descriptors, clusters,
-and compiler-added workspaces are unsupported; kernels may construct CuTe
-tensors internally from pointers.</p>
+and scalar ranges must hold throughout the input profile, and <code class="docutils literal notranslate"><span class="pre">shared_mem</span></code>
+has a limit (see <a class="reference internal" href="#kernels-shared-memory-limit"><span class="std std-ref">Shared memory limit</span></a>). Empty tensors require a
+positive grid. Native tensor arguments, TMA
+descriptors, clusters, and compiler-added workspaces are unsupported; kernels
+may construct CuTe tensors internally from pointers.</p>
 <p>By default each pointer assumes the alignment of its element type, such as 4
 bytes for <code class="docutils literal notranslate"><span class="pre">float32</span></code>: every tensor of that dtype meets it, and CuTe’s
 vectorized copies need at least that much. Pass <code class="docutils literal notranslate"><span class="pre">pointer_alignment=16</span></code> (or a
@@ -1467,6 +1521,76 @@ target cannot be checked locally and must be validated on that target before
 deployment.</p>
 </div>
 </section>
+<section id="shared-memory-limit">
+<span id="kernels-shared-memory-limit"></span><h2>Shared memory limit<a class="headerlink" href="#shared-memory-limit" title="Link to this heading">#</a></h2>
+<p>TensorRT launches plugin kernels without CUDA’s opt-in for large shared memory
+(<a class="reference external" href="https://github.com/pytorch/TensorRT/issues/5010">pytorch/TensorRT#5010</a>).
+So a launch gets only the CUDA driver’s default limit on dynamic shared memory
+for its kernel. The limit is usually 48 KiB minus the kernel’s static shared
+memory, and the driver reports it for each kernel. A launch over it fails when
+the engine runs, and TensorRT gives no reason. The entry points check it:</p>
+<ul>
+<li><p><code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">cuda_kernel_op()</span></code> and <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">ptx_op()</span></code>: when <code class="docutils literal notranslate"><span class="pre">aot_fn</span></code> returns a constant
+<code class="docutils literal notranslate"><span class="pre">shared_mem</span></code> over the limit, or a negative one, the engine build fails and
+says why. A <code class="docutils literal notranslate"><span class="pre">shared_mem</span></code> that depends on input shapes is not checked, and a
+warning says so. TensorRT asks <code class="docutils literal notranslate"><span class="pre">aot_fn</span></code> for a launch per custom tactic and
+per type and format combination of an autotune, and it can build with
+another one. So for those such a launch only logs a warning. If the engine
+uses that launch, for example because it is the op’s only tactic or
+matches the input types, the engine fails when it runs.</p></li>
+<li><p><code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">triton_op()</span></code> and <code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">cutedsl_op()</span></code>: a kernel over the limit is declined
+at conversion with a warning, and it runs in PyTorch through its <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>
+when the surrounding partition allows it. Registration checks the limit too.</p>
+<p><code class="docutils literal notranslate"><span class="pre">cutedsl_op</span></code> reads the exact limit when registration loads the PTX, and a
+PTX the driver cannot load fails registration. Over the limit with an
+<code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>, registration succeeds and logs a warning that the op is never
+lowered to TensorRT. Without an <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code> the op could not run anywhere, so
+registration raises <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">triton_op</span></code> rejects a kernel over 48 KiB at registration, with or without
+an <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>, and checks the exact limit at conversion. Static shared
+arrays from inline assembly lower the exact limit, so give such a Triton
+kernel an <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>. Without one, a kernel under 48 KiB but over its exact
+limit registers and then cannot run.</p>
+</li>
+<li><p><code class="xref cpp cpp-func docutils literal notranslate"><span class="pre">triton_op()</span></code> with Torch-TensorRT’s <code class="docutils literal notranslate"><span class="pre">CompiledKernel</span></code> plugin, which the
+runtime library and the ExecuTorch delegate register: a kernel over 48 KiB
+of dynamic shared memory runs through this plugin instead of an AOT plugin.
+It opts the kernel in to the shared memory it needs, so the kernel is
+lowered to TensorRT. A kernel
+over the GPU’s limit for a block fails registration with <code class="docutils literal notranslate"><span class="pre">ValueError</span></code>.
+Conversion also counts static
+shared arrays from inline assembly, and declines a kernel they push over
+that limit, so give such a kernel an <code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>. The plugin records the
+<code class="docutils literal notranslate"><span class="pre">meta_fn</span></code>, <code class="docutils literal notranslate"><span class="pre">grid</span></code> and <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> as expressions of the input
+sizes, with the sizes that are static in the graph as constants. A launch
+it cannot record, such as a <code class="docutils literal notranslate"><span class="pre">trtp.SymInt32</span></code> value, a
+<code class="docutils literal notranslate"><span class="pre">grid</span></code> or <code class="docutils literal notranslate"><span class="pre">extra_args_fn</span></code> that compares a size or branches on one, an
+output shape that depends on a comparison of sizes, or a callable that
+raises an error on symbolic sizes, runs through the
+<code class="docutils literal notranslate"><span class="pre">eager_fn</span></code>, and without one conversion fails. Check the inputs in
+<code class="docutils literal notranslate"><span class="pre">meta_fn</span></code> with <code class="docutils literal notranslate"><span class="pre">torch._check</span></code> rather than <code class="docutils literal notranslate"><span class="pre">assert</span></code> or <code class="docutils literal notranslate"><span class="pre">if</span></code>. A
+comparison of a dynamic size with 0 or 1, such as <code class="docutils literal notranslate"><span class="pre">a.shape[0]</span> <span class="pre">==</span> <span class="pre">1</span></code>, is
+checked only at the
+smallest input shapes the engine allows, so one that changes the output
+shape only when some sizes are 0 or 1 and others are above their minimum
+is not detected. A
+serialized engine with such a kernel needs the plugin registered before it
+is deserialized, so load the runtime library or the ExecuTorch delegate
+first. The lean ExecuTorch delegate does not register the plugin, so it
+cannot load such an engine. Builds without the plugin, for a CUDA runtime
+older than 12.8 or for TensorRT-RTX, follow the rule above.</p></li>
+</ul>
+<p>The exact limit is read with <code class="docutils literal notranslate"><span class="pre">cuda-python</span></code>, once per kernel and GPU.
+<code class="docutils literal notranslate"><span class="pre">triton_op</span></code> and the engine build read it when a graph is converted or an
+engine is built. Without <code class="docutils literal notranslate"><span class="pre">cuda-python</span></code>, or when the driver cannot load the
+PTX, a warning says so, once per kernel and GPU, and the next build tries
+again. <code class="docutils literal notranslate"><span class="pre">triton_op</span></code> conversion then uses 48 KiB, the limit registration
+checked. For a kernel the <code class="docutils literal notranslate"><span class="pre">CompiledKernel</span></code> plugin launches, it uses the
+kernel’s own size, because registration checked it against the GPU’s limit
+for a block. The engine build does not check the launch. It does not assume
+48 KiB, because a kernel with more than 48 KiB of static arrays can launch
+with more than 48 KiB on some GPUs.</p>
+</section>
 <section id="kernel-signature-convention">
 <h2>Kernel signature convention<a class="headerlink" href="#kernel-signature-convention" title="Link to this heading">#</a></h2>
 <p>The Triton, CuTe DSL, and tensor-only precompiled AOT paths use this fixed order:</p>
@@ -1604,6 +1728,7 @@ the offending ranks are only known when concrete tensors arrive.</p>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#torch_tensorrt.kernels.cutile_op"><code class="docutils literal notranslate"><span class="pre">cutile_op()</span></code></a></li>
 </ul>
 </li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shared-memory-limit">Shared memory limit</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#kernel-signature-convention">Kernel signature convention</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#error-behavior">Error behavior</a></li>
 </ul>
@@ -1664,6 +1789,8 @@ the offending ranks are only known when concrete tensors arrive.</p>
     
   </p>
 </div>
+      
+        <div class="footer-item"><p class="legal-notice">The Linux Foundation has registered trademarks and uses trademarks. For more information, including terms of use, privacy policy, and trademark usage, please see our <a href="https://www.linuxfoundation.org/legal/policies">Policies</a> page. <a href="https://www.linuxfoundation.org/trademark-usage">Trademark Usage</a>. <a href="http://www.linuxfoundation.org/privacy">Privacy Policy</a>. <a href="https://www.linuxfoundation.org/legal/terms">Terms of Use</a>.</p></div>
       
     </div>
   

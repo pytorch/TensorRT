@@ -18,6 +18,13 @@ skip_no_qdp = pytest.mark.skipif(
     not torch_tensorrt.ENABLED_FEATURES.qdp_plugin,
     reason="TensorRT QDP plugin not available",
 )
+# The runtime library registers the CompiledKernel plugin. It needs the CUDA 12.8 runtime, and TensorRT-RTX leaves it out.
+skip_no_compiled_kernel = pytest.mark.skipif(
+    not torch_tensorrt.ENABLED_FEATURES.torch_tensorrt_runtime
+    or torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx
+    or tuple(map(int, torch_tensorrt.__cuda_version__.split(".")[:2])) < (12, 8),
+    reason="this build of Torch-TensorRT has no CompiledKernel plugin",
+)
 
 
 def _has_module(*names: str) -> bool:
@@ -35,6 +42,9 @@ def _has_module(*names: str) -> bool:
 
 skip_no_triton = pytest.mark.skipif(
     not _has_module("triton"), reason="triton not installed"
+)
+skip_no_cuda_python = pytest.mark.skipif(
+    not _has_module("cuda.bindings", "cuda.cuda"), reason="cuda-python not installed"
 )
 
 
@@ -207,6 +217,18 @@ extern "C" __global__ void ttk_kp_sin_cos(
     }
 }
 """
+
+
+@pytest.fixture
+def fresh_shared_mem_limits():
+    """Forget the kernel shared memory limits read before and during the test."""
+    from torch_tensorrt.kernels import _common
+
+    _common._read_max_shared_mem.cache_clear()
+    _common._UNREAD_SHARED_MEM_LIMITS.clear()
+    yield
+    _common._read_max_shared_mem.cache_clear()
+    _common._UNREAD_SHARED_MEM_LIMITS.clear()
 
 
 _REGISTERED_OPS: set[str] = set()

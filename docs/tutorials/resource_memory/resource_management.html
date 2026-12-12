@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=d0671eea"></script>
+    <script src="../../_static/documentation_options.js?v=37db5890"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -773,8 +773,9 @@ context (the opposite direction — useful for profiling or benchmarking).</p>
 <h2>Compiling from Memory-Mapped Weights<a class="headerlink" href="#compiling-from-memory-mapped-weights" title="Link to this heading">#</a></h2>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
-<p><code class="docutils literal notranslate"><span class="pre">map_weights</span></code>, <code class="docutils literal notranslate"><span class="pre">save_weights_for_mapping</span></code>, <code class="docutils literal notranslate"><span class="pre">checkpoint_source</span></code> and <code class="docutils literal notranslate"><span class="pre">low_memory</span></code> are
-<strong>experimental</strong> in 2.15: their API will change in 2.16.</p>
+<p><code class="docutils literal notranslate"><span class="pre">low_memory</span></code>, <code class="docutils literal notranslate"><span class="pre">map_weights</span></code>, <code class="docutils literal notranslate"><span class="pre">save_weights_for_mapping</span></code> and <code class="docutils literal notranslate"><span class="pre">checkpoint_source</span></code> are
+<strong>experimental</strong>. In 2.15, <code class="docutils literal notranslate"><span class="pre">low_memory</span></code> took a function that builds the model and a weights file.
+In 2.16 you build the model inside the block and pass it to <code class="docutils literal notranslate"><span class="pre">low_mem.map_weights</span></code>.</p>
 </div>
 <p>To compile, a model’s weights normally have to be loaded into host memory first, all of them, before
 the first engine is built. <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.tools.map_weights</span></code> instead points the model’s weights at
@@ -785,38 +786,108 @@ while it builds the engine that uses the weight.</p></li>
 <li><p>The pages are dropped again once the last engine that reads the weight is built. A mapped weight stays
 valid; its pages are read back if it is used again.</p></li>
 </ul>
-<p><code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.low_memory</span></code> does all of it in one block: it builds the model on <code class="docutils literal notranslate"><span class="pre">meta</span></code>, so
-building it allocates no weights, maps them, and drops their pages when the block ends, unless
-<code class="docutils literal notranslate"><span class="pre">release_weights_after_build=False</span></code>. Its <code class="docutils literal notranslate"><span class="pre">compile_settings</span></code> turn the resource partitioner on, so the
-model is built as several engines, each small enough to build within <code class="docutils literal notranslate"><span class="pre">cpu_memory_budget</span></code> (or the
-available memory without one), so only about one engine’s weights are resident at a time. They also give a
-part of the model that runs in PyTorch its weights on the GPU after compilation
-(<code class="docutils literal notranslate"><span class="pre">offload_module_to_cpu</span></code>). Pass them to <code class="docutils literal notranslate"><span class="pre">compile</span></code>:</p>
+<p><code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.low_memory</span></code> sets this up in one <code class="docutils literal notranslate"><span class="pre">with</span></code> block. With
+<code class="docutils literal notranslate"><span class="pre">stream_weights_from_disk=True</span></code>, parameters of a model built inside the block are created on <code class="docutils literal notranslate"><span class="pre">meta</span></code> device,
+so building it allocates no memory for its weights. Buffers are created as usual.
+When <code class="docutils literal notranslate"><span class="pre">existing_weights_file_for_mapping</span></code> is omitted, <code class="docutils literal notranslate"><span class="pre">low_mem.map_weights(model)</span></code> saves the weights
+to a temporary file in Torch-TensorRT’s cache directory and maps that file. Checkpoint weights are
+read 64 MiB at a time and cast to the model’s dtypes as they are written.</p>
+<p>For a Hugging Face model built with <code class="docutils literal notranslate"><span class="pre">from_config</span></code>, <code class="docutils literal notranslate"><span class="pre">map_weights</span></code> finds the checkpoint from
+<code class="docutils literal notranslate"><span class="pre">model.config._name_or_path</span></code>. For other models, pass <code class="docutils literal notranslate"><span class="pre">checkpoint</span></code>: a safetensors file, a sharded
+checkpoint’s <code class="docutils literal notranslate"><span class="pre">model.safetensors.index.json</span></code>, a folder holding either, or a Hugging Face Hub repo id. If
+the checkpoint names its tensors differently from the model, also pass <code class="docutils literal notranslate"><span class="pre">checkpoint_key</span></code>, a function
+from a model tensor’s name to the checkpoint’s.</p>
+<p>To reuse an existing memory-mappable safetensors weights file and save disk space, pass
+<code class="docutils literal notranslate"><span class="pre">low_mem.map_weights(model,</span> <span class="pre">existing_weights_file_for_mapping=path)</span></code>. This maps the file directly
+without making a temporary copy. The file must be structurally valid and contain the model’s
+parameters, persistent buffers, and any uninitialized (<code class="docutils literal notranslate"><span class="pre">meta</span></code>) buffers, with matching names,
+shapes, and dtypes. An incomplete or incompatible file raises an error without changing the model’s
+tensors or writing a replacement. The check reads the header, not the tensor values.
+Do not pass <code class="docutils literal notranslate"><span class="pre">checkpoint</span></code> or <code class="docutils literal notranslate"><span class="pre">checkpoint_key</span></code> with this option. Torch-TensorRT never deletes the
+supplied file; keep it in place and unchanged for as long as any tensor uses it.</p>
 <div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch_tensorrt</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">transformers</span><span class="w"> </span><span class="kn">import</span> <span class="n">AutoConfig</span><span class="p">,</span> <span class="n">AutoModelForCausalLM</span>
 
-<span class="c1"># Map the checkpoint's weights, and build engines that fit an 8 GiB host memory budget.</span>
+<span class="n">config</span> <span class="o">=</span> <span class="n">AutoConfig</span><span class="o">.</span><span class="n">from_pretrained</span><span class="p">(</span><span class="s2">"meta-llama/Llama-3.2-1B"</span><span class="p">)</span>
 <span class="k">with</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">dynamo</span><span class="o">.</span><span class="n">low_memory</span><span class="p">(</span>
-    <span class="k">lambda</span><span class="p">:</span> <span class="n">MyModel</span><span class="p">()</span><span class="o">.</span><span class="n">eval</span><span class="p">(),</span> <span class="s2">"model.safetensors"</span><span class="p">,</span> <span class="n">cpu_memory_budget</span><span class="o">=</span><span class="mi">8</span> <span class="o">&lt;&lt;</span> <span class="mi">30</span>
+    <span class="n">stream_weights_from_disk</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">cpu_memory_budget</span><span class="o">=</span><span class="mi">8</span> <span class="o">&lt;&lt;</span> <span class="mi">30</span>
 <span class="p">)</span> <span class="k">as</span> <span class="n">low_mem</span><span class="p">:</span>
-    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">low_mem</span><span class="o">.</span><span class="n">report</span><span class="o">.</span><span class="n">mapped_bytes</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="o">**</span><span class="mi">30</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2"> GiB mapped"</span><span class="p">)</span>
-    <span class="n">example</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">randn</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">224</span><span class="p">,</span> <span class="mi">224</span><span class="p">)</span>  <span class="c1"># CPU: the mapped weights are CPU tensors</span>
-    <span class="n">exported</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">export</span><span class="p">(</span><span class="n">low_mem</span><span class="o">.</span><span class="n">model</span><span class="p">,</span> <span class="p">(</span><span class="n">example</span><span class="p">,))</span>
+    <span class="n">model</span> <span class="o">=</span> <span class="n">AutoModelForCausalLM</span><span class="o">.</span><span class="n">from_config</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">bfloat16</span><span class="p">)</span><span class="o">.</span><span class="n">eval</span><span class="p">()</span>
+    <span class="n">low_mem</span><span class="o">.</span><span class="n">map_weights</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+    <span class="n">exported</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">export</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="p">(</span><span class="n">example</span><span class="p">,))</span>
     <span class="n">trt_model</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">dynamo</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span>
         <span class="n">exported</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="p">[</span><span class="n">example</span><span class="o">.</span><span class="n">cuda</span><span class="p">()],</span> <span class="o">**</span><span class="n">low_mem</span><span class="o">.</span><span class="n">compile_settings</span>
     <span class="p">)</span>
 </pre></div>
 </div>
-<p><code class="docutils literal notranslate"><span class="pre">cpu_memory_budget</span></code> is the host memory the compiling process may use, counting what it already uses,
-and each engine gets up to a quarter of what’s left. In <span class="xref std std-ref">compile_from_mapped_weights</span>, a model with
-192 MiB of weights built this way as 7 engines had at most 32 MiB of its weights file resident while
-compiling, against all 192 MiB when built as one engine.</p>
-<p><code class="docutils literal notranslate"><span class="pre">low_memory</span></code> takes the compile settings that lower memory during compilation:
-<code class="docutils literal notranslate"><span class="pre">offload_module_to_cpu</span></code>, <code class="docutils literal notranslate"><span class="pre">enable_resource_partitioning</span></code>, <code class="docutils literal notranslate"><span class="pre">cpu_memory_budget</span></code> and
-<code class="docutils literal notranslate"><span class="pre">release_weights_after_build</span></code>. <code class="docutils literal notranslate"><span class="pre">compile_settings</span></code> holds the ones given, with the first two on unless
-set. They apply only to the calls they’re passed to: another model compiled inside the block keeps its own
-settings.</p>
-<p><code class="docutils literal notranslate"><span class="pre">low_memory</span></code> uses <code class="docutils literal notranslate"><span class="pre">map_weights</span></code>, which also works alone on a model you build yourself.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>Build the model with <code class="docutils literal notranslate"><span class="pre">from_config(config)</span></code> or <code class="docutils literal notranslate"><span class="pre">MyModel(config)</span></code>, not <code class="docutils literal notranslate"><span class="pre">from_pretrained(...)</span></code>.
+<code class="docutils literal notranslate"><span class="pre">from_pretrained</span></code> still reads the whole checkpoint into memory, only for its weights to be
+discarded onto <code class="docutils literal notranslate"><span class="pre">meta</span></code>, so the memory is spent anyway. <code class="docutils literal notranslate"><span class="pre">low_memory</span></code> logs a warning when this happens.</p>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">cpu_memory_budget</span></code> is the host memory the compiling process may use, including what it already uses.
+Each engine gets up to a quarter of what is left. In <span class="xref std std-ref">compile_from_mapped_weights</span>, a model with
+192 MiB of weights built this way as 12 engines never had more than 16 MiB of its weights file resident
+while compiling, compared with all 192 MiB when built as one engine. To get the same split on every run,
+set <code class="docutils literal notranslate"><span class="pre">max_partition_size</span></code> (weight bytes per engine) instead of <code class="docutils literal notranslate"><span class="pre">cpu_memory_budget</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">low_memory</span></code> accepts the compile settings that reduce memory during compilation:
+<code class="docutils literal notranslate"><span class="pre">offload_module_to_cpu</span></code>, <code class="docutils literal notranslate"><span class="pre">enable_resource_partitioning</span></code>, <code class="docutils literal notranslate"><span class="pre">cpu_memory_budget</span></code>,
+<code class="docutils literal notranslate"><span class="pre">max_partition_size</span></code> and <code class="docutils literal notranslate"><span class="pre">release_weights_after_build</span></code>. <code class="docutils literal notranslate"><span class="pre">low_mem.compile_settings</span></code> holds the ones
+you set, and turns on <code class="docutils literal notranslate"><span class="pre">offload_module_to_cpu</span></code> and <code class="docutils literal notranslate"><span class="pre">enable_resource_partitioning</span></code> unless you set them.
+With <code class="docutils literal notranslate"><span class="pre">stream_weights_from_disk=True</span></code>, <code class="docutils literal notranslate"><span class="pre">offload_module_to_cpu</span></code> can’t be turned off (<code class="docutils literal notranslate"><span class="pre">False</span></code> is
+ignored with a warning): the mapped weights are on the CPU, and offloading is what moves the weights of
+the parts that run in PyTorch to the GPU once the engines are built. The settings only apply to the
+<code class="docutils literal notranslate"><span class="pre">compile</span></code> calls you pass them to; other models compiled inside the block keep their own.</p>
+<p>Because the checkpoint is read in chunks with plain file reads, it doesn’t accumulate in the process’s
+memory, and peak memory is set by the largest single engine build rather than by the model size. Peak
+host plus GPU memory, from starting Python to the saved program, for a Llama-shaped bfloat16 model saved
+with <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile_and_save</span></code> as 0.5 GiB engines (A40, warm timing cache):</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Weights</p></th>
+<th class="head"><p><code class="docutils literal notranslate"><span class="pre">low_memory</span></code></p></th>
+<th class="head"><p><code class="docutils literal notranslate"><span class="pre">from_pretrained</span></code>, same engines</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>2.00 GiB</p></td>
+<td><p>4.63 GiB</p></td>
+<td><p>5.72 GiB</p></td>
+</tr>
+<tr class="row-odd"><td><p>3.88 GiB</p></td>
+<td><p>4.64 GiB</p></td>
+<td><p>7.38 GiB</p></td>
+</tr>
+<tr class="row-even"><td><p>8.03 GiB</p></td>
+<td><p>4.75 GiB</p></td>
+<td><p>11.79 GiB</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>With <code class="docutils literal notranslate"><span class="pre">from_pretrained</span></code>, every weight TensorRT reads stays resident. About 3.4 GiB of the
+<code class="docutils literal notranslate"><span class="pre">low_memory</span></code> peak is fixed: the Python, PyTorch and TensorRT libraries, the CUDA context and
+TensorRT’s builder memory. Models with more than about 4.7 GiB of weights therefore compile in less
+memory than their weights take. Smaller engines lower the peak further; with 0.25 GiB engines the
+2.00 GiB model peaked at 4.11 GiB. Writing the weights file peaked at 1.20 to 1.26 GiB of host memory
+at every size. For pi0.5, writing the file from its 14.5 GB float32 checkpoint took 22 s and peaked at
+2.00 GiB, and the full export with a warm timing cache peaked at 5.49 GiB.</p>
+<p>Without <code class="docutils literal notranslate"><span class="pre">stream_weights_from_disk</span></code>, <code class="docutils literal notranslate"><span class="pre">low_memory</span></code> doesn’t change how the model is built, and
+<code class="docutils literal notranslate"><span class="pre">low_mem.compile_settings</span></code> works without calling <code class="docutils literal notranslate"><span class="pre">map_weights</span></code>. You can still call
+<code class="docutils literal notranslate"><span class="pre">low_mem.map_weights(model)</span></code> on a model that is already loaded: it writes the model’s weights to the
+file and swaps them for views of it, which frees the loaded copy before compilation. That doesn’t undo
+the memory spent loading the model, so <code class="docutils literal notranslate"><span class="pre">map_weights</span></code> logs a warning if the model came from
+<code class="docutils literal notranslate"><span class="pre">from_pretrained</span></code>. If something outside the model still references the loaded weights, such as an
+autograd graph, a <code class="docutils literal notranslate"><span class="pre">state_dict</span></code> copy or an optimizer, they stay in memory, and <code class="docutils literal notranslate"><span class="pre">map_weights</span></code> warns
+when that adds up to 1 MiB or more.</p>
+<p>When <code class="docutils literal notranslate"><span class="pre">existing_weights_file_for_mapping</span></code> is omitted, the temporary file is written to the per-user cache,
+<code class="docutils literal notranslate"><span class="pre">&lt;TMPDIR&gt;/torch_tensorrt_&lt;user&gt;/offloaded_weights</span></code>. That directory needs to be on disk: on a RAM-backed
+tmpfs, the file uses up the memory it was meant to save. The file is deleted once no tensors use it or
+Python exits, and files left behind by killed processes are deleted the next time <code class="docutils literal notranslate"><span class="pre">map_weights</span></code>
+creates a temporary file. On Windows, pass <code class="docutils literal notranslate"><span class="pre">existing_weights_file_for_mapping</span></code>; the temporary-file path
+is not supported because Windows can’t delete a memory-mapped file.</p>
 <p><strong>What to know:</strong></p>
 <ul>
 <li><p><strong>Compile on the CPU.</strong> Mapped weights are CPU tensors, so keep the model and its example inputs on
@@ -854,8 +925,8 @@ source writes a model that is already loaded.</p>
 </pre></div>
 </div>
 </li>
-<li><p><strong>Missing names</strong> raise for any name in the model’s <code class="docutils literal notranslate"><span class="pre">state_dict</span></code>, in <code class="docutils literal notranslate"><span class="pre">map_weights</span></code> and so in
-<code class="docutils literal notranslate"><span class="pre">low_memory</span></code>; non-persistent buffers, such as rotary frequencies, aren’t required, so recompute those
+<li><p><strong>Missing names:</strong> <code class="docutils literal notranslate"><span class="pre">map_weights</span></code> raises for any name in the model’s <code class="docutils literal notranslate"><span class="pre">state_dict</span></code> that the file
+doesn’t store. Non-persistent buffers, such as rotary frequencies, aren’t required, so recompute those
 or write them with <code class="docutils literal notranslate"><span class="pre">save_weights_for_mapping</span></code>. With <code class="docutils literal notranslate"><span class="pre">strict=False</span></code>, <code class="docutils literal notranslate"><span class="pre">map_weights</span></code> lists missing
 names in its result’s <code class="docutils literal notranslate"><span class="pre">missing</span></code> and leaves them as they were. A missing tensor on <code class="docutils literal notranslate"><span class="pre">meta</span></code> stays
 there, with no values, and a warning names it: a model that reads it can’t be exported or compiled,
@@ -996,6 +1067,8 @@ example.</p>
     
   </p>
 </div>
+      
+        <div class="footer-item"><p class="legal-notice">The Linux Foundation has registered trademarks and uses trademarks. For more information, including terms of use, privacy policy, and trademark usage, please see our <a href="https://www.linuxfoundation.org/legal/policies">Policies</a> page. <a href="https://www.linuxfoundation.org/trademark-usage">Trademark Usage</a>. <a href="http://www.linuxfoundation.org/privacy">Privacy Policy</a>. <a href="https://www.linuxfoundation.org/legal/terms">Terms of Use</a>.</p></div>
       
     </div>
   

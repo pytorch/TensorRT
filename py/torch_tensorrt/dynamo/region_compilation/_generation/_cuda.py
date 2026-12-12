@@ -194,7 +194,7 @@ def _driver_rejection(ptx: bytes, name: str) -> str | None:
     from cuda.bindings import driver
     from torch_tensorrt.kernels._common import load_ptx
 
-    error = load_ptx(ptx.decode("utf-8"), name)
+    error, _ = load_ptx(ptx.decode("utf-8"), name)
     if error == driver.CUresult.CUDA_SUCCESS:
         return None
     return str(getattr(error, "name", error))
