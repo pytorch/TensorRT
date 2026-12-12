@@ -4,7 +4,7 @@
 import logging
 from enum import Enum, auto
 from functools import wraps
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Collection, Dict, List, Optional, Tuple, Union
 
 import torch
 from torch._decomp import register_decomposition
@@ -14,6 +14,7 @@ from torch._export.utils import (
 )
 from torch._ops import OpOverload
 from torch.fx.experimental.symbolic_shapes import statically_known_true
+from torch.fx.node import Target, _get_qualified_name
 from torch_tensorrt.dynamo._defaults import default_device
 from torch_tensorrt.dynamo.conversion.converter_utils import get_positive_dim
 from torch_tensorrt.dynamo.utils import to_torch_device
@@ -819,6 +820,35 @@ def masked_scatter_decomposition(
     return replaced.view(input_b.shape)
 
 
+@register_torch_trt_decomposition(aten.masked_select, registry=TORCH_TRT_DECOMPOSITIONS)
+def masked_select_decomposition(
+    input: torch.Tensor, mask: torch.Tensor
+) -> torch.Tensor:
+    """
+    Decomposition of `aten.masked_select` for TensorRT.
+
+    The output size is the number of True values in `mask`, which is only known at run
+    time. Boolean indexing gives the same result, and its converter handles the
+    data-dependent size with nonzero and the TensorRT output allocator.
+
+    Steps:
+      1) Broadcast `input` and `mask` to a common shape.
+      2) Flatten both, so that a single 1-D boolean index selects in row-major order.
+    """
+    # If input and mask have one element each, keep masked_select, so it runs in
+    # PyTorch as it did before. Decomposing it fails when the graph is re-traced:
+    # nonzero on one element bounds its output size to [0, 1], masked_select leaves
+    # its own unbounded, and a size-like unbacked SymInt cannot be narrowed below 2
+    # ("tgt_bound=VR[0, 2] not a subset of src_bound=VR[0, 1]"). pytorch/pytorch#205790
+    # removes that limit, so this check can go once the torch pin includes it.
+    if statically_known_true(input.numel() == 1) and statically_known_true(
+        mask.numel() == 1
+    ):
+        return NotImplemented
+    input_b, mask_b = aten.broadcast_tensors([input, mask])
+    return aten.index.Tensor(input_b.flatten(), [mask_b.flatten()])
+
+
 ATTENTION_DECOMPOSITION_OPS = {
     aten.scaled_dot_product_attention.default,
     aten._scaled_dot_product_flash_attention.default,
@@ -859,6 +889,7 @@ def get_decompositions(
     decompose_attention: bool = False,
     use_distributed_mode_trace: bool = False,
     use_fp32_acc: bool = False,
+    torch_executed_ops: Collection[Target] = (),
 ) -> Dict[OpOverload, Callable[[Any], Any]]:
     trt_decomps = (
         dict(TORCH_TRT_DECOMPOSITIONS)
@@ -904,6 +935,16 @@ def get_decompositions(
             **ENABLED_TORCH_DECOMPOSITIONS,
             **DECOMP_TABLE_FILTERED,
             **trt_decomps,
+        }
+
+    if torch_executed_ops:
+        # An operator that must run in PyTorch is not decomposed. Otherwise the ops it
+        # decomposes into (aten.masked_select into aten.index.Tensor) could go to TensorRT.
+        decompositions = {
+            op: decomposition
+            for op, decomposition in decompositions.items()
+            if op not in torch_executed_ops
+            and _get_qualified_name(op) not in torch_executed_ops
         }
 
     return decompositions

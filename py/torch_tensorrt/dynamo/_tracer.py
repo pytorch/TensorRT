@@ -40,6 +40,8 @@ def trace(
     that export so ``dynamo.compile`` can skip a second AOT retrace when the decomp table matches.
     Ops that ``compile``'s pre-export lowering passes need to see under the given settings are
     left undecomposed, and with ``enable_autocast=True`` the whole graph is.
+    Pass the same ``torch_executed_ops`` as to ``compile``: ``trace`` leaves a listed
+    operator undecomposed, and ``compile`` cannot undo a decomposition that ``trace`` applied.
 
     Arguments:
         mod (torch.nn.Module | torch.fx.GraphModule): Source module to later be compiled by Torch-TensorRT's dynamo fronted

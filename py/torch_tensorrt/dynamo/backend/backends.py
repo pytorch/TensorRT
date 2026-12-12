@@ -117,6 +117,7 @@ def aot_torch_tensorrt_aten_backend(
             settings.decompose_attention,
             settings.use_distributed_mode_trace,
             settings.use_fp32_acc,
+            torch_executed_ops=settings.torch_executed_ops,
         )
 
         return aot_autograd(
@@ -161,6 +162,7 @@ def aot_torch_tensorrt_aten_backend(
             settings.enable_experimental_decompositions,
             settings.decompose_attention,
             use_fp32_acc=settings.use_fp32_acc,
+            torch_executed_ops=settings.torch_executed_ops,
         )
         return aot_autograd(
             fw_compiler=_pretraced_backend_autograd,
@@ -416,6 +418,7 @@ def _pretraced_backend(
                             settings.decompose_attention,
                             settings.use_distributed_mode_trace,
                             settings.use_fp32_acc,
+                            torch_executed_ops=settings.torch_executed_ops,
                         ),
                     )
 

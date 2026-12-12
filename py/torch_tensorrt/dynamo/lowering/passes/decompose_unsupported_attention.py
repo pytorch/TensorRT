@@ -174,6 +174,7 @@ def _inline_traced_decomp(
             settings.decompose_attention,
             settings.use_distributed_mode_trace,
             settings.use_fp32_acc,
+            torch_executed_ops=settings.torch_executed_ops,
         ),
         tracing_mode="fake",
     )(*example_args)

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import torch
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo._tracer import trace
+from torch_tensorrt.dynamo.lowering import get_decompositions
 from torch_tensorrt.dynamo.lowering._export_with_decomps import (
     export_with_tensorrt_decomps,
     maybe_run_decompositions,
@@ -153,6 +154,75 @@ class TestOneShotDecomp(unittest.TestCase):
             torch.ops.aten.scaled_dot_product_attention.default,
             _call_targets(decomposed),
         )
+
+
+class _ScaleSelectShift(torch.nn.Module):
+    def forward(self, x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        return torch.masked_select(x * 2, mask) + 1
+
+
+class TestTorchExecutedOpsAreNotDecomposed(unittest.TestCase):
+    # An operator in torch_executed_ops runs in PyTorch. Decomposing it first
+    # (aten.masked_select to aten.index.Tensor) would let its pieces go to TensorRT.
+    MASKED_SELECT = torch.ops.aten.masked_select.default
+    EXCLUDED = (MASKED_SELECT, "torch.ops.aten.masked_select.default")
+
+    def setUp(self) -> None:
+        x = torch.randn(4, 16)
+        self.inputs = (x, x > 0)
+        self.model = _ScaleSelectShift().eval()
+
+    def _assert_kept(self, exported_program: torch.export.ExportedProgram) -> None:
+        targets = _call_targets(exported_program)
+        self.assertIn(self.MASKED_SELECT, targets)
+        self.assertNotIn(torch.ops.aten.index.Tensor, targets)
+        torch.testing.assert_close(
+            exported_program.module()(*self.inputs), self.model(*self.inputs)
+        )
+
+    def test_table_leaves_out_an_excluded_op(self) -> None:
+        self.assertIn(self.MASKED_SELECT, get_decompositions())
+        for excluded in self.EXCLUDED:
+            with self.subTest(excluded=excluded):
+                # Only the listed op leaves the table.
+                self.assertEqual(
+                    set(get_decompositions())
+                    - set(get_decompositions(torch_executed_ops={excluded})),
+                    {self.MASKED_SELECT},
+                )
+
+    def test_one_shot_export_keeps_an_excluded_op(self) -> None:
+        for excluded in self.EXCLUDED:
+            with self.subTest(excluded=excluded):
+                settings = CompilationSettings(torch_executed_ops={excluded})
+                exported_program = export_with_tensorrt_decomps(
+                    self.model, args=self.inputs, settings=settings
+                )
+                self._assert_kept(exported_program)
+                self._assert_kept(maybe_run_decompositions(exported_program, settings))
+
+    def test_trace_keeps_an_excluded_op(self) -> None:
+        # trace reads torch_executed_ops from the same keyword arguments as compile.
+        for excluded in self.EXCLUDED:
+            with self.subTest(excluded=excluded):
+                self._assert_kept(
+                    trace(self.model, self.inputs, torch_executed_ops={excluded})
+                )
+
+    def test_stock_export_keeps_an_excluded_op(self) -> None:
+        for excluded in self.EXCLUDED:
+            with self.subTest(excluded=excluded):
+                exported_program = torch.export.export(
+                    self.model, self.inputs, strict=False
+                )
+                settings = CompilationSettings(torch_executed_ops={excluded})
+                self._assert_kept(maybe_run_decompositions(exported_program, settings))
+
+    def test_op_is_decomposed_when_not_excluded(self) -> None:
+        exported_program = export_with_tensorrt_decomps(self.model, args=self.inputs)
+        targets = _call_targets(exported_program)
+        self.assertNotIn(self.MASKED_SELECT, targets)
+        self.assertIn(torch.ops.aten.index.Tensor, targets)
 
 
 class _ScatterAdd(torch.nn.Module):

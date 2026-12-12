@@ -64,8 +64,8 @@ from torch_tensorrt.dynamo._defaults import (
     REPLACE_INTERLEAVE_STACK_WITH_CAT,
     REQUIRE_FULL_COMPILATION,
     REUSE_CACHED_ENGINES,
-    STORE_REPEATED_CONSTANTS_ONCE,
     SPARSE_WEIGHTS,
+    STORE_REPEATED_CONSTANTS_ONCE,
     STRIP_ENGINE_WEIGHTS,
     TARGET_COMPUTE_CAPABILITIES,
     TILING_OPTIMIZATION_LEVEL,
@@ -126,7 +126,7 @@ class CompilationSettings:
     Args:
         workspace_size (int): Workspace TRT is allowed to use for the module (0 is default)
         min_block_size (int): Minimum number of operators per TRT-Engine Block
-        torch_executed_ops (Collection[Target]): Collection of operations to run in Torch, regardless of converter coverage
+        torch_executed_ops (Collection[Target]): Collection of operations to run in Torch, regardless of converter coverage. Listed operators are not decomposed first, so each runs whole in PyTorch.
         torch_executed_modules (Collection[str]): Collection of modules to run in Torch
         pass_through_build_failures (bool): Whether to fail on TRT engine build errors (True) or not (False)
         max_aux_streams (Optional[int]): Maximum number of allowed auxiliary TRT streams for each engine
