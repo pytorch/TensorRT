@@ -97,6 +97,7 @@ CONVERT_ANTIALIASED_RESIZE = None
 GROUPED_MM_KERNEL = False
 # Off, so a default compile keeps a statically shaped aten._grouped_mm in TensorRT.
 GROUPED_MM_DENSE_MAX_MACS = None
+DECODE_ATTENTION_KERNEL = False
 REPLACE_INTERLEAVE_STACK_WITH_CAT = False
 USE_FP32_POINTWISE = False
 
