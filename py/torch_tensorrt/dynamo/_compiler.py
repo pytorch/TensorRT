@@ -1164,7 +1164,8 @@ def _flatten_inputs_like_placeholders(
     # raises), and lifted mutated buffers drop _in_spec and come after the
     # kwarg placeholders while their Inputs are appended to the args. Export
     # can rename an argument (X becomes x), so a kwarg named after no
-    # placeholder follows the args, by position as before.
+    # placeholder follows the args, by position as before. Next to a lifted
+    # buffer that position is wrong, so raise rather than guess.
     in_spec = getattr(gm, "_in_spec", None)
     try:
         if in_spec is None:
@@ -1174,8 +1175,25 @@ def _flatten_inputs_like_placeholders(
         )
     except (ValueError, AttributeError):
         kwargs = sample_kwarg_inputs or {}
-        unnamed = [v for k, v in kwargs.items() if k not in placeholder_names]
-        args = iter(torch.utils._pytree.tree_leaves([*sample_arg_inputs, *unnamed]))
+        unnamed = [k for k in kwargs if k not in placeholder_names]
+        lifted = [
+            n.name
+            for n in gm.graph.nodes
+            if n.op == "placeholder" and "_lifted_buffer" in n.meta
+        ]
+        if unnamed and lifted:
+            raise ValueError(
+                f"kwarg_inputs {unnamed} match no program input by name, so they can "
+                f"only be matched by position, and the Inputs of the mutated buffers "
+                f"{lifted} would take their places. Pass these inputs in arg_inputs "
+                f"instead, in the order of the program inputs "
+                f"{[n for n in placeholder_names if n not in kwargs and n not in lifted]}."
+            )
+        args = iter(
+            torch.utils._pytree.tree_leaves(
+                [*sample_arg_inputs, *(kwargs[k] for k in unnamed)]
+            )
+        )
         return [
             kwargs[name] if name in kwargs else next(args, None)
             for name in placeholder_names
