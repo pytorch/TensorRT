@@ -18,6 +18,7 @@ from .conftest import (
     assert_ran_in_engine,
     compile_op,
     register_once,
+    skip_no_compiled_kernel,
     skip_no_cuda,
     skip_no_qdp,
     skip_no_triton,
@@ -196,7 +197,7 @@ def test_kernel_needing_too_much_shared_memory_stays_registered_but_is_not_lower
     monkeypatch.setattr(_triton, "compile_triton_to_ptx", lambda *a, **k: artifact)
     loads = []
 
-    def load_ptx(ptx, kernel_name):
+    def load_ptx(ptx, kernel_name, opt_in):
         loads.append(kernel_name)
         # Static shared arrays left the kernel 4080 bytes of dynamic shared memory.
         return 0, 4080
@@ -235,8 +236,39 @@ def test_kernel_needing_too_much_shared_memory_stays_registered_but_is_not_lower
     assert "fewer pipeline stages" in caplog.text
 
 
-def test_unreadable_shared_memory_limit_is_48_kib(
-    fresh_shared_mem_limits, monkeypatch, caplog
+@pytest.mark.parametrize("limit, accepted", [(64 * 1024, True), (64 * 1024 - 1, False)])
+def test_plugin_kernel_over_the_gpus_limit_is_declined(
+    fresh_shared_mem_limits, monkeypatch, caplog, limit, accepted
+):
+    from torch_tensorrt.kernels import _common, _triton
+
+    asked = []
+
+    def load_ptx(ptx, kernel_name, opt_in):
+        asked.append(opt_in)
+        # The GPU's limit for a block minus the kernel's static shared arrays.
+        return 0, limit
+
+    monkeypatch.setattr(_common, "load_ptx", load_ptx)
+    monkeypatch.setattr(_triton, "validate_target", lambda *args, **kwargs: None)
+    artifact = _triton.CompiledTritonArtifact(
+        b"// ptx", "my_kernel_entry", 4, 64 * 1024, None, 90
+    )
+    validate = _triton.make_dtype_capability_validator(
+        "ttk_test::op",
+        _triton.analyze_signature({"x": "*fp32", "out": "*fp32"}, (1, 1)),
+        artifact=artifact,
+        aot=False,
+    )
+    assert validate(_FakeNode([torch.float32], torch.float32)) is accepted
+    assert asked == [True]
+    assert ("less its static shared arrays" in caplog.text) is not accepted
+    assert "opt-in" not in caplog.text
+
+
+@pytest.mark.parametrize("aot", [True, False])
+def test_unreadable_shared_memory_limit_caps_only_the_aot_path(
+    fresh_shared_mem_limits, monkeypatch, caplog, aot
 ):
     from torch_tensorrt.kernels import _common, _triton
 
@@ -249,11 +281,12 @@ def test_unreadable_shared_memory_limit_is_48_kib(
         "ttk_test::op",
         _triton.analyze_signature({"x": "*fp32", "out": "*fp32"}, (1, 1)),
         artifact=artifact,
+        aot=aot,
     )
     with caplog.at_level("WARNING", logger=_common.__name__):
-        assert validate(_FakeNode([torch.float32], torch.float32)) is False
+        assert validate(_FakeNode([torch.float32], torch.float32)) is not aot
     assert "cuda-python is not installed" in caplog.text
-    assert "at most 49152 bytes" in caplog.text
+    assert ("at most 49152 bytes" in caplog.text) is aot
 
 
 # ---- No-GPU: signature validation (misuse must not reach the GPU) ----
@@ -472,8 +505,10 @@ def test_untested_pointer_dtype_rejected():
 CAPPING_SIG = {"a": "*fp32", "b": "i32", "c": "*fp32"}
 
 
-def _stub_triton(monkeypatch, requested, omitted_metadata=(), **extra_metadata):
-    """Replace triton.compile with a stub recording each requested ptx_version."""
+def _stub_triton(
+    monkeypatch, requested, omitted_metadata=(), sources=None, **extra_metadata
+):
+    """Record the PTX version and optional ASTSource arguments for each compile."""
     from torch_tensorrt.kernels import _triton
 
     metadata = {
@@ -515,7 +550,11 @@ def _stub_triton(monkeypatch, requested, omitted_metadata=(), **extra_metadata):
         )
 
         class compiler:
-            ASTSource = staticmethod(lambda **kw: object())
+            @staticmethod
+            def ASTSource(**kw):
+                if sources is not None:
+                    sources.append(kw)
+                return object()
 
         @staticmethod
         def compile(src, options=None, target=None):
@@ -564,6 +603,29 @@ def test_ptx_isa_capped_to_driver(monkeypatch, driver_max, default_isa, expected
     assert requested == expected
     assert artifact.ptx == compiled_results[-1].asm["ptx"].encode("utf-8")
     assert artifact.kernel_name == compiled_results[-1].metadata.name
+
+
+def test_ptx_isa_retry_preserves_explicit_pointer_alignment(monkeypatch):
+    from torch_tensorrt.kernels import _triton
+
+    monkeypatch.setattr(_triton, "_driver_max_ptx_version", lambda: 91)
+    monkeypatch.setattr(_triton, "_triton_default_ptx_version", lambda: None)
+    requested = []
+    sources = []
+    _stub_triton(monkeypatch, requested, sources=sources)
+    kernel = _FakeKernel(["a", "BLOCK", "b", "c"], constexpr_names=["BLOCK"])
+
+    _triton.compile_triton_to_ptx(
+        kernel, CAPPING_SIG, {"BLOCK": 128}, pointer_alignment=16
+    )
+
+    # Attribute keys index the full parameter list, including constexprs.
+    aligned_pointers = {
+        (0,): [["tt.divisibility", 16]],
+        (3,): [["tt.divisibility", 16]],
+    }
+    assert requested == [None, 91]
+    assert [source["attrs"] for source in sources] == [aligned_pointers] * 2
 
 
 @pytest.mark.parametrize(
@@ -786,8 +848,9 @@ def test_triton_op_rejects_a_kernel_whose_shared_memory_no_plugin_launch_provide
     monkeypatch,
 ):
     """Such a plugin registered and built, then failed on every enqueue."""
-    from torch_tensorrt.kernels import _register, _triton
+    from torch_tensorrt.kernels import _native, _register, _triton
 
+    monkeypatch.setattr(_native, "available", lambda: False)
     monkeypatch.setattr(
         _triton, "compile_triton_to_ptx", lambda *a, **k: _artifact(64 * 1024)
     )
@@ -1188,7 +1251,7 @@ class TestTritonOpIntegration:
 
         loads = []
 
-        def load_ptx(ptx, kernel_name):
+        def load_ptx(ptx, kernel_name, opt_in):
             loads.append(kernel_name)
             # Stands in for static shared arrays from inline assembly, which
             # lower the driver's limit below 48 KiB.
@@ -1223,6 +1286,44 @@ class TestTritonOpIntegration:
             and "triton_driver_limit_matmul" in str(node.target)
             for node in trt.graph.nodes
         ), "a kernel over the driver's limit must stay a PyTorch call"
+        with torch.no_grad():
+            torch.testing.assert_close(trt(a, b), a @ b)
+
+    @skip_no_compiled_kernel
+    def test_kernel_above_48_kib_of_shared_memory_runs_in_tensorrt_through_the_plugin(
+        self, compiled
+    ):
+        name = "triton_big_tile_matmul_plugin"
+
+        def meta(a: torch.Tensor, b: torch.Tensor) -> torch.Tensor:
+            return torch.empty_like(a)
+
+        ttk.triton_op(
+            f"ttk_test::{name}",
+            kernel=_ttk_big_tile_matmul_kernel,
+            signature={"a_ptr": "*fp16", "b_ptr": "*fp16", "c_ptr": "*fp16"},
+            constexprs={"BLOCK": 128},
+            grid=lambda inputs, outputs: (1,),
+            meta_fn=meta,
+            eager_fn=lambda a, b: a @ b,
+            num_warps=8,
+        )
+        assert compiled[-1].shared_mem > 48 * 1024, (
+            f"the kernel needs only {compiled[-1].shared_mem} bytes of shared "
+            "memory on this GPU; pick tiles that exceed the limit"
+        )
+
+        class M(torch.nn.Module):
+            def forward(self, a, b):
+                return getattr(torch.ops.ttk_test, name)(a, b)
+
+        a, b = (torch.randn(128, 128, device="cuda", dtype=torch.float16) for _ in "ab")
+        trt = torch_tensorrt.compile(
+            M().cuda().eval(),
+            inputs=[a, b],
+            min_block_size=1,
+        )
+        assert_ran_in_engine(trt, f"ttk_test::{name}")
         with torch.no_grad():
             torch.testing.assert_close(trt(a, b), a @ b)
 
@@ -1917,8 +2018,10 @@ def test_triton_op_engine_is_correct_and_specialized(monkeypatch, pointer_alignm
 @skip_no_cuda
 @skip_no_qdp
 @skip_no_triton
-def test_triton_op_rejects_more_shared_memory_than_a_plugin_launch_has():
-    from torch_tensorrt.kernels import _triton
+def test_triton_op_rejects_more_shared_memory_than_a_plugin_launch_has(monkeypatch):
+    from torch_tensorrt.kernels import _native, _triton
+
+    monkeypatch.setattr(_native, "available", lambda: False)
 
     @triton.jit
     def big_tiles(a_ptr, b_ptr, c_ptr, BLOCK: tl.constexpr):

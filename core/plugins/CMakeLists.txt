@@ -5,7 +5,8 @@ set(lib_name "core_plugins")
 add_library(${lib_name} OBJECT)
 
 target_sources(${lib_name}
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/impl/interpolate_plugin.cpp"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/impl/compiled_kernel_plugin.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/impl/interpolate_plugin.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/impl/normalize_plugin.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/impl/scatter_add_plugin.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/register_plugins.cpp"
@@ -44,6 +45,7 @@ target_link_libraries(${lib_name}
 install(FILES ${HEADER_FILES} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/torch_tensorrt/core/plugins/")
 install(
     FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/impl/compiled_kernel_plugin.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/impl/interpolate_plugin.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/impl/normalize_plugin.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/impl/scatter_add_plugin.h"

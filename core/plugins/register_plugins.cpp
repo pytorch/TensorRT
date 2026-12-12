@@ -6,6 +6,7 @@
 #include "NvInferPlugin.h"
 #include "NvInferPluginUtils.h"
 #include "NvInferVersion.h"
+#include "core/plugins/impl/compiled_kernel_plugin.h"
 #include "core/plugins/impl/interpolate_plugin.h"
 #include "core/plugins/impl/normalize_plugin.h"
 // ScatterAdd plugin is not available on Jetpack (TRT 10.3.x / L4T) or TRT-RTX builds
@@ -33,6 +34,9 @@ class TorchTRTPluginRegistry {
     plugin_logger.set_reportable_log_level(util::logging::LogLevel::kERROR);
     initLibNvInferPlugins(&plugin_logger, "");
     plugin_logger.set_reportable_log_level(util::logging::get_logger().get_reportable_log_level());
+    if (!registerCompiledKernelPlugin()) {
+      plugin_logger.log(util::logging::LogLevel::kERROR, "Could not register the CompiledKernel plugin");
+    }
 
     int numCreators = 0;
     auto pluginsList = getPluginRegistry()->getAllCreators(&numCreators);

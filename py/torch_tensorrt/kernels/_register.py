@@ -613,7 +613,8 @@ def register_precompiled_qdp_plugin(
     """Register an already-compiled PTX kernel as a TensorRT AOT QDP plugin.
 
     This is the single backend-independent funnel shared by ``cuda_kernel_op``,
-    ``ptx_op``, and ``triton_op`` after their respective compilation steps.
+    ``ptx_op``, and the AOT path of ``triton_op`` after their respective
+    compilation steps.
     It owns PyTorch custom-op, QDP AOT, and converter registration; it does not
     retain compiler-specific source, signatures, or constexpr metadata.
     """

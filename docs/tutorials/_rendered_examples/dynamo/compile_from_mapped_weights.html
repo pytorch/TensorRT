@@ -44,7 +44,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=61c95c38"></script>
+    <script src="../../../_static/documentation_options.js?v=3de83758"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -604,15 +604,18 @@ document.write(`
                   
   <section id="Compiling-from-Memory-Mapped-Weights">
 <h1>Compiling from Memory-Mapped Weights<a class="headerlink" href="#Compiling-from-Memory-Mapped-Weights" title="Link to this heading">#</a></h1>
-<p>To compile a model, its weights normally have to be loaded into host memory first, all of them, before the first TensorRT engine is built. <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.tools.map_weights</span></code> instead points the model’s weights at zero-copy views of a safetensors file. <code class="docutils literal notranslate"><span class="pre">torch.export</span></code> reads only shapes, so a weight’s pages become resident only when TensorRT reads them, while it builds the engine that uses the weight. The pages are dropped again once the last engine that reads the weight is built. With
-the resource partitioner, the model is built as several engines, each small enough to build within a host memory budget, so only about one engine’s weights are resident at a time.</p>
-<p>This example:</p>
+<p>To compile a model, all of its weights normally have to be loaded into host memory first and stay there while every TensorRT engine is built. With <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.low_memory(stream_weights_from_disk=True)</span></code>, you <strong>construct the model from its config</strong> (for example <code class="docutils literal notranslate"><span class="pre">AutoModelForCausalLM.from_config(config)</span></code> or <code class="docutils literal notranslate"><span class="pre">MLP()</span></code>, <strong>not</strong> <code class="docutils literal notranslate"><span class="pre">from_pretrained</span></code>): newly registered <code class="docutils literal notranslate"><span class="pre">nn.Parameter</span></code> tensors land on <code class="docutils literal notranslate"><span class="pre">meta</span></code> so no weights are allocated in RAM, while computed buffers stay real. Calling
+<code class="docutils literal notranslate"><span class="pre">low_mem.map_weights(model,</span> <span class="pre">...)</span></code> then streams the checkpoint in 64 MiB chunks into a cache file and points the model’s tensors at zero-copy views of it.</p>
+<p><code class="docutils literal notranslate"><span class="pre">torch.export</span></code> reads only shapes, so a weight’s pages become resident only when TensorRT reads them while building the engine that uses the weight, and are dropped again once the last engine reading that weight is built. With the resource partitioner, the model is built as several engines within a host memory budget, so only about one engine’s weights are resident at a time.</p>
+<div class="alert alert-danger"><h4><p>Warning</p>
+</h4><p><p>Initialize the model from its <strong>config</strong> (<code class="docutils literal notranslate"><span class="pre">AutoModel.from_config(config)</span></code> or <code class="docutils literal notranslate"><span class="pre">MyModel(config)</span></code>), <strong>not</strong> <code class="docutils literal notranslate"><span class="pre">from_pretrained(...)</span></code>. Calling <code class="docutils literal notranslate"><span class="pre">from_pretrained</span></code> loads the entire checkpoint into memory before <code class="docutils literal notranslate"><span class="pre">low_memory</span></code> can stream it, defeating <code class="docutils literal notranslate"><span class="pre">stream_weights_from_disk=True</span></code>.</p>
+</p></div><p>This example:</p>
 <ol class="arabic simple">
-<li><p>writes a model’s weights once with <code class="docutils literal notranslate"><span class="pre">save_weights_for_mapping</span></code>, standing in for a checkpoint;</p></li>
-<li><p>with <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.low_memory</span></code>, builds the model on the <code class="docutils literal notranslate"><span class="pre">meta</span></code> device, so constructing it allocates no weights, maps its weights, and exports and compiles it on the CPU as several engines within a CPU memory budget, watching how much of the weights file is resident;</p></li>
-<li><p>checks the compiled model against the original.</p></li>
+<li><p>saves a reference checkpoint on disk (standing in for a downloaded safetensors checkpoint);</p></li>
+<li><p>enters <code class="docutils literal notranslate"><span class="pre">low_memory(stream_weights_from_disk=True)</span></code>, constructs <code class="docutils literal notranslate"><span class="pre">MLP()</span></code> from its config with zero weight allocation, maps weights from the checkpoint via <code class="docutils literal notranslate"><span class="pre">low_mem.map_weights</span></code>, and compiles within a CPU memory budget while watching how much of the weights file is resident;</p></li>
+<li><p>checks the compiled model against the reference outputs.</p></li>
 </ol>
-<p>How much of the weights file is resident is read from <code class="docutils literal notranslate"><span class="pre">/proc/self/smaps</span></code>, so it prints on Linux only.</p>
+<p>The memory figures are read from <code class="docutils literal notranslate"><span class="pre">/proc/self</span></code>, so they print on Linux only.</p>
 <div class="nbinput nblast docutils container">
 <div class="prompt highlight-none notranslate"><div class="highlight"><pre><span></span>[ ]:
 </pre></div>
@@ -626,6 +629,16 @@ import psutil
 import torch
 import torch_tensorrt
 from torch_tensorrt.dynamo.tools import save_weights_for_mapping
+
+
+def anonymous_mib() -&gt; float:
+    """MiB of this process's memory that no file backs (RssAnon in /proc/self/status)."""
+    if not os.path.exists("/proc/self/status"):
+        return float("nan")
+    for line in open("/proc/self/status"):
+        if line.startswith("RssAnon:"):
+            return int(line.split()[1]) / 1024
+    return float("nan")
 
 
 def resident_mib(path: str) -&gt; float:
@@ -676,46 +689,56 @@ class MLP(torch.nn.Module):
 </pre></div>
 </div>
 </div>
-<section id="Write-the-weights-once">
-<h2>Write the weights once<a class="headerlink" href="#Write-the-weights-once" title="Link to this heading">#</a></h2>
-<p>Any safetensors file maps if its tensors have the names, dtypes and shapes the model uses. <code class="docutils literal notranslate"><span class="pre">save_weights_for_mapping</span></code> is for checkpoints whose loader casts, e.g. stored in float32 and run in bfloat16: it writes the weights as they are after loading, a tied weight once.</p>
+<section id="Prepare-a-reference-checkpoint-on-disk">
+<h2>Prepare a reference checkpoint on disk<a class="headerlink" href="#Prepare-a-reference-checkpoint-on-disk" title="Link to this heading">#</a></h2>
+<p>In real usage this is your existing safetensors file, checkpoint folder, or Hugging Face Hub repo id (for Hugging Face models built with <code class="docutils literal notranslate"><span class="pre">AutoModel.from_config(config)</span></code>, <code class="docutils literal notranslate"><span class="pre">map_weights</span></code> finds the checkpoint automatically from <code class="docutils literal notranslate"><span class="pre">config._name_or_path</span></code>). Here we write one to a temporary folder and delete the reference model so compilation starts with none of its weights in memory.</p>
 <div class="nbinput nblast docutils container">
 <div class="prompt highlight-none notranslate"><div class="highlight"><pre><span></span>[ ]:
 </pre></div>
 </div>
-<div class="input_area highlight-ipython3 notranslate"><div class="highlight"><pre><span></span>torch.manual_seed(0)
+<div class="input_area highlight-ipython3 notranslate"><div class="highlight"><pre><span></span>checkpoint_dir = tempfile.mkdtemp()
+checkpoint_path = os.path.join(checkpoint_dir, "model.safetensors")
+torch.manual_seed(0)
+x = torch.randn(4, 2048)
 reference = MLP().eval()
-path = os.path.join(tempfile.mkdtemp(), "mlp.safetensors")
-save_weights_for_mapping(reference, path)
-print(f"wrote {os.path.getsize(path) / 2**20:.0f} MiB of weights to {path}")
+weights_bytes = sum(t.nbytes for t in reference.state_dict().values())
+with torch.no_grad():
+    expected = reference(x)
+save_weights_for_mapping(reference, checkpoint_path)
+del reference
 </pre></div>
 </div>
 </div>
 </section>
-<section id="Build,-map,-export-and-compile-within-a-memory-budget">
-<h2>Build, map, export and compile within a memory budget<a class="headerlink" href="#Build,-map,-export-and-compile-within-a-memory-budget" title="Link to this heading">#</a></h2>
-<p><code class="docutils literal notranslate"><span class="pre">low_memory</span></code> builds the model on <code class="docutils literal notranslate"><span class="pre">meta</span></code>, where it allocates nothing, and maps its weights; every tensor must be in the file. Mapping doesn’t read the weights, so none of the file is resident yet.</p>
-<p>The mapped weights are CPU tensors, so the model and its example input stay on the CPU through <code class="docutils literal notranslate"><span class="pre">torch.export</span></code>. TensorRT takes weights as host pointers and reads each one in place from the mapping: there’s no GPU copy and no host copy. A weight’s pages are dropped once the last engine that reads it is built; the tensor stays valid and is re-read from the file if used.</p>
-<p><code class="docutils literal notranslate"><span class="pre">enable_resource_partitioning</span></code> splits the model into engines small enough to build within <code class="docutils literal notranslate"><span class="pre">cpu_memory_budget</span></code>, the host memory the process may use. Each engine gets up to a quarter of the budget left over after the memory already in use, since building an engine takes a few times its weights’ size. So a budget of the memory in use now plus the weights’ size makes engines of at most about a quarter of the weights, and building them one after another keeps only about one engine’s weights
-resident.</p>
+<section id="Construct-from-config-(not-from_pretrained),-map-weights,-and-compile">
+<h2>Construct from config (not <code class="docutils literal notranslate"><span class="pre">from_pretrained</span></code>), map weights, and compile<a class="headerlink" href="#Construct-from-config-(not-from_pretrained),-map-weights,-and-compile" title="Link to this heading">#</a></h2>
+<p>With <code class="docutils literal notranslate"><span class="pre">stream_weights_from_disk=True</span></code>, constructing <code class="docutils literal notranslate"><span class="pre">MLP()</span></code> inside <code class="docutils literal notranslate"><span class="pre">low_memory</span></code> places every parameter on <code class="docutils literal notranslate"><span class="pre">meta</span></code> — allocating 0 MiB of weights — instead of loading a checkpoint via <code class="docutils literal notranslate"><span class="pre">from_pretrained</span></code>. <code class="docutils literal notranslate"><span class="pre">low_mem.map_weights(model,</span> <span class="pre">checkpoint=checkpoint_dir)</span></code> then turns <code class="docutils literal notranslate"><span class="pre">meta</span></code> creation off, streams the checkpoint in 64 MiB chunks into Torch-TensorRT’s cache file, and points <code class="docutils literal notranslate"><span class="pre">model</span></code>’s tensors at views of that file. None of the file is resident until TensorRT reads each partition’s
+weights.</p>
 <div class="nbinput nblast docutils container">
 <div class="prompt highlight-none notranslate"><div class="highlight"><pre><span></span>[ ]:
 </pre></div>
 </div>
-<div class="input_area highlight-ipython3 notranslate"><div class="highlight"><pre><span></span>x = torch.randn(4, 2048)
+<div class="input_area highlight-ipython3 notranslate"><div class="highlight"><pre><span></span>anon_before = anonymous_mib()
 with (
     torch_tensorrt.dynamo.low_memory(
-        lambda: MLP().eval(),
-        path,
-        cpu_memory_budget=psutil.Process().memory_info().rss + os.path.getsize(path),
+        stream_weights_from_disk=True,
+        cpu_memory_budget=psutil.Process().memory_info().rss + weights_bytes,
     ) as low_mem,
     torch.no_grad(),
 ):
+    model = (
+        MLP().eval()
+    )  # constructed from config/args: parameters on meta, 0 MiB allocated
     print(
-        f"mapped {low_mem.report.mapped_bytes / 2**20:.0f} MiB; "
+        f"constructed on meta; anonymous memory delta: {anonymous_mib() - anon_before:+.0f} MiB"
+    )
+    low_mem.map_weights(model, checkpoint=checkpoint_dir)
+    path = os.path.realpath(low_mem.weights_file)
+    print(
+        f"mapped {low_mem.report.mapped_bytes / 2**20:.0f} MiB from checkpoint -&gt; {path}; "
         f"resident: {resident_mib(path):.0f} MiB"
     )
-    exported = torch.export.export(low_mem.model, (x,))
+    exported = torch.export.export(model, (x,))
     trt_model, peak = peak_resident_mib(
         path,
         lambda: torch_tensorrt.dynamo.compile(
@@ -723,8 +746,6 @@ with (
         ),
     )
     engines = [name for name, _ in trt_model.named_children() if "_run_on_acc" in name]
-    # As one engine, without the partitioner, the whole file (192 MiB here) is resident while it builds.
-    # With release_weights_after_build=False, all of it would stay resident after compiling.
     print(
         f"compiled into {len(engines)} engines; at most {peak:.0f} MiB of the weights file was "
         f"resident, {resident_mib(path):.0f} MiB is now"
@@ -740,16 +761,16 @@ with (
 </pre></div>
 </div>
 <div class="input_area highlight-ipython3 notranslate"><div class="highlight"><pre><span></span>with torch.no_grad():
-    expected = reference(x)
     actual = trt_model(x.cuda()).cpu()
 torch.testing.assert_close(actual, expected, rtol=1e-2, atol=1e-2)
 print(
-    f"max abs difference from the original model: {(actual - expected).abs().max().item():.2e}"
+    f"max abs difference from the reference model: {(actual - expected).abs().max().item():.2e}"
 )
+os.remove(checkpoint_path)
+os.rmdir(checkpoint_dir)
 </pre></div>
 </div>
 </div>
-<p>The file must stay in place while the model or its weights are in use: released pages are read from it again. On large models this keeps the host’s peak near the largest single engine build instead of the whole model, e.g. pi0.5 (6.7 GiB of bfloat16 weights): host RSS before compilation went from 8.7 to 2.9 GiB.</p>
 </section>
 </section>
 
@@ -799,8 +820,8 @@ print(
   </div>
   <nav class="bd-toc-nav page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="visible nav section-nav flex-column">
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#Write-the-weights-once">Write the weights once</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#Build,-map,-export-and-compile-within-a-memory-budget">Build, map, export and compile within a memory budget</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#Prepare-a-reference-checkpoint-on-disk">Prepare a reference checkpoint on disk</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#Construct-from-config-(not-from_pretrained),-map-weights,-and-compile">Construct from config (not <code class="docutils literal notranslate"><span class="pre">from_pretrained</span></code>), map weights, and compile</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#Check-the-result">Check the result</a></li>
 </ul>
   </nav></div>

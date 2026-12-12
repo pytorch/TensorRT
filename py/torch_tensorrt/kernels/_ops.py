@@ -238,6 +238,30 @@ def triton_op(
     matches the order TensorRT passes tensor pointers and AOT extra args, so no
     PTX rewriting is needed.
 
+    TensorRT's AOT plugin launch gives a kernel at most 48 KiB of dynamic shared
+    memory. A kernel that needs more runs through Torch-TensorRT's own
+    ``CompiledKernel`` plugin instead, which its runtime library registers. Its
+    ``grid`` and ``extra_args_fn`` then get stand-ins for ``trtp.TensorDesc``
+    whose ``shape_expr`` supports ``numel()`` and whose dimensions support
+    ``is_fake``, ``is_constant`` and ``constant_value()``, and ``+``, ``-``,
+    ``*``, ``//``, ``trtp.cdiv``, ``trtp.max`` and ``trtp.min`` with the
+    dimension expression first, as in ``x + 1`` and ``trtp.cdiv(x, 64)``.
+    Sizes that are static in the graph are constants there, as on the AOT
+    path, so ``is_constant`` holds for them. A dimension cannot be
+    compared or used as a condition, as in ``x == 1`` or ``if x``.
+    Return ints and these expressions themselves; a ``trtp.SymInt32`` wrapper
+    is not supported there. Its ``meta_fn`` runs on symbolic sizes, and the
+    output shape must not depend on a comparison of sizes: check the inputs with
+    ``torch._check`` rather than ``assert`` or ``if``, and use ``torch.sym_min``
+    and ``torch.sym_max``. A launch outside these rules runs through the
+    ``eager_fn``, and without one conversion fails. A comparison with 0 or 1,
+    such as ``a.shape[0] == 1``, is checked only at the smallest input shapes
+    the engine allows, so one that changes the output shape only when some
+    sizes are 0 or 1 and others are above their minimum is not detected.
+    Which path a kernel takes depends on the shared memory Triton gives it on
+    the current GPU, so callables written to this contract work on every GPU;
+    the AOT path accepts it too.
+
     Args:
         op_name: qualified op name ``"ns::name"``. After registration
             ``torch.ops.ns.name`` exists and is lowered to the QDP plugin
@@ -259,9 +283,9 @@ def triton_op(
             descriptors by ``extra_args_fn``.
         extra_args_fn: optional ``callable(inputs, outputs) -> list`` returning
             exactly one runtime argument per scalar signature entry. Every
-            value must be an ``int`` or ``trtp.SymInt32`` and every scalar
-            signature entry must be ``i32``. Omit if the kernel has no scalar
-            args.
+            value must be an ``int`` or a shape expression (on the AOT path
+            also a ``trtp.SymInt32``) and every scalar signature entry must be
+            ``i32``. Omit if the kernel has no scalar args.
         eager_fn: optional CUDA eager implementation registered on the torch
             op. Omit if the op is only used through ``torch_tensorrt.compile``.
         num_warps: warps per block for the compiled kernel, and hence the
@@ -317,7 +341,8 @@ def triton_op(
     """
     _require_qdp_plugin()
 
-    from torch_tensorrt.kernels import _triton
+    import torch
+    from torch_tensorrt.kernels import _native, _triton
     from torch_tensorrt.kernels._register import (
         analyze_op_schema,
         register_precompiled_qdp_plugin,
@@ -364,6 +389,39 @@ def triton_op(
         num_stages=num_stages,
         pointer_alignment=pointer_alignment,
     )
+    # The AOT launch cannot opt a kernel in to more than 48 KiB, and the plugin can.
+    if artifact.shared_mem > _common.AOT_MAX_SHARED_MEM and _native.available():
+        max_shared_mem = torch.cuda.get_device_properties(
+            torch.cuda.current_device()
+        ).shared_memory_per_block_optin
+        if artifact.shared_mem > max_shared_mem:
+            raise ValueError(
+                f"triton_op '{op_name}' kernel '{artifact.kernel_name}' "
+                + _common.shared_mem_limit_message(
+                    artifact.shared_mem, max_shared_mem, opt_in=True
+                )
+                + ". Use smaller tiles or num_stages=1."
+            )
+        _native.register_triton_kernel(
+            _native.TritonKernelLaunch(op_name, artifact, layout, grid, extra_args_fn),
+            meta_fn,
+            eager_fn,
+            schema_info,
+            capability_validator=_triton.make_dtype_capability_validator(
+                op_name, layout, capability_validator, artifact=artifact, aot=False
+            ),
+            priority=priority,
+            supports_dynamic_shapes=supports_dynamic_shapes,
+        )
+        _LOGGER.info(
+            "triton_op '%s' registered for the %s plugin (kernel: %s, %d bytes of "
+            "shared memory)",
+            op_name,
+            _native.PLUGIN_NAME,
+            artifact.kernel_name,
+            artifact.shared_mem,
+        )
+        return
     _triton.check_plugin_shared_memory(op_name, artifact)
 
     final_validator = _triton.make_dtype_capability_validator(

@@ -125,6 +125,8 @@ elseif(TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
   target_compile_definitions(executorch_backend_tensorrt PRIVATE TORCH_TENSORRT_EXECUTORCH_LEAN_RUNTIME)
   target_link_libraries(executorch_backend_tensorrt PRIVATE TensorRT::nvinfer_lean)
 else()
+  target_sources(executorch_backend_tensorrt PRIVATE
+    "${TORCH_TENSORRT_SOURCE_DIR}/core/plugins/impl/compiled_kernel_plugin.cpp")
   target_link_libraries(executorch_backend_tensorrt PRIVATE TensorRT::nvinfer TensorRT::nvinfer_plugin)
 endif()
 
