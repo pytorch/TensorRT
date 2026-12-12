@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=829084aa"></script>
+    <script src="../../../_static/documentation_options.js?v=3de83758"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -477,119 +477,377 @@ document.write(`
 <span></span><span class="c1"># SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved.</span>
 <span class="c1"># SPDX-License-Identifier: BSD-3-Clause</span>
 
-<span class="sd">"""``low_memory``: compile a model straight from its checkpoint, with the settings that keep compilation small."""</span>
+<span class="sd">"""``low_memory``: construct a model on ``meta`` and map its weights from a checkpoint (or offload an already-loaded</span>
+<span class="sd">model to disk) in one block, with the settings that keep compilation small."""</span>
 
+<span class="kn">import</span><span class="w"> </span><span class="nn">contextlib</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">errno</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">itertools</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">types</span><span class="w"> </span><span class="kn">import</span> <span class="n">MappingProxyType</span><span class="p">,</span> <span class="n">TracebackType</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Callable</span><span class="p">,</span> <span class="n">Mapping</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Type</span><span class="p">,</span> <span class="n">Union</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">platform</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">contextvars</span><span class="w"> </span><span class="kn">import</span> <span class="n">ContextVar</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span><span class="p">,</span> <span class="n">field</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">types</span><span class="w"> </span><span class="kn">import</span> <span class="n">FrameType</span><span class="p">,</span> <span class="n">MappingProxyType</span><span class="p">,</span> <span class="n">TracebackType</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">Any</span><span class="p">,</span>
+    <span class="n">Callable</span><span class="p">,</span>
+    <span class="n">Dict</span><span class="p">,</span>
+    <span class="n">Iterable</span><span class="p">,</span>
+    <span class="n">List</span><span class="p">,</span>
+    <span class="n">Mapping</span><span class="p">,</span>
+    <span class="n">Optional</span><span class="p">,</span>
+    <span class="n">Set</span><span class="p">,</span>
+    <span class="n">Tuple</span><span class="p">,</span>
+    <span class="n">Type</span><span class="p">,</span>
+    <span class="n">Union</span><span class="p">,</span>
+<span class="p">)</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch.multiprocessing.reductions</span><span class="w"> </span><span class="kn">import</span> <span class="n">StorageWeakRef</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch.nn.modules.module</span><span class="w"> </span><span class="kn">import</span> <span class="n">register_module_parameter_registration_hook</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch.utils._python_dispatch</span><span class="w"> </span><span class="kn">import</span> <span class="n">is_traceable_wrapper_subclass</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch.utils.weak</span><span class="w"> </span><span class="kn">import</span> <span class="n">WeakIdKeyDictionary</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt._utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">_cache_root</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._weight_release</span><span class="w"> </span><span class="kn">import</span> <span class="n">parameter_storages</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.tools.weight_mapping</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">MappedWeights</span><span class="p">,</span>
+    <span class="n">_map_weights</span><span class="p">,</span>
+    <span class="n">checkpoint_source</span><span class="p">,</span>
+    <span class="n">delete_file_when_unmapped</span><span class="p">,</span>
     <span class="n">map_weights</span><span class="p">,</span>
     <span class="n">release_mapped_storage</span><span class="p">,</span>
+    <span class="n">save_weights_for_mapping</span><span class="p">,</span>
 <span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">release_host_and_device_memory</span>
+
+<span class="n">logger</span> <span class="o">=</span> <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
+
+
+<span class="nd">@dataclass</span>
+<span class="k">class</span><span class="w"> </span><span class="nc">_MetaParameterContext</span><span class="p">:</span>
+    <span class="n">replacements</span><span class="p">:</span> <span class="n">WeakIdKeyDictionary</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="n">WeakIdKeyDictionary</span><span class="p">)</span>
+    <span class="n">warned_classes</span><span class="p">:</span> <span class="n">Set</span><span class="p">[</span><span class="n">Type</span><span class="p">[</span><span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span><span class="n">default_factory</span><span class="o">=</span><span class="nb">set</span><span class="p">)</span>
+
+
+<span class="n">_meta_parameter_context</span><span class="p">:</span> <span class="n">ContextVar</span><span class="p">[</span><span class="n">Optional</span><span class="p">[</span><span class="n">_MetaParameterContext</span><span class="p">]]</span> <span class="o">=</span> <span class="n">ContextVar</span><span class="p">(</span>
+    <span class="s2">"torch_tensorrt_low_memory_meta_parameters"</span><span class="p">,</span> <span class="n">default</span><span class="o">=</span><span class="kc">None</span>
+<span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_warn_if_called_from_pretrained</span><span class="p">(</span>
+    <span class="n">module</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">,</span> <span class="n">ctx</span><span class="p">:</span> <span class="n">_MetaParameterContext</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Warn once per root loader class when ``from_pretrained`` runs under ``stream_weights_from_disk=True``."""</span>
+    <span class="n">frame</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">FrameType</span><span class="p">]</span> <span class="o">=</span> <span class="n">sys</span><span class="o">.</span><span class="n">_getframe</span><span class="p">(</span><span class="mi">2</span><span class="p">)</span>
+    <span class="k">while</span> <span class="n">frame</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">frame</span><span class="o">.</span><span class="n">f_code</span><span class="o">.</span><span class="n">co_name</span> <span class="o">==</span> <span class="s2">"from_pretrained"</span><span class="p">:</span>
+            <span class="bp">cls</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">f_locals</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"cls"</span><span class="p">)</span>
+            <span class="n">key</span><span class="p">:</span> <span class="n">Type</span><span class="p">[</span><span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="bp">cls</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">cls</span><span class="p">,</span> <span class="nb">type</span><span class="p">)</span> <span class="k">else</span> <span class="nb">type</span><span class="p">(</span><span class="n">module</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">key</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">ctx</span><span class="o">.</span><span class="n">warned_classes</span><span class="p">:</span>
+                <span class="n">ctx</span><span class="o">.</span><span class="n">warned_classes</span><span class="o">.</span><span class="n">add</span><span class="p">(</span><span class="n">key</span><span class="p">)</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">key</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">.from_pretrained(...) was called inside low_memory(stream_weights_from_disk=True). "</span>
+                    <span class="s2">"from_pretrained still loads checkpoint weights into host memory before they are "</span>
+                    <span class="s2">"discarded onto meta, so stream_weights_from_disk=True is not effective. Initialize from a config "</span>
+                    <span class="sa">f</span><span class="s2">"instead (for example AutoModel.from_config(config) or </span><span class="si">{</span><span class="n">key</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">(config)), then "</span>
+                    <span class="s2">"call low_mem.map_weights(model)."</span>
+                <span class="p">)</span>
+            <span class="k">return</span>
+        <span class="n">frame</span> <span class="o">=</span> <span class="n">frame</span><span class="o">.</span><span class="n">f_back</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_place_parameter_on_meta</span><span class="p">(</span>
+    <span class="n">module</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">,</span> <span class="n">name</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span> <span class="n">param</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Parameter</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Parameter</span><span class="p">]:</span>
+    <span class="n">ctx</span> <span class="o">=</span> <span class="n">_meta_parameter_context</span><span class="o">.</span><span class="n">get</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">ctx</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">param</span><span class="o">.</span><span class="n">is_meta</span><span class="p">:</span>
+        <span class="c1"># Returning None makes PyTorch skip `param = output` and keep the original param untouched.</span>
+        <span class="k">return</span> <span class="kc">None</span>
+    <span class="n">_warn_if_called_from_pretrained</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="n">ctx</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">param</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">ctx</span><span class="o">.</span><span class="n">replacements</span><span class="p">:</span>
+        <span class="n">ctx</span><span class="o">.</span><span class="n">replacements</span><span class="p">[</span><span class="n">param</span><span class="p">]</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Parameter</span><span class="p">(</span>
+            <span class="n">param</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="s2">"meta"</span><span class="p">),</span> <span class="n">requires_grad</span><span class="o">=</span><span class="n">param</span><span class="o">.</span><span class="n">requires_grad</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">ctx</span><span class="o">.</span><span class="n">replacements</span><span class="p">[</span><span class="n">param</span><span class="p">]</span>
+
+
+<span class="c1"># Installed once so entering and leaving low_memory never mutates PyTorch's global hook dict concurrently.</span>
+<span class="n">register_module_parameter_registration_hook</span><span class="p">(</span><span class="n">_place_parameter_on_meta</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">stop_placing_parameters_on_meta</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Turn off ``low_memory``'s ``meta`` parameter-registration hook in the current context."""</span>
+    <span class="n">_meta_parameter_context</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="kc">None</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_warn_if_loaded_via_from_pretrained</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Warn when a pre-loaded model passed to ``map_weights`` was already loaded via ``from_pretrained``."""</span>
+    <span class="k">if</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"_weight_conversions"</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span>
+        <span class="nb">isinstance</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"name_or_path"</span><span class="p">,</span> <span class="kc">None</span><span class="p">),</span> <span class="nb">str</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="nb">bool</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"name_or_path"</span><span class="p">,</span> <span class="s2">""</span><span class="p">))</span>
+    <span class="p">):</span>
+        <span class="n">cls_name</span> <span class="o">=</span> <span class="nb">type</span><span class="p">(</span><span class="n">model</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span>
+        <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">cls_name</span><span class="si">}</span><span class="s2"> appears to have been loaded from a checkpoint (e.g. from_pretrained), which "</span>
+            <span class="s2">"already materialized all weights in memory before map_weights offloaded them. To avoid peak "</span>
+            <span class="s2">"weight memory during model initialization, pass stream_weights_from_disk=True to low_memory(...) and "</span>
+            <span class="sa">f</span><span class="s2">"construct the model from its config (e.g. </span><span class="si">{</span><span class="n">cls_name</span><span class="si">}</span><span class="s2">.from_config(config) or </span><span class="si">{</span><span class="n">cls_name</span><span class="si">}</span><span class="s2">(config)) "</span>
+            <span class="s2">"before calling low_mem.map_weights(model)."</span>
+        <span class="p">)</span>
 
 
 <div class="viewcode-block" id="low_memory">
 <a class="viewcode-back" href="../../../py_api/dynamo.html#torch_tensorrt.dynamo.low_memory">[docs]</a>
 <span class="k">class</span><span class="w"> </span><span class="nc">low_memory</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Build a model from its weights file without loading it, with the compile settings that keep its</span>
-<span class="sd">    compilation small.</span>
+<span class="w">    </span><span class="sd">"""Compile a model with low memory, streaming weights from a checkpoint without loading them into RAM.</span>
 
-<span class="sd">    Entering the block builds the model on ``meta``, so it allocates no weights, maps its weights from the</span>
-<span class="sd">    safetensors file ``weights`` with ``map_weights``, and returns this object, whose ``model`` is the</span>
-<span class="sd">    model, on the CPU. Every tensor the model reads must be in the file (``save_weights_for_mapping``</span>
-<span class="sd">    writes them all, non-persistent buffers included): a missing parameter or persistent buffer raises, and</span>
-<span class="sd">    a buffer left on ``meta`` is named in a warning. Export the model with CPU inputs and compile it</span>
-<span class="sd">    with ``torch_tensorrt.dynamo.compile``, passing ``compile_settings``; each weight's pages are read while</span>
-<span class="sd">    its engine is built and dropped once its last engine is built. (``torch_tensorrt.compile(model,</span>
-<span class="sd">    inputs=...)`` traces with the inputs on the GPU, which a CPU model can't take.)::</span>
+<span class="sd">    To avoid allocating weights during both model initialization and compilation, pass ``stream_weights_from_disk=True``</span>
+<span class="sd">    and **construct the model from its config** (e.g. ``AutoModelForCausalLM.from_config(config)`` or</span>
+<span class="sd">    ``MyModel(config)`` — **do not** use ``from_pretrained``, which loads the full checkpoint into memory</span>
+<span class="sd">    first). Entering the block places newly registered ``nn.Parameter`` tensors on ``meta`` while keeping</span>
+<span class="sd">    buffers real (such as rotary frequencies computed in ``__init__``). When</span>
+<span class="sd">    ``existing_weights_file_for_mapping`` is omitted, :meth:`map_weights` streams the checkpoint in 64 MiB</span>
+<span class="sd">    chunks into a temporary memory-mapped cache file::</span>
 
-<span class="sd">        with torch_tensorrt.dynamo.low_memory(lambda: MyModel(config), "weights.safetensors") as low_mem:</span>
-<span class="sd">            exported = torch.export.export(low_mem.model, (example,))</span>
+<span class="sd">        config = AutoConfig.from_pretrained("meta-llama/Llama-3.2-1B")</span>
+<span class="sd">        with torch_tensorrt.dynamo.low_memory(stream_weights_from_disk=True) as low_mem:</span>
+<span class="sd">            model = AutoModelForCausalLM.from_config(config, dtype=torch.bfloat16).eval()</span>
+<span class="sd">            low_mem.map_weights(model)  # reads checkpoint from model.config._name_or_path</span>
+<span class="sd">            exported = torch.export.export(model, (example,))</span>
 <span class="sd">            trt_model = torch_tensorrt.dynamo.compile(</span>
 <span class="sd">                exported, inputs=[example.cuda()], **low_mem.compile_settings</span>
 <span class="sd">            )</span>
 
-<span class="sd">    The keyword arguments are the ``torch_tensorrt.dynamo.compile`` settings that lower memory during</span>
-<span class="sd">    compilation. ``compile_settings`` holds the ones given, with ``offload_module_to_cpu`` and</span>
-<span class="sd">    ``enable_resource_partitioning`` on unless set; a setting left at ``None`` otherwise isn't in it, so</span>
-<span class="sd">    ``compile``'s default applies. The settings apply only to the calls they're passed to.</span>
+<span class="sd">    When the model's config does not record its source, or its checkpoint uses different tensor names, pass</span>
+<span class="sd">    ``checkpoint`` (a safetensors file, sharded ``model.safetensors.index.json``, local folder, or Hugging</span>
+<span class="sd">    Face Hub repo id) and optional ``checkpoint_key`` to :meth:`map_weights`::</span>
 
-<span class="sd">    On leaving, the pages of the model's mapped parameters are dropped, also on an exception, unless</span>
-<span class="sd">    ``release_weights_after_build=False``; buffers, which the model may update, keep theirs. The file</span>
-<span class="sd">    stays mapped: the model still reads it, so keep it in place, unchanged, while the model is in use. A</span>
-<span class="sd">    write to a mapped weight survives on Linux 5.4 and later; older kernels discard it when its pages are</span>
-<span class="sd">    dropped.</span>
+<span class="sd">        with torch_tensorrt.dynamo.low_memory(stream_weights_from_disk=True) as low_mem:</span>
+<span class="sd">            policy = PI05Policy(config).eval()</span>
+<span class="sd">            low_mem.map_weights(</span>
+<span class="sd">                policy, "lerobot/pi05_base", checkpoint_key=pi05_checkpoint_key</span>
+<span class="sd">            )</span>
+<span class="sd">            ...</span>
+
+<span class="sd">    By default (``stream_weights_from_disk=False``), entering the block leaves model construction untouched so</span>
+<span class="sd">    ``low_memory()`` can be used purely for ``low_mem.compile_settings`` without :meth:`map_weights`::</span>
+
+<span class="sd">        with torch_tensorrt.dynamo.low_memory() as low_mem:</span>
+<span class="sd">            trt_model = torch_tensorrt.dynamo.compile(</span>
+<span class="sd">                exported, inputs=[example.cuda()], **low_mem.compile_settings</span>
+<span class="sd">            )</span>
+
+<span class="sd">    :meth:`map_weights` can also offload an already-allocated model to a temporary file when neither</span>
+<span class="sd">    ``checkpoint`` nor ``existing_weights_file_for_mapping`` is passed, freeing its tensors before</span>
+<span class="sd">    compilation. Loading via ``from_pretrained`` still pays full model memory during initialization and</span>
+<span class="sd">    logs a warning recommending ``from_config`` with ``stream_weights_from_disk=True``.</span>
+<span class="sd">    Anything outside a loaded model that still holds its tensors (an autograd graph, ``state_dict`` copy,</span>
+<span class="sd">    or optimizer) keeps them in memory, and a warning says how much, from 1 MiB.</span>
+
+<span class="sd">    Pass ``existing_weights_file_for_mapping`` to reuse an existing memory-mappable safetensors weights</span>
+<span class="sd">    file and save disk space by avoiding a temporary copy. Keep the supplied file in place and unchanged</span>
+<span class="sd">    while any tensor uses it; Torch-TensorRT never deletes it.</span>
+
+<span class="sd">    A temporary file is deleted once the model's weights no longer use it, or when Python exits. Its directory must</span>
+<span class="sd">    be on a disk, not a RAM-backed tmpfs, where the file would take the memory this frees: set ``TMPDIR``</span>
+<span class="sd">    to choose it. Files left by killed processes are deleted the next time a temporary file is created.</span>
+<span class="sd">    On Windows, :meth:`map_weights` requires ``existing_weights_file_for_mapping`` because Windows can't</span>
+<span class="sd">    delete a memory-mapped file.</span>
 
 <span class="sd">    Args:</span>
-<span class="sd">        model_fn: builds the model, without moving it to a device.</span>
-<span class="sd">        weights: the safetensors file to map, in the model's names, dtypes and shapes</span>
-<span class="sd">            (``save_weights_for_mapping`` writes one, non-persistent buffers included).</span>
-<span class="sd">        offload_module_to_cpu: move the model's weights to the CPU before the engines are built, so</span>
-<span class="sd">            peak GPU memory drops to about the engines' size while the CPU holds the weights, and move</span>
-<span class="sd">            the weights of the parts that run in PyTorch to the GPU afterwards. On by default: the mapped</span>
-<span class="sd">            weights are on the CPU already, and a PyTorch part that reads one needs it on the GPU.</span>
-<span class="sd">        enable_resource_partitioning: split TensorRT subgraphs into engines small enough to build</span>
-<span class="sd">            within ``cpu_memory_budget``. On by default; without a budget, engines are sized to the</span>
-<span class="sd">            system's available memory, so a model that fits isn't split.</span>
-<span class="sd">        cpu_memory_budget: the host memory, in bytes, the compiling process may use, counting what it</span>
-<span class="sd">            already uses. Read only with ``enable_resource_partitioning=True``; without a budget, the</span>
-<span class="sd">            partitioner sizes engines to the system's available memory.</span>
-<span class="sd">        release_weights_after_build: ``True`` also frees weights that aren't mapped, which the source</span>
-<span class="sd">            model then can't use; ``False`` releases nothing, and leaving the block then keeps the</span>
-<span class="sd">            pages too. ``compile``'s default drops only mapped weights' pages, once their last engine</span>
-<span class="sd">            is built.</span>
+<span class="sd">        stream_weights_from_disk: build the model without allocating its weights, so that they come only</span>
+<span class="sd">            from the file :meth:`map_weights` maps. Parameters created inside the block go on ``meta``</span>
+<span class="sd">            (buffers stay real) until :meth:`map_weights` or compilation runs. ``False`` by default;</span>
+<span class="sd">            pass ``True`` when constructing the model from its config.</span>
+<span class="sd">        offload_module_to_cpu: move the model's weights to the CPU before the engines are built, and move</span>
+<span class="sd">            the weights of PyTorch fallback partitions to the GPU afterwards. On by default, and always on</span>
+<span class="sd">            with ``stream_weights_from_disk=True``, which ignores ``False`` with a warning: mapped weights are</span>
+<span class="sd">            CPU tensors, so a fallback partition runs on the GPU only once this moves its weights there.</span>
+<span class="sd">        enable_resource_partitioning: split TensorRT subgraphs into engines small enough to build within</span>
+<span class="sd">            ``cpu_memory_budget``. On by default.</span>
+<span class="sd">        cpu_memory_budget: host memory budget in bytes for resource partitioning.</span>
+<span class="sd">        max_partition_size: weight bytes per TensorRT engine, which gives the same split on every run</span>
+<span class="sd">            instead of one derived from free memory. Set it or ``cpu_memory_budget``, not both.</span>
+<span class="sd">        release_weights_after_build: what to free once the last engine that reads a weight is built.</span>
+<span class="sd">            ``None`` (default) frees only weights mapped by :meth:`map_weights`, by dropping their pages;</span>
+<span class="sd">            the file gives them back if the weight is used again. ``True`` also frees unmapped weights, so</span>
+<span class="sd">            the model can't use those afterwards; when every weight the engines read comes from</span>
+<span class="sd">            :meth:`map_weights`, it frees nothing more. ``False`` frees nothing, and keeps the mapped pages</span>
+<span class="sd">            resident when the block exits, where ``None`` and ``True`` drop them.</span>
 
 <span class="sd">    Attributes:</span>
-<span class="sd">        model: the model, its weights mapped; ``None`` until the block is entered.</span>
+<span class="sd">        model: the last model passed to :meth:`map_weights`; ``None`` until :meth:`map_weights` runs.</span>
+<span class="sd">        weights_file: the supplied or temporary file holding ``model``'s mapped weights; ``None`` until</span>
+<span class="sd">            :meth:`map_weights` runs, or when nothing was mapped.</span>
 <span class="sd">        compile_settings: the settings to pass to ``torch_tensorrt.dynamo.compile``.</span>
-<span class="sd">        report: what ``map_weights`` did (bytes mapped, names missing); ``None`` until the block is</span>
-<span class="sd">            entered.</span>
+<span class="sd">        report: what :meth:`map_weights` did (bytes mapped); ``None`` until :meth:`map_weights` runs.</span>
 <span class="sd">    """</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span>
-        <span class="n">model_fn</span><span class="p">:</span> <span class="n">Callable</span><span class="p">[[],</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">],</span>
-        <span class="n">weights</span><span class="p">:</span> <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="s2">"os.PathLike[str]"</span><span class="p">],</span>
         <span class="o">*</span><span class="p">,</span>
+        <span class="n">stream_weights_from_disk</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
         <span class="n">offload_module_to_cpu</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">bool</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">enable_resource_partitioning</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">bool</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">cpu_memory_budget</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">max_partition_size</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">release_weights_after_build</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">bool</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">offload</span> <span class="o">=</span> <span class="kc">True</span> <span class="k">if</span> <span class="n">offload_module_to_cpu</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="nb">bool</span><span class="p">(</span><span class="n">offload_module_to_cpu</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">stream_weights_from_disk</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">offload</span><span class="p">:</span>
+            <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+                <span class="s2">"low_memory(stream_weights_from_disk=True) keeps offload_module_to_cpu on: map_weights maps the "</span>
+                <span class="s2">"weights as CPU tensors, and offload_module_to_cpu is what moves the weights of the parts that "</span>
+                <span class="s2">"run in PyTorch to the GPU once the engines are built. Without it those parts keep CPU weights, "</span>
+                <span class="s2">"and calling the compiled model with GPU inputs fails with a device mismatch."</span>
+            <span class="p">)</span>
+            <span class="n">offload</span> <span class="o">=</span> <span class="kc">True</span>
         <span class="n">settings</span> <span class="o">=</span> <span class="p">{</span>
-            <span class="s2">"offload_module_to_cpu"</span><span class="p">:</span> <span class="p">(</span>
-                <span class="kc">True</span> <span class="k">if</span> <span class="n">offload_module_to_cpu</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">offload_module_to_cpu</span>
-            <span class="p">),</span>
+            <span class="s2">"offload_module_to_cpu"</span><span class="p">:</span> <span class="n">offload</span><span class="p">,</span>
             <span class="s2">"enable_resource_partitioning"</span><span class="p">:</span> <span class="p">(</span>
                 <span class="kc">True</span>
                 <span class="k">if</span> <span class="n">enable_resource_partitioning</span> <span class="ow">is</span> <span class="kc">None</span>
                 <span class="k">else</span> <span class="n">enable_resource_partitioning</span>
             <span class="p">),</span>
             <span class="s2">"cpu_memory_budget"</span><span class="p">:</span> <span class="n">cpu_memory_budget</span><span class="p">,</span>
+            <span class="s2">"max_partition_size"</span><span class="p">:</span> <span class="n">max_partition_size</span><span class="p">,</span>
             <span class="s2">"release_weights_after_build"</span><span class="p">:</span> <span class="p">(</span>
                 <span class="kc">None</span>
                 <span class="k">if</span> <span class="n">release_weights_after_build</span> <span class="ow">is</span> <span class="kc">None</span>
                 <span class="k">else</span> <span class="nb">bool</span><span class="p">(</span><span class="n">release_weights_after_build</span><span class="p">)</span>
             <span class="p">),</span>
         <span class="p">}</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_model_fn</span> <span class="o">=</span> <span class="n">model_fn</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_weights</span> <span class="o">=</span> <span class="n">weights</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_stream_weights_from_disk</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">stream_weights_from_disk</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_mapped_models</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">compile_settings</span><span class="p">:</span> <span class="n">Mapping</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="n">MappingProxyType</span><span class="p">(</span>
             <span class="p">{</span><span class="n">k</span><span class="p">:</span> <span class="n">v</span> <span class="k">for</span> <span class="n">k</span><span class="p">,</span> <span class="n">v</span> <span class="ow">in</span> <span class="n">settings</span><span class="o">.</span><span class="n">items</span><span class="p">()</span> <span class="k">if</span> <span class="n">v</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">}</span>
         <span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">weights_file</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Path</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">report</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">MappedWeights</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__enter__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"low_memory"</span><span class="p">:</span>
-        <span class="k">with</span> <span class="n">torch</span><span class="o">.</span><span class="n">device</span><span class="p">(</span><span class="s2">"meta"</span><span class="p">):</span>
-            <span class="n">model</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_model_fn</span><span class="p">()</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">report</span> <span class="o">=</span> <span class="n">map_weights</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_weights</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">model</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stream_weights_from_disk</span><span class="p">:</span>
+            <span class="n">_meta_parameter_context</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="n">_MetaParameterContext</span><span class="p">())</span>
         <span class="k">return</span> <span class="bp">self</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">map_weights</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">model</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">,</span>
+        <span class="n">checkpoint</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="s2">"os.PathLike[str]"</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="o">*</span><span class="p">,</span>
+        <span class="n">checkpoint_key</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">[[</span><span class="nb">str</span><span class="p">],</span> <span class="nb">str</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+        <span class="n">existing_weights_file_for_mapping</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span>
+            <span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="s2">"os.PathLike[str]"</span><span class="p">]</span>
+        <span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">MappedWeights</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Map ``model``'s weights from a file and turn ``meta`` parameter creation off for compilation.</span>
+
+<span class="sd">        If ``existing_weights_file_for_mapping`` is omitted, save the weights from ``checkpoint`` or from</span>
+<span class="sd">        ``model`` itself to a temporary file in Torch-TensorRT's cache directory, then map it.</span>
+<span class="sd">        Torch-TensorRT deletes that file when it is no longer mapped or Python exits.</span>
+
+<span class="sd">        Args:</span>
+<span class="sd">            model: the ``nn.Module`` whose parameters and buffers should be mapped.</span>
+<span class="sd">            checkpoint: optional safetensors file, sharded ``model.safetensors.index.json``, folder holding</span>
+<span class="sd">                one of them, or Hugging Face Hub repo id. If omitted for a ``meta`` model, uses</span>
+<span class="sd">                ``model.config._name_or_path`` when present.</span>
+<span class="sd">            checkpoint_key: maps a model tensor's name to the checkpoint's name when they differ; the name</span>
+<span class="sd">                itself by default.</span>
+<span class="sd">            existing_weights_file_for_mapping: reuse a memory-mappable safetensors weights file to</span>
+<span class="sd">                save disk space. An invalid layout, missing parameter, missing persistent or ``meta``</span>
+<span class="sd">                buffer, or mismatched shape or dtype raises before any tensors are rebound. This checks</span>
+<span class="sd">                the header, not the tensor values. Mutually exclusive with ``checkpoint`` and</span>
+<span class="sd">                ``checkpoint_key``. The caller must keep the file in place and unchanged while any</span>
+<span class="sd">                tensor uses it.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"map_weights takes an nn.Module, not </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">model</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
+        <span class="n">stop_placing_parameters_on_meta</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">existing_weights_file_for_mapping</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="p">(</span>
+            <span class="n">checkpoint</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">checkpoint_key</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+        <span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"existing_weights_file_for_mapping cannot be combined with checkpoint or checkpoint_key"</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="n">existing_weights_file_for_mapping</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">platform</span><span class="o">.</span><span class="n">system</span><span class="p">()</span> <span class="o">==</span> <span class="s2">"Windows"</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">NotImplementedError</span><span class="p">(</span>
+                <span class="s2">"low_memory.map_weights requires existing_weights_file_for_mapping on Windows because "</span>
+                <span class="s2">"Windows can't delete a memory-mapped temporary file."</span>
+            <span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">existing_weights_file_for_mapping</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">existing_weights_file_for_mapping</span><span class="p">)</span><span class="o">.</span><span class="n">absolute</span><span class="p">()</span>
+            <span class="n">report</span> <span class="o">=</span> <span class="n">_map_weights</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">require_materialized</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="n">loaded</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">StorageWeakRef</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">tensors</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span>
+                <span class="n">itertools</span><span class="o">.</span><span class="n">chain</span><span class="p">(</span><span class="n">model</span><span class="o">.</span><span class="n">named_parameters</span><span class="p">(),</span> <span class="n">model</span><span class="o">.</span><span class="n">named_buffers</span><span class="p">())</span>
+            <span class="p">)</span>
+            <span class="n">on_meta</span> <span class="o">=</span> <span class="p">[</span><span class="n">name</span> <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">tensor</span> <span class="ow">in</span> <span class="n">tensors</span> <span class="k">if</span> <span class="n">tensor</span><span class="o">.</span><span class="n">is_meta</span><span class="p">]</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">on_meta</span><span class="p">:</span>
+                <span class="n">_warn_if_loaded_via_from_pretrained</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+            <span class="n">effective_checkpoint</span> <span class="o">=</span> <span class="n">checkpoint</span>
+            <span class="k">if</span> <span class="n">effective_checkpoint</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">on_meta</span><span class="p">:</span>
+                <span class="n">effective_checkpoint</span> <span class="o">=</span> <span class="n">_get_checkpoint_from_model_config</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">checkpoint_key</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">effective_checkpoint</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="s2">"checkpoint_key names the checkpoint's tensors; pass checkpoint= too"</span>
+                <span class="p">)</span>
+
+            <span class="n">source</span> <span class="o">=</span> <span class="kc">None</span>
+            <span class="k">if</span> <span class="n">effective_checkpoint</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">source</span> <span class="o">=</span> <span class="n">checkpoint_source</span><span class="p">(</span><span class="n">effective_checkpoint</span><span class="p">,</span> <span class="n">checkpoint_key</span><span class="p">)</span>
+            <span class="k">elif</span> <span class="n">on_meta</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">on_meta</span><span class="p">)</span><span class="si">}</span><span class="s2"> of the model's tensors are on the meta device, with no values: "</span>
+                    <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">on_meta</span><span class="p">[:</span><span class="mi">8</span><span class="p">]</span><span class="si">}</span><span class="s2">. Pass the checkpoint path or Hub repo id (checkpoint=) to "</span>
+                    <span class="s2">"low_mem.map_weights(...), pass existing_weights_file_for_mapping, or build from a "</span>
+                    <span class="s2">"Hugging Face config loaded with AutoConfig.from_pretrained(...) via AutoModel.from_config(config)."</span>
+                <span class="p">)</span>
+
+            <span class="n">loaded</span> <span class="o">=</span> <span class="n">_weak_refs_to_storages</span><span class="p">(</span><span class="n">tensor</span> <span class="k">for</span> <span class="n">_</span><span class="p">,</span> <span class="n">tensor</span> <span class="ow">in</span> <span class="n">tensors</span><span class="p">)</span>
+            <span class="n">path</span> <span class="o">=</span> <span class="n">_new_weights_file_path</span><span class="p">()</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">save_weights_for_mapping</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">path</span><span class="p">,</span> <span class="n">source</span><span class="o">=</span><span class="n">source</span><span class="p">)</span>
+            <span class="k">except</span> <span class="ne">OSError</span> <span class="k">as</span> <span class="n">e</span><span class="p">:</span>
+                <span class="c1"># Reading the checkpoint can fail too; only a full disk is TMPDIR's.</span>
+                <span class="k">if</span> <span class="n">e</span><span class="o">.</span><span class="n">errno</span> <span class="ow">not</span> <span class="ow">in</span> <span class="p">(</span><span class="n">errno</span><span class="o">.</span><span class="n">ENOSPC</span><span class="p">,</span> <span class="n">errno</span><span class="o">.</span><span class="n">EDQUOT</span><span class="p">,</span> <span class="n">errno</span><span class="o">.</span><span class="n">EFBIG</span><span class="p">):</span>
+                    <span class="k">raise</span>
+                <span class="k">raise</span> <span class="ne">OSError</span><span class="p">(</span>
+                    <span class="n">e</span><span class="o">.</span><span class="n">errno</span><span class="p">,</span>
+                    <span class="sa">f</span><span class="s2">"Could not write the model's weights to </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="n">e</span><span class="o">.</span><span class="n">strerror</span><span class="si">}</span><span class="s2">). low_memory keeps them in a "</span>
+                    <span class="s2">"file while the model uses them; set TMPDIR to a disk with room for them."</span><span class="p">,</span>
+                <span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="nn">e</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">report</span> <span class="o">=</span> <span class="n">map_weights</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">path</span><span class="p">)</span>
+            <span class="k">except</span> <span class="ne">BaseException</span><span class="p">:</span>
+                <span class="n">path</span><span class="o">.</span><span class="n">unlink</span><span class="p">(</span><span class="n">missing_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+                <span class="k">raise</span>
+            <span class="k">if</span> <span class="n">report</span><span class="o">.</span><span class="n">mapped_bytes</span><span class="p">:</span>
+                <span class="n">delete_file_when_unmapped</span><span class="p">(</span><span class="n">path</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>  <span class="c1"># nothing views a file with no weights, so its mapping is already gone</span>
+                <span class="n">path</span><span class="o">.</span><span class="n">unlink</span><span class="p">(</span><span class="n">missing_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="n">release_host_and_device_memory</span><span class="p">()</span>
+        <span class="n">held</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">nbytes</span> <span class="k">for</span> <span class="n">ref</span><span class="p">,</span> <span class="n">nbytes</span> <span class="ow">in</span> <span class="n">loaded</span><span class="o">.</span><span class="n">values</span><span class="p">()</span> <span class="k">if</span> <span class="ow">not</span> <span class="n">ref</span><span class="o">.</span><span class="n">expired</span><span class="p">())</span>
+        <span class="c1"># A view keeps the tensor it views, so an expanded buffer, such as SigLIP's position ids, keeps a</span>
+        <span class="c1"># few bytes of its own.</span>
+        <span class="k">if</span> <span class="n">held</span> <span class="o">&gt;=</span> <span class="mi">2</span><span class="o">**</span><span class="mi">20</span><span class="p">:</span>
+            <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">held</span><span class="w"> </span><span class="o">/</span><span class="w"> </span><span class="mi">2</span><span class="o">**</span><span class="mi">20</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> MiB of the model's loaded weights are still in memory: something "</span>
+                <span class="s2">"outside the model holds them, such as the autograd graph of a forward pass run with "</span>
+                <span class="s2">"gradients, a state_dict copy or an optimizer. Drop it to free them."</span>
+            <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="o">=</span> <span class="n">model</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">weights_file</span> <span class="o">=</span> <span class="n">path</span> <span class="k">if</span> <span class="n">report</span><span class="o">.</span><span class="n">mapped_bytes</span> <span class="k">else</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">report</span> <span class="o">=</span> <span class="n">report</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_mapped_models</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">report</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span>
@@ -597,13 +855,73 @@ document.write(`
         <span class="n">exc</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="ne">BaseException</span><span class="p">],</span>
         <span class="n">tb</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">TracebackType</span><span class="p">],</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="k">if</span> <span class="p">(</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">model</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
-            <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">compile_settings</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"release_weights_after_build"</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">False</span>
-        <span class="p">):</span>
-            <span class="k">for</span> <span class="n">storage</span> <span class="ow">in</span> <span class="n">parameter_storages</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">model</span><span class="p">)</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
-                <span class="n">release_mapped_storage</span><span class="p">(</span><span class="n">storage</span><span class="p">)</span></div>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stream_weights_from_disk</span><span class="p">:</span>
+            <span class="n">stop_placing_parameters_on_meta</span><span class="p">()</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">compile_settings</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"release_weights_after_build"</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">False</span><span class="p">:</span>
+            <span class="k">for</span> <span class="n">mapped_model</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_mapped_models</span><span class="p">:</span>
+                <span class="k">for</span> <span class="n">storage</span> <span class="ow">in</span> <span class="n">parameter_storages</span><span class="p">(</span><span class="n">mapped_model</span><span class="p">)</span><span class="o">.</span><span class="n">values</span><span class="p">():</span>
+                    <span class="n">release_mapped_storage</span><span class="p">(</span><span class="n">storage</span><span class="p">)</span></div>
 
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_get_checkpoint_from_model_config</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""The checkpoint path or Hub repo id recorded by Hugging Face on ``model.config``, if any."""</span>
+    <span class="n">config</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"config"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">candidate</span> <span class="ow">in</span> <span class="p">(</span>
+        <span class="nb">getattr</span><span class="p">(</span><span class="n">config</span><span class="p">,</span> <span class="s2">"_name_or_path"</span><span class="p">,</span> <span class="kc">None</span><span class="p">),</span>
+        <span class="nb">getattr</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="s2">"name_or_path"</span><span class="p">,</span> <span class="kc">None</span><span class="p">),</span>
+    <span class="p">):</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">candidate</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">and</span> <span class="n">candidate</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">candidate</span>
+    <span class="k">return</span> <span class="kc">None</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_weak_refs_to_storages</span><span class="p">(</span>
+    <span class="n">tensors</span><span class="p">:</span> <span class="n">Iterable</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">],</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">StorageWeakRef</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]:</span>
+<span class="w">    </span><span class="sd">"""A weak reference to each distinct storage of ``tensors``, with its size, keyed by its address."""</span>
+    <span class="n">found</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">StorageWeakRef</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">tensor</span> <span class="ow">in</span> <span class="n">tensors</span><span class="p">:</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="n">tensor</span><span class="o">.</span><span class="n">is_meta</span>
+            <span class="ow">or</span> <span class="n">tensor</span><span class="o">.</span><span class="n">layout</span> <span class="o">!=</span> <span class="n">torch</span><span class="o">.</span><span class="n">strided</span>
+            <span class="ow">or</span> <span class="n">is_traceable_wrapper_subclass</span><span class="p">(</span><span class="n">tensor</span><span class="p">)</span>
+        <span class="p">):</span>
+            <span class="k">continue</span>
+        <span class="n">storage</span> <span class="o">=</span> <span class="n">tensor</span><span class="o">.</span><span class="n">untyped_storage</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">storage</span><span class="o">.</span><span class="n">nbytes</span><span class="p">()</span> <span class="ow">and</span> <span class="n">storage</span><span class="o">.</span><span class="n">data_ptr</span><span class="p">()</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">found</span><span class="p">:</span>
+            <span class="n">found</span><span class="p">[</span><span class="n">storage</span><span class="o">.</span><span class="n">data_ptr</span><span class="p">()]</span> <span class="o">=</span> <span class="p">(</span><span class="n">StorageWeakRef</span><span class="p">(</span><span class="n">storage</span><span class="p">),</span> <span class="n">storage</span><span class="o">.</span><span class="n">nbytes</span><span class="p">())</span>
+    <span class="k">return</span> <span class="n">found</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_new_weights_file_path</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">Path</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""A new path in the cache directory for a weights file, named after this process."""</span>
+    <span class="c1"># Not the engine cache's directory: its eviction removes whatever it finds there.</span>
+    <span class="n">directory</span><span class="p">:</span> <span class="n">Path</span> <span class="o">=</span> <span class="n">_cache_root</span><span class="p">()</span> <span class="o">/</span> <span class="s2">"offloaded_weights"</span>
+    <span class="n">directory</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">_remove_files_of_dead_processes</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">directory</span> <span class="o">/</span> <span class="sa">f</span><span class="s2">"weights_</span><span class="si">{</span><span class="n">os</span><span class="o">.</span><span class="n">getpid</span><span class="p">()</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">os</span><span class="o">.</span><span class="n">urandom</span><span class="p">(</span><span class="mi">8</span><span class="p">)</span><span class="o">.</span><span class="n">hex</span><span class="p">()</span><span class="si">}</span><span class="s2">.safetensors"</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_remove_files_of_dead_processes</span><span class="p">(</span><span class="n">directory</span><span class="p">:</span> <span class="n">Path</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Delete the weights files, whole or partly written, of processes that no longer run. A killed process</span>
+<span class="sd">    can't delete its file, and each is as large as a model."""</span>
+    <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="n">directory</span><span class="o">.</span><span class="n">glob</span><span class="p">(</span><span class="s2">"weights_*"</span><span class="p">):</span>
+        <span class="n">pid</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">name</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"_"</span><span class="p">)[</span><span class="mi">1</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">pid</span><span class="o">.</span><span class="n">isdigit</span><span class="p">()</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">_is_running</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">pid</span><span class="p">)):</span>
+            <span class="k">with</span> <span class="n">contextlib</span><span class="o">.</span><span class="n">suppress</span><span class="p">(</span><span class="ne">FileNotFoundError</span><span class="p">):</span>
+                <span class="n">path</span><span class="o">.</span><span class="n">unlink</span><span class="p">()</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Deleted </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">, left behind by process </span><span class="si">{</span><span class="n">pid</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_is_running</span><span class="p">(</span><span class="n">pid</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">os</span><span class="o">.</span><span class="n">kill</span><span class="p">(</span><span class="n">pid</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>  <span class="c1"># signal 0 only checks that the process exists</span>
+    <span class="k">except</span> <span class="ne">ProcessLookupError</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">False</span>
+    <span class="k">except</span> <span class="ne">PermissionError</span><span class="p">:</span>  <span class="c1"># it exists, as another user's</span>
+        <span class="k">return</span> <span class="kc">True</span>
+    <span class="k">return</span> <span class="kc">True</span>
 </pre></div>
 
                 </article>
