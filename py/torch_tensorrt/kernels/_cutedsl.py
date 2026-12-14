@@ -370,8 +370,8 @@ class _PtxCache(ArtifactCache[str]):
     namespace = "cutedsl-ptx"
     version = 1
 
-    def encode(self, ptx: str) -> bytes:
-        return ptx.encode("utf-8")
+    def encode(self, value: str) -> bytes:
+        return value.encode("utf-8")
 
     def decode(self, blob: bytes) -> str:
         return blob.decode("utf-8")
