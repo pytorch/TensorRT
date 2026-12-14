@@ -610,8 +610,8 @@ class LoweringCache(ArtifactCache[LoweringCacheEntry]):
         )
         return digest
 
-    def encode(self, entry: LoweringCacheEntry) -> bytes:
-        payload = _serialize_entry(entry)
+    def encode(self, value: LoweringCacheEntry) -> bytes:
+        payload = _serialize_entry(value)
         buffer = io.BytesIO()
         with torch.utils._python_dispatch._disable_current_modes():
             torch.save(payload, buffer)
