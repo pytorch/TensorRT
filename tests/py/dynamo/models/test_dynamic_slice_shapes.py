@@ -54,7 +54,14 @@ def test_dynamic_table_slice_before_attention(prefix_value):
     )
     for length in (2, 5, 20, 28):
         args = inputs(length)
-        torch.testing.assert_close(compiled(*args), model(*args), rtol=1e-4, atol=1e-5)
+        # RTX can use TF32 despite disable_tf32=True. Allow its rounding in
+        # both attention layers without changing the standard FP32 check.
+        rtol, atol = (
+            (2e-3, 2e-4)
+            if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx
+            else (1e-4, 1e-5)
+        )
+        torch.testing.assert_close(compiled(*args), model(*args), rtol=rtol, atol=atol)
 
 
 @pytest.mark.parametrize("dynamic_batch", [False, True])

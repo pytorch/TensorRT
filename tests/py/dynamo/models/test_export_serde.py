@@ -819,6 +819,11 @@ class _FoldedArgsModule(torch.nn.Module):
     def __init__(self):
         super().__init__()
         self.linear = torch.nn.Linear(8, 8)
+        # This fixture tests folded arguments and serialization. Dyadic weights
+        # keep its small matmul exact with either FP32 or TF32 multiplication.
+        with torch.no_grad():
+            self.linear.weight.copy_(torch.eye(8) + torch.eye(8).flip(1) / 2)
+            self.linear.bias.copy_(torch.arange(-4, 4) / 8)
 
     def forward(self, x, scale: float = 1.0, mask=None, use_relu: bool = False):
         out = self.linear(x)
@@ -847,7 +852,7 @@ def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir):
     """
     trt_ep_path = os.path.join(tmpdir, "trt.ep")
     model = _FoldedArgsModule().eval().cuda()
-    x = torch.randn(4, 8, device="cuda")
+    x = torch.arange(-16, 16, device="cuda", dtype=torch.float32).reshape(4, 8) / 8
     dynamic_shapes = None
     if dynamic:
         dynamic_shapes = {"x": {0: torch.export.Dim("batch", min=1, max=8)}}
@@ -862,19 +867,26 @@ def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir):
         reuse_cached_engines=False,
     )
 
+    batch = 2 if dynamic else 4
+    test_x = (
+        torch.arange(-4 * batch, 4 * batch, device="cuda", dtype=torch.float32)
+        .reshape(batch, 8)
+        .flip(1)
+        / 8
+    )
+    before_save = trt_gm(test_x, **kwargs)
+    before_save = (
+        before_save[0] if isinstance(before_save, (tuple, list)) else before_save
+    ).clone()
     torchtrt.save(trt_gm, trt_ep_path, retrace=False)
     loaded = torchtrt.load(trt_ep_path)
 
     _assert_user_inputs_match_export(loaded, ep)
 
-    test_x = torch.randn(2 if dynamic else 4, 8, device="cuda")
     out = loaded.module()(test_x, **kwargs)
     out = out[0] if isinstance(out, (tuple, list)) else out
-    cos_sim = cosine_similarity(model(test_x, **kwargs), out)
-    assertions.assertTrue(
-        cos_sim > COSINE_THRESHOLD,
-        msg=f"test_save_load_folded_non_tensor_inputs outputs don't match. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
-    )
+    torch.testing.assert_close(out, before_save, rtol=0, atol=0)
+    torch.testing.assert_close(out, model(test_x, **kwargs), rtol=0, atol=0)
 
     if "scale" in kwargs:
         with pytest.raises(Exception, match="scale"):
