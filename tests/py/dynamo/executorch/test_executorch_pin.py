@@ -640,9 +640,11 @@ _RELEASE_PIN = "1.6.0"
         # Nightly wheels pinning a development build: the nightly index carries all three.
         ("2.16.0.dev20261019+cu132", "cu132", False, "nightly", _DEVELOPMENT_PIN, True),
         ("2.16.0.dev20261019+cu134", "cu134", False, "nightly", _DEVELOPMENT_PIN, True),
+        ("2.16.0.dev20261019+cu135", "cu135", False, "nightly", _DEVELOPMENT_PIN, True),
         # A release candidate pinning an ExecuTorch release: the test index carries all three.
         ("2.16.0+cu132", "cu132", False, "test", _RELEASE_PIN, True),
         ("2.16.0+cu134", "cu134", False, "test", _RELEASE_PIN, True),
+        ("2.16.0+cu135", "cu135", False, "test", _RELEASE_PIN, True),
         # The pinned ExecuTorch is not on the wheel's index, so the companion cannot install.
         ("2.16.0+cu132", "cu132", False, "test", _DEVELOPMENT_PIN, False),
         ("2.16.0.dev20261019+cu132", "cu132", False, "nightly", _RELEASE_PIN, False),
@@ -695,6 +697,8 @@ def test_published_extras_require_the_companion_built_beside_them(
     [
         ("2.16.0.dev20261019+cu132", "cu132", False, ".dev20261019+cu132"),
         ("2.16.0.dev20261019+cu134", "cu134", False, ".dev20261019+cu134"),
+        ("2.16.0.dev20261019+cu135", "cu135", False, ".dev20261019+cu135"),
+        ("2.16.0+cu135", "cu135", False, "+cu135"),
         ("2.16.0+cu132", "cu132", False, "+cu132"),
         ("2.16.0+cu132", "cu132", True, ""),
     ],
