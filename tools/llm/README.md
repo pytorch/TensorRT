@@ -70,8 +70,8 @@ python run_vla.py --mode run --clip_id <clip uuid> --ref ref.pt           # Tens
 
 By default `--mode run` loads one engine group at a time, so peak GPU memory stays low; the engines are then
 reloaded on every call. Pass `--resident` to keep them loaded (~14 GB for FP8, ~28 GB for FP16). The script then
-runs a warmup call and a timed call, and only the timed `[trt:run]` line gives steady-state latency. Engine load
-time is reported apart from the stage timings.
+loads them up front, runs a warmup call and a timed call, and only the timed `[trt:run]` line gives steady-state
+latency. Without `--resident` the stage timings include loading that stage's engine.
 
 `--model` can also be a ModelOpt FP8 checkpoint directory (one with a `modelopt_state.pth`; needs `nvidia-modelopt`).
 The FP8 path needs two workarounds for TensorRT problems before TensorRT 11.6, described in `maybe_separate_sibling_input_scales` and `maybe_disable_attention_output_quantizers`.
@@ -656,7 +656,7 @@ one venv in a specific order: the PTQ step runs first with the recipe's PyTorch,
 Torch-TensorRT.
 
 Measured on an RTX 5090 (one clip, 6 trajectory samples, 17 generated tokens). The TensorRT runs use `--resident` and
-report the second, steady-state call; the first call also includes engine loading and context setup. All four runs
+report the second, steady-state call; the first call also includes context setup. All four runs
 generate the same reasoning text:
 
 | | minADE (m) | Latency | vision+prefill / decode / expert (ms) | Engines (load time) |

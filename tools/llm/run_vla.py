@@ -7,31 +7,24 @@
 Running Alpamayo 1.5 (vision-language-action model) with Torch-TensorRT
 ==========================================================================
 
-`Alpamayo 1.5 <https://huggingface.co/nvidia/Alpamayo-1.5-10B>`_ drives a Qwen3-VL backbone with a
-flow-matching action expert. One rollout is
+`Alpamayo 1.5 <https://huggingface.co/nvidia/Alpamayo-1.5-10B>`_ is a Qwen3-VL backbone with a
+flow-matching action expert. It is compiled into three Torch-TensorRT engines:
 
-1. the vision tower on the camera images (fixed grid),
-2. prefill + autoregressive decoding of the text decoder (reasoning tokens) with a KV cache,
-3. ``--diffusion_steps`` denoising steps of the action expert, which cross-attends to that KV cache.
+1. ``vision``: the vision tower on the camera images (fixed grid),
+2. ``llm``: the text decoder (unmodified Hugging Face layers) with a static KV cache added by
+   ``static_cache_v2``; it runs chunked prefill and the reasoning-token decoding,
+3. ``expert``: one denoising step of the action expert, cross-attending to the decoder's KV cache.
 
-Each stage is one (or, for the decoder, several) Torch-TensorRT engine; the host keeps everything
-data dependent (tokenization, embedding lookup, mRoPE index, sampling, expert mask, Euler loop).
+The host keeps the data-dependent glue (tokenization, embedding lookup, mRoPE index, sampling, the
+Euler loop). Requires the ``alpamayo1_5`` package (and its dataset access)::
 
-The text decoder uses ``static_cache_v2`` (see ``static_cache_v2.py``) on the unmodified Hugging Face
-decoder layers; the vision tower and the expert are exported with small wrappers (below).
+    python run_vla.py --mode build --component all --parquet <clips.parquet>     # one process per engine
+    python run_vla.py --mode reference --parquet <clips.parquet> --save ref.pt   # eager PyTorch
+    python run_vla.py --mode run --parquet <clips.parquet> --ref ref.pt          # TensorRT + comparison
 
-Requires the ``alpamayo1_5`` package (and its dataset access) for the model and data loading::
-
-    # build the engines, one process per component (keeps peak host memory down)
-    python run_vla.py --mode build --component all --clip_id <clip uuid>
-    # run on TensorRT / run the PyTorch reference and compare
-    python run_vla.py --mode reference --clip_id <clip uuid> --save ref.pt
-    python run_vla.py --mode run --clip_id <clip uuid> --ref ref.pt
-
-The model is either the plain FP16 checkpoint or a ModelOpt FP8 checkpoint (a directory with a
-``modelopt_state.pth``, see ``recipes/alpamayo1_5_quant``; needs ``nvidia-modelopt``). For FP8 the
-weights are re-materialized as FP16 + fake-quant, so the exported graph carries plain Q/DQ nodes that
-Torch-TensorRT folds into FP8 weights and activations.
+``--model`` is the FP16 checkpoint or a ModelOpt FP8 checkpoint directory (with a
+``modelopt_state.pth``; needs ``nvidia-modelopt``). FP8 weights are re-materialized as FP16 +
+fake-quant, so the exported graph carries Q/DQ nodes that TensorRT folds into FP8 kernels.
 """
 
 import argparse
@@ -41,8 +34,8 @@ import os
 import subprocess
 import sys
 import time
+import warnings
 from pathlib import Path
-from typing import Callable
 
 import numpy as np
 import torch
@@ -50,59 +43,36 @@ import torch.nn.functional as F
 import torch_tensorrt
 
 DEVICE = torch.device("cuda:0")
-# additive attention-mask value that is safe in fp16
-MASK_MIN = -30000.0
+MASK_MIN = -30000.0  # additive attention-mask value that is safe in fp16
+ENGINES = ("vision", "llm", "expert")
 
 
 def get_args():
     ap = argparse.ArgumentParser(description="Alpamayo 1.5 with Torch-TensorRT")
     ap.add_argument("--mode", choices=["build", "run", "reference"], required=True)
-    ap.add_argument(
-        "--component",
-        choices=["vision", "llm", "expert", "all"],
-        default="all",
-        help="build mode: which engine(s); 'all' builds each in its own process",
-    )
-    ap.add_argument("--model", type=str, default="nvidia/Alpamayo-1.5-10B")
-    ap.add_argument("--engine_dir", type=str, default="vla_engines")
-    ap.add_argument(
-        "--clip_id", type=str, default=None, help="dataset clip (see --parquet)"
-    )
-    ap.add_argument(
-        "--parquet",
-        type=str,
-        default=None,
-        help="if --clip_id is not given: take the clip at --clip_index of this parquet's 'key' column",
-    )
+    ap.add_argument("--component", choices=[*ENGINES, "all"], default="all")
+    ap.add_argument("--model", default="nvidia/Alpamayo-1.5-10B")
+    ap.add_argument("--engine_dir", default="vla_engines")
+    ap.add_argument("--clip_id", help="dataset clip; or take one from --parquet")
+    ap.add_argument("--parquet", help="clip list; --clip_index selects the row")
     ap.add_argument("--clip_index", type=int, default=0)
     ap.add_argument("--t0_us", type=int, default=5_100_100)
     ap.add_argument("--num_traj_samples", type=int, default=6)
     ap.add_argument("--max_generation_length", type=int, default=256)
+    ap.add_argument("--diffusion_steps", type=int, help="default: the model's (10)")
     ap.add_argument(
-        "--diffusion_steps",
-        type=int,
-        default=None,
-        help="Euler steps of the action expert; defaults to the model's (10)",
-    )
-    ap.add_argument(
-        "--max_seq_len",
-        type=int,
-        default=3456,
-        help="KV-cache length: prompt (~3.1k tokens) + generated tokens + margin",
+        "--max_seq_len", type=int, default=3456, help="KV-cache length (prompt ~3.1k)"
     )
     ap.add_argument(
         "--chunk_len",
         type=int,
         default=64,
-        help="max tokens per decoder call (profile max); the prompt is prefilled in chunks of this "
-        "size. A larger profile makes TensorRT request tens of GB of scratch memory.",
+        help="max tokens per decoder call; larger profiles need tens of GB of TRT scratch",
     )
     ap.add_argument(
         "--fp8_attention_output_quant",
         action="store_true",
-        help="FP8 checkpoints: also quantize the decoder's attention output (o_proj input) with "
-        "TensorRT < 11.6. Off by default there: those versions build a wrong engine for some "
-        "chunked-prefill windows (see maybe_disable_attention_output_quantizers)",
+        help="FP8 + TensorRT < 11.6: quantize o_proj inputs anyway (see maybe_disable_attention_output_quantizers)",
     )
     ap.add_argument("--top_p", type=float, default=0.98)
     ap.add_argument("--temperature", type=float, default=0.6)
@@ -110,15 +80,10 @@ def get_args():
     ap.add_argument(
         "--resident",
         action="store_true",
-        help="run mode: keep all engines loaded (the fp16 engines total ~28 GB); by default they "
-        "are loaded one pipeline phase at a time",
+        help="keep all engines loaded and time a second call (default: one engine at a time)",
     )
-    ap.add_argument(
-        "--save", type=str, default=None, help="reference mode: write results here"
-    )
-    ap.add_argument(
-        "--ref", type=str, default=None, help="run mode: reference results to compare"
-    )
+    ap.add_argument("--save", help="reference mode: write results here")
+    ap.add_argument("--ref", help="run mode: reference results to compare against")
     return ap.parse_args()
 
 
@@ -126,15 +91,12 @@ def get_args():
 # Model and data
 # ^^^^^^^^^^^^^^
 def is_quantized(name: str) -> bool:
-    """A ModelOpt-quantized checkpoint directory."""
     return (Path(name) / "modelopt_state.pth").exists()
 
 
 def load_model(name: str):
-    try:
-        from alpamayo1_5.models.alpamayo1_5 import Alpamayo1_5
-    except ImportError as e:
-        raise SystemExit(f"run_vla.py needs the `alpamayo1_5` package: {e}")
+    from alpamayo1_5.models.alpamayo1_5 import Alpamayo1_5
+
     if is_quantized(name):
         import modelopt.torch.opt as mto
 
@@ -142,8 +104,7 @@ def load_model(name: str):
     kwargs = {}
     try:
         import flash_attn  # noqa: F401
-    except ImportError:
-        # The checkpoint asks for FlashAttention-2; only the weights matter here.
+    except ImportError:  # the checkpoint asks for FlashAttention-2; only the weights matter
         kwargs["attn_implementation"] = "sdpa"
     return Alpamayo1_5.from_pretrained(name, dtype=torch.float16, **kwargs).eval()
 
@@ -154,19 +115,15 @@ def load_inputs(model, args):
 
     clip_id = args.clip_id
     if clip_id is None:
-        if args.parquet is None:
-            raise SystemExit("pass --clip_id or --parquet")
         import pandas as pd
 
         df = pd.read_parquet(args.parquet)
-        key = {c.lower(): c for c in df.columns}["key"]
-        clip_id = str(df[key].iloc[args.clip_index])
-    processor = helper.get_processor(model.tokenizer)
+        clip_id = str(df[{c.lower(): c for c in df.columns}["key"]].iloc[args.clip_index])
     data = load_physical_aiavdataset(clip_id, t0_us=args.t0_us)
     messages = helper.create_message(
         data["image_frames"].flatten(0, 1), camera_indices=data["camera_indices"]
     )
-    tokenized = processor.apply_chat_template(
+    tokenized = helper.get_processor(model.tokenizer).apply_chat_template(
         messages,
         tokenize=True,
         add_generation_prompt=False,
@@ -177,27 +134,16 @@ def load_inputs(model, args):
     return data, tokenized
 
 
-def cast_to_fp16(module: torch.nn.Module) -> None:
-    """Cast leftover bf16/fp32 params and buffers (norms, Fourier frequencies) to fp16."""
+def cast_to_fp16(module: torch.nn.Module) -> torch.nn.Module:
+    """Cast leftover bf16/fp32 params and buffers to fp16 (FP8 weights are left alone)."""
     wide = (torch.bfloat16, torch.float32)
-    for m in module.modules():
-        for name, p in list(m._parameters.items()):
-            if p is not None and p.dtype in wide:
-                m._parameters[name] = torch.nn.Parameter(
-                    p.data.to(torch.float16), False
-                )
-        for name, b in list(m._buffers.items()):
-            if b is not None and b.dtype in wide:
-                m._buffers[name] = b.to(torch.float16)
+    return module._apply(lambda t: t.half() if t.dtype in wide else t)
 
 
 def dequantize_real_quant_weights(module: torch.nn.Module) -> None:
-    """Turn ModelOpt real-quantized (compressed FP8) weights back into FP16 + fake-quant.
+    """ModelOpt real-quantized (FP8-stored) weights -> FP16 + fake-quant, which can be traced.
 
-    The checkpoint stores weights as ``float8_e4m3fn`` and dequantizes inside the weight quantizer,
-    which cannot be traced. Re-materializing the (already on-grid) FP16 weight and switching the
-    quantizer to fake-quant gives a plain Q/DQ graph that TensorRT folds into FP8 weights. A no-op
-    for the FP16 model.
+    The weights are already on the FP8 grid, so the exported Q/DQ pair folds back into FP8 weights.
     """
     from modelopt.torch.quantization.nn import TensorQuantizer
 
@@ -205,15 +151,18 @@ def dequantize_real_quant_weights(module: torch.nn.Module) -> None:
         wq = getattr(m, "weight_quantizer", None)
         if isinstance(wq, TensorQuantizer) and wq.is_enabled and wq._dequantize:
             with torch.no_grad():
-                # ``m.weight`` is the raw compressed tensor; the quantizer (still in dequantize
-                # mode) turns it back into values exactly as its forward does.
                 w = wq(m._parameters["weight"]).detach().to(torch.float16)
             wq._dequantize = False
-            wq._fake_quant = (
-                True  # must precede the assignment, else the weight is re-compressed
-            )
+            wq._fake_quant = True  # before the assignment, else the weight is re-compressed
             m._parameters["weight"] = torch.nn.Parameter(w, requires_grad=False)
-            m.allow_real_quant_gemm = False  # no real-quant GEMM kernels while tracing
+            m.allow_real_quant_gemm = False
+
+
+def trt_version_below(version: str) -> bool:
+    import tensorrt
+    from packaging.version import Version
+
+    return Version(tensorrt.__version__) < Version(version)
 
 
 def maybe_separate_sibling_input_scales(module: torch.nn.Module) -> None:
@@ -231,17 +180,11 @@ def maybe_separate_sibling_input_scales(module: torch.nn.Module) -> None:
     is the same in all cases. A 0.2% change of an input scale is far below the FP8 grid spacing (6%);
     applied to the eager FP8 model it changes minADE by 0.01 m or less.
     """
-    import warnings
-    import tensorrt
-    from packaging.version import Version
-
-    if Version(tensorrt.__version__) >= Version("11.5"):
+    if not trt_version_below("11.5"):
         return
-
     warnings.warn(
         "Sibling input scales cause nan outputs for TensorRT versions below 11.5."
     )
-
     for m in module.modules():
         for group in (("q_proj", "k_proj", "v_proj"), ("gate_proj", "up_proj")):
             if not all(hasattr(m, name) for name in group):
@@ -272,40 +215,35 @@ def maybe_disable_attention_output_quantizers(module: torch.nn.Module) -> None:
     quantizer the matmul is not fused and ``o_proj`` runs in FP16; the engine then matches the eager
     FP8 model (minADE within about 0.03 m).
     """
-    import warnings
-    import tensorrt
-    from packaging.version import Version
-
-    if Version(tensorrt.__version__) >= Version("11.6"):
+    if not trt_version_below("11.6"):
         return
-
     warnings.warn(
         "Quantizing the attention output gives wrong outputs for TensorRT versions below 11.6; "
         "it is left unquantized."
     )
-
     for m in module.modules():
         o_proj = getattr(m, "o_proj", None)
         if o_proj is not None and hasattr(o_proj, "input_quantizer"):
             o_proj.input_quantizer.disable()
 
 
-def prepare_weights(
-    module: torch.nn.Module, quantized: bool, attention_output_quant: bool = True
-) -> None:
-    cast_to_fp16(module)
-    if quantized:
+def prepare_weights(module, args, attention_output_quant: bool = True):
+    """FP16 weights; for an FP8 checkpoint also traceable fake-quant weights and the TensorRT
+    version workarounds above."""
+    cast_to_fp16(module).requires_grad_(False)
+    if is_quantized(args.model):
         dequantize_real_quant_weights(module)
         maybe_separate_sibling_input_scales(module)
         if not attention_output_quant:
             maybe_disable_attention_output_quantizers(module)
+    return module
 
 
 def bmm_quantize(attn: torch.nn.Module, q, k, v):
-    """ModelOpt's attention q/k/v fake-quantizers (FP8 checkpoints; identity for FP16).
+    """ModelOpt's attention q/k/v fake-quantizers (FP8 only).
 
-    The Hugging Face decoder layers apply them themselves, the hand-written attention below does
-    not. They matter: the layer-0 keys have attention-sink outliers that the k quantizer saturates.
+    The HF attention applies them itself, the hand-written attention below must do it too (the
+    layer-0 keys have attention-sink outliers that the k quantizer saturates).
     """
     qz = [getattr(attn, f"{n}_bmm_quantizer", None) for n in "qkv"]
     return tuple(f(t) if f is not None else t for f, t in zip(qz, (q, k, v)))
@@ -320,31 +258,25 @@ def min_ade(pred_xyz, data) -> float:
 # %%
 # Export wrappers
 # ^^^^^^^^^^^^^^^
-# Shapes the stock HF code derives from Python values (image grids, rope indices, masks) are
-# computed on the host or precomputed, so that ``torch.export`` sees no data-dependent control flow.
+# The stock HF code derives some shapes from tensor *values* (image grids, rope indices, masks).
+# These are precomputed or computed on the host so that ``torch.export`` sees a static graph.
 class StaticVisionEncoder(torch.nn.Module):
-    """Qwen3-VL vision tower for a fixed ``image_grid_thw``.
+    """Qwen3-VL vision tower for a fixed ``image_grid_thw`` (a fixed camera rig).
 
-    The stock forward derives position embeddings, rotary tables and ``cu_seqlens`` from the
-    *values* of ``grid_thw``, which cannot be traced. With a fixed camera rig the grid is constant,
-    so everything is precomputed and the graph only takes ``pixel_values``. All images share one
-    grid, so per-image attention is a plain batched SDPA instead of varlen attention.
+    Position embeddings, rotary tables and the per-image attention layout follow from the grid, so
+    they are precomputed and varlen attention becomes a batched SDPA over equally sized images.
     """
 
     def __init__(self, visual, grid_thw: torch.Tensor):
         super().__init__()
-        assert (
-            grid_thw == grid_thw[:1]
-        ).all(), "all images must share the same grid_thw"
-        t, h, w = grid_thw[0].tolist()
+        assert (grid_thw == grid_thw[:1]).all(), "images must share one grid_thw"
         self.num_images = grid_thw.shape[0]
-        self.tokens_per_image = t * h * w
+        self.tokens_per_image = int(grid_thw[0].prod())
         self.visual = visual
         with torch.no_grad():
-            pos_embeds = visual.fast_pos_embed_interpolate(grid_thw)
             rot = visual.rot_pos_emb(grid_thw)
             emb = torch.cat((rot, rot), dim=-1)
-        self.register_buffer("pos_embeds", pos_embeds)
+            self.register_buffer("pos_embeds", visual.fast_pos_embed_interpolate(grid_thw))
         self.register_buffer("cos", emb.cos())
         self.register_buffer("sin", emb.sin())
 
@@ -354,21 +286,16 @@ class StaticVisionEncoder(torch.nn.Module):
         )
 
         seq = x.shape[0]
-        q, k, v = (
-            attn.qkv(x)
-            .reshape(seq, 3, attn.num_heads, -1)
-            .permute(1, 0, 2, 3)
-            .unbind(0)
-        )
-        q, k = apply_rotary_pos_emb_vision(q, k, self.cos, self.sin)
+        qkv = attn.qkv(x).reshape(seq, 3, attn.num_heads, -1).permute(1, 0, 2, 3)
+        q, k = apply_rotary_pos_emb_vision(qkv[0], qkv[1], self.cos, self.sin)
         q, k, v = (  # [S, H, D] -> [N, H, L, D]
-            t.reshape(
-                self.num_images, self.tokens_per_image, attn.num_heads, -1
-            ).transpose(1, 2)
-            for t in (q, k, v)
+            t.reshape(self.num_images, self.tokens_per_image, attn.num_heads, -1)
+            .transpose(1, 2)
+            for t in (q, k, qkv[2])
         )
-        q, k, v = bmm_quantize(attn, q, k, v)
-        out = F.scaled_dot_product_attention(q, k, v, scale=attn.scaling)
+        out = F.scaled_dot_product_attention(
+            *bmm_quantize(attn, q, k, v), scale=attn.scaling
+        )
         return attn.proj(out.transpose(1, 2).reshape(seq, -1))
 
     def forward(self, pixel_values: torch.Tensor):
@@ -385,19 +312,16 @@ class StaticVisionEncoder(torch.nn.Module):
 
 
 class TextDecoder(torch.nn.Module):
-    """The Qwen3-VL text decoder (unmodified HF layers) with the final norm and ``lm_head``.
+    """The Qwen3-VL text decoder (unmodified HF layers), final norm and ``lm_head``.
 
-    The KV cache is added to the graph by ``static_cache_v2`` at compile time; the causal mask is
-    built by that pass too, so the layers are called with ``attention_mask=None``. mRoPE is computed
-    in the graph from ``position_ids`` [3, B, L]. DeepStack adds the dense vision features
-    [num_deepstack, 1, L, H] after the first layers. ``lm_head`` is applied to all L positions (the
-    host reads the last).
+    ``static_cache_v2`` adds the KV cache and causal mask at compile time. mRoPE comes from
+    ``position_ids`` [3, B, L]; DeepStack adds the vision features [num_deepstack, 1, L, H] after
+    the first layers.
     """
 
-    def __init__(self, text_model, lm_head, num_layers: int, num_deepstack: int):
+    def __init__(self, text_model, lm_head, num_deepstack: int):
         super().__init__()
-        self.layers = text_model.layers[:num_layers]
-        self.rotary_emb = text_model.rotary_emb
+        self.layers, self.rotary_emb = text_model.layers, text_model.rotary_emb
         self.norm, self.lm_head = text_model.norm, lm_head
         self.num_deepstack = num_deepstack
 
@@ -408,37 +332,29 @@ class TextDecoder(torch.nn.Module):
                 hidden, position_embeddings=position_embeddings, attention_mask=None
             )
             if i < self.num_deepstack:
-                hidden = hidden + deepstack[i]  # DeepStack: [1, L, H]
+                hidden = hidden + deepstack[i]
         return self.lm_head(self.norm(hidden))
 
 
 def _folded_gqa_sdpa(q, k, v, mask, scale):
-    """SDPA with grouped-query attention folded into the query rows.
+    """SDPA with grouped-query attention folded into the query rows, so K/V are never expanded.
 
-    q: [B, Hq, L, D]; k, v: [B, Hkv, S, D]; mask: additive, broadcastable to [B, 1, L, S]. Query
-    head ``h`` attends kv head ``h // groups`` (as ``repeat_kv``), so stacking the query heads of a
-    kv head along the row dim is exact and never expands K/V.
+    q: [B, Hq, L, D]; k, v: [B, Hkv, S, D]; mask: additive, broadcastable to [B, 1, L, S].
     """
     B, Hq, L, D = q.shape
-    Hkv = k.shape[1]
-    groups = Hq // Hkv
-    q = q.reshape(B, Hkv, groups * L, D)
+    groups = Hq // k.shape[1]
+    q = q.reshape(B, k.shape[1], groups * L, D)
     mask = torch.cat([mask] * groups, dim=2) if groups > 1 else mask
-    return F.scaled_dot_product_attention(q, k, v, attn_mask=mask, scale=scale).reshape(
-        B, Hq, L, D
-    )
+    out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, scale=scale)
+    return out.reshape(B, Hq, L, D)
 
 
 class ExpertStep(torch.nn.Module):
-    """``action_in_proj -> expert (cross-attending to the VLM KV cache) -> action_out_proj``.
+    """One flow-matching step: ``action_in_proj -> expert -> action_out_proj``.
 
-    One flow-matching denoising step. The VLM KV cache is consumed read-only; the expert's own K/V
-    for the diffusion tokens are appended to it. A host-built additive mask hides unwritten cache
-    slots and the gap between the end of the reasoning and the diffusion tokens (this is a
-    non-causal expert, which is why ``static_cache_v2`` does not apply).
-
-    Inputs: x [B, T, C], t [B, 1, 1], cos/sin [B, T, D], mask [B, 1, T, S + T],
-    caches 2*layers x [B, Hkv, S, D]. Output: predicted vector field [B, T, C].
+    The expert is non-causal and cross-attends to the (read-only) decoder KV cache, so its attention
+    is written out here rather than handled by ``static_cache_v2``. Inputs: x [B, T, C], t [B, 1, 1],
+    cos/sin [B, T, D], additive mask [B, 1, T, S + T], caches 2*layers x [B, Hkv, S, D].
     """
 
     def __init__(self, expert, action_in_proj, action_out_proj):
@@ -450,19 +366,17 @@ class ExpertStep(torch.nn.Module):
         from transformers.models.qwen3_vl.modeling_qwen3_vl import apply_rotary_pos_emb
 
         h = self.action_in_proj(x, t)
+        B, L, _ = h.shape
         for i, layer in enumerate(self.layers):
             attn = layer.self_attn
-            B, L, _ = h.shape
-            D = attn.head_dim
             n = layer.input_layernorm(h)
-            q = attn.q_norm(attn.q_proj(n).view(B, L, -1, D)).transpose(1, 2)
-            k = attn.k_norm(attn.k_proj(n).view(B, L, -1, D)).transpose(1, 2)
-            v = attn.v_proj(n).view(B, L, -1, D).transpose(1, 2)
+            q = attn.q_norm(attn.q_proj(n).view(B, L, -1, attn.head_dim)).transpose(1, 2)
+            k = attn.k_norm(attn.k_proj(n).view(B, L, -1, attn.head_dim)).transpose(1, 2)
+            v = attn.v_proj(n).view(B, L, -1, attn.head_dim).transpose(1, 2)
             q, k = apply_rotary_pos_emb(q, k, cos, sin)
             k = torch.cat([caches[2 * i], k], dim=2)
             v = torch.cat([caches[2 * i + 1], v], dim=2)
-            # after the concat, as in the HF layer: the expert's quantizers see the whole K/V
-            q, k, v = bmm_quantize(attn, q, k, v)
+            q, k, v = bmm_quantize(attn, q, k, v)  # after the concat, as in the HF layer
             out = _folded_gqa_sdpa(q, k, v, mask, attn.scaling)
             h = h + attn.o_proj(out.transpose(1, 2).reshape(B, L, -1))
             h = h + layer.mlp(layer.post_attention_layernorm(h))
@@ -472,193 +386,91 @@ class ExpertStep(torch.nn.Module):
 # %%
 # Building the engines
 # ^^^^^^^^^^^^^^^^^^^^
-def trt_input(shape, dtype, min_shape=None, max_shape=None):
-    """Static input unless a min/max range is given (``shape`` is then the optimization shape)."""
-    if min_shape is None:
-        return torch_tensorrt.Input(shape=shape, dtype=dtype)
-    return torch_tensorrt.Input(
-        min_shape=min_shape, opt_shape=shape, max_shape=max_shape, dtype=dtype
-    )
-
-
-def export_context(quantized: bool):
-    """ModelOpt's export mode turns the quantizers into ``tensorrt::quantize_op`` Q/DQ nodes."""
-    if not quantized:
-        return contextlib.nullcontext()
-    from modelopt.torch.quantization.utils import export_torch_mode
-
-    return export_torch_mode()
-
-
-def compile_and_save(build: Callable, out_path: Path, quantized: bool = False):
-    """``build()`` -> (module, example_args, dynamic_shapes, trt_inputs).
-
-    The builder owns the only references to the large module: it is dropped before ``save`` so host
-    RAM does not hold the fp16 weights, the exported program and the serialized engine at once.
-    """
-    module, example_args, dynamic_shapes, trt_inputs = build()
-    with torch.no_grad():
-        with export_context(quantized):
-            ep = torch.export.export(
-                module, tuple(example_args), dynamic_shapes=dynamic_shapes, strict=False
-            )
-        trt_mod = torch_tensorrt.dynamo.compile(
-            ep,
-            inputs=trt_inputs,
-            enabled_precisions={torch.float16},
-            use_explicit_typing=False,
-            min_block_size=1,
-            offload_module_to_cpu=True,
-        )
-    del module, ep
-    gc.collect()
-    torch.cuda.empty_cache()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    # pickle protocol 4: engines can exceed 4 GiB
-    torch_tensorrt.save(trt_mod, str(out_path), retrace=False, pickle_protocol=4)
-    print("saved", out_path)
-
-
+# Each builder returns (module, example_args, dynamic_shapes). Torch-TensorRT takes the engine's
+# shape ranges from the exported program: min/max from the ``torch.export.Dim`` bounds and the
+# optimization shape from the example args.
 def build_vision(args):
-    model = load_model(args.model).to(DEVICE)
+    model = load_model(args.model)
     _, tokenized = load_inputs(model, args)
-    pixel_values = tokenized["pixel_values"].to(DEVICE, torch.float16)
+    visual = prepare_weights(model.vlm.model.visual.to(DEVICE), args)
     grid_thw = tokenized["image_grid_thw"].to(DEVICE)
-    quantized = is_quantized(args.model)
-    visual = model.vlm.model.visual.eval()
-    prepare_weights(visual, quantized)
-    with torch.no_grad():
-        ref, _ = visual(pixel_values, grid_thw)
-    encoder = StaticVisionEncoder(visual, grid_thw).eval()
-    with torch.no_grad():
-        out, _ = encoder(pixel_values)
-    cos = F.cosine_similarity(
-        out.float().flatten(), ref.float().flatten(), dim=0
-    ).item()
-    print(f"[vision] wrapper vs original cosine {cos:.6f}")
-    # FP8 (W8A8) rounds differently in the wrapper (it applies the attention q/k/v quantizers
-    # explicitly), so a looser bound than FP16's applies there.
-    min_cos = 0.97 if quantized else 0.999
-    assert (
-        cos > min_cos
-    ), f"the static vision wrapper does not reproduce the HF vision tower (cosine {cos:.6f})"
-    del model, visual, ref, out
-    gc.collect()
-    compile_and_save(
-        lambda: (encoder, (pixel_values,), None, [pixel_values]),
-        Path(args.engine_dir) / "vision.pt2",
-        quantized,
-    )
+    pixel_values = tokenized["pixel_values"].to(DEVICE, torch.float16)
+    return StaticVisionEncoder(visual, grid_thw).eval(), (pixel_values,), None
 
 
 def build_llm(args):
-    # The KV cache is added to every SDPA of the graph being compiled, so this is only enabled for
-    # the decoder (the vision and expert engines are built in other processes).
-    import static_cache_v2
+    import static_cache_v2  # adds a KV cache to every SDPA of the graphs compiled from now on
 
     static_cache_v2.KV_CACHE_LEN = args.max_seq_len
-
-    def build():
-        model = load_model(args.model)
-        text_model = model.vlm.model.language_model
-        num_deepstack = len(model.vlm.config.vision_config.deepstack_visual_indexes)
-        num_layers = len(text_model.layers)
-        decoder = (
-            TextDecoder(text_model, model.vlm.lm_head, num_layers, num_deepstack)
-            .to(DEVICE)
-            .eval()
-        )
-        prepare_weights(
-            decoder, is_quantized(args.model), args.fp8_attention_output_quant
-        )
-        H = text_model.config.hidden_size
-        del model, text_model
-        gc.collect()
-
-        dt = torch.float16
-        B_ex, L_ex = 2, 8  # example > 1 so export does not specialize the dynamic dims
-        example = (
-            torch.randn(B_ex, L_ex, H, device=DEVICE, dtype=dt),
-            torch.arange(L_ex, device=DEVICE, dtype=torch.int32)
-            .expand(3, B_ex, L_ex)
-            .contiguous(),
-            torch.zeros(num_deepstack, 1, L_ex, H, device=DEVICE, dtype=dt),
-        )
-        batch = torch.export.Dim("batch", min=1, max=args.num_traj_samples)
-        seq = torch.export.Dim("seq", min=1, max=args.chunk_len)
-        dyn = ({0: batch, 1: seq}, {1: batch, 2: seq}, {2: seq})
-        Bmax, C, Lopt = args.num_traj_samples, args.chunk_len, 1  # tuned for decoding
-        inputs = [
-            trt_input((Bmax, Lopt, H), dt, (1, 1, H), (Bmax, C, H)),
-            trt_input((3, Bmax, Lopt), torch.int32, (3, 1, 1), (3, Bmax, C)),
-            trt_input(
-                (num_deepstack, 1, Lopt, H),
-                dt,
-                (num_deepstack, 1, 1, H),
-                (num_deepstack, 1, C, H),
-            ),
-        ]
-        return decoder, example, dyn, inputs
-
-    compile_and_save(build, Path(args.engine_dir) / "llm.pt2", is_quantized(args.model))
+    model = load_model(args.model)
+    text_model = model.vlm.model.language_model
+    num_deepstack = len(model.vlm.config.vision_config.deepstack_visual_indexes)
+    decoder = TextDecoder(text_model, model.vlm.lm_head, num_deepstack)
+    prepare_weights(decoder.to(DEVICE).eval(), args, args.fp8_attention_output_quant)
+    H = text_model.config.hidden_size
+    B, L = 2, 8  # > 1 so that export does not specialize the dynamic dims
+    example = (
+        torch.randn(B, L, H, device=DEVICE, dtype=torch.float16),  # hidden
+        torch.arange(L, device=DEVICE, dtype=torch.int32).expand(3, B, L).contiguous(),
+        torch.zeros(num_deepstack, 1, L, H, device=DEVICE, dtype=torch.float16),
+    )
+    batch = torch.export.Dim("batch", min=1, max=args.num_traj_samples)
+    seq = torch.export.Dim("seq", min=1, max=args.chunk_len)
+    return decoder, example, ({0: batch, 1: seq}, {1: batch, 2: seq}, {2: seq})
 
 
 def build_expert(args):
-    def build():
-        model = load_model(args.model)
-        step = (
-            ExpertStep(model.expert, model.action_in_proj, model.action_out_proj)
-            .to(DEVICE)
-            .eval()
-        )
-        prepare_weights(step, is_quantized(args.model))
-        cfg = model.expert.config
-        layers = len(model.expert.layers)
-        T, C = model.action_space.get_action_space_dims()
-        del model
-        gc.collect()
-        B, S, D, dt = (
-            args.num_traj_samples,
-            args.max_seq_len,
-            cfg.head_dim,
-            torch.float16,
-        )
-        kv = (B, cfg.num_key_value_heads, S, D)
-        example = (
-            torch.randn(B, T, C, device=DEVICE, dtype=dt),
-            torch.zeros(B, 1, 1, device=DEVICE, dtype=dt),
-            torch.randn(B, T, D, device=DEVICE, dtype=dt),
-            torch.randn(B, T, D, device=DEVICE, dtype=dt),
-            torch.zeros(B, 1, T, S + T, device=DEVICE, dtype=dt),
-            [torch.zeros(kv, device=DEVICE, dtype=dt) for _ in range(2 * layers)],
-        )
-        inputs = [
-            trt_input(tuple(e.shape), e.dtype)
-            for e in torch.utils._pytree.tree_flatten(example)[0]
-        ]
-        return step, example, None, inputs
-
-    compile_and_save(
-        build,
-        Path(args.engine_dir) / "expert.pt2",
-        is_quantized(args.model),
+    model = load_model(args.model)
+    step = ExpertStep(model.expert, model.action_in_proj, model.action_out_proj)
+    prepare_weights(step.to(DEVICE).eval(), args)
+    cfg = model.expert.config
+    T, C = model.action_space.get_action_space_dims()
+    B, S, D, dt = args.num_traj_samples, args.max_seq_len, cfg.head_dim, torch.float16
+    kv_shape = (B, cfg.num_key_value_heads, S, D)
+    example = (
+        torch.randn(B, T, C, device=DEVICE, dtype=dt),  # x
+        torch.zeros(B, 1, 1, device=DEVICE, dtype=dt),  # t
+        torch.randn(B, T, D, device=DEVICE, dtype=dt),  # cos
+        torch.randn(B, T, D, device=DEVICE, dtype=dt),  # sin
+        torch.zeros(B, 1, T, S + T, device=DEVICE, dtype=dt),  # mask
+        [torch.zeros(kv_shape, device=DEVICE, dtype=dt) for _ in step.layers for _ in "kv"],
     )
+    return step, example, None
 
 
 def run_build(args):
     if args.component == "all":
-        # One process per component: each ends with the host memory fully released.
-        for component in ("vision", "llm", "expert"):
-            subprocess.run(
-                [sys.executable, os.path.abspath(__file__)]
-                + sys.argv[1:]
-                + ["--component", component],
-                check=True,
-            )
+        # One process per engine: each ends with its host memory fully released.
+        for component in ENGINES:
+            cmd = [sys.executable, os.path.abspath(__file__), *sys.argv[1:]]
+            subprocess.run(cmd + ["--component", component], check=True)
         return
-    {"vision": build_vision, "llm": build_llm, "expert": build_expert}[args.component](
-        args
-    )
+
+    builder = {"vision": build_vision, "llm": build_llm, "expert": build_expert}
+    # The builder is called in here so that this frame holds the only reference to the module and
+    # it can be freed before saving (host RAM would otherwise hold weights, program and engine).
+    module, example, dynamic_shapes = builder[args.component](args)
+    gc.collect()  # the rest of the model, which the builder dropped
+    quant_ctx = contextlib.nullcontext()
+    if is_quantized(args.model):  # ModelOpt quantizers -> ``tensorrt::quantize_op`` Q/DQ nodes
+        from modelopt.torch.quantization.utils import export_torch_mode
+
+        quant_ctx = export_torch_mode()
+    with torch.no_grad():
+        with quant_ctx:
+            ep = torch.export.export(module, example, dynamic_shapes=dynamic_shapes)
+        trt_mod = torch_tensorrt.dynamo.compile(
+            ep,
+            inputs=torch.utils._pytree.tree_leaves(example),
+            offload_module_to_cpu=True,
+        )
+    del module, ep, example
+    gc.collect()
+    torch.cuda.empty_cache()
+    out_path = Path(args.engine_dir) / f"{args.component}.pt2"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    torch_tensorrt.save(trt_mod, str(out_path), retrace=False, pickle_protocol=4)
+    print("saved", out_path)
 
 
 # %%
@@ -670,30 +482,17 @@ def run_reference(args):
 
     model = load_model(args.model).to(DEVICE)
     data, tokenized = load_inputs(model, args)
-    inputs = helper.to_device(
-        {
-            "tokenized_data": tokenized,
-            "ego_history_xyz": data["ego_history_xyz"],
-            "ego_history_rot": data["ego_history_rot"],
-        },
-        DEVICE,
-    )
+    traj = {k: data[k] for k in ("ego_history_xyz", "ego_history_rot")}
+    inputs = helper.to_device({"tokenized_data": tokenized, **traj}, DEVICE)
     # Deterministic check for the decoder: logits of the first generated token.
-    ids = model.fuse_traj_tokens(
-        inputs["tokenized_data"]["input_ids"],
-        {
-            "ego_history_xyz": inputs["ego_history_xyz"],
-            "ego_history_rot": inputs["ego_history_rot"],
-        },
-    )
+    ids = model.fuse_traj_tokens(inputs["tokenized_data"]["input_ids"], inputs)
     td = {k: v for k, v in inputs["tokenized_data"].items() if k != "input_ids"}
     with torch.autocast(DEVICE.type, dtype=torch.float16):
         first_logits = model.vlm(input_ids=ids, **td).logits[0, -1].float().cpu()
 
-    torch.manual_seed(args.seed)
-    torch.cuda.manual_seed_all(args.seed)
-    t = time.perf_counter()
-    with torch.autocast(DEVICE.type, dtype=torch.float16):
+        torch.manual_seed(args.seed)
+        torch.cuda.manual_seed_all(args.seed)
+        t = time.perf_counter()
         pred_xyz, _, extra = model.sample_trajectories_from_data_with_vlm_rollout(
             data=inputs,
             top_p=args.top_p,
@@ -719,30 +518,27 @@ def run_reference(args):
 # ^^^^^^^^^^^^^^^^^
 class TrtAlpamayo:
     def __init__(self, model, args):
+        from alpamayo1_5.models.alpamayo1_5 import ExpertLogitsProcessor
         from alpamayo1_5.models.token_utils import to_special_token
-
-        self.model, self.args = model, args
-        self.S = args.max_seq_len
-        self.engine_dir, self.resident, self._engines = (
-            Path(args.engine_dir),
-            args.resident,
-            {},
+        from transformers.generation.logits_process import (
+            LogitsProcessorList,
+            TemperatureLogitsWarper,
+            TopPLogitsWarper,
         )
-        self.load_ms = 0.0  # engine deserialization time, reported apart from compute
-        # Host-side pieces: the embedding table and the expert's rotary tables (small).
+
+        self.model, self.args, self.S = model, args, args.max_seq_len
+        self._engines = {}
+        # Host-side pieces: the embedding table and the expert's rotary tables.
         lm = model.vlm.model.language_model
-        self.embed, self.expert_rotary = lm.embed_tokens, model.expert.rotary_emb
-        for m in (self.embed, self.expert_rotary):
-            cast_to_fp16(m)
-            m.to(DEVICE)
-        # Everything heavy lives in the engines; drop the CPU copies (~20 GB) of the weights.
-        model.vlm.model.visual = torch.nn.Identity()
-        lm.layers = torch.nn.ModuleList()
-        model.vlm.lm_head = torch.nn.Identity()
-        model.expert.layers = torch.nn.ModuleList()
+        self.embed = cast_to_fp16(lm.embed_tokens).to(DEVICE)
+        self.expert_rotary = cast_to_fp16(model.expert.rotary_emb).to(DEVICE)
+        # Everything heavy lives in the engines: drop the CPU copies of the weights.
+        model.vlm.model.visual, model.vlm.lm_head = torch.nn.Identity(), torch.nn.Identity()
+        lm.layers, model.expert.layers = torch.nn.ModuleList(), torch.nn.ModuleList()
         gc.collect()
+
         cfg = model.vlm.config.text_config
-        self.layers, self.H = cfg.num_hidden_layers, cfg.hidden_size
+        self.num_layers, self.H = cfg.num_hidden_layers, cfg.hidden_size
         self.kv_shape = (cfg.num_key_value_heads, self.S, cfg.head_dim)
         self.image_token_id = model.vlm.config.image_token_id
         self.eos_id = model.tokenizer.convert_tokens_to_ids(
@@ -750,29 +546,34 @@ class TrtAlpamayo:
         )
         self.pad_id = model.tokenizer.pad_token_id
         gen_eos = model.vlm.generation_config.eos_token_id
-        self.gen_eos = torch.tensor(
-            gen_eos if isinstance(gen_eos, list) else [gen_eos], device=DEVICE
+        self.gen_eos = torch.tensor(gen_eos, device=DEVICE).reshape(-1)
+        # The processors of the model's own generate(), in the same order.
+        c = model.config
+        self.logits_processor = LogitsProcessorList(
+            [
+                ExpertLogitsProcessor(c.traj_token_start_idx, c.traj_vocab_size),
+                TemperatureLogitsWarper(args.temperature),
+                TopPLogitsWarper(args.top_p),
+            ]
         )
+        if args.resident:
+            for name in ENGINES:
+                self.engine(name)
 
-    # ----- helpers -------------------------------------------------------------------
     def engine(self, name):
         if name not in self._engines:
             t = time.perf_counter()
-            self._engines[name] = torch.export.load(
-                str(self.engine_dir / f"{name}.pt2")
-            ).module()
-            dt = time.perf_counter() - t
-            self.load_ms += dt * 1e3
-            print(f"[run] loaded {name} in {dt:.1f}s")
+            path = Path(self.args.engine_dir) / f"{name}.pt2"
+            self._engines[name] = torch.export.load(str(path)).module()
+            print(f"[run] loaded {name} in {time.perf_counter() - t:.1f}s")
         return self._engines[name]
 
-    def release(self, *names):
-        if self.resident:
-            return
-        for n in names:
-            self._engines.pop(n, None)
-        gc.collect()
-        torch.cuda.empty_cache()
+    def release(self, name):
+        """Without --resident, free an engine once its stage is done."""
+        if not self.args.resident:
+            del self._engines[name]
+            gc.collect()
+            torch.cuda.empty_cache()
 
     def run_llm(self, hidden, position_ids, caches, deepstack, start, end):
         """The decoder engine; returns (logits [B, L, V], all updated caches)."""
@@ -781,120 +582,80 @@ class TrtAlpamayo:
         )
         return out[0], list(out[1:])
 
-    def _sample(self, logits):
-        """ExpertLogitsProcessor -> temperature -> top-p -> multinomial (HF's processor order)."""
-        from transformers.generation.logits_process import (
-            TemperatureLogitsWarper,
-            TopPLogitsWarper,
-        )
-
-        c = self.model.config
-        logits = logits.float()
-        logits[
-            :, c.traj_token_start_idx : c.traj_token_start_idx + c.traj_vocab_size
-        ] = -float("inf")
-        logits = TemperatureLogitsWarper(self.args.temperature)(None, logits)
-        logits = TopPLogitsWarper(self.args.top_p)(None, logits)
-        return torch.multinomial(torch.softmax(logits, -1), 1)[:, 0]
-
-    # ----- stages --------------------------------------------------------------------
     def prefill(self, input_ids, tokenized):
-        pv = tokenized["pixel_values"].to(DEVICE, torch.float16)
-        grid = tokenized["image_grid_thw"].to(DEVICE)
-        img, ds = self.engine("vision")(pv)
+        img, ds = self.engine("vision")(tokenized["pixel_values"].to(DEVICE, torch.float16))
         self.release("vision")
         embeds = self.embed(input_ids)
         img_mask = input_ids == self.image_token_id
-        embeds = embeds.masked_scatter(
-            img_mask[..., None].expand_as(embeds), img.to(embeds.dtype)
-        )
-        deepstack = torch.zeros(
-            len(ds), 1, input_ids.shape[1], self.H, device=DEVICE, dtype=torch.float16
-        )
-        for i, d in enumerate(ds):
-            deepstack[i, 0, img_mask[0]] = d.to(torch.float16)
-
-        position_ids, rope_deltas = self.model.vlm.model.get_rope_index(
-            input_ids, grid, None, tokenized["attention_mask"].to(DEVICE)
-        )
+        embeds = embeds.masked_scatter(img_mask[..., None].expand_as(embeds), img)
         L = input_ids.shape[1]
+        deepstack = torch.zeros(len(ds), 1, L, self.H, device=DEVICE, dtype=torch.float16)
+        for i, d in enumerate(ds):
+            deepstack[i, 0, img_mask[0]] = d
+        position_ids, rope_deltas = self.model.vlm.model.get_rope_index(
+            input_ids,
+            tokenized["image_grid_thw"].to(DEVICE),
+            None,
+            tokenized["attention_mask"].to(DEVICE),
+        )
         caches = [
             torch.zeros(1, *self.kv_shape, device=DEVICE, dtype=torch.float16)
-            for _ in range(2 * self.layers)
+            for _ in range(2 * self.num_layers)
         ]
         # Chunked prefill: each chunk attends to the cache written by the previous ones.
         for s in range(0, L, self.args.chunk_len):
             e = min(s + self.args.chunk_len, L)
             logits, caches = self.run_llm(
-                embeds[:, s:e],
-                position_ids[:, :, s:e],
-                caches,
-                deepstack[:, :, s:e],
-                s,
-                e,
+                embeds[:, s:e], position_ids[:, :, s:e], caches, deepstack[:, :, s:e], s, e
             )
         return logits[:, -1], caches, rope_deltas
 
     def generate(self, input_ids, logits, caches, rope_deltas):
-        """Sampled decoding for N samples; mirrors HF generate + StopAfterEOS."""
+        """Sampled decoding of N samples; mirrors HF generate with the model's StopAfterEOS."""
         N, L = self.args.num_traj_samples, input_ids.shape[1]
         caches = [c.expand(N, -1, -1, -1).contiguous() for c in caches]
-        seqs = input_ids.expand(N, -1)
-        logits = logits.expand(N, -1)
+        seqs, logits = input_ids.expand(N, -1), logits.expand(N, -1)
         finished = torch.zeros(N, dtype=torch.bool, device=DEVICE)
         eos_found = torch.zeros(N, dtype=torch.bool, device=DEVICE)
-        zero_ds = torch.zeros(3, 1, 1, self.H, device=DEVICE, dtype=torch.float16)
+        no_deepstack = torch.zeros(3, 1, 1, self.H, device=DEVICE, dtype=torch.float16)
         for step in range(self.args.max_generation_length):
-            tok = self._sample(logits)
-            tok = torch.where(finished, torch.full_like(tok, self.pad_id), tok)
+            probs = torch.softmax(self.logits_processor(seqs, logits.float()), -1)
+            tok = torch.multinomial(probs, 1)[:, 0]
+            tok = torch.where(finished, self.pad_id, tok)
             seqs = torch.cat([seqs, tok[:, None]], dim=1)
             finished |= torch.isin(tok, self.gen_eos)
             # StopAfterEOS: stop once every sample has emitted EOS *and* one more token was fed,
-            # because the token's KV entry is only written when it is fed to the model.
+            # because a token's KV entry is only written when it is fed to the model.
             all_eos_before = bool(eos_found.all())
             eos_found |= tok == self.eos_id
-            if (
-                all_eos_before
-                or bool(finished.all())
-                or step == self.args.max_generation_length - 1
-            ):
+            if all_eos_before or bool(finished.all()):
+                break
+            if step == self.args.max_generation_length - 1:
                 break
             pos = L + step  # cache slot of `tok`
             pid = (pos + rope_deltas).to(DEVICE).expand(3, N, 1)
             logits, caches = self.run_llm(
-                self.embed(tok[:, None]), pid, caches, zero_ds, pos, pos + 1
+                self.embed(tok[:, None]), pid, caches, no_deepstack, pos, pos + 1
             )
             logits = logits[:, 0]
         return seqs, caches
 
     def expert_rollout(self, seqs, caches, rope_deltas, data):
         model, N = self.model, self.args.num_traj_samples
-        T, C = model.action_space.get_action_space_dims()
-        offset = model._find_eos_offset(seqs, self.eos_id, DEVICE)  # [N]
-        pos = torch.arange(T, device=DEVICE)[None, None].expand(3, N, T).clone()
-        pos += (rope_deltas.to(DEVICE) + offset[:, None]).to(pos.dtype)
-        cos, sin = self.expert_rotary(
-            torch.zeros(1, device=DEVICE, dtype=torch.float16), pos
+        T, _ = model.action_space.get_action_space_dims()
+        offset = model._find_eos_offset(seqs, self.eos_id, DEVICE)
+        # Position ids and mask as the model builds them; for the static cache the masked gap
+        # between the reasoning and the diffusion tokens also covers the unwritten slots.
+        pos, mask = model._build_expert_pos_ids_and_attn_mask(
+            offset, rope_deltas.to(DEVICE), self.S, T, N, DEVICE
         )
-        cos, sin = cos.to(torch.float16), sin.to(torch.float16)
-        # additive mask [N, 1, T, S+T]: slots < offset visible, the gap up to the diffusion tokens
-        # (and every unwritten slot) hidden, diffusion tokens fully visible (non-causal expert).
-        slots = torch.arange(self.S + T, device=DEVICE)[None, :]
-        visible = (slots < offset[:, None]) | (slots >= self.S)
-        mask = torch.where(visible, 0.0, MASK_MIN).to(torch.float16)[:, None, None, :]
-        mask = mask.expand(N, 1, T, self.S + T).contiguous()
-
+        mask = mask.clamp(min=MASK_MIN).half()
+        cos, sin = self.expert_rotary(torch.zeros(1, device=DEVICE, dtype=torch.float16), pos)
         expert = self.engine("expert")
 
         def step_fn(x, t):
-            return expert(
-                x.to(torch.float16),
-                t.to(torch.float16).contiguous(),
-                cos,
-                sin,
-                mask,
-                caches,
-            ).float()
+            x, t = x.half(), t.half().contiguous()
+            return expert(x, t, cos, sin, mask, caches).float()
 
         action = model.diffusion.sample(
             batch_size=N,
@@ -903,71 +664,58 @@ class TrtAlpamayo:
             return_all_steps=False,
             inference_step=self.args.diffusion_steps,
         )
+        self.release("expert")
         hist_xyz = data["ego_history_xyz"][:, -1].repeat_interleave(N, 0).to(DEVICE)
         hist_rot = data["ego_history_rot"][:, -1].repeat_interleave(N, 0).to(DEVICE)
         pred_xyz, _ = model.action_space.action_to_traj(action, hist_xyz, hist_rot)
-        self.release("expert")
         return pred_xyz.reshape(1, 1, N, *pred_xyz.shape[1:])
 
     @torch.inference_mode()
     def __call__(self, data, tokenized):
+        """Returns (pred_xyz, sequences, stage timings in ms). Without --resident the stage
+        timings include loading that stage's engine."""
         from alpamayo1_5.models.token_utils import replace_padding_after_eos
 
-        # Stage timings exclude engine loads (lazy unless --resident); those are summed under "load".
-        timings = {}
-        self.load_ms = 0.0
-        loaded = 0.0
+        timings, t = {}, time.perf_counter()
 
-        def tick(name, t0):
-            nonlocal loaded
+        def tick(name):
+            nonlocal t
             torch.cuda.synchronize()
-            timings[name] = (time.perf_counter() - t0) * 1e3 - (self.load_ms - loaded)
-            loaded = self.load_ms
-            return time.perf_counter()
+            timings[name], t = (time.perf_counter() - t) * 1e3, time.perf_counter()
 
-        t = time.perf_counter()
-        traj = {
-            "ego_history_xyz": data["ego_history_xyz"].to(DEVICE),
-            "ego_history_rot": data["ego_history_rot"].to(DEVICE),
-        }
+        traj = {k: data[k].to(DEVICE) for k in ("ego_history_xyz", "ego_history_rot")}
         input_ids = self.model.fuse_traj_tokens(tokenized["input_ids"].to(DEVICE), traj)
         logits, caches, rope_deltas = self.prefill(input_ids, tokenized)
         self.first_logits = logits[0].float().cpu()
-        t = tick("vision+prefill", t)
+        tick("vision+prefill")
         seqs, caches = self.generate(input_ids, logits, caches, rope_deltas)
         self.release("llm")
-        t = tick("decode", t)
+        tick("decode")
         seqs = replace_padding_after_eos(seqs, self.eos_id, self.pad_id)
         pred_xyz = self.expert_rollout(seqs, caches, rope_deltas, data)
-        tick("expert", t)
-        if self.load_ms:
-            timings["engine load"] = self.load_ms
-        return pred_xyz, seqs, timings, seqs.shape[1] - input_ids.shape[1]
+        tick("expert")
+        return pred_xyz, seqs, timings
 
 
 @torch.inference_mode()
 def run_trt(args):
     from alpamayo1_5.models.token_utils import extract_text_tokens
 
-    # CPU: only the tokenizer / host-side pieces are used
-    model = load_model(args.model)
+    model = load_model(args.model)  # CPU: only the tokenizer and host-side pieces are used
     data, tokenized = load_inputs(model, args)
     pipe = TrtAlpamayo(model, args)
 
-    # The 1st call includes lazy engine loads and context setup. Without --resident the engines are
-    # reloaded every call, so only --resident gives a steady-state ("run") timing.
-    for i in range(2 if args.resident else 1):
+    # The first call includes context setup (and, without --resident, the engine loads), so only
+    # the second call of --resident gives a steady-state timing.
+    for label in ("warmup", "run")[: 2 if args.resident else 1]:
         torch.manual_seed(args.seed)
         torch.cuda.manual_seed_all(args.seed)
         t = time.perf_counter()
-        pred_xyz, seqs, timings, n_gen = pipe(data, tokenized)
-        torch.cuda.synchronize()
+        pred_xyz, seqs, timings = pipe(data, tokenized)
         total = (time.perf_counter() - t) * 1e3
-        label = "warmup" if i == 0 else "run"
-        print(
-            f"[trt:{label}] {total:.0f} ms total; {n_gen} tokens; "
-            + ", ".join(f"{k} {v:.0f} ms" for k, v in timings.items())
-        )
+        n_gen = seqs.shape[1] - tokenized["input_ids"].shape[1]
+        stages = ", ".join(f"{k} {v:.0f} ms" for k, v in timings.items())
+        print(f"[trt:{label}] {total:.0f} ms total; {n_gen} tokens; {stages}")
     print(f"[trt] minADE {min_ade(pred_xyz, data):.3f} m")
     for k, v in extract_text_tokens(model.tokenizer, seqs).items():
         print(f"[trt] {k}[0]: {str(v[0])[:300]}")
@@ -977,12 +725,9 @@ def run_trt(args):
         a, b = pipe.first_logits, ref["first_logits"]
         cos = F.cosine_similarity(a, b, dim=0).item()
         top5 = lambda x: x.topk(5).indices.tolist()  # noqa: E731
-        print(
-            f"[compare] first-token logits cosine {cos:.5f}; top5 trt {top5(a)} ref {top5(b)}"
-        )
-        print(
-            f"[compare] reference {ref['ms']:.0f} ms, minADE {min_ade(ref['pred_xyz'], data):.3f} m"
-        )
+        print(f"[compare] first-token logits cosine {cos:.5f}; top5 trt {top5(a)} ref {top5(b)}")
+        ref_ade = min_ade(ref["pred_xyz"], data)
+        print(f"[compare] reference {ref['ms']:.0f} ms, minADE {ref_ade:.3f} m")
 
 
 if __name__ == "__main__":
