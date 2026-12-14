@@ -29,7 +29,11 @@ import torch_tensorrt
 from torch._dynamo.source import LocalSource
 from torch._subclasses.fake_tensor import FakeTensorMode
 from torch.export import Dim
-from torch.fx.experimental.symbolic_shapes import DimDynamic, ShapeEnv
+from torch.fx.experimental.symbolic_shapes import (
+    DimDynamic,
+    ShapeEnv,
+    statically_known_true,
+)
 from torch_tensorrt.dynamo.runtime.meta_ops.register_meta_ops import (
     FakeTRTEngine,
     _apply_symbolic_shape_expressions,
@@ -408,11 +412,10 @@ class TestApplySymbolicShapeExpressions:
         with FakeTensorMode(shape_env=shape_env):
             output = _apply_symbolic_shape_expressions([torch.empty(16)], shape_info)[0]
             output_dim = output.shape[0]
-            query = 1 > output_dim + torch.sym_max(0, 1 - output_dim)
 
         assert output_dim.node.shape_env is shape_env
-        # Check size-like behavior without depending on ShapeEnv's internal storage.
-        assert not bool(shape_env.evaluate_expr(query.node.expr, size_oblivious=True))
+        # Valid tensor sizes must be provably nonnegative without adding a guard.
+        assert statically_known_true(output_dim >= 0)
 
     def test_derived_expression_uses_runtime_input_symbol(self):
         compile_input = sympy.Symbol("s0", integer=True)
