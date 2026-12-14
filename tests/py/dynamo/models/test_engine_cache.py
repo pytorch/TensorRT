@@ -19,6 +19,7 @@ import torch_tensorrt as torch_trt
 from torch.testing._internal.common_utils import TestCase
 from torch_tensorrt._cache import (
     ArtifactCache,
+    BlobStore,
     DiskBlobStore,
     MemoryBlobStore,
     torchtrt_home,
@@ -44,43 +45,39 @@ if importlib.util.find_spec("torchvision"):
     import torchvision.models as models
 
 
-class MyEngineCache(BaseEngineCache):
-    def __init__(
-        self,
-        engine_cache_dir: str,
-    ) -> None:
-        self.engine_cache_dir = engine_cache_dir
-        if not os.path.exists(self.engine_cache_dir):
-            os.makedirs(self.engine_cache_dir, exist_ok=True)
+class MyEngineCache(BlobStore):
+    """A custom BlobStore that is not a DiskBlobStore, and counts the hits on each entry.
 
+    ``hashes`` maps each key that was saved to the number of times it was loaded.
+    """
+
+    def __init__(self) -> None:
+        self.blobs = {}
         self.hashes = {}
 
-    def save(
-        self,
-        hash: str,
-        blob: bytes,
-        prefix: str = "blob",
-    ):
-        if not os.path.exists(self.engine_cache_dir):
-            os.makedirs(self.engine_cache_dir, exist_ok=True)
+    def save(self, key: str, blob: bytes, /) -> None:
+        self.blobs[key] = blob
+        self.hashes.setdefault(key, 0)
 
-        path = os.path.join(
-            self.engine_cache_dir,
-            f"{prefix}_{hash}.bin",
+    def load(self, key: str, /) -> Optional[bytes]:
+        blob = self.blobs.get(key)
+        if blob is not None:
+            self.hashes[key] += 1
+        return blob
+
+
+def assert_hit_counts(cache: MyEngineCache, hits: int, entries: Optional[int] = None):
+    """Every saved entry was loaded exactly ``hits`` times.
+
+    Fails if nothing was saved, so a cache that was never used cannot pass.
+    """
+    assertions.assertGreater(len(cache.hashes), 0, "nothing was saved to the cache")
+    if entries is not None:
+        assertions.assertEqual(len(cache.hashes), entries, cache.hashes)
+    for key, count in cache.hashes.items():
+        assertions.assertEqual(
+            count, hits, f"entry {key} was hit {count} times, expected {hits}"
         )
-        with open(path, "wb") as f:
-            f.write(blob)
-
-        self.hashes[hash] = 0
-
-    def load(self, hash: str, prefix: str = "blob") -> Optional[bytes]:
-        path = os.path.join(self.engine_cache_dir, f"{prefix}_{hash}.bin")
-        if os.path.exists(path):
-            with open(path, "rb") as f:
-                blob = f.read()
-            self.hashes[hash] += 1
-            return blob
-        return None
 
 
 class TestHashFunction(TestCase):
@@ -644,11 +641,7 @@ class TestEngineCache(TestCase):
     def test_dynamo_compile_with_custom_engine_cache(self):
         model = models.resnet18(pretrained=True).eval().to("cuda")
 
-        engine_cache_dir = "/tmp/test_torch_dynamo_with_custom_engine_cache"
-        if os.path.exists(engine_cache_dir):
-            shutil.rmtree(engine_cache_dir)
-
-        custom_engine_cache = MyEngineCache(engine_cache_dir)
+        custom_engine_cache = MyEngineCache()
 
         example_inputs = (torch.randn((100, 3, 224, 224)).to("cuda"),)
         # Mark the dim0 of inputs as dynamic
@@ -694,13 +687,7 @@ class TestEngineCache(TestCase):
             msg=f"results[1] doesn't match with results[2]. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
         )
 
-        [
-            assertions.assertTrue(
-                count == 1,
-                f"cache was not hit exactly once for entry ({h}, hit: {count})",
-            )
-            for h, count in custom_engine_cache.hashes.items()
-        ]
+        assert_hit_counts(custom_engine_cache, 1)
 
     @unittest.skipIf(
         not torch_trt.ENABLED_FEATURES.refit,
@@ -715,7 +702,7 @@ class TestEngineCache(TestCase):
             [x], batch_size=None, collate_fn=lambda batch: (batch,)
         )
         with tempfile.TemporaryDirectory() as engine_cache_dir:
-            custom_engine_cache = MyEngineCache(engine_cache_dir)
+            custom_engine_cache = MyEngineCache()
             outputs = []
             for _ in range(2):
                 trt_gm = torch_trt.dynamo.compile(
@@ -731,7 +718,7 @@ class TestEngineCache(TestCase):
                     autocast_calibration_dataloader=loader,
                 )
                 outputs.append(trt_gm(x))
-        assertions.assertEqual(list(custom_engine_cache.hashes.values()), [1])
+        assert_hit_counts(custom_engine_cache, 1, entries=1)
         torch.testing.assert_close(outputs[1], outputs[0])
 
     @unittest.skipIf(
@@ -746,11 +733,7 @@ class TestEngineCache(TestCase):
         model = models.resnet18(pretrained=True).eval().to("cuda")
         # Mark the dim0 of inputs as dynamic
 
-        engine_cache_dir = "/tmp/test_torch_dynamo_with_custom_engine_cache"
-        if os.path.exists(engine_cache_dir):
-            shutil.rmtree(engine_cache_dir)
-
-        custom_engine_cache = MyEngineCache(engine_cache_dir)
+        custom_engine_cache = MyEngineCache()
 
         for i in range(3):
             inputs = (torch.rand((4 * (i + 1), 3, 224, 224)).to("cuda"),)
@@ -761,14 +744,10 @@ class TestEngineCache(TestCase):
                 immutable_weights=False,
                 cache_built_engines=True,
                 reuse_cached_engines=True,
+                custom_engine_cache=custom_engine_cache,
             )
 
-        [
-            assertions.assertTrue(
-                count == 0, f"Unintended cache hit for entry ({h}, hit: {count})"
-            )
-            for h, count in custom_engine_cache.hashes.items()
-        ]
+        assert_hit_counts(custom_engine_cache, 0, entries=3)
 
     @unittest.skipIf(
         not torch_trt.ENABLED_FEATURES.refit,
@@ -851,11 +830,7 @@ class TestEngineCache(TestCase):
         # Custom Engine Cache
         model = models.resnet18(pretrained=True).eval().to("cuda")
 
-        engine_cache_dir = "/tmp/test_torch_compile_with_custom_engine_cache"
-        if os.path.exists(engine_cache_dir):
-            shutil.rmtree(engine_cache_dir)
-
-        custom_engine_cache = MyEngineCache(engine_cache_dir)
+        custom_engine_cache = MyEngineCache()
         # The 1st iteration is to measure the compilation time without engine caching
         # The 2nd and 3rd iterations are to measure the compilation time with engine caching.
         # Since the 2nd iteration needs to compile and save the engine, it will be slower than the 1st iteration.
@@ -903,13 +878,7 @@ class TestEngineCache(TestCase):
             msg=f"results[1] doesn't match with results[2]. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
         )
 
-        [
-            assertions.assertTrue(
-                count == 1,
-                f"cache was not hit exactly once for entry ({h}, hit: {count})",
-            )
-            for h, count in custom_engine_cache.hashes.items()
-        ]
+        assert_hit_counts(custom_engine_cache, 1)
 
     @unittest.skipIf(
         not torch_trt.ENABLED_FEATURES.refit,
@@ -921,11 +890,7 @@ class TestEngineCache(TestCase):
     def test_torch_trt_compile_change_input_shape(self):
         # Custom Engine Cache
         model = models.resnet18(pretrained=True).eval().to("cuda")
-        engine_cache_dir = "/tmp/test_torch_trt_compile_change_input_shape"
-        if os.path.exists(engine_cache_dir):
-            shutil.rmtree(engine_cache_dir)
-
-        custom_engine_cache = MyEngineCache(engine_cache_dir)
+        custom_engine_cache = MyEngineCache()
         for i in range(3):
             inputs = [torch.rand((4 * (i + 1), 3, 224, 224)).to("cuda")]
             compiled_model = torch_trt.compile(
@@ -940,12 +905,7 @@ class TestEngineCache(TestCase):
                 },
             )
             compiled_model(*inputs)
-        [
-            assertions.assertTrue(
-                count == 0, f"Unintended cache hit for entry ({h}, hit: {count})"
-            )
-            for h, count in custom_engine_cache.hashes.items()
-        ]
+        assert_hit_counts(custom_engine_cache, 0, entries=3)
 
     def test_torch_compile_graph_break(self):
         class MyModel(torch.nn.Module):
@@ -961,11 +921,7 @@ class TestEngineCache(TestCase):
                 return x
 
         model = MyModel().eval().cuda()
-        engine_cache_dir = "/tmp/test_torch_compile_graph_break"
-        if os.path.exists(engine_cache_dir):
-            shutil.rmtree(engine_cache_dir)
-
-        custom_engine_cache = MyEngineCache(engine_cache_dir)
+        custom_engine_cache = MyEngineCache()
         inputs = [torch.rand((3, 3, 224, 224)).to("cuda")]
         for i in range(3):
             compiled_model = torch.compile(
@@ -982,13 +938,7 @@ class TestEngineCache(TestCase):
             )
             compiled_model(*inputs)
 
-        [
-            assertions.assertTrue(
-                count == 2,
-                f"cache was not hit exactly twice for entry ({h}, hit: {count})",
-            )
-            for h, count in custom_engine_cache.hashes.items()
-        ]
+        assert_hit_counts(custom_engine_cache, 2)
 
     def test_isomorphic_graphs(self):
         class MyModel1(torch.nn.Module):
@@ -1797,7 +1747,8 @@ class TestEngineCacheCompatibility(TestCase):
             def load(self, hash, *args, **kwargs):
                 return self.blobs.get(hash)
 
-        cache = Legacy()
+        with self.assertWarnsRegex(DeprecationWarning, "removed in 2.17"):
+            cache = Legacy()
         cache.insert("h", self._ENTRY)
         self.assertEqual(cache.check("h")[0], b"engine")
         # The library wraps the same store in an EngineCache.
@@ -1805,7 +1756,8 @@ class TestEngineCacheCompatibility(TestCase):
 
     def test_disk_engine_cache_keeps_its_attribute_names(self):
         with tempfile.TemporaryDirectory() as directory:
-            cache = DiskEngineCache(directory, 1 << 20)
+            with self.assertWarnsRegex(DeprecationWarning, "removed in 2.17"):
+                cache = DiskEngineCache(directory, 1 << 20)
             self.assertIsInstance(cache, DiskBlobStore)
             self.assertEqual(cache.engine_cache_dir, directory)
             self.assertEqual(cache.total_engine_cache_size, 1 << 20)

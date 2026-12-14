@@ -107,8 +107,7 @@ def validate_compiler_options(
     )
     suggestion_text = f" Did you mean '{suggestion[0]}'?" if suggestion else ""
     raise TypeError(
-        f"{api_name}() got an unexpected keyword argument "
-        f"'{option}'.{suggestion_text}"
+        f"{api_name}() got an unexpected keyword argument '{option}'.{suggestion_text}"
     )
 
 
@@ -830,6 +829,7 @@ def parse_dynamo_kwargs(
     """
     # Initialize an empty CompilationSettings object
     settings = CompilationSettings()
+    custom_engine_cache = None
 
     # If the user specifies keyword args, overwrite those fields in settings
     # Validate all specified kwargs: each must be a field of the dataclass or an engine cache option
@@ -839,9 +839,10 @@ def parse_dynamo_kwargs(
         if "options" in kwargs and len(kwargs) == 1:
             kwargs = kwargs["options"]
 
-        # ``regions`` holds rules with classes and kernels, which the settings,
-        # saved with every engine, cannot carry: the backend reads it itself.
-        kwargs = {key: value for key, value in kwargs.items() if key != "regions"}
+        # custom_engine_cache is a backend argument, not a CompilationSettings field
+        kwargs = dict(kwargs)
+        custom_engine_cache = kwargs.pop("custom_engine_cache", None)
+
         valid_attrs = {attr.name for attr in fields(settings)}
         # These choose the engine cache below and are not CompilationSettings fields.
         engine_cache_options = {
@@ -882,10 +883,9 @@ def parse_dynamo_kwargs(
         from torch_tensorrt._cache import DiskBlobStore
         from torch_tensorrt.dynamo._engine_cache import EngineCache
 
-        if kwargs.get("custom_engine_cache") is not None:
-            engine_cache = EngineCache(kwargs["custom_engine_cache"])
+        if custom_engine_cache is not None:
+            engine_cache = EngineCache(custom_engine_cache)
         else:
-
             engine_cache_dir = kwargs.get(
                 "engine_cache_dir", _defaults.ENGINE_CACHE_DIR
             )

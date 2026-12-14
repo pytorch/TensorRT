@@ -19,7 +19,7 @@ import stat
 import tempfile
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Generator, Optional
 
 import torch
 
@@ -98,27 +98,10 @@ def prepare_engine_offload_dir(folder: Union[str, os.PathLike[str]]) -> Path:
 
 
 @contextlib.contextmanager
-def _keep_engines_in_files(
-    defer_engine_setup: bool, folder: Optional[Union[str, os.PathLike[str]]]
-) -> Iterator[None]:
-    if _engine_files.get() is not None:
-        # The inner block would hide the outer block's files, which would then be copied in memory.
-        raise RuntimeError(
-            "TensorRT engines are already kept in files by an enclosing block; open one block at a time."
-        )
-    resolved = prepare_engine_offload_dir(folder) if folder else None
-    setting = "engine_offload_dir" if resolved else "engine_offload_dir (or TMPDIR)"
-    try:
-        directory = tempfile.mkdtemp(prefix="torch_tensorrt_engines_", dir=resolved)
-    except OSError as e:
-        raise OSError(
-            e.errno,
-            f"Could not make a directory for TensorRT engine files in {resolved or tempfile.gettempdir()} "
-            f"({e.strerror}); set {setting} to a writable folder.",
-        ) from e
-    block = _EngineFiles(directory, setting)
-    files_token = _engine_files.set(block)
-    defer_token = _defer_engine_setup.set(defer_engine_setup)
+def offload_engines_to_disk() -> Generator[None, None, None]:
+    """Keep the engines of the compilations inside the block in files until it ends, then delete them."""
+    files: Dict[str, Optional[torch.Tensor]] = {}
+    token = _offloaded_engine_files.set(files)
     try:
         yield
     finally:
