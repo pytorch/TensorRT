@@ -7,6 +7,7 @@ import io
 import logging
 import pickle
 import pickletools
+import warnings
 from abc import abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
@@ -260,7 +261,21 @@ class BaseEngineCache(BlobStore):
     Kept so existing custom caches keep working. New code can implement
     ``torch_tensorrt._cache.BlobStore`` instead; the engine format and key now
     live on ``EngineCache``, which wraps any store.
+
+    .. deprecated:: 2.16
+        Implement ``torch_tensorrt._cache.BlobStore`` instead. Will be removed
+        in 2.17.
     """
+
+    def __new__(cls, *args: Any, **kwargs: Any) -> "BaseEngineCache":
+        warnings.warn(
+            f"{cls.__name__} is deprecated as of Torch-TensorRT 2.16 and will be "
+            "removed in 2.17. Implement torch_tensorrt._cache.BlobStore instead "
+            "(use torch_tensorrt._cache.DiskBlobStore in place of DiskEngineCache).",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return super().__new__(cls)  # type: ignore[no-any-return]
 
     get_hash = staticmethod(EngineCache.get_hash)
     pack = staticmethod(EngineCache.pack)
@@ -274,7 +289,7 @@ class BaseEngineCache(BlobStore):
 
     def check(self, hash: str, *args: Any, **kwargs: Any) -> Optional[UnpackedCacheHit]:
         """Look up an engine. Same as ``EngineCache(self).load(hash)``."""
-        return EngineCache(self).load(hash)
+        return EngineCache(self).load(hash)  # type: ignore[no-any-return]
 
     @abstractmethod
     def save(self, hash: str, blob: bytes, *args: Any, **kwargs: Any) -> None:
@@ -298,7 +313,11 @@ class BaseEngineCache(BlobStore):
 
 
 class DiskEngineCache(DiskBlobStore, BaseEngineCache):
-    """``DiskBlobStore`` under its earlier name and attribute names."""
+    """``DiskBlobStore`` under its earlier name and attribute names.
+
+    .. deprecated:: 2.16
+        Use ``torch_tensorrt._cache.DiskBlobStore``. Will be removed in 2.17.
+    """
 
     def __init__(
         self,

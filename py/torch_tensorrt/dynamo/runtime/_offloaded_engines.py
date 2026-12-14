@@ -17,7 +17,7 @@ import os
 import tempfile
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, Generator, Optional
 
 import torch
 
@@ -49,7 +49,7 @@ _offloaded_engine_files: ContextVar[Optional[Dict[str, Optional[torch.Tensor]]]]
 
 
 @contextlib.contextmanager
-def offload_engines_to_disk() -> Iterator[None]:
+def offload_engines_to_disk() -> Generator[None, None, None]:
     """Keep the engines of the compilations inside the block in files until it ends, then delete them."""
     files: Dict[str, Optional[torch.Tensor]] = {}
     token = _offloaded_engine_files.set(files)
