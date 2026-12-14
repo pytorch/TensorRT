@@ -58,23 +58,26 @@ python run_vlm.py --model nvidia/Eagle2-2B --precision FP16 --num_tokens 128 --c
 #### Vision-Language-Action models: `run_vla.py`
 
 `run_vla.py` runs [Alpamayo 1.5](https://huggingface.co/nvidia/Alpamayo-1.5-10B) (Qwen3-VL backbone + flow-matching
-action expert) as separate Torch-TensorRT engines for the vision tower, the text decoder (`static_cache_v2` on
-the unmodified Hugging Face layers as a single engine, with chunked prefill) and the expert. It needs the
-`alpamayo1_5` package for the model and data.
+action expert) as three Torch-TensorRT engines: the vision tower, the text decoder (`static_cache_v2` on the
+unmodified Hugging Face layers, used for both chunked prefill and decoding) and the action expert (the unmodified
+Hugging Face model, one call per flow-matching step, cross-attending to the decoder's KV cache). The host runs
+the data-dependent glue between them: tokenization, merging the image features into the prompt, the mRoPE index,
+token sampling and the decode loop. It needs the `alpamayo1_5` package for the model and data.
 
 ```bash
-python run_vla.py --mode build --component all --clip_id <clip uuid>      # one process per engine
-python run_vla.py --mode reference --clip_id <clip uuid> --save ref.pt    # PyTorch rollout
-python run_vla.py --mode run --clip_id <clip uuid> --ref ref.pt           # TensorRT rollout + comparison
+python run_vla.py --mode build --component all --parquet <clips.parquet>     # one process per engine
+python run_vla.py --mode reference --parquet <clips.parquet> --save ref.pt   # PyTorch rollout
+python run_vla.py --mode run --parquet <clips.parquet> --ref ref.pt          # TensorRT rollout + comparison
 ```
 
-By default `--mode run` loads one engine group at a time, so peak GPU memory stays low; the engines are then
+By default `--mode run` loads one engine at a time, so peak GPU memory stays low; the engines are then
 reloaded on every call. Pass `--resident` to keep them loaded (~14 GB for FP8, ~28 GB for FP16). The script then
 loads them up front, runs a warmup call and a timed call, and only the timed `[trt:run]` line gives steady-state
 latency. Without `--resident` the stage timings include loading that stage's engine.
 
 `--model` can also be a ModelOpt FP8 checkpoint directory (one with a `modelopt_state.pth`; needs `nvidia-modelopt`).
-The FP8 path needs two workarounds for TensorRT problems before TensorRT 11.6, described in `maybe_separate_sibling_input_scales` and `maybe_disable_attention_output_quantizers`.
+The FP8 path needs two workarounds for TensorRT bugs, applied only on the affected versions: `maybe_separate_sibling_input_scales`
+(TensorRT < 11.5) and `maybe_disable_attention_output_quantizers` (TensorRT < 11.6); their docstrings describe the bugs.
 
 Key arguments of `run_vla.py`:
 
@@ -83,6 +86,10 @@ Key arguments of `run_vla.py`:
 - `--model`: Alpamayo checkpoint, `nvidia/Alpamayo-1.5-10B` by default, or a ModelOpt FP8 checkpoint directory.
 - `--clip_id`: Dataset clip to run on (or `--parquet` with `--clip_index`).
 - `--engine_dir`: Where the engines (`vision.pt2`, `llm.pt2`, `expert.pt2`) are saved and loaded (`vla_engines` by default).
+- `--num_traj_samples`, `--max_seq_len`, `--chunk_len`: Trajectory samples (6), KV-cache length (3456) and tokens per
+  decoder call (64). They set the engines' shapes, so `build` and `run` must use the same values.
+- `--diffusion_steps`: Euler steps of the action expert (the model's 10 by default).
+- `--fp8_attention_output_quant`: On TensorRT < 11.6, quantize the decoder's attention output anyway (see above).
 - `--resident`: Keep all engines loaded and time a second, steady-state call (needs more GPU memory).
 - `--save` / `--ref`: Write the reference results / compare the TensorRT rollout against them.
 
@@ -661,14 +668,14 @@ generate the same reasoning text:
 
 | | minADE (m) | Latency | vision+prefill / decode / expert (ms) | Engines (load time) |
 |---|---|---|---|---|
-| Eager PyTorch, FP16 | 1.451 | 3.8 s | | |
-| Eager PyTorch, FP8 | 1.463 | 5.0 s | | |
-| TensorRT, FP16 | 1.448 | 1.38 s | 824 / 384 / 173 | 28 GB (65 s) |
-| TensorRT, FP8 | 1.480 | 1.13 s | 683 / 317 / 134 | 14 GB (31 s) |
+| Eager PyTorch, FP16 | 1.451 | 4.0 s | | |
+| Eager PyTorch, FP8 | 1.463 | 5.1 s | | |
+| TensorRT, FP16 | 1.449 | 1.36 s | 790 / 383 / 190 | 27 GB (75 s) |
+| TensorRT, FP8 | 1.441 | 1.07 s | 609 / 313 / 146 | 14 GB (27 s) |
 
 Eager FP8 is slower than eager FP16 because ModelOpt emulates FP8 with fake-quantization (quantize and dequantize
-operations around FP16 matrix multiplies); only TensorRT runs real FP8 kernels. TensorRT is about 2.8x faster than
-eager FP16 and 4.4x faster than eager FP8 for the same checkpoint. FP8 is about 18% faster than FP16 in TensorRT and
+operations around FP16 matrix multiplies); only TensorRT runs real FP8 kernels. TensorRT is about 3.0x faster than
+eager FP16 and 4.8x faster than eager FP8 for the same checkpoint. FP8 is about 22% faster than FP16 in TensorRT and
 halves the engine memory.
 
 The Alpamayo 1.5 model and the PhysicalAI-AV dataset are gated on Hugging Face: request access to both and run
