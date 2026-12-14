@@ -229,9 +229,13 @@ def test_the_runtime_package_imports_every_submodule_it_reaches_through():
 
 @_needs_torch_tensorrt
 @pytest.mark.unit
-def test_lazy_import_error_when_executorch_missing(monkeypatch):
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
+def test_lazy_import_error_when_executorch_missing(monkeypatch, use_rtx):
     import torch_tensorrt
+    import torch_tensorrt._utils as utils
 
+    monkeypatch.setattr(utils, "_executorch_uses_rtx", lambda: use_rtx)
+    expected_setup = utils.executorch_install_command()
     original_module = sys.modules.pop("torch_tensorrt.executorch", None)
     original_attribute = getattr(torch_tensorrt, "executorch", None)
     if hasattr(torch_tensorrt, "executorch"):
@@ -243,24 +247,31 @@ def test_lazy_import_error_when_executorch_missing(monkeypatch):
             return None
         return original_find_spec(name, package)
 
-    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
-    module = importlib.import_module("torch_tensorrt.executorch")
+    try:
+        monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
+        module = importlib.import_module("torch_tensorrt.executorch")
 
-    with pytest.raises(ImportError, match=r"torch_tensorrt(?:_rtx)?\[executorch\]"):
-        _ = module.TensorRTBackend
-
-    sys.modules.pop("torch_tensorrt.executorch", None)
-    if original_module is not None:
-        sys.modules["torch_tensorrt.executorch"] = original_module
-    if original_attribute is not None:
-        torch_tensorrt.executorch = original_attribute
-    elif hasattr(torch_tensorrt, "executorch"):
-        delattr(torch_tensorrt, "executorch")
+        with pytest.raises(ImportError, match=re.escape(expected_setup)):
+            _ = module.TensorRTBackend
+    finally:
+        # Restore the real package even when the error-message assertion fails.
+        sys.modules.pop("torch_tensorrt.executorch", None)
+        if original_module is not None:
+            sys.modules["torch_tensorrt.executorch"] = original_module
+        if original_attribute is not None:
+            torch_tensorrt.executorch = original_attribute
+        elif hasattr(torch_tensorrt, "executorch"):
+            delattr(torch_tensorrt, "executorch")
 
 
 @_needs_torch_tensorrt
 @pytest.mark.unit
-def test_save_executorch_error_when_executorch_missing(monkeypatch, tmp_path):
+@pytest.mark.parametrize("use_rtx", [False, True], ids=["standard", "rtx"])
+def test_save_executorch_error_when_executorch_missing(monkeypatch, tmp_path, use_rtx):
+    import torch_tensorrt._utils as utils
+
+    monkeypatch.setattr(utils, "_executorch_uses_rtx", lambda: use_rtx)
+    expected_setup = utils.executorch_install_command()
     original_find_spec = importlib.util.find_spec
 
     def fake_find_spec(name, package=None):
@@ -272,7 +283,7 @@ def test_save_executorch_error_when_executorch_missing(monkeypatch, tmp_path):
 
     from torch_tensorrt._compile import save
 
-    with pytest.raises(ImportError, match=r"torch_tensorrt(?:_rtx)?\[executorch\]"):
+    with pytest.raises(ImportError, match=re.escape(expected_setup)):
         save(
             torch.nn.Linear(1, 1),
             str(tmp_path / "model.pte"),

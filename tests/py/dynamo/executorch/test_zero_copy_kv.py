@@ -2692,12 +2692,11 @@ def _two_mutation_program(first_value_is_inplace):
 @pytest.mark.unit
 @pytest.mark.parametrize("reorder", [False, True], ids=["without", "with"])
 def test_reorder_moves_an_inplace_mutation_this_feature_did_not_create(reorder):
-    """The reorder keys on upstream's predicate, not on this feature's own mark.
+    """The compatibility reorder uses upstream's predicate, not a zero-copy mark.
 
     Slot 0 is in-place in the graph and carries no zero-copy mark, so upstream
-    inserts no copy for it exactly as for a rewired cache, and a reorder that
-    asked "did zero-copy rewire this?" instead of "will upstream copy this?"
-    would leave the pair crossed while reporting that it moved nothing. A
+    inserts no copy for it exactly as for a rewired cache. The pinned pass now
+    preserves output positions itself; both paths must keep the pairing correct. A
     mutation ``reinplace_pass`` rewrites is *not* this case: that pass runs after
     the reorder, so such a mutation is still ordinary when the predicate is asked
     and no reorder here can pre-empt it -- see ``order_copyback_mutations_first``.
@@ -2711,11 +2710,9 @@ def test_reorder_moves_an_inplace_mutation_this_feature_did_not_create(reorder):
     _, signature = insert_write_back_for_buffers_pass(program)
     value_of = {buffer: value for value, buffer in signature.buffers_to_mutate.items()}
 
-    if not reorder:
-        # Pin the defect too, so the assertions below cannot pass vacuously.
-        assert value_of["first"].startswith("copy_")
-        return
-    assert moved == 2
+    # The pinned ExecuTorch pass preserves output positions, so the signature
+    # stays correct both with and without our compatibility reorder.
+    assert moved == (2 if reorder else 0)
     assert not value_of["first"].startswith("copy_"), (
         "'first' is mutated in place, so upstream inserts no copy for it and its "
         f"finalized value must not be one; got {value_of['first']!r}"
