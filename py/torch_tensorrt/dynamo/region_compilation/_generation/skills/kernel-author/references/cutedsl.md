@@ -98,9 +98,9 @@ dimension of at most 64, and the compiled kernel's `.reqntid` must equal it.
 shared memory only through `cutlass.utils.SmemAllocator`, for example
 `smem.allocate_tensor(cutlass.Float32, cute.make_layout(BLOCK), byte_alignment=16)`.
 Set `shared_mem_bytes` to at least the bytes the allocations use, including
-alignment padding: CuTe does not check this for a plugin launch, and an
-overrun fails at run time. Use 0 when the kernel allocates no shared memory;
-a kernel that allocates some and declares 0 is rejected.
+alignment padding: CuTe does not check this for a plugin launch. An overrun
+has undefined behavior and can escape correctness checks. Use 0 when the kernel
+allocates no shared memory; a kernel that allocates some and declares 0 is rejected.
 
 Static and dynamic shared memory together must not exceed 48 KiB (49152 bytes).
 A TensorRT plugin launch does not opt into the larger per-block carve-out that
