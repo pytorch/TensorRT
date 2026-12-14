@@ -336,51 +336,37 @@ class TextDecoder(torch.nn.Module):
         return self.lm_head(self.norm(hidden))
 
 
-def _folded_gqa_sdpa(q, k, v, mask, scale):
-    """SDPA with grouped-query attention folded into the query rows, so K/V are never expanded.
-
-    q: [B, Hq, L, D]; k, v: [B, Hkv, S, D]; mask: additive, broadcastable to [B, 1, L, S].
-    """
-    B, Hq, L, D = q.shape
-    groups = Hq // k.shape[1]
-    q = q.reshape(B, k.shape[1], groups * L, D)
-    mask = torch.cat([mask] * groups, dim=2) if groups > 1 else mask
-    out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask, scale=scale)
-    return out.reshape(B, Hq, L, D)
-
-
 class ExpertStep(torch.nn.Module):
-    """One flow-matching step: ``action_in_proj -> expert -> action_out_proj``.
+    """One flow-matching step, the same call as the model's own ``step_fn``:
+    ``action_in_proj -> expert (unmodified HF model) -> action_out_proj``.
 
-    The expert is non-causal and cross-attends to the (read-only) decoder KV cache, so its attention
-    is written out here rather than handled by ``static_cache_v2``. Inputs: x [B, T, C], t [B, 1, 1],
-    cos/sin [B, T, D], additive mask [B, 1, T, S + T], caches 2*layers x [B, Hkv, S, D].
+    The expert is non-causal and cross-attends to the (read-only) decoder KV cache, which is wrapped
+    in a ``DynamicCache`` so that the expert appends the diffusion tokens' K/V to it. The host-built
+    additive mask hides the unwritten cache slots and the gap after the reasoning.
+    Inputs: x [B, T, C], t [B, 1, 1], position_ids [3, B, T], mask [B, 1, T, S + T],
+    caches 2*layers x [B, Hkv, S, D]. Output: predicted vector field [B, T, C].
     """
 
-    def __init__(self, expert, action_in_proj, action_out_proj):
+    def __init__(self, model):
         super().__init__()
-        self.layers, self.norm = expert.layers, expert.norm
-        self.action_in_proj, self.action_out_proj = action_in_proj, action_out_proj
+        self.expert = model.expert
+        self.action_in_proj, self.action_out_proj = model.action_in_proj, model.action_out_proj
 
-    def forward(self, x, t, cos, sin, mask, caches):
-        from transformers.models.qwen3_vl.modeling_qwen3_vl import apply_rotary_pos_emb
+    def forward(self, x, t, position_ids, mask, caches):
+        from transformers import DynamicCache
 
-        h = self.action_in_proj(x, t)
-        B, L, _ = h.shape
-        for i, layer in enumerate(self.layers):
-            attn = layer.self_attn
-            n = layer.input_layernorm(h)
-            q = attn.q_norm(attn.q_proj(n).view(B, L, -1, attn.head_dim)).transpose(1, 2)
-            k = attn.k_norm(attn.k_proj(n).view(B, L, -1, attn.head_dim)).transpose(1, 2)
-            v = attn.v_proj(n).view(B, L, -1, attn.head_dim).transpose(1, 2)
-            q, k = apply_rotary_pos_emb(q, k, cos, sin)
-            k = torch.cat([caches[2 * i], k], dim=2)
-            v = torch.cat([caches[2 * i + 1], v], dim=2)
-            q, k, v = bmm_quantize(attn, q, k, v)  # after the concat, as in the HF layer
-            out = _folded_gqa_sdpa(q, k, v, mask, attn.scaling)
-            h = h + attn.o_proj(out.transpose(1, 2).reshape(B, L, -1))
-            h = h + layer.mlp(layer.post_attention_layernorm(h))
-        return self.action_out_proj(self.norm(h))
+        cache = DynamicCache()
+        for i in range(len(caches) // 2):
+            cache.update(caches[2 * i], caches[2 * i + 1], i)
+        out = self.expert(
+            inputs_embeds=self.action_in_proj(x, t),
+            position_ids=position_ids,
+            attention_mask=mask,
+            past_key_values=cache,
+            use_cache=True,
+            is_causal=False,
+        )
+        return self.action_out_proj(out.last_hidden_state)
 
 
 # %%
@@ -421,8 +407,8 @@ def build_llm(args):
 
 def build_expert(args):
     model = load_model(args.model)
-    step = ExpertStep(model.expert, model.action_in_proj, model.action_out_proj)
-    prepare_weights(step.to(DEVICE).eval(), args)
+    model.expert.config._attn_implementation = "sdpa"  # traceable attention
+    step = prepare_weights(ExpertStep(model).to(DEVICE).eval(), args)
     cfg = model.expert.config
     T, C = model.action_space.get_action_space_dims()
     B, S, D, dt = args.num_traj_samples, args.max_seq_len, cfg.head_dim, torch.float16
@@ -430,10 +416,9 @@ def build_expert(args):
     example = (
         torch.randn(B, T, C, device=DEVICE, dtype=dt),  # x
         torch.zeros(B, 1, 1, device=DEVICE, dtype=dt),  # t
-        torch.randn(B, T, D, device=DEVICE, dtype=dt),  # cos
-        torch.randn(B, T, D, device=DEVICE, dtype=dt),  # sin
+        torch.arange(T, device=DEVICE).expand(3, B, T).contiguous(),  # position_ids
         torch.zeros(B, 1, T, S + T, device=DEVICE, dtype=dt),  # mask
-        [torch.zeros(kv_shape, device=DEVICE, dtype=dt) for _ in step.layers for _ in "kv"],
+        [torch.zeros(kv_shape, device=DEVICE, dtype=dt) for _ in step.expert.layers for _ in "kv"],
     )
     return step, example, None
 
@@ -528,10 +513,9 @@ class TrtAlpamayo:
 
         self.model, self.args, self.S = model, args, args.max_seq_len
         self._engines = {}
-        # Host-side pieces: the embedding table and the expert's rotary tables.
+        # The embedding table is the only part of the weights used on the host.
         lm = model.vlm.model.language_model
         self.embed = cast_to_fp16(lm.embed_tokens).to(DEVICE)
-        self.expert_rotary = cast_to_fp16(model.expert.rotary_emb).to(DEVICE)
         # Everything heavy lives in the engines: drop the CPU copies of the weights.
         model.vlm.model.visual, model.vlm.lm_head = torch.nn.Identity(), torch.nn.Identity()
         lm.layers, model.expert.layers = torch.nn.ModuleList(), torch.nn.ModuleList()
@@ -650,12 +634,11 @@ class TrtAlpamayo:
             offset, rope_deltas.to(DEVICE), self.S, T, N, DEVICE
         )
         mask = mask.clamp(min=MASK_MIN).half()
-        cos, sin = self.expert_rotary(torch.zeros(1, device=DEVICE, dtype=torch.float16), pos)
         expert = self.engine("expert")
 
         def step_fn(x, t):
             x, t = x.half(), t.half().contiguous()
-            return expert(x, t, cos, sin, mask, caches).float()
+            return expert(x, t, pos, mask, caches).float()
 
         action = model.diffusion.sample(
             batch_size=N,
