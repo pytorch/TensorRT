@@ -250,19 +250,25 @@ def create_kv_cache_update_nodes(
 
 
 def build_cache_causal_mask(gm, sdpa_node, q_node, k_node, start_idx_input) -> Node:
-    """Boolean mask [q_len, k_len]: query row ``i`` (the ``i``-th of the *last* ``q_len`` positions)
-    attends key ``j`` iff ``j <= start_idx + i`` (``start_idx`` = ``k_len - q_len``, the cached prefix)."""
+    """
+    Boolean mask [q_len, k_len]: query row ``i`` (the ``i``-th of the *last* ``q_len`` positions)
+    attends key ``j`` iff ``j <= start_idx + i`` (``start_idx`` = ``k_len - q_len``, the cached prefix).
+    """
     g = gm.graph
     device = q_node.meta["val"].device
     with g.inserting_before(sdpa_node):
         q_len = g.call_function(torch.ops.aten.sym_size.int, (q_node, 2))
         k_len = g.call_function(torch.ops.aten.sym_size.int, (k_node, 2))
         rows = g.call_function(
-            torch.ops.aten.arange.start_step, (0, q_len, 1), {"dtype": torch.int32, "device": device}
+            torch.ops.aten.arange.start_step,
+            (0, q_len, 1),
+            {"dtype": torch.int32, "device": device},
         )
         rows = g.call_function(torch.ops.aten.add.Tensor, (rows, start_idx_input))
         cols = g.call_function(
-            torch.ops.aten.arange.start_step, (0, k_len, 1), {"dtype": torch.int32, "device": device}
+            torch.ops.aten.arange.start_step,
+            (0, k_len, 1),
+            {"dtype": torch.int32, "device": device},
         )
         rows = g.call_function(torch.ops.aten.unsqueeze.default, (rows, 1))
         return g.call_function(torch.ops.aten.le.Tensor, (cols, rows))
