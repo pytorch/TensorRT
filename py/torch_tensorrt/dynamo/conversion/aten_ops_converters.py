@@ -15,6 +15,7 @@ from typing import (
     Mapping,
     Optional,
     Sequence,
+    Set,
     Tuple,
     Union,
     cast,
@@ -1140,8 +1141,21 @@ def quantize_op_validator(
     if unsigned:
         _LOGGER.debug("%s runs in PyTorch: unsigned INT4", node.name)
         return False
-    if impl.quantize.int4_weight_shape(node, weight, amax) is None:
+    shape = impl.quantize.int4_weight_shape(node, weight, amax)
+    if shape is None:
         _LOGGER.debug("%s runs in PyTorch: no INT4 layout for this weight", node.name)
+        return False
+    # The converter output has the weight's type, and its scale is a constant. A row
+    # of the INT4 constant holds more than one block only in the matmul weight's
+    # layout. TensorRT-RTX does not fuse a dequantize with one block in a row.
+    if shape[-1] > weight.shape[-1] and (
+        impl.quantize.tensorrt_rtx_cannot_run_int4_dequantize(
+            weight.dtype, constant_scale=True
+        )
+    ):
+        _LOGGER.debug(
+            "%s runs in PyTorch: INT4 into float32 on TensorRT-RTX", node.name
+        )
         return False
     return True
 
@@ -1215,6 +1229,38 @@ def register_modelopt_converters() -> None:
 register_modelopt_converters()
 
 
+def _torchao_dequantize_output_dtype(
+    args: Sequence[Argument], kwargs: Dict[str, Argument]
+) -> torch.dtype:
+    """dequantize_affine(input, block_size, scale, zero_point, input_dtype,
+                         quant_min=None, quant_max=None, output_dtype=...)
+
+    torch.export drops output_dtype when it equals the schema default, float32.
+    """
+    output_dtype = kwargs.get("output_dtype")
+    if output_dtype is None:
+        output_dtype = args[7] if len(args) > 7 else torch.float32
+    return cast(torch.dtype, output_dtype)
+
+
+def _depends_on_graph_input(arg: Argument) -> bool:
+    """True when a graph input is among the nodes that compute arg.
+
+    TensorRT gets such a value at run time. It gets every other value as a constant,
+    also one that a call_function node computes from get_attr nodes.
+    """
+    pending = [arg] if isinstance(arg, Node) else []
+    seen: Set[Node] = set()
+    while pending:
+        node = pending.pop()
+        if node.op == "placeholder":
+            return True
+        if node not in seen:
+            seen.add(node)
+            pending.extend(node.all_input_nodes)
+    return False
+
+
 def torchao_dequantize_affine_validator(
     node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:
@@ -1224,11 +1270,18 @@ def torchao_dequantize_affine_validator(
         return False
     qdata = _get_attr_value(node.args[0])
     block_size = cast(Sequence[object], node.args[1])
+    groupwise_int4 = impl.quantize.is_groupwise_int4(qdata, block_size)
     # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
-    if trt_rtx_targets_turing(settings) and impl.quantize.is_groupwise_int4(
-        qdata, block_size
-    ):
+    if groupwise_int4 and trt_rtx_targets_turing(settings):
         _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
+        return False
+    if groupwise_int4 and impl.quantize.tensorrt_rtx_cannot_run_int4_dequantize(
+        _torchao_dequantize_output_dtype(node.args, node.kwargs),
+        constant_scale=not _depends_on_graph_input(node.args[2]),
+    ):
+        _LOGGER.debug(
+            "%s runs in PyTorch: INT4 into float32 on TensorRT-RTX", node.name
+        )
         return False
     zero_point = node.kwargs.get("zero_point")
     if zero_point is None and len(node.args) > 3:
@@ -1267,12 +1320,7 @@ else:
         kwargs: Dict[str, Argument],
         name: str,
     ) -> Union[TRTTensor, Sequence[TRTTensor]]:
-        # dequantize_affine(input, block_size, scale, zero_point, input_dtype,
-        #                   quant_min=None, quant_max=None, output_dtype=...)
-        # torch.export drops output_dtype when it equals the schema default, float32.
-        output_dtype = kwargs.get("output_dtype")
-        if output_dtype is None:
-            output_dtype = args[7] if len(args) > 7 else torch.float32
+        output_dtype = _torchao_dequantize_output_dtype(args, kwargs)
         input_dtype = args[4] if len(args) > 4 else None
         zero_point = kwargs.get("zero_point")
         if zero_point is None and len(args) > 3:
