@@ -104,7 +104,8 @@ def load_model(name: str):
     kwargs = {}
     try:
         import flash_attn  # noqa: F401
-    except ImportError:  # the checkpoint asks for FlashAttention-2; only the weights matter
+    except ImportError:
+        # the checkpoint asks for FlashAttention-2; only the weights matter
         kwargs["attn_implementation"] = "sdpa"
     return Alpamayo1_5.from_pretrained(name, dtype=torch.float16, **kwargs).eval()
 
@@ -118,7 +119,9 @@ def load_inputs(model, args):
         import pandas as pd
 
         df = pd.read_parquet(args.parquet)
-        clip_id = str(df[{c.lower(): c for c in df.columns}["key"]].iloc[args.clip_index])
+        clip_id = str(
+            df[{c.lower(): c for c in df.columns}["key"]].iloc[args.clip_index]
+        )
     data = load_physical_aiavdataset(clip_id, t0_us=args.t0_us)
     messages = helper.create_message(
         data["image_frames"].flatten(0, 1), camera_indices=data["camera_indices"]
@@ -153,7 +156,7 @@ def dequantize_real_quant_weights(module: torch.nn.Module) -> None:
             with torch.no_grad():
                 w = wq(m._parameters["weight"]).detach().to(torch.float16)
             wq._dequantize = False
-            wq._fake_quant = True  # before the assignment, else the weight is re-compressed
+            wq._fake_quant = True  # before assignment, else the weight is re-compressed
             m._parameters["weight"] = torch.nn.Parameter(w, requires_grad=False)
             m.allow_real_quant_gemm = False
 
@@ -276,7 +279,9 @@ class StaticVisionEncoder(torch.nn.Module):
         with torch.no_grad():
             rot = visual.rot_pos_emb(grid_thw)
             emb = torch.cat((rot, rot), dim=-1)
-            self.register_buffer("pos_embeds", visual.fast_pos_embed_interpolate(grid_thw))
+            self.register_buffer(
+                "pos_embeds", visual.fast_pos_embed_interpolate(grid_thw)
+            )
         self.register_buffer("cos", emb.cos())
         self.register_buffer("sin", emb.sin())
 
@@ -289,8 +294,9 @@ class StaticVisionEncoder(torch.nn.Module):
         qkv = attn.qkv(x).reshape(seq, 3, attn.num_heads, -1).permute(1, 0, 2, 3)
         q, k = apply_rotary_pos_emb_vision(qkv[0], qkv[1], self.cos, self.sin)
         q, k, v = (  # [S, H, D] -> [N, H, L, D]
-            t.reshape(self.num_images, self.tokens_per_image, attn.num_heads, -1)
-            .transpose(1, 2)
+            t.reshape(
+                self.num_images, self.tokens_per_image, attn.num_heads, -1
+            ).transpose(1, 2)
             for t in (q, k, qkv[2])
         )
         out = F.scaled_dot_product_attention(
@@ -350,7 +356,8 @@ class ExpertStep(torch.nn.Module):
     def __init__(self, model):
         super().__init__()
         self.expert = model.expert
-        self.action_in_proj, self.action_out_proj = model.action_in_proj, model.action_out_proj
+        self.action_in_proj = model.action_in_proj
+        self.action_out_proj = model.action_out_proj
 
     def forward(self, x, t, position_ids, mask, caches):
         from transformers import DynamicCache
@@ -418,7 +425,11 @@ def build_expert(args):
         torch.zeros(B, 1, 1, device=DEVICE, dtype=dt),  # t
         torch.arange(T, device=DEVICE).expand(3, B, T).contiguous(),  # position_ids
         torch.zeros(B, 1, T, S + T, device=DEVICE, dtype=dt),  # mask
-        [torch.zeros(kv_shape, device=DEVICE, dtype=dt) for _ in step.expert.layers for _ in "kv"],
+        [
+            torch.zeros(kv_shape, device=DEVICE, dtype=dt)
+            for _ in step.expert.layers
+            for _ in "kv"
+        ],
     )
     return step, example, None
 
@@ -437,7 +448,8 @@ def run_build(args):
     module, example, dynamic_shapes = builder[args.component](args)
     gc.collect()  # the rest of the model, which the builder dropped
     quant_ctx = contextlib.nullcontext()
-    if is_quantized(args.model):  # ModelOpt quantizers -> ``tensorrt::quantize_op`` Q/DQ nodes
+    if is_quantized(args.model):
+        # ModelOpt quantizers -> ``tensorrt::quantize_op`` Q/DQ nodes
         from modelopt.torch.quantization.utils import export_torch_mode
 
         quant_ctx = export_torch_mode()
@@ -517,7 +529,8 @@ class TrtAlpamayo:
         lm = model.vlm.model.language_model
         self.embed = cast_to_fp16(lm.embed_tokens).to(DEVICE)
         # Everything heavy lives in the engines: drop the CPU copies of the weights.
-        model.vlm.model.visual, model.vlm.lm_head = torch.nn.Identity(), torch.nn.Identity()
+        model.vlm.model.visual = torch.nn.Identity()
+        model.vlm.lm_head = torch.nn.Identity()
         lm.layers, model.expert.layers = torch.nn.ModuleList(), torch.nn.ModuleList()
         gc.collect()
 
@@ -567,13 +580,17 @@ class TrtAlpamayo:
         return out[0], list(out[1:])
 
     def prefill(self, input_ids, tokenized):
-        img, ds = self.engine("vision")(tokenized["pixel_values"].to(DEVICE, torch.float16))
+        img, ds = self.engine("vision")(
+            tokenized["pixel_values"].to(DEVICE, torch.float16)
+        )
         self.release("vision")
         embeds = self.embed(input_ids)
         img_mask = input_ids == self.image_token_id
         embeds = embeds.masked_scatter(img_mask[..., None].expand_as(embeds), img)
         L = input_ids.shape[1]
-        deepstack = torch.zeros(len(ds), 1, L, self.H, device=DEVICE, dtype=torch.float16)
+        deepstack = torch.zeros(
+            len(ds), 1, L, self.H, device=DEVICE, dtype=torch.float16
+        )
         for i, d in enumerate(ds):
             deepstack[i, 0, img_mask[0]] = d
         position_ids, rope_deltas = self.model.vlm.model.get_rope_index(
@@ -590,7 +607,12 @@ class TrtAlpamayo:
         for s in range(0, L, self.args.chunk_len):
             e = min(s + self.args.chunk_len, L)
             logits, caches = self.run_llm(
-                embeds[:, s:e], position_ids[:, :, s:e], caches, deepstack[:, :, s:e], s, e
+                embeds[:, s:e],
+                position_ids[:, :, s:e],
+                caches,
+                deepstack[:, :, s:e],
+                s,
+                e,
             )
         return logits[:, -1], caches, rope_deltas
 
@@ -684,7 +706,8 @@ class TrtAlpamayo:
 def run_trt(args):
     from alpamayo1_5.models.token_utils import extract_text_tokens
 
-    model = load_model(args.model)  # CPU: only the tokenizer and host-side pieces are used
+    # CPU: only the tokenizer and host-side pieces are used
+    model = load_model(args.model)
     data, tokenized = load_inputs(model, args)
     pipe = TrtAlpamayo(model, args)
 
@@ -708,7 +731,9 @@ def run_trt(args):
         a, b = pipe.first_logits, ref["first_logits"]
         cos = F.cosine_similarity(a, b, dim=0).item()
         top5 = lambda x: x.topk(5).indices.tolist()  # noqa: E731
-        print(f"[compare] first-token logits cosine {cos:.5f}; top5 trt {top5(a)} ref {top5(b)}")
+        print(
+            f"[compare] first-token logits cosine {cos:.5f}; top5 trt {top5(a)} ref {top5(b)}"
+        )
         ref_ade = min_ade(ref["pred_xyz"], data)
         print(f"[compare] reference {ref['ms']:.0f} ms, minADE {ref_ade:.3f} m")
 
