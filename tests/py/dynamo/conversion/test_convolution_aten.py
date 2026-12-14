@@ -247,13 +247,13 @@ class TestConvolutionConverter(DispatchTestCase):
             and groups > 1
             and not ENABLED_FEATURES.tensorrt_rtx
             and is_tensorrt_version_supported("11.4")
-            and not is_tensorrt_version_supported("11.5")
+            and not is_tensorrt_version_supported("11.6")
             and torch.cuda.get_device_capability() in ((8, 0), (8, 6), (8, 7))
         ):
             # With 3 input channels every grouped case has fewer than 8 per group, where
-            # TensorRT 11.4 has no FP16 kernel on A100, A10G and Orin.
+            # TensorRT 11.4 and 11.5 have no FP16 kernel on A100, A10G and Orin.
             self.skipTest(
-                "TensorRT 11.4 has no FP16 kernel for a grouped 3D convolution with "
+                "TensorRT 11.4/11.5 has no FP16 kernel for a grouped 3D convolution with "
                 "fewer than 8 input channels per group"
             )
 
