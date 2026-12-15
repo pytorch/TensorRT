@@ -13,9 +13,7 @@ public API.
 .. note::
 
    Runtime settings only take effect on TensorRT-RTX builds. On standard
-   TensorRT the knobs validate but have no runtime effect. The default
-   ``runtime_cache`` is ``None`` there, and a module stores ``None`` in place
-   of a path string, so it never reads or writes a cache file.
+   TensorRT the knobs have no runtime effect.
 
 Goal
 ----

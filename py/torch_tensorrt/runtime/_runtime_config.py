@@ -139,25 +139,33 @@ class RuntimeSettings:
                 f"Expected one of {list(_CUDA_GRAPH_STRATEGY_MAP)}."
             )
         # RuntimeSettings only takes effect on TRT-RTX builds. On standard
-        # TensorRT, warn only for a non-default field: every module builds
-        # the default settings, and the user did not ask for them. An empty
-        # string also means no cache. Callers that want once-per-process
-        # behavior can filter via ``warnings.simplefilter("once", UserWarning)``.
-        no_cache = self.runtime_cache is None or (
-            isinstance(self.runtime_cache, str) and not self.runtime_cache
-        )
-        if not ENABLED_FEATURES.tensorrt_rtx and (
-            self.dynamic_shapes_kernel_specialization_strategy
-            != DYNAMIC_SHAPES_KERNEL_SPECIALIZATION_STRATEGY
-            or self.cuda_graph_strategy != CUDA_GRAPH_STRATEGY
-            or not no_cache
-        ):
+        # TensorRT, warn only for a non-default value: every module builds
+        # the default settings, and the user did not ask for them. Callers
+        # that want once-per-process behavior can filter via
+        # ``warnings.simplefilter("once", UserWarning)``.
+        if not ENABLED_FEATURES.tensorrt_rtx and self._has_non_default_value():
             warnings.warn(
                 "RuntimeSettings is only honored on TRT-RTX builds; "
                 "a non-default setting has no effect on standard TensorRT.",
                 UserWarning,
                 stacklevel=2,
             )
+
+    def _has_non_default_value(self) -> bool:
+        """Return True if a field differs from its default on standard TensorRT.
+
+        There, the ``runtime_cache`` default is ``None``. An empty string also
+        means no cache.
+        """
+        no_cache = self.runtime_cache is None or (
+            isinstance(self.runtime_cache, str) and not self.runtime_cache
+        )
+        return (
+            self.dynamic_shapes_kernel_specialization_strategy
+            != DYNAMIC_SHAPES_KERNEL_SPECIALIZATION_STRATEGY
+            or self.cuda_graph_strategy != CUDA_GRAPH_STRATEGY
+            or not no_cache
+        )
 
     def merge(self, **overrides: Any) -> "RuntimeSettings":
         """Return a new ``RuntimeSettings`` with ``overrides`` applied on top of self."""
