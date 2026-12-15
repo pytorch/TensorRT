@@ -6,6 +6,7 @@ import gc
 import inspect
 import json
 import logging
+import mmap
 import os
 import platform
 from types import SimpleNamespace
@@ -955,6 +956,11 @@ def test_the_weights_file_leaves_memory(tmp_path):
             **low_mem.compile_settings,
         )
         # Read inside the block: leaving it drops the pages too, so a reading after it can't tell that
-        # compile released them. Only the pages at the weight's ends, which may hold a neighbour's data,
-        # can stay.
-        assert _resident_mib(path) < 0.05
+        # compile released them. The two boundary pages may hold a neighbour's data and stay resident.
+        # Use the host page size: two 64 KiB pages already exceed the old 0.05 MiB limit.
+        resident_mib = _resident_mib(path)
+        boundary_mib = 2 * mmap.PAGESIZE / (1024**2)
+        assert resident_mib <= boundary_mib, (
+            f"{resident_mib:.6f} MiB remains resident; "
+            f"boundary allowance is {boundary_mib:.6f} MiB"
+        )
