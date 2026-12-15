@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=719877b6"></script>
+    <script src="../../_static/documentation_options.js?v=270699c9"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -606,6 +606,47 @@ Here’s a simple example that exports a matmul layer with some restrictions on 
 <span class="n">trt_gm</span><span class="p">(</span><span class="o">*</span><span class="n">inputs</span><span class="p">)</span>
 </pre></div>
 </div>
+<section id="setting-the-opt-shape-for-a-program-you-exported-yourself">
+<h3>Setting the opt shape for a program you exported yourself<a class="headerlink" href="#setting-the-opt-shape-for-a-program-you-exported-yourself" title="Link to this heading">#</a></h3>
+<p>TensorRT tunes an engine for one size in each dynamic range, the opt size. When you pass an <code class="docutils literal notranslate"><span class="pre">nn.Module</span></code>,
+<code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code> exports it with an example of <code class="docutils literal notranslate"><span class="pre">opt_shape</span></code> (unless the <code class="docutils literal notranslate"><span class="pre">Input</span></code> carries its own
+<code class="docutils literal notranslate"><span class="pre">torch_tensor</span></code>), so the engine is tuned for <code class="docutils literal notranslate"><span class="pre">opt_shape</span></code>. A program you exported yourself already has an example,
+and both <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.compile</span></code> and <code class="docutils literal notranslate"><span class="pre">torch_tensorrt.dynamo.compile</span></code> tune the engine for the size of that
+example. A plain <code class="docutils literal notranslate"><span class="pre">Input(min_shape,</span> <span class="pre">opt_shape,</span> <span class="pre">max_shape)</span></code> does not change that. When TensorRT gets part of the
+graph, Torch-TensorRT logs a warning if <code class="docutils literal notranslate"><span class="pre">opt_shape</span></code> and the example differ in a dynamic dimension of the export
+that no profile covers.</p>
+<p>To tune for another size, do one of these:</p>
+<ul class="simple">
+<li><p>Export with an example of the size you want to tune for. This does not work for a size of 1, because
+<code class="docutils literal notranslate"><span class="pre">torch.export</span></code> treats a size-1 example as a fixed size.</p></li>
+<li><p>Pass the input as a single optimization profile. If other inputs have several profiles, give it the same number
+of entries. The <code class="docutils literal notranslate"><span class="pre">opt_shape</span></code> of the profile is used:</p></li>
+</ul>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">layers</span> <span class="o">=</span> <span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Linear</span><span class="p">(</span><span class="mi">64</span><span class="p">,</span> <span class="mi">64</span><span class="p">),</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">ReLU</span><span class="p">(),</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Linear</span><span class="p">(</span><span class="mi">64</span><span class="p">,</span> <span class="mi">64</span><span class="p">),</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">ReLU</span><span class="p">(),</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Linear</span><span class="p">(</span><span class="mi">64</span><span class="p">,</span> <span class="mi">64</span><span class="p">)]</span>
+<span class="n">model</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Sequential</span><span class="p">(</span><span class="o">*</span><span class="n">layers</span><span class="p">)</span><span class="o">.</span><span class="n">eval</span><span class="p">()</span><span class="o">.</span><span class="n">cuda</span><span class="p">()</span>
+<span class="n">rows</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">Dim</span><span class="p">(</span><span class="s2">"rows"</span><span class="p">,</span> <span class="nb">min</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="nb">max</span><span class="o">=</span><span class="mi">1024</span><span class="p">)</span>
+<span class="n">ep</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">export</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="p">(</span><span class="n">torch</span><span class="o">.</span><span class="n">randn</span><span class="p">(</span><span class="mi">512</span><span class="p">,</span> <span class="mi">64</span><span class="p">)</span><span class="o">.</span><span class="n">cuda</span><span class="p">(),),</span> <span class="n">dynamic_shapes</span><span class="o">=</span><span class="p">({</span><span class="mi">0</span><span class="p">:</span> <span class="n">rows</span><span class="p">},))</span>
+<span class="n">inputs</span> <span class="o">=</span> <span class="p">[</span>
+    <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">Input</span><span class="p">(</span>
+        <span class="n">profiles</span><span class="o">=</span><span class="p">[{</span><span class="s2">"min_shape"</span><span class="p">:</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">64</span><span class="p">),</span> <span class="s2">"opt_shape"</span><span class="p">:</span> <span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="mi">64</span><span class="p">),</span> <span class="s2">"max_shape"</span><span class="p">:</span> <span class="p">(</span><span class="mi">1024</span><span class="p">,</span> <span class="mi">64</span><span class="p">)}],</span>
+        <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float32</span><span class="p">,</span>
+    <span class="p">)</span>
+<span class="p">]</span>
+<span class="n">trt_gm</span> <span class="o">=</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">dynamo</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="n">ep</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="n">inputs</span><span class="p">)</span>  <span class="c1"># tuned for 1 row</span>
+</pre></div>
+</div>
+<p>Two limits apply to the profile:</p>
+<ul class="simple">
+<li><p>The export example must be inside the profile’s <code class="docutils literal notranslate"><span class="pre">min_shape</span></code> and <code class="docutils literal notranslate"><span class="pre">max_shape</span></code>. Otherwise a call with the
+size of the example cannot run.</p></li>
+<li><p>The profile applies only to dimensions that the export made dynamic, such as <code class="docutils literal notranslate"><span class="pre">rows</span></code>. A dimension that
+is exported only as an expression, such as <code class="docutils literal notranslate"><span class="pre">2</span> <span class="pre">*</span> <span class="pre">rows</span></code> from a derived <code class="docutils literal notranslate"><span class="pre">Dim</span></code>, takes its range and opt from the
+exported program, unless another input with <code class="docutils literal notranslate"><span class="pre">profiles</span></code> has <code class="docutils literal notranslate"><span class="pre">rows</span></code> itself as a dimension.</p></li>
+</ul>
+<p>More than one entry in <code class="docutils literal notranslate"><span class="pre">profiles</span></code> gives each TensorRT engine several profiles. A call outside profile 0 must pick
+one with <code class="docutils literal notranslate"><span class="pre">optimization_profile</span></code>, by index or with <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> to pick by input shape, and a size that no profile
+covers cannot run. See <a class="reference internal" href="../../tutorials/runtime_opt/multi_optimization_profiles.html#multi-optimization-profiles-tutorial"><span class="std std-ref">Multiple Optimization Profiles (Prefill / Decode)</span></a>.</p>
+</section>
 </section>
 <section id="sharing-a-dynamic-dimension-across-multiple-inputs">
 <h2>Sharing a Dynamic Dimension Across Multiple Inputs<a class="headerlink" href="#sharing-a-dynamic-dimension-across-multiple-inputs" title="Link to this heading">#</a></h2>
@@ -905,7 +946,10 @@ using <code class="docutils literal notranslate"><span class="pre">torch.export.
     <ul class="visible nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#dynamic-shapes-using-torch-export-aot">Dynamic shapes using torch.export (AOT)</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#under-the-hood">Under the hood</a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#custom-dynamic-shape-constraints">Custom Dynamic Shape Constraints</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#custom-dynamic-shape-constraints">Custom Dynamic Shape Constraints</a><ul class="visible nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#setting-the-opt-shape-for-a-program-you-exported-yourself">Setting the opt shape for a program you exported yourself</a></li>
+</ul>
+</li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sharing-a-dynamic-dimension-across-multiple-inputs">Sharing a Dynamic Dimension Across Multiple Inputs</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#namedtuple-shorthand-for-shared-dims">Namedtuple Shorthand for Shared Dims</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#dynamic-shapes-using-torch-compile-jit">Dynamic shapes using torch.compile (JIT)</a></li>
