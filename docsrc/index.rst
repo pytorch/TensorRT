@@ -35,6 +35,7 @@ Additional resources:
    :caption: User Guide
 
    user_guide/index
+   user_guide/debugging_torch_tensorrt
    user_guide/agent_workflows/index
 
 .. toctree::
