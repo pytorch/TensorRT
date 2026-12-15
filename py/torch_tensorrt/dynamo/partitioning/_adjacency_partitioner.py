@@ -26,6 +26,7 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 )
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     ConverterRegistry,
+    with_new_validator_state,
 )
 from torch_tensorrt.dynamo.conversion.converter_utils import (
     makes_uint8_tensor,
@@ -527,6 +528,7 @@ class TRTPartitioner(_SplitterBase):  # type: ignore
         return subgraphs
 
 
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def partition(
     gm: torch.fx.GraphModule,
     min_block_size: int = MIN_BLOCK_SIZE,
