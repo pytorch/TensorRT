@@ -202,9 +202,9 @@ class TorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
 
         # Per-engine runtime mode controls.
         self._runtime_settings: RuntimeSettings = RuntimeSettings()
-        # Engine-implicit ``RuntimeCache``: built lazily when the user
-        # passes a path string via ``runtime_settings`` (the module owns the
-        # wrapper; the engine just holds a reference).
+        # Engine-implicit ``RuntimeCache`` (TRT-RTX only): built lazily when
+        # the user passes a path string via ``runtime_settings`` (the module
+        # owns the wrapper; the engine just holds a reference).
         self._implicit_cache_handle: Any = None
         self.symbolic_shape_expressions = symbolic_shape_expressions
         self.requires_native_multidevice = requires_native_multidevice
@@ -410,20 +410,23 @@ class TorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
 
         Manages the ``_implicit_cache_handle`` slot as a side effect: builds a
         fresh wrapper for a new path, reuses the existing one for the same
-        path, releases it (with save-on-swap) for non-path inputs.
+        path, releases it (with save-on-swap) for non-path inputs. On standard
+        TensorRT, a path string means no cache.
         """
         from torch_tensorrt.runtime._runtime_cache import RuntimeCache
 
         rc = rs.runtime_cache
 
-        # Branch 1: not a non-empty path string (None / empty / handle / torchbind).
+        # Branch 1: not a non-empty path string (None / empty / handle / torchbind),
+        # or a standard TensorRT build. Standard TensorRT has no runtime cache and
+        # ignores its bytes, so a wrapper would only read and rewrite the file.
         # Caller owns the handle's lifecycle -- release ours, pass rs through.
         # Guard: if ``rc`` IS our managed wrapper (e.g. setup_engine re-applying
         # a resolved rs), this is a no-op self-passback, not a release.
-        if not (isinstance(rc, str) and rc):
+        if not (isinstance(rc, str) and rc and ENABLED_FEATURES.tensorrt_rtx):
             if rc is not self._implicit_cache_handle:
                 self._set_managed_handle(None)
-            # An empty string means "no cache", but engines take only None or a
+            # A string here means "no cache", but engines take only None or a
             # RuntimeCache -- normalize so no str ever reaches one.
             return rs.merge(runtime_cache=None) if isinstance(rc, str) else rs
 

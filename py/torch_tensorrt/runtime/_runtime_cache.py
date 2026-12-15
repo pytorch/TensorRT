@@ -199,9 +199,10 @@ class RuntimeCache:
     Three construction patterns differ in *who else holds a reference*,
     which drives the ``autosave_on_del`` flag:
 
-    1. **Engine-implicit**: when an engine sees
-       ``RuntimeSettings(runtime_cache="/path")``, the engine's
-       ``TRTRuntimeConfig`` materializes a :class:`RuntimeCache` internally
+    1. **Engine-implicit** (TRT-RTX only): when a
+       :class:`TorchTensorRTModule` sees
+       ``RuntimeSettings(runtime_cache="/path")``, the module materializes a
+       :class:`RuntimeCache` internally
        with ``autosave_on_del=True``. No other Python object holds it, so
        two non-owning hooks back the save: ``__del__`` for mid-program GC,
        and a ``weakref``-based ``atexit`` hook for interpreter shutdown

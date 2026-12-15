@@ -13,7 +13,9 @@ public API.
 .. note::
 
    Runtime settings only take effect on TensorRT-RTX builds. On standard
-   TensorRT the knobs validate and are stored, but have no runtime effect.
+   TensorRT the knobs validate but have no runtime effect. The default
+   ``runtime_cache`` is ``None`` there, and a module stores ``None`` in place
+   of a path string, so it never reads or writes a cache file.
 
 Goal
 ----
@@ -174,7 +176,7 @@ Who owns a cache determines when it is persisted. There are three origins:
    * - Origin
      - Owner
      - Saved when
-   * - **Engine-implicit** — the module builds it from a path string in the settings
+   * - **Engine-implicit** — the module builds it from a path string in the settings (TensorRT-RTX only)
      - the module
      - automatically: when replaced by a new cache, on garbage collection, and at interpreter exit
    * - **Shared** — ``runtime_cache(...)`` attaches it to every engine in scope
@@ -235,7 +237,7 @@ Limitations
 * The scoped context managers are not reentrant across threads — overlapping
   ``runtime_config`` blocks on the same module from different threads are
   unsupported.
-* The default per-user cache path is safe against corruption (it is file-locked)
+* The default per-user cache path (TensorRT-RTX only) is safe against corruption (it is file-locked)
   but not against lost updates under concurrent processes; for CI or sweeps,
   give each worker its own path or opt out.
 * Multi-device (NCCL) engines pay one extra execution-context rebuild for a

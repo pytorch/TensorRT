@@ -96,12 +96,15 @@ class RuntimeSettings:
             via :func:`torch_tensorrt.load`), only ``None`` or a
             :class:`RuntimeCache` is accepted; a path string raises
             ``TypeError`` at the :func:`apply_runtime_settings` call site.
+            TRT-RTX-only. The default is ``None`` on standard TensorRT, and
+            :class:`TorchTensorRTModule` ignores a path string there.
 
     Equality compares all fields; for ``runtime_cache``, handle equality is
     by identity (same handle ⇒ same cache).
 
-    Note on the default disk path: the default ``runtime_cache`` points at a
-    per-user temp file (see ``torch_tensorrt.dynamo._defaults.RUNTIME_CACHE_PATH``).
+    Note on the default disk path: on TRT-RTX, the default ``runtime_cache``
+    points at a per-user temp file (see
+    ``torch_tensorrt.dynamo._defaults.RUNTIME_CACHE_PATH``).
     Concurrent processes for the same user share that file via filelock --
     that prevents corruption, but **not** lost-update races (process A's
     save can clobber kernels process B just generated). For
@@ -115,7 +118,9 @@ class RuntimeSettings:
     )
     cuda_graph_strategy: str = CUDA_GRAPH_STRATEGY
     runtime_cache: Optional[Union[str, "RuntimeCache"]] = field(  # noqa: F821
-        default_factory=lambda: RUNTIME_CACHE_PATH
+        default_factory=lambda: (
+            RUNTIME_CACHE_PATH if ENABLED_FEATURES.tensorrt_rtx else None
+        )
     )
 
     def __post_init__(self) -> None:
@@ -133,14 +138,23 @@ class RuntimeSettings:
                 f"Invalid cuda_graph_strategy: {self.cuda_graph_strategy!r}. "
                 f"Expected one of {list(_CUDA_GRAPH_STRATEGY_MAP)}."
             )
-        # RuntimeSettings only takes effect on TRT-RTX builds. Warn on every
-        # construction on regular TRT so users don't silently expect cache /
-        # strategy plumbing to do anything. Callers that want once-per-process
+        # RuntimeSettings only takes effect on TRT-RTX builds. On standard
+        # TensorRT, warn only for a non-default field: every module builds
+        # the default settings, and the user did not ask for them. An empty
+        # string also means no cache. Callers that want once-per-process
         # behavior can filter via ``warnings.simplefilter("once", UserWarning)``.
-        if not ENABLED_FEATURES.tensorrt_rtx:
+        no_cache = self.runtime_cache is None or (
+            isinstance(self.runtime_cache, str) and not self.runtime_cache
+        )
+        if not ENABLED_FEATURES.tensorrt_rtx and (
+            self.dynamic_shapes_kernel_specialization_strategy
+            != DYNAMIC_SHAPES_KERNEL_SPECIALIZATION_STRATEGY
+            or self.cuda_graph_strategy != CUDA_GRAPH_STRATEGY
+            or not no_cache
+        ):
             warnings.warn(
                 "RuntimeSettings is only honored on TRT-RTX builds; "
-                "constructing it on regular TensorRT has no effect.",
+                "a non-default setting has no effect on standard TensorRT.",
                 UserWarning,
                 stacklevel=2,
             )
@@ -577,12 +591,12 @@ def apply_runtime_settings(
     ``settings.runtime_cache`` must be ``None`` or a :class:`RuntimeCache` you
     own.  A path string is accepted only where a :class:`TorchTensorRTModule`
     can own the result and save it on ``__del__``.  If you pass
-    ``RuntimeSettings()`` (whose default ``runtime_cache`` is a path string),
-    you will get a :exc:`TypeError`.  Pass
+    ``RuntimeSettings()`` on TRT-RTX (whose default ``runtime_cache`` is a
+    path string there), you will get a :exc:`TypeError`.  Pass
     ``RuntimeSettings(runtime_cache=None)`` or supply a
     :class:`RuntimeCache` explicitly.
 
-    **Warm-load is also the caller's responsibility.**  When a
+    **Warm-load is also the caller's responsibility.**  On TRT-RTX, when a
     :class:`TorchTensorRTModule` is present it calls :meth:`RuntimeCache.load`
     automatically (via ``_resolve_runtime_cache``), so cached kernels are
     available from the first execute without any caller action.  For module-less

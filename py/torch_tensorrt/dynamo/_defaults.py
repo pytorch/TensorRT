@@ -138,8 +138,9 @@ DEBUG_LOGGING_DIR = os.path.join(
 # ---------------------------------------------------------------------------
 DYNAMIC_SHAPES_KERNEL_SPECIALIZATION_STRATEGY = "lazy"
 CUDA_GRAPH_STRATEGY = "disabled"
-# Default to a per-user temp file (mirrors ENGINE_CACHE_DIR). Users can override
-# via ``RuntimeSettings(runtime_cache="/different/path")`` or a runtime CM.
+# Default to a per-user temp file (mirrors ENGINE_CACHE_DIR) on TRT-RTX only.
+# Users can override via ``RuntimeSettings(runtime_cache="/different/path")``
+# or a runtime CM.
 RUNTIME_CACHE_PATH = os.path.join(
     tempfile.gettempdir(), f"torch_tensorrt_{current_user}/runtime_cache.bin"
 )
