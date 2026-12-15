@@ -242,15 +242,15 @@ pkg_tar(
     package_dir = "lib/",
 )
 
+# Linux standard and RTX archives both ship the reference runner and its source
+# package below, as required by verify-executorch-reference-runner.sh.
 pkg_tar(
     name = "bin",
     srcs = select({
         ":jetpack": [],
         ":no_package_executorch": [],
-        ":rtx_sbsa": [],
         ":rtx_win_arm64": [],
         ":rtx_win_x86_64": [],
-        ":rtx_x86_64": [],
         ":windows": [],
         "//conditions:default": [
             "//examples/executorch_reference_runner:example_executorch_runner",
@@ -291,10 +291,8 @@ pkg_tar(
     ] + select({
         ":jetpack": [],
         ":no_package_executorch": [],
-        ":rtx_sbsa": [],
         ":rtx_win_arm64": [],
         ":rtx_win_x86_64": [],
-        ":rtx_x86_64": [],
         ":windows": [],
         "//conditions:default": [
             ":executorch_extension_cuda_lib",

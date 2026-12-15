@@ -59,6 +59,7 @@ def _captured(model, *inputs):
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA is required")
+@pytest.mark.skipif(os.name != "posix", reason="Kernel generation requires POSIX")
 # Generated regions belong in TensorRT, so full compilation is no conflict.
 @pytest.mark.parametrize("options", [{}, {"require_full_compilation": True}])
 def test_dry_run_runs_reference_bodies_without_generating(
@@ -155,13 +156,14 @@ def test_generation_receives_settings_and_one_memo(monkeypatch):
     assert [record.route for record in get_region_records(graph)] == ["plugin"] * 2
 
 
-def test_generation_rejects_a_non_posix_host(monkeypatch):
+@pytest.mark.parametrize("dryrun", [False, True])
+def test_generation_rejects_a_non_posix_host(monkeypatch, dryrun):
     generate = Mock()
     monkeypatch.setattr(_factory, "generate_registration", generate)
     monkeypatch.setattr(_capture, "os", SimpleNamespace(name="nt"))
     graph, captured = _captured(TwoRegions(KernelGenerator()), torch.ones(7))
     with pytest.raises(RegionError, match="'first#0' requires a POSIX host"):
-        materialize_regions(graph, captured, CompilationSettings())
+        materialize_regions(graph, captured, CompilationSettings(dryrun=dryrun))
     generate.assert_not_called()
 
 

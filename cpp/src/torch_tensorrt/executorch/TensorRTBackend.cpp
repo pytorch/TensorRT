@@ -2924,7 +2924,10 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
   }
 
 #ifdef TRT_MAJOR_RTX
-  if (capturing && engine->engine->getWeightStreamingBudgetV2() < engine->engine->getStreamableWeightsSize()) {
+  // RTX rejects the budget query for engines built without weight streaming. Check for streamable weights first
+  // so its error return cannot make a fully resident engine look like it is streaming weights.
+  if (capturing && engine->engine->getStreamableWeightsSize() > 0 &&
+      engine->engine->getWeightStreamingBudgetV2() < engine->engine->getStreamableWeightsSize()) {
     ET_LOG(
         Error,
         "TensorRTBackend::execute: this engine streams weights, which TensorRT-RTX cannot record into a CUDA graph. Load it with all weights resident to capture its calls.");

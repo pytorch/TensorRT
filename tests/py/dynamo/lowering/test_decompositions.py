@@ -2484,10 +2484,14 @@ class TestLowering(TestCase):
             self.assertEqual(len(attention_masks), 2)
             for mask in attention_masks:
                 self.assertEqual(mask["Datatype"], "Bool")
-                # Internal Myelin dimensions may stay symbolic in the inspector.
-                # The query dimension must be 1, not a dense L-by-S mask.
-                self.assertEqual(mask["Dimensions"][-2], 1)
-                self.assertIn(mask["Dimensions"][-1], (-1, key_length))
+                # A flat [S] mask broadcasts without an explicit query axis;
+                # the [B, 1, 1, S] layout keeps its singleton query dimension.
+                # Neither should become a dense L-by-S mask. Internal Myelin
+                # dimensions may stay symbolic in the inspector.
+                dimensions = mask["Dimensions"]
+                self.assertEqual(len(dimensions), padding.ndim)
+                self.assertEqual(dimensions[:-1], list(padding.shape[:-1]))
+                self.assertIn(dimensions[-1], (-1, key_length))
             self.assertEqual(attention_masks[0]["Name"], attention_masks[1]["Name"])
 
     def test_lowering_scaled_dot_product_attention_causal_bias(self):

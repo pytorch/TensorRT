@@ -24,6 +24,9 @@ from torch_tensorrt.dynamo.conversion._conversion import infer_module_output_dty
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     DYNAMO_CONVERTERS as CONVERTERS,
 )
+from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+    with_new_validator_state,
+)
 from torch_tensorrt.dynamo.conversion._TRTInterpreter import TRTInterpreter
 from torch_tensorrt.dynamo.conversion.truncate_double import repair_double_inputs
 from torch_tensorrt.dynamo.lowering import (
@@ -111,7 +114,18 @@ def _refit_single_trt_engine_with_gm(
         trt_wt_location = trt.TensorLocation.HOST
         for layer_name in weight_list:
             if layer_name not in mapping:
-                raise AssertionError(f"{layer_name} is not found in weight mapping")
+                message = f"{layer_name} is not found in weight mapping"
+                if settings.grouped_mm_kernel and any(
+                    node.target == torch.ops.aten._grouped_mm.default
+                    for node in new_gm.graph.nodes
+                ):
+                    message += (
+                        ": the new weights module was converted differently from the "
+                        "engine, for example because the grouped GEMM kernel takes "
+                        "aten._grouped_mm now but did not at compile. Compile the "
+                        "module again."
+                    )
+                raise AssertionError(message)
             # Use Tensor to create weights
             weight = mapping[layer_name]
             trt_dtype = dtype._from(weight.dtype).to(trt.DataType)
@@ -140,6 +154,7 @@ def _refit_single_trt_engine_with_gm(
 
 
 @needs_refit  # type: ignore[misc]
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def refit_module_weights(
     compiled_module: torch.fx.GraphModule | ExportedProgram,
     new_weight_module: ExportedProgram,
@@ -169,6 +184,11 @@ def refit_module_weights(
             constants, so it raises too when its new weights, or numbers in the
             graph such as the -1e9 of x.clamp(min=-1e9), become inf in the low
             precision type, and must be compiled again.
+        AssertionError: if in_place is True and the new weights cannot go into the
+            compiled engines, for example because fewer operations of new_weight_module
+            can run in TensorRT than min_block_size. Compile the module again in that
+            case. In the min_block_size case with in_place False, the new graph is
+            returned to run in PyTorch.
     """
     inline_module = False
     if isinstance(compiled_module, ExportedProgram):
@@ -317,9 +337,23 @@ def refit_module_weights(
         new_gm, settings.torch_executed_ops, settings.torch_executed_modules
     )
 
+    # Matches compile, which builds an engine for a fully supported graph however
+    # small it is under require_full_compilation.
     if num_supported_ops == 0 or (
-        num_supported_ops < settings.min_block_size and not settings.dryrun
+        num_supported_ops < settings.min_block_size
+        and not settings.dryrun
+        and not (settings.require_full_compilation and num_supported_ops == total_ops)
     ):
+        # An in-place refit would leave the compiled module's engines with their old
+        # weights, so it fails instead of returning the new graph.
+        if in_place:
+            raise AssertionError(
+                "New weights module is not compatible with previously compiled "
+                f"Torch-TensorRT module: {num_supported_ops} of its {total_ops} "
+                "operations can run in TensorRT, fewer than min_block_size "
+                f"({settings.min_block_size}), so its engines cannot be refitted. "
+                "Compile it again."
+            )
         logger.warning(
             f"{num_supported_ops} supported operations detected in subgraph containing {total_ops} computational nodes. "
             f"Skipping this subgraph, since min_block_size was detected to be {settings.min_block_size}"
@@ -370,7 +404,7 @@ def refit_module_weights(
         # Check the number of partitions and name
         assert {sm[0] for sm in new_partitioned_module.named_children()} == set(
             compiled_submodules_map.keys()
-        ), "New weights module is not compatible with previously compiled Torch-TensorRT module"
+        ), "New weights module is not compatible with previously compiled Torch-TensorRT module. Compile it again."
     else:
         # Match compiled_module, whose guard fn modules were deleted above
         for name, submodule in list(new_partitioned_module.named_children()):
@@ -386,7 +420,7 @@ def refit_module_weights(
         }
         assert {sm[0] for sm in new_partitioned_module.named_children()} == {
             sm[0] for sm in compiled_module.named_children() if sm[0] in used
-        }, "New weights module is not compatible with previously compiled Torch-TensorRT module"
+        }, "New weights module is not compatible with previously compiled Torch-TensorRT module. Compile it again."
     # 2. TODO: Check the hash of source fx.Graph and new fx.Graph
 
     # Iterate over all components that can be accelerated
