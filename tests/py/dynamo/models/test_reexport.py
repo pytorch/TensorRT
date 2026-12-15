@@ -1549,20 +1549,11 @@ def test_a_dynamic_single_engine_module_keeps_its_shape_range_when_saved(
 ):
     model = _AddMul().eval().cuda()
     path = os.path.join(tmpdir, "model.ep")
+    compiled = _dynamic_single_engine_module(model)
+    with pytest.raises(ValueError, match="needs example inputs"):
+        torchtrt.save(compiled, path, arg_inputs=())
     with caplog.at_level("WARNING", logger="torch_tensorrt._compile"):
-        torchtrt.save(
-            _dynamic_single_engine_module(model),
-            path,
-            output_format="exported_program",
-            arg_inputs=[
-                torchtrt.Input(
-                    min_shape=(1, 8),
-                    opt_shape=(4, 8),
-                    max_shape=(8, 8),
-                    dtype=torch.float,
-                )
-            ],
-        )
+        torchtrt.save(compiled, path, arg_inputs=[_batch_range()])
     assert "built for a range of input shapes" not in caplog.text
 
     loaded = torchtrt.load(path).module()

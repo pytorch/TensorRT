@@ -377,7 +377,7 @@ def test_benchmark_can_time_only_the_compiled_module():
     }
     assert report.preprocessing["reference_timed"] is False
     assert report.preprocessing["speedup_method"] is None
-    assert report.protocol.speedup_method is None
+    assert report.protocol.speedup_method == "reference_median_over_compiled_median"
     assert _reporting.BenchmarkReport.from_json(report.to_json()) == report
 
 
@@ -434,3 +434,38 @@ def test_invalid_validation_protocol_is_rejected(kwargs):
 def test_invalid_benchmark_protocol_is_rejected(kwargs):
     with pytest.raises(VerificationError):
         benchmark(Identity(), Identity(), InputSample(args=(torch.ones(1),)), **kwargs)
+
+
+@pytest.mark.parametrize("api", ["validate", "benchmark"])
+def test_reference_copy_is_released_before_compiled_copy_is_created(api):
+    events: list[str] = []
+
+    class TrackedModule(torch.nn.Module):
+        def __init__(self, tag: str, is_copy: bool = False):
+            super().__init__()
+            self.tag = tag
+            self.is_copy = is_copy
+            self.register_buffer("buf", torch.ones(4))
+
+        def __deepcopy__(self, memo):
+            events.append(f"copy:{self.tag}")
+            copied = TrackedModule(self.tag, is_copy=True)
+            copied._buffers["buf"] = self.buf.clone()
+            memo[id(self)] = copied
+            return copied
+
+        def __del__(self):
+            if getattr(self, "is_copy", False):
+                events.append(f"del:{self.tag}")
+
+        def forward(self, x):
+            return x + self.buf
+
+    ref = TrackedModule("ref")
+    comp = TrackedModule("comp")
+    sample = InputSample(args=(torch.ones(4),))
+    if api == "validate":
+        assert validate(ref, comp, [sample]).passed
+    else:
+        benchmark(ref, comp, sample, warmup=1, iterations=2)
+    assert events.index("del:ref") < events.index("copy:comp")

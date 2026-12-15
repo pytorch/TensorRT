@@ -18,7 +18,7 @@
 | `--incumbent`, `--min-improvement` | compare with the current best result JSON (default threshold `0.02`) |
 | `--skip-benchmark`, `--diagnostics-dir` | correctness-only run; write exported/lowered/partitioned graphs |
 | `--profile`, `--profile-iterations`, `--profile-top` | CUDA kernel-time breakdown of the compiled module on the benchmark sample (default `20` iterations, top `30` kernels) |
-| `--save-artifact` | after validation and benchmarking, atomically save the winner as an ExportedProgram; with an incumbent, saving requires `comparison.exceeds_noise` |
+| `--save-artifact` | stage an ExportedProgram, validate and benchmark the reloaded program, then publish it atomically; with an incumbent, publishing requires `comparison.exceeds_noise` |
 
 Keep the protocol options identical across every candidate in one search.
 
@@ -67,7 +67,7 @@ treat the candidate as not evaluated rather than as "no improvement".
 ### Result JSON
 
 - `status`: `succeeded` or `failed`; `failed_stage`: one of `load`,
-  `capture`, `candidate`, `compile`, `validation`, `benchmark`; `error`:
+  `capture`, `candidate`, `compile`, `validation`, `benchmark`, `artifact`; `error`:
   type, message, and traceback tail.
 - `settings` (requested) and `effective_settings` (from the compilation
   report), `candidates`, `cudagraphs`, `samples`, `timing_cache` (`fresh` or
@@ -88,24 +88,47 @@ treat the candidate as not evaluated rather than as "no improvement".
   what TensorRT executes. Also written for compile failures when analysis
   completed.
 - `engines`: per-engine build status and build seconds.
+- `model_fingerprint` (benchmark runs): digest of the original factory and its
+  arguments, model structure, and tensor state, recorded before candidate hooks.
+  When an eager model needs `transform_model` before `torch.export` can trace
+  it, benchmark-only runs record `model_fingerprint_error` instead and cannot be
+  used with `--incumbent` or `--save-artifact`.
 - `validation`: `passed`, tolerances, sample counts, worst absolute/relative
   error, and `failed_outputs` (sample id, output path, reason).
 - `latency_ms`: `metric` (`device`, or `wall` when device timing is
-  unavailable), benchmark sample, seed, warmup, iterations, repeats, `median`
-  of the repeat medians, `repeat_medians`, and relative
+  unavailable), `timing_target` (`compiled_module` or `exported_program`),
+  benchmark sample and its `input_fingerprint`, seed, warmup,
+  iterations, repeats, `median` of the repeat medians, `repeat_medians`, and relative
   `spread = (max - min) / median`.
-- `reference_latency_ms`, `speedup_vs_reference`: eager reference timing for
-  context only; never use it to select candidates.
+  For TensorRT engines, the evaluator uses the engine's CUDA device for timing
+  even when the sample has no CUDA tensors, including zero-input engines.
+- `reference_latency_ms`, `speedup_vs_reference`: eager reference timing
+  (measured once on the first benchmark repeat) for context only; never use it
+  to select candidates.
 - `artifact` (with `--save-artifact`): absolute path, format, byte size,
-  whether validation preceded saving, and whether the winning latency used
+  whether validation preceded publication, and whether the winning latency used
   CUDA Graphs. The corresponding result JSON remains the rebuild/deployment record
   for settings, candidate modules, environment and runtime options.
+  Evaluation uses the staged, reloaded artifact, not the raw compiler result.
+  It retains the input contract and reuses the compiled engines without a
+  second build. Example tensors contain metadata only. Artifact preparation
+  fails if a candidate changes the input contract or if an input check cannot
+  be carried into the deployment graph. The result JSON is written atomically
+  before replacing the artifact, so a report write failure leaves the previous
+  artifact intact. If the artifact replacement fails, the report records that
+  failure. The two paths are not a single atomic filesystem transaction.
 - `comparison`: `speedup = incumbent_median / candidate_median`,
   `noise_threshold = max(min_improvement, 2 × max(candidate spread, incumbent spread))`,
   and `exceeds_noise = speedup > 1 + noise_threshold`. The evaluator rejects
-  an incumbent whose environment, samples, tolerances, timing metric, benchmark
-  sample, seed, warmup, iterations, or repeats differ. Settings, candidate
-  modules, and CUDA Graphs may differ because they are optimization variables.
+  an incumbent whose original model fingerprint, environment, samples, tolerances, timing metric or
+  target, benchmark sample, input fingerprint, seed, warmup, iterations, or
+  repeats differ. The input fingerprint covers the measured input's structure,
+  tensor metadata (including shape), and exact values. Rerun incumbents that
+  did not record both fingerprints.
+  Older evaluator results without a timing target are raw compiled-module
+  timings. Confirm the baseline and winner both with `--save-artifact` so
+  their timing targets match. Settings, candidate modules, and CUDA Graphs
+  may differ because they are optimization variables.
 
 ### Runtime candidates
 
@@ -150,10 +173,12 @@ On TensorRT builds with Global Performance Tuning, `tune_build_routes` plus a
 bounded `tuning_search` and `tuning_timeout_s` can search build routes after the
 ordinary settings above have a stable baseline.
 
-Do not treat compatibility and semantic controls as generic latency knobs:
-`require_full_compilation`, `truncate_double`, `assume_dynamic_shape_support`,
-`version_compatible`, `hardware_compatible`, fallback controls, engine caches,
-and `offload_module_to_cpu` should be set by deployment requirements.
+Do not treat compatibility, memory-management, and semantic controls as generic
+latency knobs: `require_full_compilation`, `truncate_double`,
+`assume_dynamic_shape_support`, `version_compatible`, `hardware_compatible`,
+fallback controls, engine caches, `offload_module_to_cpu`, and
+`release_weights_after_build` should be set by deployment or memory
+requirements.
 `use_fp32_acc` is primarily an FP16 accuracy control and can reduce performance;
 it has no effect on FP32 or BF16 inputs.
 
@@ -337,6 +362,18 @@ Tune block size and warps offline over a bounded set (for example
 `tools/benchmark_triton_op.py` or by evaluating a few versioned candidates,
 then keep one fixed configuration. Do not use runtime `triton.autotune`.
 
+In `eager_fn`, Triton's JIT inspects runtime pointer addresses to add
+16-byte alignment hints automatically, whereas `triton_op` AOT compilation
+defaults to `pointer_alignment=None` (element-size alignment only; constant
+`i32` extras divisible by 16 at build time are already specialized
+automatically). Leave `pointer_alignment` unset by default: although standalone
+TensorRT buffers are aligned, an engine can pass a plugin a view at an odd byte
+offset of a shared buffer (for example from an eliminated `cat`/`slice` or an
+unaligned caller I/O view), where 16-byte-specialized PTX loads/stores
+(`ld.global.v4`) would fault with `CUDA_ERROR_MISALIGNED_ADDRESS`. Only pass
+`pointer_alignment=16` when the surrounding graph and every shape in the
+deployment profile rule out unaligned views.
+
 Accept the kernel only when the result shows the new op in
 `graph.tensorrt_operators`, the replaced ops gone, validation passing against
 the original model, and `comparison.exceeds_noise`.
@@ -354,6 +391,9 @@ The evaluator's `failed_stage` maps to:
 - `validation`: output structure, dtype, shape, or values differ from the
   original model.
 - `benchmark`: timeout, OOM, unusable measurements, or a bad `--incumbent`.
+- `artifact`: an incompatible deployment input contract, a staging, reload or
+  publication error, or comparison results that do not exceed the incumbent's
+  noise threshold.
 
 An OOM in any stage first warrants checking `nvidia-smi` for other processes
 on the GPU, including duplicate evaluations, before changing the candidate.

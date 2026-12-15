@@ -123,6 +123,7 @@ def test_canonical_order_and_numerical_roundtrip():
         ("input_reset", "reuse"),
         ("synchronization", "none"),
         ("speedup_method", "mean_ratio"),
+        ("speedup_method", None),
         ("inference_mode", 1),
         ("cuda_graphs", 0),
     ],
@@ -130,12 +131,6 @@ def test_canonical_order_and_numerical_roundtrip():
 def test_benchmark_protocol_rejects_unknown_methods(field, value):
     with pytest.raises(ValueError):
         r.BenchmarkProtocol(**{field: value})
-
-
-def test_benchmark_protocol_allows_no_speedup_method():
-    protocol = r.BenchmarkProtocol(speedup_method=None)
-    assert protocol.speedup_method is None
-    assert r.BenchmarkProtocol.from_json(protocol.to_json()) == protocol
 
 
 def test_manifest_paths_and_duplicate_ids_are_checked():

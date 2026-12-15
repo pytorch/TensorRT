@@ -28,12 +28,14 @@ graph coverage alone.
   (diffusion timesteps, position tables, a fixed cache length, scalar flags)
   must be validated with one sample per value it handles, and must fall back
   to the original implementation for other values.
-- Large models: the evaluator holds the reference, the compiled engine, and,
-  for `transform_model` candidates, a deep copy of the model. Check device
-  memory before starting; use memory settings (`offload_module_to_cpu`,
-  resource partitioning) or ask the user when they do not fit. Engine builds
-  can take tens of minutes, so express the budget in wall time as well as
-  candidates.
+- Large models: the evaluator keeps idle reference weights and mutation
+  snapshots on CPU so validation and benchmarking hold at most one active GPU
+  copy at a time, while compilation still copies the exported program (and,
+  for `transform_model` candidates, the model). Check GPU and host memory
+  before starting; use memory settings (`offload_module_to_cpu`,
+  `release_weights_after_build`, resource partitioning) when memory is
+  constrained, or ask the user when they do not fit. Engine builds can take
+  tens of minutes, so express the budget in wall time as well as candidates.
 - Out of scope: quantization (INT8/FP8 calibration), multi-GPU and
   distributed engines, and stateful multi-step objectives such as decode
   loops with KV caches unless the user defines one callable step to measure.
@@ -208,10 +210,11 @@ protocol identical across attempts.
    candidates, or when no evidence-backed candidate remains (for example the
    remaining time is in bandwidth-bound GEMMs TensorRT already runs well).
 9. **Confirm**: re-run the baseline and the winner back to back with the same
-   protocol and `--incumbent <baseline rerun>`. On the winner run, pass
-   `--save-artifact <path.pt2>`; the evaluator saves only after validation,
-   benchmarking and a noise-exceeding comparison. If the winner no longer
-   exceeds noise, return the baseline and do not retain a candidate artifact.
+   protocol, passing `--save-artifact` with separate destinations on both runs
+   and `--incumbent <baseline rerun>` on the winner run. This compares the same
+   timing target: each staged ExportedProgram is reloaded before validation and
+   timing. The winner is only published if it exceeds the noise threshold.
+   Otherwise return the baseline and do not retain a candidate artifact.
 
 ## 5. Generated code
 

@@ -54,20 +54,21 @@ inputs or registered model state are rejected. Mutation checks do not cover
 ordinary Python attributes or unregistered tensor attributes; models relying on
 such mutable state are outside the verification protocol.
 
-CPU measurements use wall-clock time. CUDA measurements report separate current
-stream event durations and synchronized wall-clock durations. CUDA work on other
-streams must join the measured stream before forward returns. The measurement
-device is inferred from inputs and registered parameters/buffers; forward calls
-that create work on another device are outside the protocol. Warmup, cloning,
-state checks, model copying, preprocessing, and input transfers are outside the
-timing scope. Serialized invocation and synchronization are recorded; this is
-not a concurrent throughput saturation test.
+CPU timing uses wall-clock time. CUDA timing reports both current-stream events
+and synchronized wall-clock time. Use one device and join work from other
+streams before forward returns. Set ``device`` if CUDA cannot be inferred from
+inputs or registered state, for example for a zero-input TensorRT engine.
+Only serial forwards are timed; setup, warmup, copies, transfers, and checks
+are outside the measurement.
 
 Reports retain every measured sample and median/mean/min/max statistics.
 Percentiles interpolate linearly between sorted samples at position
 ``p/100*(n-1)``. Speedup is the reference median divided by the compiled median
 for the same timing scope. A zero compiled CUDA median does not produce a device
-speedup. Serial invocation throughput is ``1000 / median_wall_ms``; an explicit
+speedup. When ``time_reference=False``, the reference timing is absent,
+``speedup`` is empty, and ``preprocessing.reference_timed`` is false. The v0.1
+protocol still names the speedup formula used when both measurements exist.
+Serial invocation throughput is ``1000 / median_wall_ms``; an explicit
 batch size scales this to items per second. GPU-isolation status is caller
 supplied and defaults to ``unknown``. CUDA graph benchmark modes are outside
 the current v0.1 contract.
@@ -75,8 +76,8 @@ the current v0.1 contract.
 Report persistence
 ------------------
 
-The Core APIs return typed reports and canonical JSON but do not choose an
-artifact directory, retention period, or publication policy. The
+The Core APIs return typed reports and canonical JSON. Agents can choose what
+to try, when to stop, and where to keep or publish their results. The
 ``ArtifactManifest`` and ``EnvironmentReport`` contracts define interoperable
 document shapes for persistence layers without requiring one in Core.
 Integrity hashes are evidence against a trusted manifest, not signatures proving

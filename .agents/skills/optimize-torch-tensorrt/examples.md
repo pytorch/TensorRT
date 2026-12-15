@@ -33,11 +33,12 @@ Expected process: baseline with deployment settings; each candidate changes
 one coherent setting group (for example `optimization_level: 5`, then TF32 if
 the tolerance allows, then `max_aux_streams` for independent branches). Keep a
 candidate only when `comparison.exceeds_noise` is true, and make it the
-incumbent for the next attempt. Re-run baseline and winner before reporting,
-saving only the confirmed winner:
+incumbent for the next attempt. Re-run baseline and winner before reporting.
+Use the artifact mode on both runs to time the actual deployment programs:
 
 ```bash
-evaluate --settings @runs/s0.json --output runs/10_confirm_baseline.json
+evaluate --settings @runs/s0.json --save-artifact artifacts/baseline.pt2 \
+  --output runs/10_confirm_baseline.json
 evaluate --settings @runs/s1.json --incumbent runs/10_confirm_baseline.json \
   --save-artifact artifacts/winner.pt2 --output runs/11_confirm_winner.json
 ```

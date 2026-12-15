@@ -20,6 +20,7 @@ from torch_tensorrt.reporting import (
 from ._execution import (
     _device,
     _isolated_module,
+    _ModuleStateBaseline,
     _prepare,
     _preserve_rng,
     _reject_module_input_aliases,
@@ -56,8 +57,9 @@ def _measure(
     """Measure repeated forward calls while excluding input reset and checks."""
     wall: list[float] = []
     cuda: list[float] = []
+    module_baseline = _ModuleStateBaseline(module)
     for index in range(warmup + iterations):
-        prepared, guard = _prepare(module, sample, seed)
+        prepared, guard = _prepare(module, sample, seed, module_baseline)
         if device.type == "cuda":
             torch.cuda.synchronize(device)
             with torch.cuda.device(device):
@@ -94,6 +96,7 @@ def _measure(
                 if not math.isfinite(cuda_ms) or cuda_ms < 0:
                     raise VerificationError("Timer returned an invalid CUDA duration")
                 cuda.append(cuda_ms)
+    module_baseline.check(exact=True)
     return TimingMeasurements(
         wall_samples_ms=wall,
         device_samples_ms=cuda,
@@ -115,14 +118,15 @@ def benchmark(
     gpu_isolation: str = "unknown",
     job_id: str | None = None,
     time_reference: bool = True,
+    device: torch.device | str | None = None,
 ) -> BenchmarkReport:
     """Measure prepared forward calls, with per-call synchronization on CUDA.
 
     Input cloning, state checks, transfers, preprocessing, and model copying are
     outside both timers. CUDA events cover the selected device's current stream;
     work launched on other streams must join that stream before forward returns.
-    The device is inferred from inputs and registered module state; forward calls
-    must not create work on another device.
+    Pass ``device`` if inputs and registered state do not reveal the CUDA
+    device, e.g. for a zero-input engine. It must match any inferred CUDA device.
     Speedup is reference median / compiled median in the same timing scope.
     Throughput is inverse serial wall latency (optionally scaled by batch_size),
     not a concurrent saturation measurement. GPU isolation is caller supplied.
@@ -163,7 +167,18 @@ def benchmark(
         raise VerificationError("gpu_isolation must be unknown, isolated, or shared")
     _reject_module_input_aliases(reference, inputs)
     _reject_module_input_aliases(compiled, inputs)
-    device = _device(inputs, reference, compiled)
+    inferred_device = _device(inputs, reference, compiled)
+    resolved_device: torch.device = (
+        torch.device(device) if device is not None else inferred_device
+    )
+    if resolved_device.type not in {"cpu", "cuda"}:
+        raise VerificationError("Verification supports CPU and CUDA tensors")
+    if resolved_device.type == "cuda" and resolved_device.index is None:
+        resolved_device = torch.device("cuda", torch.cuda.current_device())
+    if inferred_device.type == "cuda" and resolved_device != inferred_device:
+        raise VerificationError(
+            "Benchmark device disagrees with the inferred CUDA device"
+        )
     protocol = BenchmarkProtocol(
         warmup=warmup,
         iterations=iterations,
@@ -171,10 +186,7 @@ def benchmark(
         gpu_isolation=gpu_isolation,
         model_mode="eval_or_frozen_export_capture",
         synchronization=(
-            "per_invocation" if device.type == "cuda" else "synchronous_cpu"
-        ),
-        speedup_method=(
-            "reference_median_over_compiled_median" if time_reference else None
+            "per_invocation" if resolved_device.type == "cuda" else "synchronous_cpu"
         ),
     )
     transfers = {"included": False, "inputs_prepared_on_device": True}
@@ -186,11 +198,9 @@ def benchmark(
         "input_reset": "alias_preserving_snapshot",
         "model_mode": "eval_or_frozen_export_capture",
         "synchronization": (
-            "per_invocation" if device.type == "cuda" else "synchronous_cpu"
+            "per_invocation" if resolved_device.type == "cuda" else "synchronous_cpu"
         ),
-        "speedup_method": (
-            "reference_median_over_compiled_median" if time_reference else None
-        ),
+        "speedup_method": (protocol.speedup_method if time_reference else None),
         "reference_timed": time_reference,
         "batch_size": batch_size,
     }
@@ -198,14 +208,29 @@ def benchmark(
     with _preserve_rng(seed):
         if time_reference:
             reference_copy = _isolated_module(reference)
-        compiled_copy = _isolated_module(compiled)
-        if time_reference:
             reference_timings = _measure(
-                reference_copy, inputs, device, seed, warmup, iterations, percentiles
+                reference_copy,
+                inputs,
+                resolved_device,
+                seed,
+                warmup,
+                iterations,
+                percentiles,
             )
+            del reference_copy
+            if resolved_device.type == "cuda":
+                torch.cuda.empty_cache()
+        compiled_copy = _isolated_module(compiled)
         compiled_timings = _measure(
-            compiled_copy, inputs, device, seed, warmup, iterations, percentiles
+            compiled_copy,
+            inputs,
+            resolved_device,
+            seed,
+            warmup,
+            iterations,
+            percentiles,
         )
+        del compiled_copy
     speedup = {}
     throughput = {}
     if reference_timings is not None:
@@ -233,7 +258,7 @@ def benchmark(
             throughput[f"{name}_items_per_second"] = rate * batch_size
     return BenchmarkReport(
         job_id=job_id or "",
-        device=str(device),
+        device=str(resolved_device),
         seed=seed,
         protocol=protocol,
         reference=reference_timings,

@@ -106,10 +106,16 @@ class _CudagraphsContextManager(object):
 
         if isinstance(self.compiled_module, torch_tensorrt.MutableTorchTensorRTModule):
             self.old_module = self.compiled_module.gm
-            self.compiled_module.gm = get_cuda_graph_module(self.compiled_module.gm)
+            wrapped = get_cuda_graph_module(self.compiled_module.gm)
+            if isinstance(wrapped, CudaGraphsTorchTensorRTModule):
+                self.cudagraphs_module = wrapped
+            self.compiled_module.gm = wrapped
             return self.compiled_module
         else:
-            return get_cuda_graph_module(self.compiled_module)
+            wrapped = get_cuda_graph_module(self.compiled_module)
+            if isinstance(wrapped, CudaGraphsTorchTensorRTModule):
+                self.cudagraphs_module = wrapped
+            return wrapped
 
     def __exit__(self, *args: Any) -> None:
         # Restore the exact integer mode (0=STANDARD, 1=SUBGRAPH, 2=WHOLE_GRAPH).

@@ -39,15 +39,19 @@ from __future__ import annotations
 
 import argparse
 import copy
+import gc
+import hashlib
 import importlib.util
 import json
 import os
 import platform
+import stat
 import statistics
 import sys
 import tempfile
 import traceback
 from collections import Counter, defaultdict
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -107,6 +111,103 @@ def _json_arg(value: str | None) -> dict[str, Any]:
     return parsed
 
 
+def _hash_program_state(digest: Any, program: Any) -> None:
+    import pickle
+
+    import torch
+    from torch.utils import _pytree
+
+    def put(payload: bytes) -> None:
+        digest.update(len(payload).to_bytes(8, "big"))
+        digest.update(payload)
+
+    gm = program.graph_module
+    state = (
+        sorted(program.state_dict.items()),
+        sorted(program.constants.items()),
+        sorted(gm.named_parameters(remove_duplicate=False)),
+        sorted(gm.named_buffers(remove_duplicate=False)),
+        sorted(
+            (f"{mod_name}.{attr}", val)
+            for mod_name, mod in gm.named_modules(remove_duplicate=False)
+            for attr, val in mod.__dict__.items()
+            if isinstance(val, torch.Tensor)
+        ),
+    )
+    leaves, spec = _pytree.tree_flatten(state)
+    put(str(spec).encode())
+    base_offsets: dict[tuple[Any, int], int] = {}
+    for leaf in leaves:
+        if (
+            isinstance(leaf, torch.Tensor)
+            and leaf.layout == torch.strided
+            and not leaf.is_quantized
+        ):
+            key = (leaf.device, leaf.untyped_storage()._cdata)
+            offset = leaf.storage_offset()
+            base_offsets[key] = min(base_offsets.get(key, offset), offset)
+    storage_ids: dict[tuple[Any, int], int] = {}
+    tensor_ids: dict[int, int] = {}
+    for leaf in leaves:
+        if (
+            isinstance(leaf, torch.Tensor)
+            and leaf.layout == torch.strided
+            and not leaf.is_quantized
+        ):
+            key = (leaf.device, leaf.untyped_storage()._cdata)
+            storage_ids.setdefault(key, len(storage_ids))
+            tensor_ids.setdefault(id(leaf), len(tensor_ids))
+            meta = (
+                str(leaf.dtype),
+                str(leaf.device),
+                tuple(leaf.shape),
+                tuple(leaf.stride()),
+                leaf.storage_offset() - base_offsets[key],
+                storage_ids[key],
+                tensor_ids[id(leaf)],
+                leaf.requires_grad,
+            )
+            data = leaf.detach().resolve_conj().resolve_neg().cpu().contiguous()
+            put(repr(meta).encode())
+            put(data.reshape(-1).view(torch.uint8).numpy().tobytes())
+        elif leaf is None or isinstance(leaf, (bool, int, float, str, bytes)):
+            put(f"{type(leaf).__qualname__}:{leaf!r}".encode())
+        else:
+            raw = leaf.__obj_flatten__() if hasattr(leaf, "__obj_flatten__") else leaf
+            put(pickle.dumps(raw))
+
+
+def model_fingerprint(spec: str, kwargs: dict[str, Any], program: Any) -> str:
+    """Fingerprint the original exported graph and state, not the candidate."""
+    from torch.fx import GraphModule
+
+    path, separator, function = spec.rpartition(":")
+    factory = Path(path).resolve() if separator else None
+    identity = (
+        str(factory) if factory else None,
+        hashlib.sha256(factory.read_bytes()).hexdigest() if factory else None,
+        function,
+        kwargs,
+        [
+            (name, module.graph.python_code("self").src)
+            for name, module in program.graph_module.named_modules(
+                remove_duplicate=False
+            )
+            if isinstance(module, GraphModule)
+        ],
+        str(program.graph_signature),
+        str(program.call_spec),
+        sorted(
+            (str(expr), str(bounds))
+            for expr, bounds in program.range_constraints.items()
+        ),
+        getattr(program, "_guards_code", ()),
+    )
+    digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode())
+    _hash_program_state(digest, program)
+    return digest.hexdigest()
+
+
 def to_samples(value: Any) -> list[Any]:
     from torch_tensorrt.verification import InputSample
 
@@ -152,7 +253,7 @@ def summarize_analysis(analysis: Any) -> dict[str, Any]:
     }
 
 
-def disable_engine_profiling(module: Any) -> int:
+def disable_engine_profiling(module: Any, constants: Any = ()) -> int:
     """Turn off per-engine profiling, which debug builds enable by default.
 
     Debug builds of the C++ runtime attach a layer profiler and trace recorders
@@ -160,10 +261,18 @@ def disable_engine_profiling(module: Any) -> int:
     """
     from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
 
-    engines = [m for m in module.modules() if isinstance(m, TorchTensorRTModule)]
-    for engine in engines:
+    seen: dict[int, Any] = {
+        id(m): m for m in module.modules() if isinstance(m, TorchTensorRTModule)
+    }
+    for value in (
+        *constants,
+        *(v for sub in module.modules() for v in sub.__dict__.values()),
+    ):
+        if id(value) not in seen and hasattr(value, "disable_profiling"):
+            seen[id(value)] = value
+    for engine in seen.values():
         engine.disable_profiling()
-    return len(engines)
+    return len(seen)
 
 
 def collect_environment() -> dict[str, Any]:
@@ -267,11 +376,14 @@ def comparison_contract(result: dict[str, Any]) -> dict[str, Any]:
     validation = result.get("validation") or {}
     return {
         "environment": result.get("environment"),
+        "model_fingerprint": result.get("model_fingerprint"),
         "samples": result.get("samples"),
         "atol": validation.get("atol"),
         "rtol": validation.get("rtol"),
         "metric": latency.get("metric"),
+        "timing_target": latency.get("timing_target", "compiled_module"),
         "benchmark_sample": latency.get("benchmark_sample"),
+        "input_fingerprint": latency.get("input_fingerprint"),
         "seed": latency.get("seed"),
         "warmup": latency.get("warmup"),
         "iterations": latency.get("iterations"),
@@ -299,40 +411,193 @@ def require_compatible_incumbent(
         )
 
 
-def save_artifact(module: Any, destination: str) -> dict[str, Any]:
-    """Atomically save a validated compiled module as an ExportedProgram."""
+def _offload_reference(reference: Any, samples: list[Any], cleanup: ExitStack) -> None:
+    """Keep the reference module's CUDA storages on CPU except during deep copies."""
+    import torch
+    from torch.utils import _pytree
+
+    if (
+        not torch.cuda.is_available()
+        or not isinstance(reference, torch.nn.Module)
+        or hasattr(type(reference), "__deepcopy__")
+    ):
+        return
+
+    sample_cdatas = {
+        leaf.untyped_storage()._cdata
+        for sample in samples
+        for leaf in _pytree.tree_flatten((sample.args, sample.kwargs))[0]
+        if isinstance(leaf, torch.Tensor)
+        and leaf.layout == torch.strided
+        and not leaf.is_quantized
+    }
+
+    cpu_storages: dict[int, tuple[torch.device, Any, Any]] = {}
+    offloaded_tensors: list[tuple[torch.Tensor, int]] = []
+    seen_objects: set[int] = set()
+
+    def visit(obj: Any) -> None:
+        if id(obj) in seen_objects:
+            return
+        seen_objects.add(id(obj))
+        if isinstance(obj, torch.Tensor):
+            if (
+                obj.device.type == "cuda"
+                and obj.layout == torch.strided
+                and not obj.is_quantized
+            ):
+                storage = obj.untyped_storage()
+                cdata = storage._cdata
+                if (
+                    cdata not in sample_cdatas
+                    and storage.resizable()
+                    and (cdata in cpu_storages or storage.nbytes() > 0)
+                ):
+                    if cdata not in cpu_storages:
+                        cpu_storages[cdata] = (obj.device, storage, storage.cpu())
+                    offloaded_tensors.append((obj, cdata))
+            return
+        if isinstance(obj, torch.nn.Module):
+            for value in (
+                *obj._parameters.values(),
+                *obj._buffers.values(),
+                *obj.__dict__.values(),
+            ):
+                visit(value)
+        elif isinstance(obj, dict):
+            for value in obj.values():
+                visit(value)
+        elif isinstance(obj, (list, tuple, set)):
+            for value in obj:
+                visit(value)
+
+    visit(reference)
+    if not cpu_storages:
+        return
+
+    for _, storage, _ in cpu_storages.values():
+        storage.resize_(0)
+    torch.cuda.empty_cache()
+
+    def restore() -> None:
+        reference.__dict__.pop("__deepcopy__", None)
+        for _, storage, cpu_buf in cpu_storages.values():
+            if storage.nbytes() == 0 and cpu_buf.nbytes() > 0:
+                storage.resize_(cpu_buf.nbytes())
+                storage.copy_(cpu_buf)
+
+    cleanup.callback(restore)
+
+    def materialize_deepcopy(memo: dict[int, Any]) -> Any:
+        if id(reference) in memo:
+            return memo[id(reference)]
+        cuda_storages: dict[int, Any] = {}
+        for cdata, (device, _, cpu_buf) in cpu_storages.items():
+            dst = torch.empty(
+                cpu_buf.nbytes(), dtype=torch.uint8, device=device
+            ).untyped_storage()
+            dst.copy_(cpu_buf)
+            cuda_storages[cdata] = dst
+        for tensor, cdata in offloaded_tensors:
+            if id(tensor) in memo:
+                continue
+            clone = torch.empty(0, dtype=tensor.dtype, device=tensor.device).set_(
+                cuda_storages[cdata],
+                tensor.storage_offset(),
+                tensor.size(),
+                tensor.stride(),
+            )
+            if tensor.is_conj():
+                clone = clone.conj()
+            if tensor.is_neg():
+                clone = clone._neg_view()
+            if isinstance(tensor, torch.nn.Parameter):
+                clone = torch.nn.Parameter(clone, requires_grad=tensor.requires_grad)
+            elif tensor.requires_grad:
+                clone.requires_grad_(True)
+            memo[id(tensor)] = clone
+        reference.__dict__.pop("__deepcopy__", None)
+        try:
+            return copy.deepcopy(reference, memo)
+        finally:
+            reference.__dict__["__deepcopy__"] = materialize_deepcopy
+
+    reference.__dict__["__deepcopy__"] = materialize_deepcopy
+
+
+def _contract_snapshot(program: Any) -> Any:
+    """Copy a program's input-contract metadata without retaining weight storages."""
+    from torch_tensorrt.dynamo._compiler import _copy_program_graph
+    from torch_tensorrt.dynamo._exporter import _metadata_only_examples
+
+    snapshot = _copy_program_graph(program)
+    snapshot._state_dict = _metadata_only_examples(snapshot.state_dict)
+    snapshot._constants = _metadata_only_examples(snapshot.constants)
+    snapshot._example_inputs = _metadata_only_examples(snapshot.example_inputs)
+    if hasattr(program, "_guards_code"):
+        snapshot._guards_code = list(program._guards_code)
+    return snapshot
+
+
+def prepare_artifact(
+    module: Any,
+    source: Any,
+    destination: str,
+    cleanup: ExitStack,
+    graph_contract: Any = None,
+) -> tuple[Path, Path]:
+    """Stage a deployment program for evaluation, without publishing it."""
     import torch_tensorrt
+    from torch_tensorrt.dynamo._exporter import export_for_deployment
 
     path = Path(destination).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{path.name}.", suffix=path.suffix, dir=path.parent
+    folder = cleanup.enter_context(
+        tempfile.TemporaryDirectory(prefix=f".{path.name}.", dir=path.parent)
     )
-    os.close(descriptor)
-    temporary = Path(temporary_name)
-    temporary.unlink()
-    try:
-        torch_tensorrt.save(
-            module,
-            str(temporary),
-            output_format="exported_program",
-            retrace=False,
-            pickle_protocol=4,
-        )
-        if not temporary.is_file() or temporary.stat().st_size == 0:
-            raise RuntimeError("torch_tensorrt.save did not write an artifact")
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
-    return {
-        "path": str(path),
-        "format": "exported_program",
-        "size_bytes": path.stat().st_size,
-        "validated_before_save": True,
-    }
+    temporary = Path(folder) / path.name
+    program = export_for_deployment(module, source, graph_contract=graph_contract)
+    torch_tensorrt.save(program, str(temporary), pickle_protocol=4)
+    return temporary, path
 
 
-def evaluate(args: argparse.Namespace) -> dict[str, Any]:
+def write_result(output: Path, result: dict[str, Any]) -> None:
+    """Publish a complete result without truncating an existing report."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".evaluation-", dir=output.parent
+    ) as folder:
+        temporary = Path(folder) / "result.json"
+        temporary.write_text(json.dumps(result, indent=2, default=str) + "\n")
+        try:
+            temporary.chmod(stat.S_IMODE(output.stat().st_mode))
+        except FileNotFoundError:
+            pass
+        os.replace(temporary, output)
+
+
+def evaluate(args: argparse.Namespace, *, output: Path | None = None) -> dict[str, Any]:
+    with ExitStack() as cleanup:
+        result, staged = _evaluate(args, cleanup)
+        # A report write/rename failure must leave the previous artifact intact.
+        if output is not None:
+            write_result(output, result)
+        if staged is not None:
+            try:
+                os.replace(*staged)
+            except OSError as error:
+                result.pop("artifact")
+                result.update(
+                    status="failed", failed_stage="artifact", error=_error(error)
+                )
+                if output is not None:
+                    write_result(output, result)
+        return result
+
+
+def _evaluate(
+    args: argparse.Namespace, cleanup: ExitStack
+) -> tuple[dict[str, Any], tuple[Path, Path] | None]:
     result: dict[str, Any] = {
         "version": RESULT_VERSION,
         "status": "failed",
@@ -347,6 +612,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         result["settings"] = _json_arg(args.settings)
         import torch
         import torch_tensorrt
+        from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
         from torch_tensorrt.reporting import CompilationFailed
         from torch_tensorrt.verification import benchmark, validate
 
@@ -356,15 +622,20 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
 
         stage = "capture"
         torch.manual_seed(args.seed)
-        captured = model_factory(**_json_arg(args.model_kwargs))
+        model_kwargs = _json_arg(args.model_kwargs)
+        captured = model_factory(**model_kwargs)
         samples = to_samples(inputs_factory(**_json_arg(args.inputs_kwargs)))
         first = samples[0]
         if isinstance(captured, torch.export.ExportedProgram):
             exported = captured
-            reference = captured.module()
+            # module() shares weights and constants with the ExportedProgram.
+            # Isolate the original before a rewrite or lowering can edit them.
+            reference = copy.deepcopy(captured.module())
         else:
             exported = None
             reference = captured.eval()
+        del captured
+        _offload_reference(reference, samples, cleanup)
         result["samples"] = [
             {"sample_id": s.sample_id, "profile": s.profile} for s in samples
         ]
@@ -377,28 +648,77 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         model_transforms = [
             m.transform_model for m in modules if hasattr(m, "transform_model")
         ]
-        if model_transforms:
-            if exported is not None:
-                raise TypeError("transform_model requires an nn.Module model factory")
-            export_source = copy.deepcopy(reference)
-            for transform_model in model_transforms:
-                export_source = transform_model(export_source)
-        else:
-            export_source = reference
+        export_transforms = [
+            (path, m.transform_exported_program)
+            for path, m in zip(args.candidate, modules)
+            if hasattr(m, "transform_exported_program")
+        ]
+        if model_transforms and exported is not None:
+            raise TypeError("transform_model requires an nn.Module model factory")
+
+        def capture(model: Any) -> Any:
+            return torch.export.export(model, first.args, first.kwargs)
+
+        stage = "capture"
+        if exported is None and not model_transforms:
+            exported = capture(copy.deepcopy(reference))
+        original = exported
+        if original is None and not args.skip_benchmark:
+            try:
+                original = capture(copy.deepcopy(reference))
+            except Exception as error:
+                if args.save_artifact or args.incumbent:
+                    stage = "artifact" if args.save_artifact else "capture"
+                    raise
+                # An eager reference can still validate a rewrite that makes it exportable.
+                result["model_fingerprint_error"] = str(error)[:2048]
+        if not args.skip_benchmark and original is not None:
+            result["model_fingerprint"] = model_fingerprint(
+                args.model, model_kwargs, original
+            )
+
+        artifact_source = None
+        artifact_graph_contract = None
+        if args.save_artifact:
+            # Candidate hooks and lowering may edit the graph in place; retain
+            # only contract metadata so a second copy of GPU weights is not held.
+            artifact_source = _contract_snapshot(original)
+        del original
         if exported is None:
-            if not model_transforms:
-                stage = "capture"
-            exported = torch.export.export(export_source, first.args, first.kwargs)
-            del export_source
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
         stage = "candidate"
-        for path, module in zip(args.candidate, modules):
-            transform = getattr(module, "transform_exported_program", None)
-            if transform is not None:
-                exported = transform(exported)
-                if not isinstance(exported, torch.export.ExportedProgram):
-                    raise TypeError(
-                        f"{path}: transform_exported_program must return an ExportedProgram"
-                    )
+        if model_transforms:
+            candidate = copy.deepcopy(reference)
+            for transform_model in model_transforms:
+                candidate = transform_model(candidate)
+            exported = capture(candidate)
+            del candidate
+            gc.collect()
+
+        for path, transform in export_transforms:
+            exported = transform(exported)
+            if not isinstance(exported, torch.export.ExportedProgram):
+                raise TypeError(
+                    f"{path}: transform_exported_program must return an ExportedProgram"
+                )
+
+        if artifact_source is not None and (model_transforms or export_transforms):
+            stage = "artifact"
+            from torch_tensorrt.dynamo._exporter import deployment_input_contract
+
+            if deployment_input_contract(artifact_source) != deployment_input_contract(
+                exported
+            ):
+                raise ValueError(
+                    "Cannot preserve the deployment input contract: "
+                    "the candidate changed input constraints"
+                )
+            # A re-export has its own fake mode and symbol names. Preserve the
+            # equivalent pre-lowering contract for the graph we're compiling.
+            artifact_graph_contract = _contract_snapshot(exported)
 
         stage = "compile"
         settings = dict(result["settings"])
@@ -424,28 +744,68 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                     report_failure.message if report_failure else str(failure)
                 ),
             ) from failure
-        report = compiled_result.report
-        result["effective_settings"] = report.settings
-        result["graph"] = summarize_analysis(report.analysis)
+        finally:
+            del exported
+            gc.collect()
+        compilation = compiled_result.report
+        result["effective_settings"] = compilation.settings
+        result["graph"] = summarize_analysis(compilation.analysis)
         result["engines"] = [
             {
                 "engine_id": e.engine_id,
                 "status": e.status.value,
                 "build_seconds": e.elapsed_seconds,
             }
-            for e in report.engines
+            for e in compilation.engines
         ]
         compiled = compiled_result.module
-        result["profiling_disabled_engines"] = disable_engine_profiling(compiled)
+        del compiled_result
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        engine_devices = {
+            m.target_device
+            for m in compiled.modules()
+            if isinstance(m, TorchTensorRTModule)
+        }
+        constants = ()
+        timing_target = "compiled_module"
+        staged = None
+        # Verification deep-copies the module; on debug builds, newly
+        # deserialized engines otherwise get profiling re-enabled.
+        set_profiling = getattr(torch.ops.tensorrt, "set_profile_execution", None)
+        if set_profiling is not None:
+            cleanup.callback(set_profiling, torch.ops.tensorrt.get_profile_execution())
+            set_profiling(False)
+        if args.save_artifact:
+            stage = "artifact"
+            temporary, path = prepare_artifact(
+                compiled,
+                artifact_source,
+                args.save_artifact,
+                cleanup,
+                artifact_graph_contract,
+            )
+            staged = temporary, path
+            # Only the reloaded engine should remain resident for evaluation.
+            del artifact_source, artifact_graph_contract, compiled
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            deployment = torch_tensorrt.load(str(temporary))
+            compiled = deployment.module()
+            constants = deployment.constants.values()
+            timing_target = "exported_program"
+        result["profiling_disabled_engines"] = disable_engine_profiling(
+            compiled, constants
+        )
 
-        cudagraphs = (
+        execution = (
             torch_tensorrt.runtime.enable_cudagraphs(compiled)
             if args.cudagraphs
-            else None
+            else nullcontext(compiled)
         )
-        if cudagraphs is not None:
-            compiled = cudagraphs.__enter__()
-        try:
+        with execution as compiled:
             stage = "validation"
             validation = validate(
                 reference,
@@ -487,11 +847,14 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                 if args.profile:
                     result["profile"] = _profile(compiled, sample, args)
                 result["status"] = "succeeded"
-                return result
+                return result, None
 
             stage = "benchmark"
-            compiled_medians, reference_medians = [], []
-            metric = "device"
+            if len(engine_devices) > 1:
+                raise ValueError("Benchmarking requires a single TensorRT CUDA device")
+            engine_device = next(iter(engine_devices), None)
+            compiled_reports = []
+            reference_report = None
             for repeat in range(args.repeats):
                 report = benchmark(
                     reference,
@@ -500,21 +863,33 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                     warmup=args.warmup,
                     iterations=args.iterations,
                     seed=args.seed,
+                    time_reference=(repeat == 0),
+                    device=engine_device,
                 )
-                if not report.compiled.device_statistics:
-                    metric = "wall"
-                key = f"{metric}_statistics"
-                compiled_medians.append(getattr(report.compiled, key)["median"])
-                reference_medians.append(getattr(report.reference, key)["median"])
+                compiled_reports.append(report.compiled)
+                if report.reference is not None:
+                    reference_report = report.reference
             if args.profile:
                 result["profile"] = _profile(compiled, sample, args)
-        finally:
-            if cudagraphs is not None:
-                cudagraphs.__exit__(None, None, None)
-
+        metric = (
+            "device"
+            if all(r.device_statistics for r in compiled_reports)
+            and reference_report is not None
+            and bool(reference_report.device_statistics)
+            else "wall"
+        )
+        key = f"{metric}_statistics"
+        compiled_medians = [getattr(r, key)["median"] for r in compiled_reports]
+        reference_medians = (
+            [getattr(reference_report, key)["median"]]
+            if reference_report is not None
+            else []
+        )
         result["latency_ms"] = {
             "metric": metric,
+            "timing_target": timing_target,
             "benchmark_sample": sample.sample_id,
+            "input_fingerprint": report.preprocessing["input_fingerprint"],
             "seed": args.seed,
             "warmup": args.warmup,
             "iterations": args.iterations,
@@ -535,7 +910,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
             result["comparison"] = compare(
                 result["latency_ms"], incumbent["latency_ms"], args.min_improvement
             )
-        if args.save_artifact:
+        if staged is not None:
             if args.incumbent and not result["comparison"]["exceeds_noise"]:
                 raise StageError(
                     "artifact",
@@ -545,18 +920,23 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                     ),
                 )
             stage = "artifact"
-            result["artifact"] = save_artifact(
-                compiled_result.module, args.save_artifact
-            )
-            result["artifact"]["benchmarked_with_cudagraphs"] = args.cudagraphs
+            temporary, path = staged
+            result["artifact"] = {
+                "path": str(path),
+                "format": "exported_program",
+                "size_bytes": temporary.stat().st_size,
+                "validated_before_save": True,
+                "benchmarked_with_cudagraphs": args.cudagraphs,
+            }
         result["status"] = "succeeded"
+        return result, staged
     except StageError as error:
         result["failed_stage"] = error.stage
         result["error"] = _error(error.error)
     except Exception as error:  # noqa: BLE001 - every failure becomes a result
         result["failed_stage"] = stage
         result["error"] = _error(error)
-    return result
+    return result, None
 
 
 def _profile(compiled: Any, sample: Any, args: argparse.Namespace) -> dict[str, Any]:
@@ -652,10 +1032,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    result = evaluate(args)
-    output = Path(args.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(result, indent=2, default=str) + "\n")
+    result = evaluate(args, output=Path(args.output).resolve())
     summary = {k: result.get(k) for k in ("status", "failed_stage")}
     if "latency_ms" in result:
         summary["median_ms"] = result["latency_ms"]["median"]

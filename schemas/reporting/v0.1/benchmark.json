@@ -31,14 +31,7 @@
           "type": "string"
         },
         "speedup_method": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "string"
         },
         "synchronization": {
           "type": "string"
