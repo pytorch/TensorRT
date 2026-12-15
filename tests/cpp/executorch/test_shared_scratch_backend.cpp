@@ -1259,6 +1259,9 @@ TEST_F(SharedScratchBackendTest, APooledEngineProducesWhatAPrivateScratchEngineP
   // is, so the comparison at the end is worth nothing unless each arm is pinned
   // to the side it stands for.
   ASSERT_FALSE(priv.handle()->shared_scratch);
+#ifdef TRT_MAJOR_RTX
+  ASSERT_NE(priv.handle()->private_scratch, nullptr);
+#endif
   ASSERT_EQ(priv.run(stream), Error::Ok);
   ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
   const std::vector<float> expected = priv.read_output();
@@ -1267,6 +1270,9 @@ TEST_F(SharedScratchBackendTest, APooledEngineProducesWhatAPrivateScratchEngineP
   LoadedEngine pooled;
   ASSERT_EQ(pooled.load(blob(), 7), Error::Ok);
   ASSERT_TRUE(pooled.handle()->shared_scratch);
+#ifdef TRT_MAJOR_RTX
+  EXPECT_EQ(pooled.handle()->private_scratch, nullptr);
+#endif
   ASSERT_EQ(pooled.run(stream), Error::Ok);
   ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
   const std::vector<float> actual = pooled.read_output();
