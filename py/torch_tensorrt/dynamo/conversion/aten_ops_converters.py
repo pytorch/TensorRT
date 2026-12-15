@@ -6267,6 +6267,19 @@ def _warn_grouped_mm_kernel_unused(node: Node, reason: str) -> None:
     )
 
 
+def _grouped_mm_static_mat2(
+    ctx: ConversionContext, target: Target, name: str, mat2: TRTTensor
+) -> TRTTensor:
+    # w[mask] leaves TensorRT with -1 groups, but both validators need the graph to know
+    # the count. Another count fails the reshape at run time, unless K or N is 0.
+    if mat2.shape[0] != -1:
+        return mat2
+    groups = int(ctx.current_node.args[1].meta["val"].shape[0])
+    return impl.shuffle.reshape(
+        ctx, target, SourceIR.ATEN, f"{name}_mat2_groups_{groups}", mat2, (groups, 0, 0)
+    )
+
+
 @dynamo_tensorrt_converter(
     torch.ops.aten._grouped_mm.default,
     capability_validator=grouped_mm_kernel_validator,
@@ -6287,7 +6300,7 @@ def aten_ops_grouped_mm_kernel(
         SourceIR.ATEN,
         name,
         args[0],
-        args[1],
+        _grouped_mm_static_mat2(ctx, target, name, args[1]),
         _arg_or_kwarg(args, kwargs, 2, "offs"),
     )
 
@@ -6406,7 +6419,7 @@ def aten_ops_grouped_mm(
         SourceIR.ATEN,
         name,
         args[0],
-        args[1],
+        _grouped_mm_static_mat2(ctx, target, name, args[1]),
         _arg_or_kwarg(args, kwargs, 2, "offs"),
         _arg_or_kwarg(args, kwargs, 4, "out_dtype"),
     )
