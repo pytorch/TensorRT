@@ -373,7 +373,7 @@ class TestCopyBackClassification(TestCase):
         self.assertEqual(new_gm.meta["_predicted_kv_bindings"], ["buf_cache"])
 
     def test_kv_index_copy_write_no_copyback(self):
-        """An eligible ``index_copy`` KV write (4-D static cache, dim=2, batch 1,
+        """An eligible ``index_copy`` KV write (4-D static cache, dim=2,
         single-position source) is aliased by the KV converter, so it is not
         copied back."""
 
@@ -491,6 +491,24 @@ class TestCopyBackClassification(TestCase):
         new_gm, lifted = lift_mutated_buffers(gm)
         self.assertEqual(len(lifted), 1)
         self.assertEqual(new_gm.meta["_copyback_mutation_buffers"], ["cache"])
+
+    def test_kv_index_copy_batched_write_no_copyback(self):
+        """Batch > 1 too: the converter writes every row at the index."""
+
+        class M(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("cache", torch.zeros(2, 4, 16, 8))
+
+            def forward(self, x):
+                self.cache.index_copy_(2, torch.tensor([3]), x)
+                return self.cache.sum()
+
+        gm = _ep_module_decomposed(M(), (torch.ones(2, 4, 1, 8),))
+        new_gm, lifted = lift_mutated_buffers(gm)
+        self.assertEqual(len(lifted), 1)
+        self.assertEqual(new_gm.meta["_copyback_mutation_buffers"], [])
+        self.assertEqual(new_gm.meta["_predicted_kv_bindings"], ["buf_cache"])
 
     def test_ineligible_slice_scatter_is_copyback(self):
         """Regression: a ``slice_scatter`` on a KV-shaped 4-D cache but the wrong
@@ -1218,7 +1236,12 @@ class TestHiddenCopybackOutputs(TestCase):
         x = graph.placeholder("x")
         doubled = graph.call_function(torch.mul, args=(x, 2))
         graph.output((x, doubled))
-        return torch.fx.GraphModule(torch.nn.Module(), graph)
+        root = torch.nn.Module()
+        root.register_buffer("state", torch.zeros(3))
+        graph.get_attr("state")
+        gm = torch.fx.GraphModule(root, graph)
+        gm.meta["_copyback_mutation_buffers"] = ["state"]
+        return gm
 
     def test_hidden_output_leaves_the_graph_untouched(self):
         gm = self._two_output_gm()
@@ -1226,6 +1249,7 @@ class TestHiddenCopybackOutputs(TestCase):
 
         x = torch.arange(3, dtype=torch.float32)
         self.assertEqual(gm(x), (x,))
+        self.assertEqual(gm.state, x * 2)
         output_node = next(n for n in gm.graph.nodes if n.op == "output")
         self.assertEqual(len(output_node.args[0]), 2)
         # Nothing is dead, so eliminate_dead_code cannot take the hidden value.
@@ -1357,11 +1381,8 @@ class TestCompileSeam(TestCase):
             self._compile(model, args, min_block_size=5)
 
     def test_compile_hides_the_copyback_value_from_the_return(self):
-        """A copy-back value is carried on the graph output for the exporters, and
-        nothing between ``compile()`` and the ExecuTorch runtime writes it into the
-        buffer. Returning it would report an in-process mutation that did not
-        happen, so the compiled module keeps the arity of the model it came from
-        while the graph keeps the value."""
+        """The compiled call writes the buffer and hides the value.
+        The graph still exposes the value to the exporters."""
 
         class M(torch.nn.Module):
             def __init__(self):
@@ -1377,10 +1398,12 @@ class TestCompileSeam(TestCase):
         trt_gm = self._compile(model, (x,), min_block_size=1)
 
         self.assertEqual(trt_gm.meta.get("_copyback_mutation_buffers"), ["state"])
-        eager = model(x.clone())
+        eager = M().eval()
+        expected = eager(x.clone())
         out = trt_gm(x)
         self.assertEqual(len(out), 1)
-        self.assertEqual(out[0].shape, eager.shape)
+        torch.testing.assert_close(out[0], expected)
+        torch.testing.assert_close(trt_gm.state, eager.state)
 
         # Still on the output node, where the exporters read it and dead-code
         # elimination cannot reach it.
@@ -1442,7 +1465,11 @@ class TestCompileSeam(TestCase):
         # copy-back buffer's new contents rather than a KV output.
         output_node = next(n for n in trt_gm.graph.nodes if n.op == "output")
         self.assertEqual(len(output_node.args[0]), 2)
-        outs = torch.fx.Interpreter(trt_gm).run(*args)
+        torch.testing.assert_close(trt_gm.state, expected_state)
+        # The compiled call already wrote the buffer. Interpret a fresh
+        # module so both paths begin with the same cache.
+        fresh = self._compile(_model(), args, min_block_size=1)
+        outs = torch.fx.Interpreter(fresh).run(*args)
         self.assertEqual(len(outs), 2)
         self.assertTrue(
             torch.allclose(outs[-1].float().cpu(), expected_state.cpu(), atol=1e-3)
