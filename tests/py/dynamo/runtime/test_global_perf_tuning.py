@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 import errno
+import gc
 import json
 import os
 import tempfile
 import unittest
+import weakref
 from pathlib import Path
 from unittest import mock
 
@@ -34,6 +37,22 @@ from torch_tensorrt.dynamo.tuning.sweeper import (
     should_run_tuning,
     validate_tuning_options,
 )
+
+
+class _TrialExecutorMock(mock.Mock):
+    def __call__(self, *args, **kwargs):
+        # In-process children must not leave mmap-backed tensors in mock call history.
+        # A real child releases its mappings when it exits.
+        return super().__call__(*copy.deepcopy(args), **copy.deepcopy(kwargs))
+
+
+def _run_trial_in_process(target, args):
+    try:
+        target(*args)
+    finally:
+        # FX modules contain cycles, and the Dynamo pytest session disables GC.
+        # Release child-local mappings before the parent removes its workspace.
+        gc.collect()
 
 
 def _sample_knob_db_json() -> str:
@@ -613,6 +632,104 @@ class TestSettingsAndValidation(unittest.TestCase):
 
 
 class TestTuningCacheAndIPC(unittest.TestCase):
+    def test_closed_child_error_pipe_preserves_trial_result(self) -> None:
+        from torch_tensorrt._Input import Input
+        from torch_tensorrt.dynamo.tuning import sweeper
+
+        for operation in ("poll", "recv_bytes"):
+            for error in (EOFError, BrokenPipeError):
+                for exitcode in (0, -6):
+                    with self.subTest(
+                        operation=operation, error=error, exitcode=exitcode
+                    ):
+                        reader = mock.MagicMock()
+                        reader.poll.return_value = True
+                        getattr(reader, operation).side_effect = error("closed pipe")
+                        writer = mock.MagicMock()
+                        process = mock.Mock(exitcode=exitcode)
+                        context = mock.Mock()
+
+                        def make_process(*, target, args, daemon):
+                            process.start.side_effect = lambda: torch.save(
+                                _successful_trial(2.0), args[1]
+                            )
+                            return process
+
+                        context.Process.side_effect = make_process
+                        with (
+                            mock.patch.object(
+                                sweeper.multiprocessing,
+                                "get_context",
+                                return_value=context,
+                            ),
+                            mock.patch.object(
+                                sweeper.multiprocessing,
+                                "Pipe",
+                                return_value=(reader, writer),
+                            ),
+                        ):
+                            result = sweeper._spawn_route_trial(
+                                module=torch.fx.symbolic_trace(torch.nn.ReLU()),
+                                inputs=[Input((1,))],
+                                sample_tensors=[torch.ones(1)],
+                                trial_settings=CompilationSettings(),
+                                route="-a=on",
+                                iter_idx=0,
+                                input_binding_names=None,
+                                output_binding_names=None,
+                            )
+                        if exitcode:
+                            self.assertTrue(result["crashed"])
+                            self.assertIn("signal 6", result["error_message"])
+                        else:
+                            self.assertFalse(result["crashed"])
+                            self.assertEqual(result["gpu_time"], 2.0)
+
+    def test_child_error_pipe_preserves_errors(self) -> None:
+        from torch_tensorrt._Input import Input
+        from torch_tensorrt.dynamo.tuning import sweeper
+
+        for failure in ("message", "poll", "recv_bytes"):
+            with self.subTest(failure=failure):
+                reader = mock.MagicMock()
+                reader.poll.return_value = True
+                reader.recv_bytes.return_value = (
+                    b"Failed to write trial engine: disk full"
+                )
+                if failure != "message":
+                    getattr(reader, failure).side_effect = OSError(
+                        errno.EIO, "pipe I/O"
+                    )
+                context = mock.Mock()
+                context.Process.return_value = mock.Mock(exitcode=0)
+                error_type = RuntimeError if failure == "message" else OSError
+                message = (
+                    "Failed to write trial engine: disk full"
+                    if failure == "message"
+                    else "pipe I/O"
+                )
+                with (
+                    mock.patch.object(
+                        sweeper.multiprocessing, "get_context", return_value=context
+                    ),
+                    mock.patch.object(
+                        sweeper.multiprocessing,
+                        "Pipe",
+                        return_value=(reader, mock.MagicMock()),
+                    ),
+                    self.assertRaisesRegex(error_type, message),
+                ):
+                    sweeper._spawn_route_trial(
+                        module=torch.fx.symbolic_trace(torch.nn.ReLU()),
+                        inputs=[Input((1,))],
+                        sample_tensors=[torch.ones(1)],
+                        trial_settings=CompilationSettings(),
+                        route="-a=on",
+                        iter_idx=0,
+                        input_binding_names=None,
+                        output_binding_names=None,
+                    )
+
     def test_trtexec_style_cache_is_read(self) -> None:
         from torch_tensorrt.dynamo.tuning.cache import read_cache, read_iterations
 
@@ -858,7 +975,10 @@ class TestTuningCacheAndIPC(unittest.TestCase):
             expected = sweeper._empty_trial_result(crashed=False, gpu_time=1.0)
             error_conn = mock.Mock()
             with mock.patch.object(
-                sweeper, "_execute_route_trial", return_value=expected
+                sweeper,
+                "_execute_route_trial",
+                new_callable=_TrialExecutorMock,
+                return_value=expected,
             ):
                 sweeper._tuning_trial_entry(payload_path, result_path, error_conn)
             error_conn.send_bytes.assert_not_called()
@@ -879,6 +999,7 @@ class TestTuningCacheAndIPC(unittest.TestCase):
                 mock.patch.object(
                     sweeper,
                     "_execute_route_trial",
+                    new_callable=_TrialExecutorMock,
                     return_value=_successful_trial(2.0, None),
                 ),
                 mock.patch.object(
@@ -912,6 +1033,21 @@ class TestTuningCacheAndIPC(unittest.TestCase):
         ref_outputs = torch.full((2, 4), 6.0)
         trial_payload_snapshots = []
         merged_weights = []
+        mapped_tensor_refs = []
+        load_torch_file = sweeper._load_torch_file
+
+        def track_mapped_payload(path, *, mmap=False):
+            payload = load_torch_file(path, mmap=mmap)
+            if mmap:
+                mapped_tensor_refs.extend(
+                    weakref.ref(tensor)
+                    for tensor in (
+                        *payload["module"].parameters(),
+                        *payload["sample_tensors"],
+                        payload["reference_outputs"],
+                    )
+                )
+            return payload
 
         class InProcessChild:
             exitcode = 0
@@ -924,7 +1060,7 @@ class TestTuningCacheAndIPC(unittest.TestCase):
                 trial_payload_snapshots.append(
                     torch.load(self._args[0], map_location="cpu", weights_only=False)
                 )
-                self._target(*self._args)
+                _run_trial_in_process(self._target, self._args)
 
             def join(self, timeout=None):
                 pass
@@ -955,11 +1091,15 @@ class TestTuningCacheAndIPC(unittest.TestCase):
                 sweeper.multiprocessing, "get_context", return_value=Context()
             ),
             mock.patch.object(
-                sweeper, "_execute_route_trial", side_effect=fake_execute
+                sweeper,
+                "_execute_route_trial",
+                new_callable=_TrialExecutorMock,
+                side_effect=fake_execute,
             ),
             mock.patch.object(
                 sweeper, "_snapshot_fx_meta", wraps=sweeper._snapshot_fx_meta
             ) as snapshot_spy,
+            mock.patch.object(sweeper, "_load_torch_file", new=track_mapped_payload),
         ):
             with sweeper._SweepIPCWorkspace() as workspace:
                 sweep_root = workspace.root_dir
@@ -987,6 +1127,8 @@ class TestTuningCacheAndIPC(unittest.TestCase):
                     workspace.load_best_engine_bytes(route="-a=2"), b"engine_2"
                 )
                 self.assertTrue(os.path.isdir(sweep_root))
+                self.assertEqual(len(mapped_tensor_refs), 9)
+                self.assertTrue(all(ref() is None for ref in mapped_tensor_refs))
 
         self.assertFalse(os.path.exists(sweep_root))
         self.assertEqual(len(trial_payload_snapshots), 3)
@@ -1015,7 +1157,7 @@ class TestTuningCacheAndIPC(unittest.TestCase):
                 self._args = args
 
             def start(self):
-                self._target(*self._args)
+                _run_trial_in_process(self._target, self._args)
                 saved_result_dicts.append(
                     torch.load(self._args[1], map_location="cpu", weights_only=False)
                 )
@@ -1058,7 +1200,10 @@ class TestTuningCacheAndIPC(unittest.TestCase):
                 sweeper.multiprocessing, "get_context", return_value=Context()
             ),
             mock.patch.object(
-                sweeper, "_execute_route_trial", side_effect=fake_execute
+                sweeper,
+                "_execute_route_trial",
+                new_callable=_TrialExecutorMock,
+                side_effect=fake_execute,
             ),
         ):
             winner = sweeper.tune_subgraph(
@@ -1166,7 +1311,7 @@ class TestSweepReliability(unittest.TestCase):
         def make_process(*, target, args, daemon):
             process = mock.Mock(exitcode=0)
             process.is_alive.return_value = False
-            process.start.side_effect = lambda: target(*args)
+            process.start.side_effect = lambda: _run_trial_in_process(target, args)
             return process
 
         context = mock.Mock()
@@ -1235,6 +1380,7 @@ class TestSweepReliability(unittest.TestCase):
             with mock.patch.object(
                 sweeper,
                 "_execute_route_trial",
+                new_callable=_TrialExecutorMock,
                 side_effect=[_successful_trial(2.0), _successful_trial(1.0, b"winner")],
             ) as execute:
                 result = sweeper.tune_subgraph(
@@ -1274,6 +1420,7 @@ class TestSweepReliability(unittest.TestCase):
             mock.patch.object(
                 sweeper,
                 "_execute_route_trial",
+                new_callable=_TrialExecutorMock,
                 side_effect=[_successful_trial(2.0), _successful_trial(1.0, b"winner")],
             ) as execute,
         ):
@@ -1334,6 +1481,7 @@ class TestSweepReliability(unittest.TestCase):
             mock.patch.object(
                 sweeper,
                 "_execute_route_trial",
+                new_callable=_TrialExecutorMock,
                 side_effect=[
                     _successful_trial(5.0),
                     _successful_trial(1.0, b"winner"),
@@ -1482,6 +1630,7 @@ class TestSweepReliability(unittest.TestCase):
                 mock.patch.object(
                     sweeper,
                     "_execute_route_trial",
+                    new_callable=_TrialExecutorMock,
                     side_effect=lambda payload: (
                         _successful_trial(5.0)
                         if payload["iter_idx"] == 0
@@ -1570,7 +1719,10 @@ class TestSweepReliability(unittest.TestCase):
                 sweeper.multiprocessing, "get_context", return_value=context
             ),
             mock.patch.object(
-                sweeper, "_execute_route_trial", side_effect=execute_trial
+                sweeper,
+                "_execute_route_trial",
+                new_callable=_TrialExecutorMock,
+                side_effect=execute_trial,
             ) as execute,
         ):
             base = os.path.join(directory, "tune.jsonl")
@@ -1735,6 +1887,7 @@ class TestSweepReliability(unittest.TestCase):
             mock.patch.object(
                 sweeper,
                 "_execute_route_trial",
+                new_callable=_TrialExecutorMock,
                 side_effect=[forged, missing, _successful_trial(1.0, b"winner")],
             ),
         ):
@@ -2146,7 +2299,7 @@ class TestSweepReliability(unittest.TestCase):
         def make_process(*, target, args, daemon):
             process = mock.Mock(exitcode=0)
             process.is_alive.return_value = False
-            process.start.side_effect = lambda: target(*args)
+            process.start.side_effect = lambda: _run_trial_in_process(target, args)
             created_processes.append(process)
             return process
 
@@ -2169,7 +2322,10 @@ class TestSweepReliability(unittest.TestCase):
                 sweeper.multiprocessing, "get_context", return_value=context
             ),
             mock.patch.object(
-                sweeper, "_execute_route_trial", side_effect=execute_trial
+                sweeper,
+                "_execute_route_trial",
+                new_callable=_TrialExecutorMock,
+                side_effect=execute_trial,
             ) as execute,
             mock.patch.object(sweeper.time, "monotonic", side_effect=lambda: clock[0]),
         ):
@@ -2380,7 +2536,10 @@ class TestSweepReliability(unittest.TestCase):
                 sweeper.multiprocessing, "get_context", return_value=context
             ),
             mock.patch.object(
-                sweeper, "_execute_route_trial", side_effect=execute_trial
+                sweeper,
+                "_execute_route_trial",
+                new_callable=_TrialExecutorMock,
+                side_effect=execute_trial,
             ) as execute,
             mock.patch.object(sweeper.time, "monotonic", side_effect=lambda: clock[0]),
             # Also exercise cross-filesystem EXDEV fallback in _link_or_copy_file_atomic.
