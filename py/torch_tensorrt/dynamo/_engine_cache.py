@@ -66,6 +66,26 @@ def _device_capability(settings: CompilationSettings) -> Optional[Tuple[int, int
         return None
 
 
+def _build_environment(settings: CompilationSettings) -> Tuple[Any, ...]:
+    """What a serialized engine depends on beyond the graph and the settings.
+
+    A plan only deserializes on the TensorRT version and GPU architecture that
+    built it, unless it was built version- or hardware-compatible, in which case
+    TensorRT accepts it across versions or GPUs (and still rejects one outside
+    those bounds). An engine built for explicit ``target_compute_capabilities``
+    (TensorRT-RTX) runs on each of them; the list is part of the key already.
+    """
+    return (
+        torch_tensorrt_version,
+        None if settings.version_compatible else trt.__version__,
+        (
+            None
+            if settings.hardware_compatible or settings.target_compute_capabilities
+            else _device_capability(settings)
+        ),
+    )
+
+
 class EngineCache(ArtifactCache[UnpackedCacheHit]):
     """Cache of weight-stripped TensorRT engines and the metadata to call them.
 
@@ -179,9 +199,7 @@ class EngineCache(ArtifactCache[UnpackedCacheHit]):
         ]
         # A serialized engine only deserializes with the TensorRT version and on
         # the GPU architecture that built it.
-        invariant_engine_specs.append(
-            str((torch_tensorrt_version, trt.__version__, _device_capability(settings)))
-        )
+        invariant_engine_specs.append(str(_build_environment(settings)))
         with io.BytesIO() as stream:
             engine_specs_data = pickle.dumps(invariant_engine_specs)
             engine_specs_data = pickletools.optimize(engine_specs_data)
@@ -314,7 +332,7 @@ class BaseEngineCache(BlobStore):
             DeprecationWarning,
             stacklevel=2,
         )
-        return super().__new__(cls)  # type: ignore[no-any-return]
+        return super().__new__(cls)
 
     get_hash = staticmethod(EngineCache.get_hash)
     pack = staticmethod(EngineCache.pack)
@@ -328,7 +346,7 @@ class BaseEngineCache(BlobStore):
 
     def check(self, hash: str, *args: Any, **kwargs: Any) -> Optional[UnpackedCacheHit]:
         """Look up an engine. Same as ``EngineCache(self).load(hash)``."""
-        return EngineCache(self).load(hash)  # type: ignore[no-any-return]
+        return EngineCache(self).load(hash)
 
     @abstractmethod
     def save(self, hash: str, blob: bytes, *args: Any, **kwargs: Any) -> None:

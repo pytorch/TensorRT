@@ -1581,6 +1581,14 @@ class TestDiskBlobStore(TestCase):
         cache.save("c", b"x" * 40)
         self.assertEqual(self._names(), ["a.blob", "c.blob"])
 
+    def test_equal_size_overwrite_at_capacity_evicts_nothing(self):
+        cache = DiskBlobStore(self.dir, 80)
+        cache.save("a", b"x" * 40)
+        cache.save("b", b"x" * 40)
+        cache.save("b", b"y" * 40)
+        self.assertEqual(self._names(), ["a.blob", "b.blob"])
+        self.assertEqual(cache.load("b"), b"y" * 40)
+
     def test_new_instance_accounts_for_existing_entries(self):
         first = DiskBlobStore(self.dir, 100)
         first.save("a", b"x" * 40)
@@ -1659,10 +1667,10 @@ class _Doubler(torch.nn.Module):
 class TestEngineCacheKey(TestCase):
     """The engine key covers what a serialized engine depends on."""
 
-    def _hash(self):
+    def _hash(self, **settings):
         gm = torch.export.export(_Doubler(), (torch.randn(2, 3),)).module()
         specs = [torch_trt.Input((2, 3), dtype=torch.float32)]
-        return EngineCache.get_hash(gm, specs, CompilationSettings())
+        return EngineCache.get_hash(gm, specs, CompilationSettings(**settings))
 
     def test_key_changes_with_the_tensorrt_version(self):
         base = self._hash()
@@ -1680,6 +1688,75 @@ class TestEngineCacheKey(TestCase):
             _engine_cache, "_device_capability", return_value=(1, 0)
         ):
             self.assertNotEqual(self._hash(), base)
+
+    def test_alternating_environments_build_once_each_then_hit(self):
+        """A rolling upgrade (A, B, A, B) builds twice, then hits twice."""
+        cache = EngineCache(MemoryBlobStore())
+        specs = [torch_trt.Input((2, 3), dtype=torch.float32)]
+        entry = (
+            b"plan",
+            ["x"],
+            ["y"],
+            specs,
+            CompilationSettings(),
+            False,
+            False,
+            {},
+            [],
+        )
+        builds = hits = 0
+        for version in ("A", "B", "A", "B"):
+            with mock.patch.object(_engine_cache.trt, "__version__", version):
+                key = self._hash()
+                if cache.load(key) is None:
+                    builds += 1
+                    cache.save(key, entry)
+                else:
+                    hits += 1
+        self.assertEqual((builds, hits), (2, 2))
+
+    def test_version_compatible_key_ignores_the_tensorrt_version(self):
+        base = self._hash(version_compatible=True)
+        with mock.patch.object(_engine_cache.trt, "__version__", "0.0.0"):
+            self.assertEqual(self._hash(version_compatible=True), base)
+        with mock.patch.object(_engine_cache, "torch_tensorrt_version", "0.0.0"):
+            self.assertNotEqual(self._hash(version_compatible=True), base)
+
+    def test_hardware_compatible_key_ignores_the_gpu(self):
+        base = self._hash(hardware_compatible=True)
+        with mock.patch.object(
+            _engine_cache, "_device_capability", return_value=(1, 0)
+        ):
+            self.assertEqual(self._hash(hardware_compatible=True), base)
+
+    def test_explicit_targets_key_ignores_the_current_gpu(self):
+        # Setting targets raises on standard TensorRT, so build the settings
+        # without validation and test the key logic directly.
+        settings = CompilationSettings()
+        object.__setattr__(settings, "target_compute_capabilities", [(8, 9)])
+        base = _engine_cache._build_environment(settings)
+        with mock.patch.object(
+            _engine_cache, "_device_capability", return_value=(1, 0)
+        ):
+            self.assertEqual(_engine_cache._build_environment(settings), base)
+
+
+class TestUndeserializableEntry(TestCase):
+    """A cached plan this TensorRT cannot load is rebuilt, not a crash."""
+
+    def _pull(self, strip_engine_weights):
+        from torch_tensorrt.dynamo.conversion import _conversion
+
+        gm = torch.export.export(_Doubler(), (torch.randn(2, 3),)).module()
+        specs = [torch_trt.Input((2, 3), dtype=torch.float32)]
+        settings = CompilationSettings(strip_engine_weights=strip_engine_weights)
+        cache = EngineCache(MemoryBlobStore())
+        entry = (b"not a plan", ["x"], ["y"], specs, settings, False, False, {}, [])
+        cache.save("k", entry)
+        return _conversion.pull_cached_engine("k", gm, cache, settings, specs, {})
+
+    def test_is_a_miss(self):
+        self.assertIsNone(self._pull(strip_engine_weights=False))
 
 
 class _TextCache(ArtifactCache[str]):
