@@ -563,7 +563,7 @@ class TestSliceScatterDerivationIsShared(TestCase):
 
     ``_kv_write_will_alias`` reuses the converter's eligibility predicate, but a
     predicate is only as good as what it is handed: computing ``start`` /
-    ``update_len`` differently on the two sides mis-predicts just as effectively
+    ``update_len`` differently on the two sides predicts incorrectly just as effectively
     as a different predicate would. ``resolve_slice_scatter_write`` is the single
     derivation both sides call, and these pin the corners where an independent
     derivation would part company with the converter.
@@ -1167,7 +1167,12 @@ class TestHiddenCopybackOutputs(TestCase):
         x = graph.placeholder("x")
         doubled = graph.call_function(torch.mul, args=(x, 2))
         graph.output((x, doubled))
-        return torch.fx.GraphModule(torch.nn.Module(), graph)
+        root = torch.nn.Module()
+        root.register_buffer("state", torch.zeros(3))
+        graph.get_attr("state")
+        gm = torch.fx.GraphModule(root, graph)
+        gm.meta["_copyback_mutation_buffers"] = ["state"]
+        return gm
 
     def test_hidden_output_leaves_the_graph_untouched(self):
         gm = self._two_output_gm()
@@ -1175,6 +1180,7 @@ class TestHiddenCopybackOutputs(TestCase):
 
         x = torch.arange(3, dtype=torch.float32)
         self.assertEqual(gm(x), (x,))
+        self.assertEqual(gm.state, x * 2)
         output_node = next(n for n in gm.graph.nodes if n.op == "output")
         self.assertEqual(len(output_node.args[0]), 2)
         # Nothing is dead, so eliminate_dead_code cannot take the hidden value.
@@ -1278,7 +1284,7 @@ class TestCompileSeam(TestCase):
 
     def test_compile_runs_the_predicted_kv_cross_check(self):
         """``compile()`` must actually call ``assert_predicted_kv_aliased`` with the
-        predictions lift made; without that call a mis-classified write silently
+        predictions lift made; without that call a incorrectly classified write silently
         loses its write-back."""
         from torch_tensorrt.dynamo import _compiler as C
 
@@ -1306,11 +1312,8 @@ class TestCompileSeam(TestCase):
             self._compile(model, args, min_block_size=5)
 
     def test_compile_hides_the_copyback_value_from_the_return(self):
-        """A copy-back value is carried on the graph output for the exporters, and
-        nothing between ``compile()`` and the ExecuTorch runtime writes it into the
-        buffer. Returning it would report an in-process mutation that did not
-        happen, so the compiled module keeps the arity of the model it came from
-        while the graph keeps the value."""
+        """The compiled call writes the buffer and hides the value.
+        The graph still exposes the value to the exporters."""
 
         class M(torch.nn.Module):
             def __init__(self):
@@ -1326,10 +1329,12 @@ class TestCompileSeam(TestCase):
         trt_gm = self._compile(model, (x,), min_block_size=1)
 
         self.assertEqual(trt_gm.meta.get("_copyback_mutation_buffers"), ["state"])
-        eager = model(x.clone())
+        eager = M().eval()
+        expected = eager(x.clone())
         out = trt_gm(x)
         self.assertEqual(len(out), 1)
-        self.assertEqual(out[0].shape, eager.shape)
+        torch.testing.assert_close(out[0], expected)
+        torch.testing.assert_close(trt_gm.state, eager.state)
 
         # Still on the output node, where the exporters read it and dead-code
         # elimination cannot reach it.
@@ -1391,7 +1396,11 @@ class TestCompileSeam(TestCase):
         # copy-back buffer's new contents rather than a KV output.
         output_node = next(n for n in trt_gm.graph.nodes if n.op == "output")
         self.assertEqual(len(output_node.args[0]), 2)
-        outs = torch.fx.Interpreter(trt_gm).run(*args)
+        torch.testing.assert_close(trt_gm.state, expected_state)
+        # The compiled call already wrote the buffer. Interpret a fresh
+        # module so both paths begin with the same cache.
+        fresh = self._compile(_model(), args, min_block_size=1)
+        outs = torch.fx.Interpreter(fresh).run(*args)
         self.assertEqual(len(outs), 2)
         self.assertTrue(
             torch.allclose(outs[-1].float().cpu(), expected_state.cpu(), atol=1e-3)
