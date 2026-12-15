@@ -374,6 +374,9 @@ class TensorRTPartitioner(Partitioner):  # type: ignore[misc]
             exported_program.graph_module,
             TensorRTOperatorSupport(),
             allows_single_node_partition=True,
+            # Horizontal fusion would put engines with no data flow between them in one partition, and the
+            # backend runs exactly one engine per delegate.
+            skip_horizontal_fusion=True,
         )
         partition_list = capability_partitioner.propose_partitions()
 
