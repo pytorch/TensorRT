@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=db4df693"></script>
+    <script src="../../_static/documentation_options.js?v=719877b6"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -713,6 +713,19 @@ there, where PyTorch raises.</p>
 <span class="p">)</span>
 </pre></div>
 </div>
+</section>
+<section id="mixture-of-experts-layers">
+<h3>Mixture-of-experts layers<a class="headerlink" href="#mixture-of-experts-layers" title="Link to this heading">#</a></h3>
+<p>With <code class="docutils literal notranslate"><span class="pre">grouped_mm_dense_max_macs</span></code> set, large mixture-of-experts layers that the grouped GEMM
+kernel does not take (see <code class="docutils literal notranslate"><span class="pre">grouped_mm_kernel</span></code>) leave <code class="docutils literal notranslate"><span class="pre">aten._grouped_mm</span></code> to PyTorch when its
+TensorRT lowering would do more than that many multiply-adds (see the compilation settings). In a
+<code class="docutils literal notranslate"><span class="pre">.pte</span></code> the op then needs a partitioner that takes it, such as ExecuTorch’s CUDA partitioner
+(which cannot lower it on sm_80 GPUs such as A100 yet, see
+<a class="reference external" href="https://github.com/pytorch/executorch/issues/24902">pytorch/executorch#24902</a>).
+Without one, saving stops with <code class="docutils literal notranslate"><span class="pre">Missing</span> <span class="pre">out</span> <span class="pre">variants:</span> <span class="pre">{'aten::_grouped_mm'}</span></code>. Leave
+<code class="docutils literal notranslate"><span class="pre">grouped_mm_dense_max_macs</span></code> at <code class="docutils literal notranslate"><span class="pre">None</span></code> to keep it in the TensorRT engine instead, or, for bfloat16
+and float16, set <code class="docutils literal notranslate"><span class="pre">grouped_mm_kernel=True</span></code>, whose engine needs a CUDA driver at least as new as
+the build machine’s. An op with a dynamic row count stays out of the engine unless the kernel takes it.</p>
 </section>
 <section id="keep-inputs-and-outputs-on-the-gpu">
 <h3>Keep inputs and outputs on the GPU<a class="headerlink" href="#keep-inputs-and-outputs-on-the-gpu" title="Link to this heading">#</a></h3>
@@ -1423,6 +1436,7 @@ Persistent RTX runtime-cache files are not exposed by this integration yet.</p>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#export-a-model">Export a Model</a><ul class="visible nav section-nav flex-column">
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#run-the-leftover-operators-on-the-cuda-backend">Run the leftover operators on the CUDA backend</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#keep-plugins-that-run-pytorch-out-of-the-engine">Keep plugins that run PyTorch out of the engine</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#mixture-of-experts-layers">Mixture-of-experts layers</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#keep-inputs-and-outputs-on-the-gpu">Keep inputs and outputs on the GPU</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#keep-the-engines-in-a-separate-file">Keep the engines in a separate file</a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#stream-the-engines-from-files-during-the-save">Stream the engines from files during the save</a></li>

@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=db4df693"></script>
+    <script src="../../_static/documentation_options.js?v=719877b6"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -703,6 +703,15 @@ Not supported for <code class="docutils literal notranslate"><span class="pre">E
 </dd>
 </dl>
 <p><strong>Returns</strong> <code class="docutils literal notranslate"><span class="pre">torch.fx.GraphModule</span></code> — the refitted compiled module.</p>
+<p><strong>Raises</strong> <code class="docutils literal notranslate"><span class="pre">AssertionError</span></code> when <code class="docutils literal notranslate"><span class="pre">in_place=True</span></code> and the new weights cannot go
+into the compiled engines, for example when fewer operations of the new graph can
+run in TensorRT than <code class="docutils literal notranslate"><span class="pre">min_block_size</span></code>. The engines would otherwise keep the old
+weights. Compile the module again in that case. In the <code class="docutils literal notranslate"><span class="pre">min_block_size</span></code> case
+with <code class="docutils literal notranslate"><span class="pre">in_place=False</span></code>, the new graph is returned and runs in PyTorch.</p>
+<p>A program saved by an earlier release with <code class="docutils literal notranslate"><span class="pre">assume_dynamic_shape_support=True</span></code>
+cannot be refitted if one of its engines holds an <code class="docutils literal notranslate"><span class="pre">aten._grouped_mm</span></code> with a
+dynamic row count. Its new graph is partitioned
+differently, so the refit fails as not compatible. Compile it again.</p>
 </section>
 <hr class="docutils" />
 <section id="output-verification">
