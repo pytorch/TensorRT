@@ -858,10 +858,22 @@ def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir):
         dynamic_shapes = {"x": {0: torch.export.Dim("batch", min=1, max=8)}}
         dynamic_shapes.update(dict.fromkeys(kwargs))
     ep = torch.export.export(model, (x,), kwargs, dynamic_shapes=dynamic_shapes)
+    # The static RTX linear + ReLU path can drop the nonzero bias (the RTX
+    # nightly failure matches bias-free linear + ReLU exactly). Keep ReLU in
+    # PyTorch for this case so folded-input serialization still has exact
+    # eager checks, without relying on that backend fusion.
+    torch_executed_ops = (
+        {torch.ops.aten.relu.default}
+        if torchtrt.ENABLED_FEATURES.tensorrt_rtx
+        and not dynamic
+        and kwargs.get("use_relu", False)
+        else set()
+    )
     trt_gm = torchtrt.dynamo.compile(
         ep,
         arg_inputs=[x],
         kwarg_inputs={k: v for k, v in kwargs.items() if v is not None},
+        torch_executed_ops=torch_executed_ops,
         min_block_size=1,
         cache_built_engines=False,
         reuse_cached_engines=False,
@@ -878,6 +890,7 @@ def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir):
     before_save = (
         before_save[0] if isinstance(before_save, (tuple, list)) else before_save
     ).clone()
+    torch.testing.assert_close(before_save, model(test_x, **kwargs), rtol=0, atol=0)
     torchtrt.save(trt_gm, trt_ep_path, retrace=False)
     loaded = torchtrt.load(trt_ep_path)
 
@@ -891,6 +904,9 @@ def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir):
     if "scale" in kwargs:
         with pytest.raises(Exception, match="scale"):
             loaded.module()(test_x, **{**kwargs, "scale": 3.0})
+    if "use_relu" in kwargs:
+        with pytest.raises(Exception, match="use_relu"):
+            loaded.module()(test_x, **{**kwargs, "use_relu": False})
 
 
 @pytest.mark.unit
