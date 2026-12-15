@@ -6295,6 +6295,18 @@ def aten_ops_grouped_mm_kernel(
 def grouped_mm_validator(
     node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:
+    # The dense lowering emits a GEMM inside the converter, so the graph has no mm
+    # node for gemm_capability_validator to reject. Apply its rule to the op itself,
+    # after the dense checks: they warn why the op leaves TensorRT, and they need no
+    # GPU.
+    return _grouped_mm_dense_validator(node, settings) and gemm_capability_validator(
+        node, settings
+    )
+
+
+def _grouped_mm_dense_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
     # Per-group bias would need a gather this lowering does not implement.
     if _arg_or_kwarg(node.args, node.kwargs, 3, "bias") is not None:
         return False

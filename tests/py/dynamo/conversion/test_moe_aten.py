@@ -199,6 +199,29 @@ class TestGroupedMMConverter(DispatchTestCase):
 
     @parameterized.expand(
         [
+            ("float32_turing", torch.float32, True, False),
+            ("float16_turing", torch.float16, True, True),
+            ("float32_not_turing", torch.float32, False, True),
+        ]
+    )
+    def test_grouped_mm_validator_declines_fp32_on_turing(
+        self, _, dtype, turing, expected
+    ):
+        # The dense lowering is a GEMM, and TensorRT-RTX has no FP32 GEMM on Turing
+        # (SM 7.5), so an FP32 op runs in PyTorch when Turing is a target, also when
+        # the compile must run fully in TensorRT.
+        node = self._grouped_mm_node(
+            dtype=dtype, groups=4, rows=64, k=32, n=32, kernel=False
+        )
+        full = CompilationSettings(require_full_compilation=True)
+        with patch.object(
+            aten_ops_converters, "trt_rtx_targets_turing", return_value=turing
+        ):
+            self.assertEqual(grouped_mm_validator(node), expected)
+            self.assertEqual(grouped_mm_validator(node, full), expected)
+
+    @parameterized.expand(
+        [
             ("at_limit", 16384, 1024, 1024, 16, True),
             ("above_limit", 16385, 1024, 1024, 16, False),
             ("one_group", 32768, 4096, 4096, 1, True),
