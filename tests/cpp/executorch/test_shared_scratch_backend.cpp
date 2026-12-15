@@ -293,6 +293,11 @@ std::vector<std::uint8_t> build_engine_blob(bool needs_scratch, int rows = kRows
   if (config == nullptr) {
     return {};
   }
+#ifdef TRT_MAJOR_RTX
+  // These fixtures also record caller-owned CUDA graphs. RTX needs this flag
+  // at build time to prevent runtime allocations that make them non-capturable.
+  config->setFlag(nvinfer1::BuilderFlag::kREQUIRE_USER_ALLOCATION);
+#endif
   nvinfer1::IOptimizationProfile* profile = builder->createOptimizationProfile();
   const nvinfer1::Dims3 shape{1, rows, cols};
   profile->setDimensions("input_0", nvinfer1::OptProfileSelector::kMIN, shape);
@@ -331,6 +336,10 @@ std::vector<std::uint8_t> build_dynamic_batch_engine_blob() {
   if (config == nullptr) {
     return {};
   }
+#ifdef TRT_MAJOR_RTX
+  // The dynamic fixture must also support the caller-owned capture tests.
+  config->setFlag(nvinfer1::BuilderFlag::kREQUIRE_USER_ALLOCATION);
+#endif
   nvinfer1::IOptimizationProfile* profile = builder->createOptimizationProfile();
   profile->setDimensions("input_0", nvinfer1::OptProfileSelector::kMIN, nvinfer1::Dims3{0, kDynRows, kDynCols});
   profile->setDimensions("input_0", nvinfer1::OptProfileSelector::kOPT, nvinfer1::Dims3{kDynBatch, kDynRows, kDynCols});

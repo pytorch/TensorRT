@@ -97,6 +97,11 @@ std::vector<uint8_t> build_blob(bool alias) {
   if (!network || !config) {
     return {};
   }
+#ifdef TRT_MAJOR_RTX
+  // The in-place replay tests capture this engine on the caller's stream. RTX
+  // requires user allocation at build time for that capture to be supported.
+  config->setFlag(nvinfer1::BuilderFlag::kREQUIRE_USER_ALLOCATION);
+#endif
   auto* input = network->addInput("input_0", nvinfer1::DataType::kFLOAT, nvinfer1::Dims2{kRows, kCols});
   static const float scale = 2.0f;
   static const float bias = 1.0f;
