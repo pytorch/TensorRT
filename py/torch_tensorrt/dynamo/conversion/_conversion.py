@@ -6,7 +6,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-import tensorrt as trt
 import torch
 from torch_tensorrt._enums import dtype
 from torch_tensorrt._features import ENABLED_FEATURES
@@ -87,11 +86,6 @@ def insert_engine_to_cache(
         return False
 
     # Cache the weight-stripped engine regardless of the `strip_engine_weights` setting
-    if engine_cache.load(hash_val) is not None:
-        logger.info(
-            f"Detected that the engine with hash: {hash_val} exists in cache. It will be refreshed"
-        )
-
     serialization_config = interpreter_result.engine.create_serialization_config()
     # for TensorRT >= 10.14, we save weight-stripped engine in cache
     if hasattr(trt.SerializationFlag, "INCLUDE_REFIT"):
@@ -154,12 +148,12 @@ def pull_cached_engine(
             pytorch_plugin_ops,
         ) = cached_data
 
-        setting_compatiblity, incompattible_settings = settings_are_compatible(
+        setting_compatibility, incompatible_settings = settings_are_compatible(
             settings, cached_engine_compilation_settings
         )
         assert (
-            setting_compatiblity
-        ), f"Attempted to refit a cached engine with incompatible settings: {incompattible_settings}, (old_settings: {cached_engine_compilation_settings}, new_settings: {settings})"
+            setting_compatibility
+        ), f"Attempted to refit a cached engine with incompatible settings: {incompatible_settings}, (old_settings: {cached_engine_compilation_settings}, new_settings: {settings})"
 
         for i, e in enumerate(
             [Input.equivalent_spec(c, i) for c, i in zip(cached_engine_inputs, inputs)]
@@ -175,14 +169,15 @@ def pull_cached_engine(
         # refit the cached engine with the new graph module
         if not settings.strip_engine_weights:
             runtime = trt.Runtime(TRT_LOGGER)
-            engine = runtime.deserialize_cuda_engine(
-                serialized_engine
-            )  # weight-stripped engine
+            # weight-stripped engine
+            engine = runtime.deserialize_cuda_engine(serialized_engine)
+            # A corrupt entry, or one from a custom get_hash that does not cover
+            # the TensorRT version and GPU. Rebuild so insert_engine_to_cache
+            # overwrites it. With strip_engine_weights the plan is only loaded
+            # once, by the runtime module, to avoid a second deserialization.
             if engine is None:
-                # A corrupt entry, or a custom get_hash that does not cover the
-                # TensorRT version and GPU. Rebuild rather than crash.
                 logger.warning(
-                    f"Could not deserialize the cached engine with hash {hash_val}; it will be rebuilt."
+                    f"The cached engine with hash {hash_val} could not be deserialized by this TensorRT runtime. It will be rebuilt."
                 )
                 return None
 

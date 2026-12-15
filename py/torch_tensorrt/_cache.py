@@ -158,16 +158,24 @@ class DiskBlobStore(BlobStore):
             )
             return
 
-        if not self.has_available_cache_size(blob_size):
-            self.clear_cache(blob_size)
+        blob_path = self._path(key)
+        # Overwriting an entry frees its space, so only the growth needs room.
+        # Without this an equal-size rebuild at capacity evicts an unrelated entry.
+        try:
+            replaced_size = blob_path.stat().st_size
+        except OSError:
+            replaced_size = 0
+        needed_size = max(blob_size - replaced_size, 0)
 
-        if not self.has_available_cache_size(blob_size):
+        if not self.has_available_cache_size(needed_size):
+            self.clear_cache(needed_size)
+
+        if not self.has_available_cache_size(needed_size):
             _LOGGER.warning(
                 f"Cache entry {key} is not saved: its size {blob_size} is larger than the available cache size {self.available_size}."
             )
             return
 
-        blob_path = self._path(key)
         # Write to a temporary file and rename it so a concurrent load never
         # reads a partly written entry.
         tmp_path: Optional[Path] = None
