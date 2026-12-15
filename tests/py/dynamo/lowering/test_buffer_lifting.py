@@ -391,6 +391,56 @@ class TestCopyBackClassification(TestCase):
         self.assertEqual(len(lifted), 1)
         self.assertEqual(new_gm.meta["_copyback_mutation_buffers"], [])
 
+    def test_kv_cache_update_write_no_copyback(self):
+        """A ``tensorrt::kv_cache_update`` write (a position per batch row) is
+        aliased by the IKVCacheUpdateLayer its converter emits, so it is not
+        copied back."""
+
+        class M(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("cache", torch.zeros(2, 4, 16, 8))
+
+            def forward(self, x, write_indices):
+                self.cache.copy_(
+                    torch.ops.tensorrt.kv_cache_update(self.cache, x, write_indices)
+                )
+                return self.cache.sum()
+
+        gm = _ep_module_decomposed(
+            M(), (torch.ones(2, 4, 1, 8), torch.tensor([3, 5], dtype=torch.int32))
+        )
+        new_gm, lifted = lift_mutated_buffers(gm)
+        self.assertEqual(len(lifted), 1)
+        self.assertEqual(new_gm.meta["_copyback_mutation_buffers"], [])
+        self.assertEqual(new_gm.meta["_predicted_kv_bindings"], ["buf_cache"])
+
+    def test_torch_executed_kv_cache_update_is_copyback(self):
+        """Excluded from TensorRT, a ``tensorrt::kv_cache_update`` write never
+        reaches its converter, so it is copied back rather than dropped."""
+
+        class M(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("cache", torch.zeros(2, 4, 16, 8))
+
+            def forward(self, x, write_indices):
+                self.cache.copy_(
+                    torch.ops.tensorrt.kv_cache_update(self.cache, x, write_indices)
+                )
+                return self.cache.sum()
+
+        gm = _ep_module_decomposed(
+            M(), (torch.ones(2, 4, 1, 8), torch.tensor([3, 5], dtype=torch.int32))
+        )
+        settings = CompilationSettings(
+            torch_executed_ops={"torch.ops.tensorrt.kv_cache_update.default"}
+        )
+        new_gm, lifted = lift_mutated_buffers(gm, settings)
+        self.assertEqual(len(lifted), 1)
+        self.assertEqual(new_gm.meta["_copyback_mutation_buffers"], ["cache"])
+        self.assertEqual(new_gm.meta["_predicted_kv_bindings"], [])
+
     def test_non_kv_mutation_recorded_for_copyback(self):
         """A non-KV in-place mutation is recorded for copy-back by buffer name."""
 
@@ -796,6 +846,35 @@ class TestCacheMustReachTheConverterAsANetworkInput(TestCase):
         )
         return _kv_write_will_alias(node, cache_shape)
 
+    @staticmethod
+    def _classify_kv_cache_update(through_clone, extra_reader=False, writes_cache=True):
+        """Same, for ``tensorrt::kv_cache_update``, whose predicate also checks the
+        cache it is pointed at."""
+        from torch_tensorrt.dynamo.lowering._buffer_lifting import _kv_write_will_alias
+
+        cache_shape, src_shape = (2, 4, 16, 8), (2, 4, 1, 8)
+        graph = torch.fx.Graph()
+        buffer = graph.placeholder("buf_cache")
+        buffer.meta["val"] = torch.empty(cache_shape, device="meta")
+        cache_arg = buffer
+        if through_clone:
+            cache_arg = graph.call_function(
+                torch.ops.aten.clone.default, args=(buffer,)
+            )
+        if extra_reader:
+            graph.call_function(torch.ops.aten.sum.default, args=(buffer,))
+        src = graph.placeholder("src")
+        src.meta["val"] = torch.empty(src_shape, device="meta")
+        write_indices = graph.placeholder("write_indices")
+        write_indices.meta["val"] = torch.empty((2,), dtype=torch.int32, device="meta")
+        node = graph.call_function(
+            torch.ops.tensorrt.kv_cache_update.default,
+            args=(cache_arg, src, write_indices),
+        )
+        return _kv_write_will_alias(
+            node, cache_shape, mutation_buffer=buffer if writes_cache else None
+        )
+
     def test_direct_placeholder_is_kv(self):
         self.assertTrue(self._classify(lambda _graph, buffer: buffer))
 
@@ -810,6 +889,25 @@ class TestCacheMustReachTheConverterAsANetworkInput(TestCase):
     def test_index_copy_through_a_shared_clone_is_not_kv(self):
         self.assertFalse(
             self._classify_index_copy(through_clone=True, extra_reader=True)
+        )
+
+    def test_kv_cache_update_through_a_sole_use_clone_is_kv(self):
+        self.assertTrue(self._classify_kv_cache_update(through_clone=False))
+        self.assertTrue(self._classify_kv_cache_update(through_clone=True))
+
+    def test_kv_cache_update_through_a_shared_clone_is_not_kv(self):
+        self.assertFalse(
+            self._classify_kv_cache_update(through_clone=True, extra_reader=True)
+        )
+
+    def test_kv_cache_update_with_another_cache_reader_is_not_kv(self):
+        self.assertFalse(
+            self._classify_kv_cache_update(through_clone=False, extra_reader=True)
+        )
+
+    def test_kv_cache_update_without_writeback_is_not_kv(self):
+        self.assertFalse(
+            self._classify_kv_cache_update(through_clone=False, writes_cache=False)
         )
 
     def test_index_copy_validator_still_reads_args0_by_default(self):
@@ -1218,7 +1316,12 @@ class TestHiddenCopybackOutputs(TestCase):
         x = graph.placeholder("x")
         doubled = graph.call_function(torch.mul, args=(x, 2))
         graph.output((x, doubled))
-        return torch.fx.GraphModule(torch.nn.Module(), graph)
+        root = torch.nn.Module()
+        root.register_buffer("state", torch.zeros(3))
+        graph.get_attr("state")
+        gm = torch.fx.GraphModule(root, graph)
+        gm.meta["_copyback_mutation_buffers"] = ["state"]
+        return gm
 
     def test_hidden_output_leaves_the_graph_untouched(self):
         gm = self._two_output_gm()
@@ -1226,6 +1329,7 @@ class TestHiddenCopybackOutputs(TestCase):
 
         x = torch.arange(3, dtype=torch.float32)
         self.assertEqual(gm(x), (x,))
+        self.assertEqual(gm.state, x * 2)
         output_node = next(n for n in gm.graph.nodes if n.op == "output")
         self.assertEqual(len(output_node.args[0]), 2)
         # Nothing is dead, so eliminate_dead_code cannot take the hidden value.
@@ -1357,11 +1461,8 @@ class TestCompileSeam(TestCase):
             self._compile(model, args, min_block_size=5)
 
     def test_compile_hides_the_copyback_value_from_the_return(self):
-        """A copy-back value is carried on the graph output for the exporters, and
-        nothing between ``compile()`` and the ExecuTorch runtime writes it into the
-        buffer. Returning it would report an in-process mutation that did not
-        happen, so the compiled module keeps the arity of the model it came from
-        while the graph keeps the value."""
+        """The compiled call writes the buffer and hides the value.
+        The graph still exposes the value to the exporters."""
 
         class M(torch.nn.Module):
             def __init__(self):
@@ -1377,10 +1478,12 @@ class TestCompileSeam(TestCase):
         trt_gm = self._compile(model, (x,), min_block_size=1)
 
         self.assertEqual(trt_gm.meta.get("_copyback_mutation_buffers"), ["state"])
-        eager = model(x.clone())
+        eager = M().eval()
+        expected = eager(x.clone())
         out = trt_gm(x)
         self.assertEqual(len(out), 1)
-        self.assertEqual(out[0].shape, eager.shape)
+        torch.testing.assert_close(out[0], expected)
+        torch.testing.assert_close(trt_gm.state, eager.state)
 
         # Still on the output node, where the exporters read it and dead-code
         # elimination cannot reach it.
@@ -1442,7 +1545,11 @@ class TestCompileSeam(TestCase):
         # copy-back buffer's new contents rather than a KV output.
         output_node = next(n for n in trt_gm.graph.nodes if n.op == "output")
         self.assertEqual(len(output_node.args[0]), 2)
-        outs = torch.fx.Interpreter(trt_gm).run(*args)
+        torch.testing.assert_close(trt_gm.state, expected_state)
+        # The compiled call already wrote the buffer. Interpret a fresh
+        # module so both paths begin with the same cache.
+        fresh = self._compile(_model(), args, min_block_size=1)
+        outs = torch.fx.Interpreter(fresh).run(*args)
         self.assertEqual(len(outs), 2)
         self.assertTrue(
             torch.allclose(outs[-1].float().cpu(), expected_state.cpu(), atol=1e-3)
