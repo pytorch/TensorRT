@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=719877b6"></script>
+    <script src="../../../_static/documentation_options.js?v=270699c9"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -569,6 +569,7 @@ document.write(`
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.tools.weight_mapping</span><span class="w"> </span><span class="kn">import</span> <span class="n">has_mapped_weights</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.utils</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">deallocate_module</span><span class="p">,</span>
+    <span class="n">extract_var_range_info</span><span class="p">,</span>
     <span class="n">get_cpu_memory_usage</span><span class="p">,</span>
     <span class="n">get_flat_args_with_check</span><span class="p">,</span>
     <span class="n">get_output_metadata</span><span class="p">,</span>
@@ -1646,6 +1647,55 @@ document.write(`
         <span class="n">partitioned_module</span><span class="o">.</span><span class="n">recompile</span><span class="p">()</span>
 
 
+<span class="k">def</span><span class="w"> </span><span class="nf">_flatten_inputs_like_placeholders</span><span class="p">(</span>
+    <span class="n">gm</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">GraphModule</span><span class="p">,</span>
+    <span class="n">sample_arg_inputs</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="n">Any</span><span class="p">],</span>
+    <span class="n">sample_kwarg_inputs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">dict</span><span class="p">[</span><span class="n">Any</span><span class="p">,</span> <span class="n">Any</span><span class="p">]],</span>
+    <span class="n">placeholder_names</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">List</span><span class="p">[</span><span class="n">Any</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Flatten the user inputs into the order of the graph placeholders."""</span>
+    <span class="c1"># Use _in_spec.flatten_up_to to preserve export-time kwarg ordering.</span>
+    <span class="c1"># Without it, match kwargs by placeholder name and take the args in order:</span>
+    <span class="c1"># the arg/kwarg split can differ from export time (flatten_up_to then</span>
+    <span class="c1"># raises), and lifted mutated buffers drop _in_spec and come after the</span>
+    <span class="c1"># kwarg placeholders while their Inputs are appended to the args. Export</span>
+    <span class="c1"># can rename an argument (X becomes x), so a kwarg named after no</span>
+    <span class="c1"># placeholder follows the args, by position as before. Next to a lifted</span>
+    <span class="c1"># buffer that position is wrong, so raise rather than guess.</span>
+    <span class="n">in_spec</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">gm</span><span class="p">,</span> <span class="s2">"_in_spec"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="k">try</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">in_spec</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">AttributeError</span><span class="p">(</span><span class="s2">"_in_spec not found on graph module"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="nb">list</span><span class="p">(</span>
+            <span class="n">in_spec</span><span class="o">.</span><span class="n">flatten_up_to</span><span class="p">((</span><span class="nb">tuple</span><span class="p">(</span><span class="n">sample_arg_inputs</span><span class="p">),</span> <span class="n">sample_kwarg_inputs</span><span class="p">))</span>
+        <span class="p">)</span>
+    <span class="k">except</span> <span class="p">(</span><span class="ne">ValueError</span><span class="p">,</span> <span class="ne">AttributeError</span><span class="p">):</span>
+        <span class="n">kwargs</span> <span class="o">=</span> <span class="n">sample_kwarg_inputs</span> <span class="ow">or</span> <span class="p">{}</span>
+        <span class="n">unnamed</span> <span class="o">=</span> <span class="p">[</span><span class="n">k</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">kwargs</span> <span class="k">if</span> <span class="n">k</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">placeholder_names</span><span class="p">]</span>
+        <span class="n">lifted</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="n">n</span><span class="o">.</span><span class="n">name</span>
+            <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">gm</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span>
+            <span class="k">if</span> <span class="n">n</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"placeholder"</span> <span class="ow">and</span> <span class="s2">"_lifted_buffer"</span> <span class="ow">in</span> <span class="n">n</span><span class="o">.</span><span class="n">meta</span>
+        <span class="p">]</span>
+        <span class="k">if</span> <span class="n">unnamed</span> <span class="ow">and</span> <span class="n">lifted</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"kwarg_inputs </span><span class="si">{</span><span class="n">unnamed</span><span class="si">}</span><span class="s2"> match no program input by name, so they can "</span>
+                <span class="sa">f</span><span class="s2">"only be matched by position, and the Inputs of the mutated buffers "</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">lifted</span><span class="si">}</span><span class="s2"> would take their places. Pass these inputs in arg_inputs "</span>
+                <span class="sa">f</span><span class="s2">"instead, in the order of the program inputs "</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="p">[</span><span class="n">n</span><span class="w"> </span><span class="k">for</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="ow">in</span><span class="w"> </span><span class="n">placeholder_names</span><span class="w"> </span><span class="k">if</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="ow">not</span><span class="w"> </span><span class="ow">in</span><span class="w"> </span><span class="n">kwargs</span><span class="w"> </span><span class="ow">and</span><span class="w"> </span><span class="n">n</span><span class="w"> </span><span class="ow">not</span><span class="w"> </span><span class="ow">in</span><span class="w"> </span><span class="n">lifted</span><span class="p">]</span><span class="si">}</span><span class="s2">."</span>
+            <span class="p">)</span>
+        <span class="n">args</span> <span class="o">=</span> <span class="nb">iter</span><span class="p">(</span>
+            <span class="n">torch</span><span class="o">.</span><span class="n">utils</span><span class="o">.</span><span class="n">_pytree</span><span class="o">.</span><span class="n">tree_leaves</span><span class="p">(</span>
+                <span class="p">[</span><span class="o">*</span><span class="n">sample_arg_inputs</span><span class="p">,</span> <span class="o">*</span><span class="p">(</span><span class="n">kwargs</span><span class="p">[</span><span class="n">k</span><span class="p">]</span> <span class="k">for</span> <span class="n">k</span> <span class="ow">in</span> <span class="n">unnamed</span><span class="p">)]</span>
+            <span class="p">)</span>
+        <span class="p">)</span>
+        <span class="k">return</span> <span class="p">[</span>
+            <span class="n">kwargs</span><span class="p">[</span><span class="n">name</span><span class="p">]</span> <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">kwargs</span> <span class="k">else</span> <span class="nb">next</span><span class="p">(</span><span class="n">args</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">placeholder_names</span>
+        <span class="p">]</span>
+
+
 <span class="k">def</span><span class="w"> </span><span class="nf">_build_user_symbol_bounds</span><span class="p">(</span>
     <span class="n">gm</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">GraphModule</span><span class="p">,</span>
     <span class="n">sample_arg_inputs</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="n">Input</span><span class="p">],</span>
@@ -1653,19 +1703,31 @@ document.write(`
     <span class="n">graph_signature</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">graph_signature</span><span class="o">.</span><span class="n">ExportGraphSignature</span><span class="p">,</span>
     <span class="o">*</span><span class="p">,</span>
     <span class="n">engine_follows_export</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dict</span><span class="p">[</span><span class="n">sympy</span><span class="o">.</span><span class="n">Symbol</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]:</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="n">sympy</span><span class="o">.</span><span class="n">Symbol</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">]],</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]]:</span>
 <span class="w">    </span><span class="sd">"""Map ``sympy.Symbol -&gt; (min, max)`` from dynamic ``Input``s, used to</span>
 <span class="sd">    fill ``Dim.DYNAMIC`` upper bounds without mutating ``ShapeEnv``.</span>
 
 <span class="sd">    Validates against finite exporter bounds: ``user_max &gt; exp_max`` and</span>
 <span class="sd">    ``user_min &lt; exp_min`` raise (TRT would reject those shapes at runtime);</span>
 <span class="sd">    a strict subset narrows the engine profile to the user's bounds (info</span>
-<span class="sd">    log only); the ``user_min=1, exp_min=2`` case warns -- it's PyTorch's</span>
-<span class="sd">    0/1 specialization artifact, not a user error. When</span>
+<span class="sd">    log only); the ``user_min=1, exp_min=2`` case is a debug log -- it's</span>
+<span class="sd">    PyTorch's 0/1 specialization artifact, not a user error. When</span>
 <span class="sd">    ``engine_follows_export`` is False, for callers whose engine takes the</span>
 <span class="sd">    ``Input`` range as given, nothing raises: a wrong number of dimensions, a range</span>
 <span class="sd">    past the exported one or a range on a static dimension only warns, and the</span>
 <span class="sd">    1-&gt;2 case is silent.</span>
+
+<span class="sd">    Also returns, for :func:`_warn_ignored_opt_shapes`, the dims where the</span>
+<span class="sd">    engine opt is the export example and not a plain ``Input.opt_shape``. A dim</span>
+<span class="sd">    is listed when all of these hold:</span>
+
+<span class="sd">    - it is a dynamic dimension of the export,</span>
+<span class="sd">    - no ``Input.profiles`` covers it,</span>
+<span class="sd">    - ``opt_shape`` differs from the export example there,</span>
+<span class="sd">    - the export example is inside the ``Input`` range.</span>
+
+<span class="sd">    Without ``engine_follows_export`` the engine takes the opt as given, so no</span>
+<span class="sd">    dim is listed.</span>
 <span class="sd">    """</span>
     <span class="c1"># ep.module() strips lifted params/buffers from the graph, so all_placeholders</span>
     <span class="c1"># only contains USER_INPUT nodes, but graph_signature.input_specs still lists</span>
@@ -1683,24 +1745,22 @@ document.write(`
         <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">placeholder_by_name</span>
     <span class="p">]</span>
 
-    <span class="c1"># Use _in_spec.flatten_up_to to preserve export-time kwarg ordering.</span>
-    <span class="c1"># Fall back to name-based kwarg lookup when the arg/kwarg split differs</span>
-    <span class="c1"># from export time (which would cause flatten_up_to to raise an arity error).</span>
-    <span class="n">in_spec</span> <span class="o">=</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">gm</span><span class="p">,</span> <span class="s2">"_in_spec"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span>
-    <span class="k">try</span><span class="p">:</span>
-        <span class="k">if</span> <span class="n">in_spec</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="k">raise</span> <span class="ne">AttributeError</span><span class="p">(</span><span class="s2">"_in_spec not found on graph module"</span><span class="p">)</span>
-        <span class="n">flat_inputs</span> <span class="o">=</span> <span class="n">in_spec</span><span class="o">.</span><span class="n">flatten_up_to</span><span class="p">(</span>
-            <span class="p">(</span><span class="nb">tuple</span><span class="p">(</span><span class="n">sample_arg_inputs</span><span class="p">),</span> <span class="n">sample_kwarg_inputs</span><span class="p">)</span>
-        <span class="p">)</span>
-    <span class="k">except</span> <span class="p">(</span><span class="ne">ValueError</span><span class="p">,</span> <span class="ne">AttributeError</span><span class="p">):</span>
-        <span class="n">flat_inputs</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">sample_arg_inputs</span><span class="p">)</span>
-        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">sample_kwarg_inputs</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
-            <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">user_input_names</span><span class="p">[</span><span class="nb">len</span><span class="p">(</span><span class="n">sample_arg_inputs</span><span class="p">)</span> <span class="p">:]:</span>
-                <span class="k">if</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">sample_kwarg_inputs</span><span class="p">:</span>
-                    <span class="n">flat_inputs</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">sample_kwarg_inputs</span><span class="p">[</span><span class="n">name</span><span class="p">])</span>
+    <span class="n">flat_inputs</span> <span class="o">=</span> <span class="n">_flatten_inputs_like_placeholders</span><span class="p">(</span>
+        <span class="n">gm</span><span class="p">,</span> <span class="n">sample_arg_inputs</span><span class="p">,</span> <span class="n">sample_kwarg_inputs</span><span class="p">,</span> <span class="n">user_input_names</span>
+    <span class="p">)</span>
 
     <span class="n">user_symbol_bounds</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="n">sympy</span><span class="o">.</span><span class="n">Symbol</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="c1"># The profiles set the opt of these symbols, so they get no opt warning.</span>
+    <span class="n">profiled_symbols</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="n">dim</span><span class="o">.</span><span class="n">node</span><span class="o">.</span><span class="n">expr</span>
+        <span class="k">for</span> <span class="n">node</span><span class="p">,</span> <span class="n">inp</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">placeholders</span><span class="p">,</span> <span class="n">flat_inputs</span><span class="p">)</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">inp</span><span class="p">,</span> <span class="n">Input</span><span class="p">)</span>
+        <span class="ow">and</span> <span class="n">inp</span><span class="o">.</span><span class="n">profiles</span>
+        <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"val"</span><span class="p">),</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">dim</span> <span class="ow">in</span> <span class="n">node</span><span class="o">.</span><span class="n">meta</span><span class="p">[</span><span class="s2">"val"</span><span class="p">]</span><span class="o">.</span><span class="n">size</span><span class="p">()</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">dim</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">SymInt</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">dim</span><span class="o">.</span><span class="n">node</span><span class="o">.</span><span class="n">expr</span><span class="p">,</span> <span class="n">sympy</span><span class="o">.</span><span class="n">Symbol</span><span class="p">)</span>
+    <span class="p">}</span>
+    <span class="n">ignored_opts</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
 
     <span class="k">for</span> <span class="n">node</span><span class="p">,</span> <span class="n">inp</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">placeholders</span><span class="p">,</span> <span class="n">flat_inputs</span><span class="p">):</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">inp</span><span class="p">,</span> <span class="n">Input</span><span class="p">)</span> <span class="ow">and</span> <span class="n">inp</span><span class="o">.</span><span class="n">shape_mode</span> <span class="o">==</span> <span class="n">Input</span><span class="o">.</span><span class="n">_ShapeMode</span><span class="o">.</span><span class="n">DYNAMIC</span><span class="p">):</span>
@@ -1757,6 +1817,24 @@ document.write(`
                     <span class="n">expr</span><span class="p">,</span>
                 <span class="p">)</span>
                 <span class="k">continue</span>
+            <span class="c1"># Input accepts a short opt_shape, and the engine ignores it here, so skip the check.</span>
+            <span class="k">if</span> <span class="p">(</span>
+                <span class="n">engine_follows_export</span>
+                <span class="ow">and</span> <span class="n">expr</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">profiled_symbols</span>
+                <span class="ow">and</span> <span class="n">d</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">inp</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="s2">"opt_shape"</span><span class="p">])</span>
+            <span class="p">):</span>
+                <span class="n">user_opt</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">inp</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="s2">"opt_shape"</span><span class="p">][</span><span class="n">d</span><span class="p">])</span>
+                <span class="n">example_opt</span> <span class="o">=</span> <span class="n">extract_var_range_info</span><span class="p">(</span><span class="n">dim</span><span class="p">)</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"opt"</span><span class="p">)</span>
+                <span class="c1"># An example outside the Input range fails the build later with its own error.</span>
+                <span class="k">if</span> <span class="p">(</span>
+                    <span class="n">example_opt</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+                    <span class="ow">and</span> <span class="n">user_opt</span> <span class="o">!=</span> <span class="n">example_opt</span>
+                    <span class="ow">and</span> <span class="n">min_shape</span><span class="p">[</span><span class="n">d</span><span class="p">]</span> <span class="o">&lt;=</span> <span class="n">example_opt</span> <span class="o">&lt;=</span> <span class="n">max_shape</span><span class="p">[</span><span class="n">d</span><span class="p">]</span>
+                <span class="p">):</span>
+                    <span class="n">ignored_opts</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"'</span><span class="si">{</span><span class="n">node</span><span class="o">.</span><span class="n">target</span><span class="si">}</span><span class="s2">' dim </span><span class="si">{</span><span class="n">d</span><span class="si">}</span><span class="s2"> (opt_shape </span><span class="si">{</span><span class="n">user_opt</span><span class="si">}</span><span class="s2">, "</span>
+                        <span class="sa">f</span><span class="s2">"export example </span><span class="si">{</span><span class="n">example_opt</span><span class="si">}</span><span class="s2">)"</span>
+                    <span class="p">)</span>
             <span class="n">user_min</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">min_shape</span><span class="p">[</span><span class="n">d</span><span class="p">])</span>
             <span class="n">user_max</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">max_shape</span><span class="p">[</span><span class="n">d</span><span class="p">])</span>
             <span class="k">if</span> <span class="n">expr</span> <span class="ow">in</span> <span class="n">user_symbol_bounds</span><span class="p">:</span>
@@ -1831,11 +1909,11 @@ document.write(`
                 <span class="c1"># 1-&gt;2 is the 0/1 specialization artifact, not a user error.</span>
                 <span class="k">if</span> <span class="n">user_min</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">exp_min</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
                     <span class="k">if</span> <span class="n">engine_follows_export</span><span class="p">:</span>
-                        <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+                        <span class="c1"># extract_var_range_info maps the min of 2 back to 1.</span>
+                        <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span>
                             <span class="s2">"</span><span class="si">%s</span><span class="s2"> Input.min_shape=1 but the exported program's min "</span>
                             <span class="s2">"is 2 (PyTorch 0/1 specialization -- Dim(min=1) is "</span>
-                            <span class="s2">"recorded as min=2). The compiled engine's min will "</span>
-                            <span class="s2">"be 2."</span><span class="p">,</span>
+                            <span class="s2">"recorded as min=2). The engine keeps min 1."</span><span class="p">,</span>
                             <span class="n">mismatch</span><span class="p">,</span>
                         <span class="p">)</span>
                     <span class="k">continue</span>
@@ -1862,7 +1940,20 @@ document.write(`
                 <span class="n">exp_max</span><span class="p">,</span>
             <span class="p">)</span>
 
-    <span class="k">return</span> <span class="n">user_symbol_bounds</span>
+    <span class="k">return</span> <span class="n">user_symbol_bounds</span><span class="p">,</span> <span class="n">ignored_opts</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_warn_ignored_opt_shapes</span><span class="p">(</span><span class="n">ignored_opts</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">ignored_opts</span><span class="p">:</span>
+        <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
+            <span class="s2">"The engine is tuned for the size of the export example, not for "</span>
+            <span class="s2">"Input.opt_shape, on </span><span class="si">%s</span><span class="s2">. To tune it for another size, pass "</span>
+            <span class="s2">"Input(profiles=[{'min_shape': ..., 'opt_shape': ..., 'max_shape': ...}]) "</span>
+            <span class="s2">"with one entry (or as many entries as the profiles of the other inputs), "</span>
+            <span class="s2">"or export the program with an example of that size (not possible for "</span>
+            <span class="s2">"a size of 1)."</span><span class="p">,</span>
+            <span class="s2">", "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">ignored_opts</span><span class="p">),</span>
+        <span class="p">)</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_warn_if_refit_source_released</span><span class="p">(</span><span class="n">settings</span><span class="p">:</span> <span class="n">CompilationSettings</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
@@ -1967,12 +2058,12 @@ document.write(`
     <span class="c1"># Forwarded to the partitioner to fill Dim.DYNAMIC upper bounds.</span>
     <span class="c1"># Read-only w.r.t. ShapeEnv so range_constraints survive save/re-export.</span>
     <span class="c1"># graph_signature is None on the torch.compile path, which has no ExportedProgram.</span>
-    <span class="n">user_symbol_bounds</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="n">user_symbol_bounds</span><span class="p">,</span> <span class="n">ignored_opts</span> <span class="o">=</span> <span class="p">(</span>
         <span class="n">_build_user_symbol_bounds</span><span class="p">(</span>
             <span class="n">gm</span><span class="p">,</span> <span class="n">sample_arg_inputs</span><span class="p">,</span> <span class="n">sample_kwarg_inputs</span><span class="p">,</span> <span class="n">graph_signature</span>
         <span class="p">)</span>
         <span class="k">if</span> <span class="n">graph_signature</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
-        <span class="k">else</span> <span class="p">{}</span>
+        <span class="k">else</span> <span class="p">({},</span> <span class="p">[])</span>
     <span class="p">)</span>
 
     <span class="c1"># Configure user compilation settings to converters.</span>
@@ -2089,6 +2180,27 @@ document.write(`
         <span class="ow">and</span> <span class="ow">not</span> <span class="n">defer_engine_setup_to_load</span><span class="p">()</span>
     <span class="p">)</span>
 
+    <span class="c1"># Multi-profile propagation: build the map from export source</span>
+    <span class="c1"># symbols to per-profile bounds once, from the top-level inputs, then reuse</span>
+    <span class="c1"># it to attach the same profiles (by index) to the inputs of every engine,</span>
+    <span class="c1"># on the whole-graph path and on the partitioned path.</span>
+    <span class="n">top_level_inputs</span> <span class="o">=</span> <span class="n">_flatten_inputs_like_placeholders</span><span class="p">(</span>
+        <span class="n">gm</span><span class="p">,</span>
+        <span class="n">sample_arg_inputs</span><span class="p">,</span>
+        <span class="n">sample_kwarg_inputs</span><span class="p">,</span>
+        <span class="p">[</span><span class="n">n</span><span class="o">.</span><span class="n">name</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">gm</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span> <span class="k">if</span> <span class="n">n</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"placeholder"</span><span class="p">],</span>
+    <span class="p">)</span>
+    <span class="n">num_profiles</span> <span class="o">=</span> <span class="n">validate_optimization_profiles</span><span class="p">(</span><span class="n">top_level_inputs</span><span class="p">)</span>
+    <span class="n">profile_source_bounds</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="k">if</span> <span class="n">num_profiles</span><span class="p">:</span>
+        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Building engine(s) with </span><span class="si">{</span><span class="n">num_profiles</span><span class="si">}</span><span class="s2"> "</span>
+            <span class="s2">"optimization profiles (selected by index)"</span>
+        <span class="p">)</span>
+        <span class="n">profile_source_bounds</span> <span class="o">=</span> <span class="n">partitioning</span><span class="o">.</span><span class="n">build_profile_source_bounds</span><span class="p">(</span>
+            <span class="n">gm</span><span class="p">,</span> <span class="n">top_level_inputs</span><span class="p">,</span> <span class="n">num_profiles</span>
+        <span class="p">)</span>
+
     <span class="c1"># Every computational op is TRT-legal: skip AccNodesFinder / tag / split and</span>
     <span class="c1"># convert the lowered graph as a single engine. Mixed graphs still partition, and so does</span>
     <span class="c1"># compile_and_save, for every format, since the compile does not know the format: its</span>
@@ -2108,12 +2220,15 @@ document.write(`
             <span class="s2">"require_full_compilation + full operator support: "</span>
             <span class="s2">"skipping partitioner, converting whole graph"</span>
         <span class="p">)</span>
+        <span class="n">_warn_ignored_opt_shapes</span><span class="p">(</span><span class="n">ignored_opts</span><span class="p">)</span>
         <span class="n">dryrun_tracker</span><span class="o">.</span><span class="n">analysis_report</span> <span class="o">=</span> <span class="n">partition_analysis</span><span class="p">(</span>
             <span class="n">gm</span><span class="p">,</span> <span class="n">gm</span><span class="p">,</span> <span class="n">op_support</span><span class="p">,</span> <span class="n">settings</span><span class="p">,</span> <span class="n">whole_graph</span><span class="o">=</span><span class="kc">True</span>
         <span class="p">)</span>
         <span class="k">if</span> <span class="n">settings</span><span class="o">.</span><span class="n">dryrun</span><span class="p">:</span>
             <span class="n">convert_inputs</span> <span class="o">=</span> <span class="n">partitioning</span><span class="o">.</span><span class="n">construct_submodule_inputs</span><span class="p">(</span>
                 <span class="n">gm</span><span class="p">,</span>
+                <span class="n">profile_source_bounds</span><span class="o">=</span><span class="n">profile_source_bounds</span><span class="p">,</span>
+                <span class="n">num_profiles</span><span class="o">=</span><span class="n">num_profiles</span><span class="p">,</span>
                 <span class="n">user_symbol_bounds</span><span class="o">=</span><span class="n">user_symbol_bounds</span><span class="p">,</span>
             <span class="p">)</span>
             <span class="n">record_partition_inputs</span><span class="p">(</span><span class="s2">"_run_on_acc_0"</span><span class="p">,</span> <span class="n">convert_inputs</span><span class="p">)</span>
@@ -2136,6 +2251,8 @@ document.write(`
         <span class="c1"># are not TRT bindings.</span>
         <span class="n">convert_inputs</span> <span class="o">=</span> <span class="n">partitioning</span><span class="o">.</span><span class="n">construct_submodule_inputs</span><span class="p">(</span>
             <span class="n">gm</span><span class="p">,</span>
+            <span class="n">profile_source_bounds</span><span class="o">=</span><span class="n">profile_source_bounds</span><span class="p">,</span>
+            <span class="n">num_profiles</span><span class="o">=</span><span class="n">num_profiles</span><span class="p">,</span>
             <span class="n">user_symbol_bounds</span><span class="o">=</span><span class="n">user_symbol_bounds</span><span class="p">,</span>
             <span class="n">example_tensors</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
         <span class="p">)</span>
@@ -2278,25 +2395,11 @@ document.write(`
         <span class="k">if</span> <span class="s2">"_run_on_acc"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">node</span><span class="o">.</span><span class="n">name</span><span class="p">:</span>
             <span class="k">continue</span>
         <span class="n">submodule_node_dict</span><span class="p">[</span><span class="n">node</span><span class="o">.</span><span class="n">name</span><span class="p">]</span> <span class="o">=</span> <span class="n">node</span>
+    <span class="c1"># The warning is about the engine, so only a graph with a TensorRT part gets it.</span>
+    <span class="k">if</span> <span class="n">submodule_node_dict</span><span class="p">:</span>
+        <span class="n">_warn_ignored_opt_shapes</span><span class="p">(</span><span class="n">ignored_opts</span><span class="p">)</span>
 
     <span class="n">preserve_module_specs</span><span class="p">(</span><span class="n">original_in_spec</span><span class="p">,</span> <span class="n">original_out_spec</span><span class="p">,</span> <span class="n">partitioned_module</span><span class="p">)</span>
-
-    <span class="c1"># Multi-profile propagation: build the map from export source</span>
-    <span class="c1"># symbols to per-profile bounds once, from the top-level inputs, then reuse</span>
-    <span class="c1"># it to attach the same profiles (by index) to every TRT submodule's inputs.</span>
-    <span class="n">top_level_inputs</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="n">Input</span><span class="p">]</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">sample_arg_inputs</span><span class="p">)</span>
-    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">sample_kwarg_inputs</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
-        <span class="n">top_level_inputs</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">sample_kwarg_inputs</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
-    <span class="n">num_profiles</span> <span class="o">=</span> <span class="n">validate_optimization_profiles</span><span class="p">(</span><span class="n">top_level_inputs</span><span class="p">)</span>
-    <span class="n">profile_source_bounds</span> <span class="o">=</span> <span class="kc">None</span>
-    <span class="k">if</span> <span class="n">num_profiles</span><span class="p">:</span>
-        <span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
-            <span class="sa">f</span><span class="s2">"Building engine(s) with </span><span class="si">{</span><span class="n">num_profiles</span><span class="si">}</span><span class="s2"> "</span>
-            <span class="s2">"optimization profiles (selected by index)"</span>
-        <span class="p">)</span>
-        <span class="n">profile_source_bounds</span> <span class="o">=</span> <span class="n">partitioning</span><span class="o">.</span><span class="n">build_profile_source_bounds</span><span class="p">(</span>
-            <span class="n">partitioned_module</span><span class="p">,</span> <span class="n">top_level_inputs</span><span class="p">,</span> <span class="n">num_profiles</span>
-        <span class="p">)</span>
 
     <span class="c1"># Store TRT replicas of Torch subgraphs</span>
     <span class="n">trt_modules</span> <span class="o">=</span> <span class="p">{}</span>

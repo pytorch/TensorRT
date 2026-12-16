@@ -1031,13 +1031,16 @@ def _spawn_route_trial(
                     proc.kill()
                     proc.join()
                 raise
-            if recv_error.poll():
-                try:
+            message = None
+            try:
+                if recv_error.poll():
                     message = recv_error.recv_bytes().decode("utf-8", errors="replace")
-                except EOFError:
-                    pass  # The child did not report an IPC error.
-                else:
-                    raise _trial_io_error(route, message)
+            except (EOFError, BrokenPipeError):
+                # An exited child can close the pipe without reporting an error.
+                # Windows raises from poll() itself when its named pipe closes.
+                pass
+            if message is not None:
+                raise _trial_io_error(route, message)
             if proc.exitcode != 0:
                 return _empty_trial_result(
                     crashed=True, error_message=_child_exit_message(proc.exitcode)
