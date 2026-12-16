@@ -157,14 +157,13 @@ class TestPT2EQuantized(TestCase):
         self.assert_close_up_to_one_step(compiled(x), model(x), OUTPUT_SCALE)
         return compiled
 
-    def assert_close_up_to_one_step(self, actual, expected, step):
-        # Different accumulation can cross a quantization boundary. RTX can use
-        # TF32 even with disable_tf32=True, so more than 1% of the outputs may
-        # move to the adjacent bin. Both backends must stay within one step.
+    def assert_close_up_to_one_step(self, actual, expected, step, max_moved=None):
+        # Different accumulation can cross a quantization boundary. Allow one
+        # output step, and bound how many values move to an adjacent bin.
         torch.testing.assert_close(actual, expected, rtol=0, atol=step * 1.01)
-        if not torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx:
-            moved = int(((actual - expected).abs() > step / 2).sum())
-            self.assertLessEqual(moved, max(1, actual.numel() // 100))
+        moved = int(((actual - expected).abs() > step / 2).sum())
+        limit = max(1, actual.numel() // 100) if max_moved is None else max_moved
+        self.assertLessEqual(moved, limit)
 
     @parameterized.expand([("uint8", torch.uint8), ("int8", torch.int8)])
     @unittest.skipIf(
@@ -409,7 +408,17 @@ class TestPT2EQuantized(TestCase):
             for n in exported.graph.nodes
             if n.target == qd.dequantize_per_tensor.default
         ][-1]
-        self.assert_close_up_to_one_step(compiled(x), model(x), output_scale)
+        actual = compiled(x)
+        # RTX can use TF32 despite disable_tf32=True. This model has three of
+        # twenty outputs move to an adjacent bin; allow up to a quarter.
+        max_moved = (
+            actual.numel() // 4
+            if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx
+            else None
+        )
+        self.assert_close_up_to_one_step(
+            actual, model(x), output_scale, max_moved=max_moved
+        )
 
 
 if __name__ == "__main__":

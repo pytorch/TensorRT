@@ -13,6 +13,8 @@ pytestmark = pytest.mark.unit
 
 @pytest.mark.parametrize("prefix_value", [0.0, 1.0])
 def test_dynamic_table_slice_before_attention(prefix_value):
+    torch.manual_seed(0)
+
     # Issue #5037: the table's length is dynamic, but table[:, :1] is
     # always [1, 1, 1]. Losing that singleton breaks K/V shape equality.
     # Also exercise a nonzero scale so attention numerics are not trivial.

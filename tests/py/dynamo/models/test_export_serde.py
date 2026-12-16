@@ -9,6 +9,7 @@ import unittest
 import pytest
 import torch
 import torch_tensorrt as torchtrt
+from torch_tensorrt._utils import is_tensorrt_rtx_version_supported
 from torch_tensorrt.dynamo.utils import (
     COSINE_THRESHOLD,
     cosine_similarity,
@@ -822,7 +823,7 @@ class _FoldedArgsModule(torch.nn.Module):
         # This fixture tests folded arguments and serialization. Dyadic weights
         # keep its small matmul exact with either FP32 or TF32 multiplication.
         with torch.no_grad():
-            self.linear.weight.copy_(torch.eye(8) + torch.eye(8).flip(1) / 2)
+            self.linear.weight.copy_(torch.eye(8) + torch.eye(8).roll(1, dims=1) / 2)
             self.linear.bias.copy_(torch.arange(-4, 4) / 8)
 
     def forward(self, x, scale: float = 1.0, mask=None, use_relu: bool = False):
@@ -845,11 +846,23 @@ class _FoldedArgsModule(torch.nn.Module):
     ids=["float_and_none", "none", "float", "bool"],
 )
 @pytest.mark.parametrize("dynamic", [False, True], ids=["static", "dynamic"])
-def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir):
+def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir, request):
     """
     Non-tensor user inputs that torch.export folds to constants must be saved
     as ConstantArgument by save(retrace=False), not TensorArgument (#4941).
     """
+    if (
+        kwargs == {"use_relu": True}
+        and not dynamic
+        and not is_tensorrt_rtx_version_supported("1.8")
+    ):
+        request.applymarker(
+            pytest.mark.xfail(
+                strict=True,
+                reason="TensorRT-RTX before 1.8 drops the linear bias "
+                "when a multiply follows the ReLU",
+            )
+        )
     trt_ep_path = os.path.join(tmpdir, "trt.ep")
     model = _FoldedArgsModule().eval().cuda()
     x = torch.arange(-16, 16, device="cuda", dtype=torch.float32).reshape(4, 8) / 8
@@ -858,22 +871,10 @@ def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir):
         dynamic_shapes = {"x": {0: torch.export.Dim("batch", min=1, max=8)}}
         dynamic_shapes.update(dict.fromkeys(kwargs))
     ep = torch.export.export(model, (x,), kwargs, dynamic_shapes=dynamic_shapes)
-    # The static RTX linear + ReLU path can drop the nonzero bias (the RTX
-    # nightly failure matches bias-free linear + ReLU exactly). Keep ReLU in
-    # PyTorch for this case so folded-input serialization still has exact
-    # eager checks, without relying on that backend fusion.
-    torch_executed_ops = (
-        {torch.ops.aten.relu.default}
-        if torchtrt.ENABLED_FEATURES.tensorrt_rtx
-        and not dynamic
-        and kwargs.get("use_relu", False)
-        else set()
-    )
     trt_gm = torchtrt.dynamo.compile(
         ep,
         arg_inputs=[x],
         kwarg_inputs={k: v for k, v in kwargs.items() if v is not None},
-        torch_executed_ops=torch_executed_ops,
         min_block_size=1,
         cache_built_engines=False,
         reuse_cached_engines=False,
