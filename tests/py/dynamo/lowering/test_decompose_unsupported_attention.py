@@ -381,7 +381,8 @@ class TestDecomposeUnsupportedAttention(TestCase):
 
     def test_attention_on_inputs_cast_to_fp32_is_decomposed_where_tensorrt_fails(self):
         # TensorRT folds the casts into its attention layer and builds only when the whole layer can run in
-        # one 16-bit type: all inputs folded, no float mask, result cast back.
+        # one 16-bit type: all inputs folded, no float mask, result cast back. A cast query with the default
+        # scale is always decomposed.
         class Attention(nn.Module):
             def __init__(
                 self,
@@ -437,14 +438,13 @@ class TestDecomposeUnsupportedAttention(TestCase):
             ("q", {}, True),
             ("q", {"scale": 0.5}, True),
             ("q", {"op": "efficient"}, True),
-            ("qkv", {"out": torch.bfloat16}, False),
+            ("qkv", {"out": torch.bfloat16}, True),
             ("qkv", {"scale": 0.5, "out": torch.bfloat16}, False),
             ("qkv", {"scale": 0.5}, True),
             ("qkv", {"scale": 0.5, "out": torch.float16}, True),
             ("qkv", {"scale": 0.5, "out": torch.bfloat16, "fp16_kv": True}, True),
             ("qkv", {"scale": 0.5, "mask": True, "out": torch.bfloat16}, True),
             ("qkv", {"view": "transpose"}, True),
-            ("qkv", {"view": "transpose", "out": torch.bfloat16}, False),
             ("qkv", {"view": "expand"}, True),
             ("kv", {"view": "expand"}, False),
             ("qkv", {"op": "efficient", "mask": True}, True),
@@ -525,9 +525,8 @@ class TestDecomposeUnsupportedAttention(TestCase):
 
     @unittest.skipIf(not torch.cuda.is_available(), "builds a TensorRT engine")
     def test_attention_on_a_query_cast_to_fp32_with_the_default_scale_builds(self):
-        # The converters give the divisor the query's rank. For a static head size, TensorRT knows the divisor at
-        # build time and folds the query's cast through it, also with a dynamic batch. A cast query alone is
-        # decomposed. With all inputs cast and the result cast back, the attention layer is kept and runs in FP16.
+        # The converters give the divisor the query's rank, so TensorRT can fold the query's cast through it. With
+        # the default scale, a cast query is decomposed, also with all inputs cast and the result cast back.
         import torch_tensorrt
 
         skip_if_trt_rtx_turing(self, "FP32 attention")
@@ -584,7 +583,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
                             ),
                         )
                         kept = any("attention" in str(n.target) for n in gm.graph.nodes)
-                        self.assertEqual(kept, cast == "qkv")
+                        self.assertFalse(kept)
                         arg_inputs = [
                             (
                                 torch_tensorrt.Input(
@@ -615,11 +614,103 @@ class TestDecomposeUnsupportedAttention(TestCase):
                             trt_model(*inputs), model(*inputs), rtol=tol, atol=tol
                         )
 
-    def test_attention_with_a_dynamic_head_size_reads_the_query_cast_only_with_a_given_scale(
+    @unittest.skipIf(not torch.cuda.is_available(), "builds a TensorRT engine")
+    def test_attention_on_a_reshaped_query_cast_to_fp32_with_the_default_scale_builds(
         self,
     ):
-        # TensorRT computes the default divisor of a dynamic head size at run time and does not fold the query's
-        # cast through it. With the key and value casts folded, the build then crashes.
+        # A reshape with -1 and a dynamic batch and length make TensorRT see -1 for the head size here. A layer with
+        # all inputs cast crashes the build for this shape, so the rule must not keep it.
+        import torch_tensorrt
+
+        skip_if_trt_rtx_turing(self, "FP32 attention")
+        heads, head_size = 4, 32
+
+        class Attention(nn.Module):
+            def __init__(self, op, cast):
+                super().__init__()
+                self.op, self.cast = op, cast
+
+            def forward(self, xq, xk, xv):
+                batch, length = xq.shape[0], xq.shape[1]
+                q, k, v = (
+                    (
+                        torch.ops.aten._to_copy.default(x, dtype=torch.float32)
+                        if name in self.cast
+                        else x
+                    )
+                    .reshape(batch, length, heads, -1)
+                    .transpose(1, 2)
+                    for name, x in zip("qkv", (xq, xk, xv))
+                )
+                if self.op == "sdpa":
+                    out = torch.ops.aten.scaled_dot_product_attention.default(q, k, v)
+                else:
+                    out = (
+                        torch.ops.aten._scaled_dot_product_efficient_attention.default(
+                            q, k, v, None, False
+                        )[0]
+                    )
+                out = out.transpose(1, 2).reshape(batch, length, heads * head_size)
+                if self.cast == "qkv":
+                    out = torch.ops.aten._to_copy.default(out, dtype=torch.float16)
+                return out
+
+        shape = (2, 16, heads * head_size)
+        batch = torch.export.Dim("batch", min=1, max=4)
+        length = torch.export.Dim("length", min=8, max=64)
+        for op in ("sdpa", "efficient"):
+            for cast in ("q", "qkv"):
+                with self.subTest(op=op, cast=cast):
+                    model = Attention(op, cast).cuda()
+                    # FP16 values, which TF32 holds exactly.
+                    inputs = tuple(
+                        torch.randn(shape, device="cuda", dtype=torch.float16).to(
+                            torch.float16 if name in cast else torch.float32
+                        )
+                        for name in "qkv"
+                    )
+                    program = torch.export.export(
+                        model, inputs, dynamic_shapes=({0: batch, 1: length},) * 3
+                    )
+                    gm = decompose_unsupported_attention(
+                        program.module(),
+                        CompilationSettings(
+                            min_block_size=1, decompose_attention=False
+                        ),
+                    )
+                    self.assertFalse(
+                        any("attention" in str(n.target) for n in gm.graph.nodes)
+                    )
+                    trt_model = torch_tensorrt.dynamo.compile(
+                        program,
+                        arg_inputs=[
+                            torch_tensorrt.Input(
+                                min_shape=(1, 8, shape[2]),
+                                opt_shape=shape,
+                                max_shape=(4, 64, shape[2]),
+                                dtype=t.dtype,
+                            )
+                            for t in inputs
+                        ],
+                        min_block_size=1,
+                        disable_tf32=True,
+                        require_full_compilation=True,
+                        cache_built_engines=False,
+                        reuse_cached_engines=False,
+                    )
+                    # TensorRT-RTX ignores disable_tf32.
+                    tol = 1e-3 if ENABLED_FEATURES.tensorrt_rtx else 1e-4
+                    if cast == "qkv":
+                        tol = 1e-2
+                    torch.testing.assert_close(
+                        trt_model(*inputs), model(*inputs), rtol=tol, atol=tol
+                    )
+
+    def test_attention_with_a_dynamic_head_size_keeps_a_cast_query_only_with_a_given_scale(
+        self,
+    ):
+        # With a given scale, the rule keeps a layer whose inputs are all cast, also for a dynamic head size. With
+        # the default scale, it decomposes a cast query, as for a static head size.
         skip_if_trt_rtx_turing(self, "FP32 attention")
 
         class Attention(nn.Module):
@@ -646,7 +737,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
         for cast, scale, kept in (
             ("qkv", None, False),
             ("qkv", 0.125, True),
-            ("q", None, True),
+            ("q", None, False),
         ):
             with self.subTest(cast=cast, scale=scale):
                 inputs = tuple(
@@ -753,6 +844,12 @@ class TestDecomposeUnsupportedAttention(TestCase):
                 q, k, v, attn_mask=mask
             )
 
+    class _CastQueryAttention(nn.Module):
+        def forward(self, q, k, v, mask):
+            return torch.nn.functional.scaled_dot_product_attention(
+                q.float(), k, v, attn_mask=mask
+            )
+
     class _AroundAttention(nn.Module):
         def __init__(self):
             super().__init__()
@@ -765,19 +862,23 @@ class TestDecomposeUnsupportedAttention(TestCase):
     def test_masked_attention_without_keys_gives_zeros(self):
         import torch_tensorrt
 
-        # The decomposed attention is left to PyTorch: TensorRT cannot build its empty matmuls.
-        for dtype, decompose, min_block_size in (
-            (torch.bool, False, 5),
-            (torch.float32, False, 5),
-            (torch.bool, True, 1000),
-            (torch.float32, True, 1000),
+        # The decomposed attention is left to PyTorch: TensorRT cannot build its empty matmuls. A query cast to
+        # FP32 with the default scale is not decomposed here either.
+        for dtype, decompose, min_block_size, cast in (
+            (torch.bool, False, 5, False),
+            (torch.float32, False, 5, False),
+            (torch.bool, True, 1000, False),
+            (torch.float32, True, 1000, False),
+            (torch.bool, False, 5, True),
         ):
-            with self.subTest(mask=dtype, decompose=decompose):
+            with self.subTest(mask=dtype, decompose=decompose, cast=cast):
                 q = torch.randn(1, 1, 3, 32, device="cuda")
+                if cast:
+                    q = q.half()
                 k = v = torch.randn(1, 1, 0, 32, device="cuda")
                 mask = torch.zeros(3, 0, device="cuda", dtype=dtype)
                 inputs = (q, k, v, mask)
-                model = self._MaskedAttention()
+                model = self._CastQueryAttention() if cast else self._MaskedAttention()
                 trt_model = torch_tensorrt.dynamo.compile(
                     torch.export.export(model, inputs),
                     arg_inputs=inputs,

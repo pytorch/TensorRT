@@ -85,28 +85,28 @@ def _cast_back_to(node: torch.fx.Node, dtype: torch.dtype) -> bool:
     return True
 
 
-def _static_head_size(arg: Any) -> bool:
-    val = arg.meta.get("val") if isinstance(arg, torch.fx.Node) else None
-    return val is not None and val.dim() > 0 and isinstance(val.shape[-1], int)
-
-
 def _fp32_attention_layer_fails(node: torch.fx.Node) -> bool:
-    # TensorRT folds a cast from FP16 or BF16 to FP32 into its attention layer when the cast reaches the key or
-    # value. It folds the query's cast only through a factor that it knows at build time: a given scale, or the
-    # default divisor of a static head size. The converters give both factors the query's rank. TensorRT then
-    # builds only if it can run the whole layer in one 16-bit type: all three inputs folded from it, no float
-    # mask, and the result cast back to it. A kept layer runs in that type. Otherwise the build crashes, rejects
-    # the mask or finds no implementation. Seen on an A100 and an H100 with TensorRT 11.4, and on an A100 with
-    # TensorRT 11.5 and TensorRT-RTX 1.7 and 1.8. The decomposition keeps the attention in FP32, as asked.
+    # TensorRT folds a cast from FP16 or BF16 to FP32 into its attention layer when the cast reaches the key
+    # or value, or the query through a given scale. It then builds only if it can run the whole layer in one
+    # 16-bit type: all three inputs folded from it, no float mask, and the result cast back to it. Otherwise the
+    # build crashes, rejects the mask or finds no implementation. Seen on an A100 and an H100 with TensorRT 11.4.
+    # The converters give the default divisor the query's rank. TensorRT then folds the query's cast only for
+    # some shapes, so the rule decomposes a layer with a cast query and the default scale where it can. With the
+    # default divisor, the failures occur on an A100 with TensorRT 11.5 and TensorRT-RTX 1.7 and 1.8. The
+    # decomposition keeps the attention in FP32, as asked.
     query, key, value = node.args[:3]
-    known_scale = node.kwargs.get("scale") is not None or _static_head_size(query)
+    given_scale = node.kwargs.get("scale") is not None
+    query_cast = _upcast_source(query)
     folded = [
-        _upcast_source(query) if known_scale else None,
+        query_cast if given_scale else None,
         _upcast_source(key),
         _upcast_source(value),
     ]
     mask = node.args[3] if len(node.args) > 3 else None
-    if not any(folded):
+    empty_key = key.meta.get("val") is not None and statically_known_true(
+        key.meta["val"].size(-2) == 0
+    )
+    if not any(folded) and (given_scale or query_cast is None or empty_key):
         # An FP32 attention layer gives NaN for a query that the mask hides all keys from, where PyTorch and the
         # decomposition give zeros. TensorRT splits an FP32 attention layer into the same matmuls and softmax.
         # The fused FP8 attention is kept.
@@ -115,10 +115,7 @@ def _fp32_attention_layer_fails(node: torch.fx.Node) -> bool:
             mask is None
             or _dtype(query) != torch.float32
             or _inputs_quantized_to_fp8(node)
-            or (
-                key.meta.get("val") is not None
-                and statically_known_true(key.meta["val"].size(-2) == 0)
-            )
+            or empty_key
         ):
             return False
     elif (
