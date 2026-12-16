@@ -561,8 +561,7 @@ class TestGroupedMMConverter(DispatchTestCase):
         # on the same graph, as a compile does.
         from torch_tensorrt.dynamo import partitioning
 
-        # No bfloat16 matrix: on Turing, the partitioner sends a bfloat16 node to
-        # PyTorch before it runs the validators.
+        # The kernel does not take FP32 matrices, so each run of the validator warns.
         node = self._grouped_mm_node(dtype=torch.float32, kernel=False)
         gm = torch.fx.GraphModule({}, node.graph)
         with (
@@ -581,8 +580,8 @@ class TestGroupedMMConverter(DispatchTestCase):
         from torch_tensorrt import Input
         from torch_tensorrt.dynamo import conversion
 
-        # FP16, because TensorRT-RTX has no FP32 GEMM on Turing (SM 7.5). The int64
-        # offsets make the kernel decline the op.
+        # TensorRT-RTX has no FP32 GEMM on Turing. Thus, use FP16 tensors with int64
+        # offsets, so that the conversion still warns.
         node = self._grouped_mm_node(
             dtype=torch.float16, groups=4, rows=64, k=32, n=32, kernel=False
         )

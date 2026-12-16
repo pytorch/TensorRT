@@ -1131,7 +1131,7 @@ def quantize_op_validator(
     if (node.args[2], node.args[3]) != (4, 0):
         _LOGGER.debug("%s runs in PyTorch: unsupported precision", node.name)
         return False
-    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    # TensorRT-RTX cannot build INT4 for Turing (SM 7.5).
     if trt_rtx_targets_turing(settings):
         _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
         return False
@@ -1275,7 +1275,7 @@ def torchao_dequantize_affine_validator(
     qdata = _get_attr_value(node.args[0])
     block_size = cast(Sequence[object], node.args[1])
     groupwise_int4 = impl.quantize.is_groupwise_int4(qdata, block_size)
-    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    # TensorRT-RTX cannot build INT4 for Turing (SM 7.5).
     if groupwise_int4 and trt_rtx_targets_turing(settings):
         _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
         return False
@@ -6295,10 +6295,9 @@ def aten_ops_grouped_mm_kernel(
 def grouped_mm_validator(
     node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:
-    # The dense lowering emits a GEMM inside the converter, so the graph has no mm
-    # node for gemm_capability_validator to reject. Apply its rule to the op itself,
-    # after the dense checks: they warn why the op leaves TensorRT, and they need no
-    # GPU.
+    # The dense lowering emits a GEMM inside the converter, and that GEMM also needs
+    # the gemm_capability_validator check. The GEMM check runs last, because the dense
+    # checks need no device and emit useful warnings.
     return _grouped_mm_dense_validator(node, settings) and gemm_capability_validator(
         node, settings
     )
