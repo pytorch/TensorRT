@@ -86,17 +86,13 @@ def _cast_back_to(node: torch.fx.Node, dtype: torch.dtype) -> bool:
 
 
 def _fp32_attention_layer_fails(node: torch.fx.Node) -> bool:
-    # TensorRT 11.4 folds a cast from FP16 or BF16 to FP32 into its attention layer when the cast reaches the key
-    # or value, or the query through a given scale (a scale computed from the query's shape stops it). It then
-    # builds only if it can run the whole layer in one 16-bit type: all three inputs folded from it, no float
-    # mask, and the result cast back to it. Otherwise the build crashes, rejects the mask or finds no
-    # implementation. Seen on an A100 and an H100. The decomposition keeps the attention in FP32, as asked.
+    # TensorRT folds a cast from FP16 or BF16 to FP32 into its attention layer when the cast reaches the query, key
+    # or value. It then builds only if it can run the whole layer in one 16-bit type: all three inputs folded from
+    # it, no float mask, and the result cast back to it. Otherwise the build crashes, rejects the mask or finds no
+    # implementation. Seen on an A100 and an H100 with TensorRT 11.4, and on an A100 with TensorRT 11.5 and
+    # TensorRT-RTX 1.8. The decomposition keeps the attention in FP32, as asked.
     query, key, value = node.args[:3]
-    folded = [
-        _upcast_source(query) if node.kwargs.get("scale") is not None else None,
-        _upcast_source(key),
-        _upcast_source(value),
-    ]
+    folded = [_upcast_source(query), _upcast_source(key), _upcast_source(value)]
     mask = node.args[3] if len(node.args) > 3 else None
     if not any(folded):
         # An FP32 attention layer gives NaN for a query that the mask hides all keys from, where PyTorch and the
