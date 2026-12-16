@@ -11,6 +11,7 @@ import torch_tensorrt as torchtrt
 from parameterized import parameterized
 from torch.testing._internal.common_utils import TestCase, run_tests
 from torch_tensorrt._features import ENABLED_FEATURES
+from torch_tensorrt._utils import is_tensorrt_rtx_version_supported
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.conversion._TRTInterpreter import (
     TRTInterpreter,
@@ -242,7 +243,8 @@ def _cdist_inputs(rows1, rows2, dtype=torch.float32):
 class TestTuringCapabilityGuards(TestCase):
     """Verify PyTorch fallback for operations that TRT-RTX cannot execute on Turing.
 
-    Turing rejects FP32 GEMMs, FP32 3D convolution, FP32 3D deconvolution, grouped FP16 3D convolution, and bfloat16.
+    Turing rejects FP32 GEMMs, FP32 3D convolution, FP32 3D deconvolution, and bfloat16.
+    Before TensorRT-RTX 1.8, Turing also rejects grouped FP16 3D convolution.
     Without fallback, these operations can cause compile failures, crashes, or incorrect results.
     """
 
@@ -400,7 +402,8 @@ class TestTuringCapabilityGuards(TestCase):
                 truncate_double=case.dtype == torch.float64,
             )
         rejected = targets_turing and (
-            case.dtype in (torch.float32, torch.float64) or case.groups > 1
+            case.dtype in (torch.float32, torch.float64)
+            or (case.groups > 1 and not is_tensorrt_rtx_version_supported("1.8"))
         )
         self.assertEqual(_trt_submodule_count(compiled), 0 if rejected else 1)
         for batch_size in ((1, 2, 4) if case.dynamic else (1,)):
@@ -646,7 +649,28 @@ class TestTuringCapabilityGuards(TestCase):
     "Turing convolution guards only apply to TensorRT-RTX",
 )
 class TestTuringConvolutionValidator(TestCase):
-    """Check the guard's dtype, spatial rank and target boundaries without a GPU."""
+    """Check the guard's dtype, spatial rank, groups, target and TensorRT-RTX version boundaries without a GPU."""
+
+    @staticmethod
+    def _convolution_node(rank, dtype, *, transposed, groups=1):
+        graph = torch.fx.Graph()
+        x = graph.placeholder("x")
+        x.meta["val"] = torch.empty((1, 4) + (8,) * rank, dtype=dtype, device="meta")
+        weight = graph.placeholder("weight")
+        return graph.call_function(
+            torch.ops.aten.convolution.default,
+            (
+                x,
+                weight,
+                None,
+                [1] * rank,
+                [1] * rank,
+                [1] * rank,
+                transposed,
+                [0] * rank,
+                groups,
+            ),
+        )
 
     def test_transposed_convolution_support(self):
         cases = [
@@ -659,26 +683,35 @@ class TestTuringConvolutionValidator(TestCase):
         ]
         for rank, dtype, targets, supported in cases:
             with self.subTest(rank=rank, dtype=dtype, targets=targets):
-                graph = torch.fx.Graph()
-                x = graph.placeholder("x")
-                x.meta["val"] = torch.empty(
-                    (1, 4) + (8,) * rank, dtype=dtype, device="meta"
+                node = self._convolution_node(rank, dtype, transposed=True)
+                settings = mock.Mock(target_compute_capabilities=targets)
+                self.assertEqual(
+                    convolution_capability_validator(node, settings), supported
                 )
-                weight = graph.placeholder("weight")
-                node = graph.call_function(
-                    torch.ops.aten.convolution.default,
-                    (
-                        x,
-                        weight,
-                        None,
-                        [1] * rank,
-                        [1] * rank,
-                        [1] * rank,
-                        True,
-                        [0] * rank,
-                        1,
-                    ),
-                )
+
+    def test_grouped_fp16_forward_convolution_support(self):
+        # (TensorRT-RTX 1.8 or later, dtype, groups, targets, supported)
+        cases = [
+            (False, torch.float16, 2, [TURING], False),
+            (False, torch.float16, 4, [TURING], False),
+            (False, torch.float16, 1, [TURING], True),
+            (False, torch.float16, 2, [(8, 9)], True),
+            (True, torch.float16, 2, [TURING], True),
+            (True, torch.float16, 4, [TURING], True),
+            (True, torch.float32, 2, [TURING], False),
+        ]
+        for rtx_1_8, dtype, groups, targets, supported in cases:
+            with (
+                self.subTest(
+                    rtx_1_8=rtx_1_8, dtype=dtype, groups=groups, targets=targets
+                ),
+                mock.patch(
+                    "torch_tensorrt.dynamo.conversion.aten_ops_converters."
+                    "is_tensorrt_rtx_version_supported",
+                    return_value=rtx_1_8,
+                ),
+            ):
+                node = self._convolution_node(3, dtype, transposed=False, groups=groups)
                 settings = mock.Mock(target_compute_capabilities=targets)
                 self.assertEqual(
                     convolution_capability_validator(node, settings), supported

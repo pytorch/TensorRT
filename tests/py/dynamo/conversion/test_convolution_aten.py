@@ -5,7 +5,10 @@ import torch
 from parameterized import param, parameterized
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt import ENABLED_FEATURES, Input
-from torch_tensorrt._utils import is_tensorrt_version_supported
+from torch_tensorrt._utils import (
+    is_tensorrt_rtx_version_supported,
+    is_tensorrt_version_supported,
+)
 
 from .harness import DispatchTestCase, skip_if_trt_rtx_turing
 
@@ -240,8 +243,15 @@ class TestConvolutionConverter(DispatchTestCase):
         bias=True,
         dtype=torch.float32,
     ):
-        if dtype == torch.float32 or (dtype == torch.float16 and groups > 1):
-            skip_if_trt_rtx_turing(self, "FP32 or grouped FP16 3D convolution")
+        if dtype == torch.float32 or (
+            dtype == torch.float16
+            and groups > 1
+            and not is_tensorrt_rtx_version_supported("1.8")
+        ):
+            skip_if_trt_rtx_turing(
+                self,
+                "FP32 3D convolution, or grouped FP16 3D convolution before TensorRT-RTX 1.8",
+            )
         if (
             dtype == torch.float16
             and groups > 1

@@ -4619,15 +4619,20 @@ def turing_rejects_convolution(
 ) -> bool:
     """Reject FP32 3D convolution and deconvolution on Turing.
 
-    Also reject grouped FP16 forward 3D convolution,
-    and account for FP64 truncation after partitioning.
+    Before TensorRT-RTX 1.8, also reject grouped FP16 forward 3D convolution.
+    Account for FP64 truncation after partitioning.
     """
     if spatial_rank != 3 or not trt_rtx_targets_turing(settings):
         return False
     truncate_double = settings is not None and settings.truncate_double
     if dtype == torch.float64 and truncate_double:
         dtype = torch.float32
-    is_grouped_fp16_forward = dtype == torch.float16 and groups > 1 and not transposed
+    is_grouped_fp16_forward = (
+        dtype == torch.float16
+        and groups > 1
+        and not transposed
+        and not is_tensorrt_rtx_version_supported("1.8")
+    )
     if dtype == torch.float32 or is_grouped_fp16_forward:
         _LOGGER.debug(
             "TensorRT-RTX cannot execute 3D convolution '%s' on Turing (SM 7.5) "
@@ -4647,7 +4652,8 @@ def convolution_capability_validator(
     """Reject convolutions that TRT-RTX cannot execute.
 
     TRT-RTX does not support transposed convolution with stride > 1 and dilation > 1.
-    On Turing, reject FP32 3D convolution, FP32 3D deconvolution, and grouped FP16 3D convolution.
+    On Turing, reject FP32 3D convolution and FP32 3D deconvolution.
+    Before TensorRT-RTX 1.8, also reject grouped FP16 3D convolution on Turing.
     """
     if not ENABLED_FEATURES.tensorrt_rtx:
         return True
