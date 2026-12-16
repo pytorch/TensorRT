@@ -4627,13 +4627,12 @@ def turing_rejects_convolution(
     truncate_double = settings is not None and settings.truncate_double
     if dtype == torch.float64 and truncate_double:
         dtype = torch.float32
-    is_grouped_fp16_forward = (
-        dtype == torch.float16
-        and groups > 1
-        and not transposed
-        and not is_tensorrt_rtx_version_supported("1.8")
-    )
-    if dtype == torch.float32 or is_grouped_fp16_forward:
+    is_grouped_fp16_forward = dtype == torch.float16 and groups > 1 and not transposed
+    # TensorRT-RTX 1.8 adds an engine for grouped FP16 forward 3D convolution on Turing.
+    trt_rtx_runs_grouped_fp16 = is_tensorrt_rtx_version_supported("1.8")
+    if dtype == torch.float32 or (
+        is_grouped_fp16_forward and not trt_rtx_runs_grouped_fp16
+    ):
         _LOGGER.debug(
             "TensorRT-RTX cannot execute 3D convolution '%s' on Turing (SM 7.5) "
             "with dtype=%s, groups=%s, and transposed=%s. Use PyTorch.",
