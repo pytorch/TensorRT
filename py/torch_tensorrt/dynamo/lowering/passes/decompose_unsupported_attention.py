@@ -85,14 +85,26 @@ def _cast_back_to(node: torch.fx.Node, dtype: torch.dtype) -> bool:
     return True
 
 
+def _static_head_size(arg: Any) -> bool:
+    val = arg.meta.get("val") if isinstance(arg, torch.fx.Node) else None
+    return val is not None and val.dim() > 0 and isinstance(val.shape[-1], int)
+
+
 def _fp32_attention_layer_fails(node: torch.fx.Node) -> bool:
-    # TensorRT folds a cast from FP16 or BF16 to FP32 into its attention layer when the cast reaches the query, key
-    # or value. It then builds only if it can run the whole layer in one 16-bit type: all three inputs folded from
-    # it, no float mask, and the result cast back to it. Otherwise the build crashes, rejects the mask or finds no
-    # implementation. Seen on an A100 and an H100 with TensorRT 11.4, and on an A100 with TensorRT 11.5 and
-    # TensorRT-RTX 1.8. The decomposition keeps the attention in FP32, as asked.
+    # TensorRT folds a cast from FP16 or BF16 to FP32 into its attention layer when the cast reaches the key or
+    # value, or the query through a scale that TensorRT knows at build time: a given scale, or the default scale
+    # of a static head size, which the converters give the query's rank. It then builds only if it can run the
+    # whole layer in one 16-bit type: all three inputs folded from it, no float mask, and the result cast back to
+    # it. A kept layer runs in that type. Otherwise the build crashes, rejects the mask or finds no implementation.
+    # Seen on an A100 and an H100 with TensorRT 11.4, and on an A100 with TensorRT 11.5 and TensorRT-RTX 1.7 and
+    # 1.8. The decomposition keeps the attention in FP32, as asked.
     query, key, value = node.args[:3]
-    folded = [_upcast_source(query), _upcast_source(key), _upcast_source(value)]
+    known_scale = node.kwargs.get("scale") is not None or _static_head_size(query)
+    folded = [
+        _upcast_source(query) if known_scale else None,
+        _upcast_source(key),
+        _upcast_source(value),
+    ]
     mask = node.args[3] if len(node.args) > 3 else None
     if not any(folded):
         # An FP32 attention layer gives NaN for a query that the mask hides all keys from, where PyTorch and the
