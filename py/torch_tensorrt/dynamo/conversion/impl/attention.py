@@ -5,7 +5,6 @@ import logging
 import math
 from typing import Optional, Tuple, Union
 
-import numpy as np
 import tensorrt as trt
 import torch
 from tensorrt import ITensor as TRTTensor
@@ -189,46 +188,6 @@ def _restore_static_query_heads(
         query,
         query_shape,
     )
-
-
-def _default_divisor(
-    ctx: ConversionContext,
-    target: Target,
-    source_ir: Optional[SourceIR],
-    name: str,
-    query: TRTTensor,
-) -> TRTTensor:
-    """Return sqrt(D), the default divisor of the query, in the query's dtype and at the query's rank.
-
-    At the query's rank the division broadcasts. At a lower rank, the elementwise converter expands
-    the divisor to a static query's shape. For a small query, TensorRT then keeps a constant of that
-    shape. When TensorRT knows the divisor at build time, it folds a cast of the query through the
-    divisor into the attention layer, and decompose_unsupported_attention relies on that. A reshape
-    with -1 can make TensorRT see -1 for a head size that the FX metadata knows. Then the divisor is
-    a constant, because TensorRT would compute it at run time.
-    """
-    rank = len(query.shape)
-    head_size = None
-    if ctx.current_node is not None and query.shape[-1] == -1:
-        query_node = ctx.current_node.args[0]
-        query_meta = (
-            query_node.meta.get("val")
-            if isinstance(query_node, torch.fx.Node)
-            else None
-        )
-        if query_meta is not None and query_meta.dim() == rank:
-            head_size = query_meta.shape[-1]
-    if isinstance(head_size, int):
-        # The same value as the shape path: sqrt in FP32, then a cast to the query's dtype.
-        divisor = np.full((1,) * rank, math.sqrt(head_size), dtype=np.float32)
-        return get_trt_tensor(ctx, divisor, f"{name}_sqrt_q_dim", query.dtype)
-
-    q_dim = impl.shape.shape(ctx, target, source_ir, f"{name}_q_dim", query, -1)
-    sqrt_q_dim = impl.unary.sqrt(ctx, target, source_ir, f"{name}_sqrt_q_dim", q_dim)
-    sqrt_q_dim = cast_trt_tensor(
-        ctx, sqrt_q_dim, query.dtype, f"{name}_cast_sqrt_q_dim", target, source_ir
-    )
-    return prepend_ones(ctx, sqrt_q_dim, f"{name}_sqrt_q_dim_prepend_ones", rank - 1)
 
 
 def _causal_mask_kind(
@@ -429,7 +388,21 @@ def scaled_dot_product_attention(
     query = _restore_static_query_heads(ctx, target, source_ir, name, query)
 
     if scale is None:
-        sqrt_q_dim = _default_divisor(ctx, target, source_ir, name, query)
+        # 1 / math.sqrt(query.size(-1))
+        q_dim = impl.shape.shape(ctx, target, source_ir, f"{name}_q_dim", query, -1)
+        sqrt_q_dim = impl.unary.sqrt(
+            ctx, target, source_ir, f"{name}_sqrt_q_dim", q_dim
+        )
+        sqrt_q_dim = cast_trt_tensor(
+            ctx, sqrt_q_dim, query.dtype, f"{name}_cast_sqrt_q_dim", target, source_ir
+        )
+        # At the query's rank the division broadcasts. At a lower rank, the elementwise converter
+        # expands the divisor to a static query's shape. For a small query, TensorRT then keeps a
+        # constant of that shape. At this rank and for a static head size, TensorRT also folds a cast
+        # of the query through the divisor. decompose_unsupported_attention relies on that.
+        sqrt_q_dim = prepend_ones(
+            ctx, sqrt_q_dim, f"{name}_sqrt_q_dim_prepend_ones", len(query.shape) - 1
+        )
         scaled_query = impl.elementwise.div(
             ctx, target, source_ir, f"{name}_scaled_query", query, sqrt_q_dim
         )
@@ -557,7 +530,21 @@ def scaled_dot_product_efficient_attention(
     query = _restore_static_query_heads(ctx, target, source_ir, name, query)
 
     if scale is None:
-        sqrt_q_dim = _default_divisor(ctx, target, source_ir, name, query)
+        # 1 / math.sqrt(query.size(-1))
+        q_dim = impl.shape.shape(ctx, target, source_ir, f"{name}_q_dim", query, -1)
+        sqrt_q_dim = impl.unary.sqrt(
+            ctx, target, source_ir, f"{name}_sqrt_q_dim", q_dim
+        )
+        sqrt_q_dim = cast_trt_tensor(
+            ctx, sqrt_q_dim, query.dtype, f"{name}_cast_sqrt_q_dim", target, source_ir
+        )
+        # At the query's rank the division broadcasts. At a lower rank, the elementwise converter
+        # expands the divisor to a static query's shape. For a small query, TensorRT then keeps a
+        # constant of that shape. At this rank and for a static head size, TensorRT also folds a cast
+        # of the query through the divisor. decompose_unsupported_attention relies on that.
+        sqrt_q_dim = prepend_ones(
+            ctx, sqrt_q_dim, f"{name}_sqrt_q_dim_prepend_ones", len(query.shape) - 1
+        )
         scaled_query = impl.elementwise.div(
             ctx, target, source_ir, f"{name}_scaled_query", query, sqrt_q_dim
         )

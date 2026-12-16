@@ -615,103 +615,11 @@ class TestDecomposeUnsupportedAttention(TestCase):
                             trt_model(*inputs), model(*inputs), rtol=tol, atol=tol
                         )
 
-    @unittest.skipIf(not torch.cuda.is_available(), "builds a TensorRT engine")
-    def test_attention_on_a_reshaped_query_cast_to_fp32_with_the_default_scale_builds(
-        self,
-    ):
-        # A reshape with -1 and a dynamic batch and length make TensorRT see -1 for a head size that the graph knows.
-        # The converters then divide by a constant, so TensorRT folds the query's cast through it.
-        import torch_tensorrt
-
-        skip_if_trt_rtx_turing(self, "FP32 attention")
-        heads, head_size = 4, 32
-
-        class Attention(nn.Module):
-            def __init__(self, op, cast):
-                super().__init__()
-                self.op, self.cast = op, cast
-
-            def forward(self, xq, xk, xv):
-                batch, length = xq.shape[0], xq.shape[1]
-                q, k, v = (
-                    (
-                        torch.ops.aten._to_copy.default(x, dtype=torch.float32)
-                        if name in self.cast
-                        else x
-                    )
-                    .reshape(batch, length, heads, -1)
-                    .transpose(1, 2)
-                    for name, x in zip("qkv", (xq, xk, xv))
-                )
-                if self.op == "sdpa":
-                    out = torch.ops.aten.scaled_dot_product_attention.default(q, k, v)
-                else:
-                    out = (
-                        torch.ops.aten._scaled_dot_product_efficient_attention.default(
-                            q, k, v, None, False
-                        )[0]
-                    )
-                out = out.transpose(1, 2).reshape(batch, length, heads * head_size)
-                if self.cast == "qkv":
-                    out = torch.ops.aten._to_copy.default(out, dtype=torch.float16)
-                return out
-
-        shape = (2, 16, heads * head_size)
-        batch = torch.export.Dim("batch", min=1, max=4)
-        length = torch.export.Dim("length", min=8, max=64)
-        for op in ("sdpa", "efficient"):
-            for cast in ("q", "qkv"):
-                with self.subTest(op=op, cast=cast):
-                    model = Attention(op, cast).cuda()
-                    # FP16 values, which TF32 holds exactly.
-                    inputs = tuple(
-                        torch.randn(shape, device="cuda", dtype=torch.float16).to(
-                            torch.float16 if name in cast else torch.float32
-                        )
-                        for name in "qkv"
-                    )
-                    program = torch.export.export(
-                        model, inputs, dynamic_shapes=({0: batch, 1: length},) * 3
-                    )
-                    gm = decompose_unsupported_attention(
-                        program.module(),
-                        CompilationSettings(
-                            min_block_size=1, decompose_attention=False
-                        ),
-                    )
-                    kept = any("attention" in str(n.target) for n in gm.graph.nodes)
-                    self.assertEqual(kept, cast == "qkv")
-                    trt_model = torch_tensorrt.dynamo.compile(
-                        program,
-                        arg_inputs=[
-                            torch_tensorrt.Input(
-                                min_shape=(1, 8, shape[2]),
-                                opt_shape=shape,
-                                max_shape=(4, 64, shape[2]),
-                                dtype=t.dtype,
-                            )
-                            for t in inputs
-                        ],
-                        min_block_size=1,
-                        disable_tf32=True,
-                        require_full_compilation=True,
-                        cache_built_engines=False,
-                        reuse_cached_engines=False,
-                    )
-                    # TensorRT-RTX ignores disable_tf32.
-                    tol = 1e-3 if ENABLED_FEATURES.tensorrt_rtx else 1e-4
-                    if cast == "qkv":
-                        tol = 1e-2
-                    torch.testing.assert_close(
-                        trt_model(*inputs), model(*inputs), rtol=tol, atol=tol
-                    )
-
     def test_attention_with_a_dynamic_head_size_reads_the_query_cast_only_with_a_given_scale(
         self,
     ):
         # TensorRT computes the default divisor of a dynamic head size at run time and does not fold the query's
-        # cast through it. With the key and value casts folded, the build then crashes, so the layer is decomposed.
-        # A given scale keeps the layer. A cast query alone stays one FP32 layer and is kept.
+        # cast through it. With the key and value casts folded, the build then crashes.
         skip_if_trt_rtx_turing(self, "FP32 attention")
 
         class Attention(nn.Module):
