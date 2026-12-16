@@ -398,7 +398,8 @@ def scaled_dot_product_attention(
         )
         # At the query's rank the division broadcasts. At a lower rank, the elementwise converter
         # expands the divisor to a static query's shape. For a small query, TensorRT then keeps a
-        # constant of that shape. decompose_unsupported_attention expects the query's rank.
+        # constant of that shape. At this rank and for a static head size, TensorRT also folds a cast
+        # of the query through the divisor. decompose_unsupported_attention relies on that.
         sqrt_q_dim = prepend_ones(
             ctx, sqrt_q_dim, f"{name}_sqrt_q_dim_prepend_ones", len(query.shape) - 1
         )
@@ -539,7 +540,8 @@ def scaled_dot_product_efficient_attention(
         )
         # At the query's rank the division broadcasts. At a lower rank, the elementwise converter
         # expands the divisor to a static query's shape. For a small query, TensorRT then keeps a
-        # constant of that shape. decompose_unsupported_attention expects the query's rank.
+        # constant of that shape. At this rank and for a static head size, TensorRT also folds a cast
+        # of the query through the divisor. decompose_unsupported_attention relies on that.
         sqrt_q_dim = prepend_ones(
             ctx, sqrt_q_dim, f"{name}_sqrt_q_dim_prepend_ones", len(query.shape) - 1
         )

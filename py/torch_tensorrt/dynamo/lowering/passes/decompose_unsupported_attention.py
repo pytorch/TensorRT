@@ -92,12 +92,12 @@ def _static_head_size(arg: Any) -> bool:
 
 def _fp32_attention_layer_fails(node: torch.fx.Node) -> bool:
     # TensorRT folds a cast from FP16 or BF16 to FP32 into its attention layer when the cast reaches the key or
-    # value, or the query through a scale that TensorRT knows at build time: a given scale, or the default scale
-    # of a static head size, which the converters give the query's rank. It then builds only if it can run the
-    # whole layer in one 16-bit type: all three inputs folded from it, no float mask, and the result cast back to
-    # it. A kept layer runs in that type. Otherwise the build crashes, rejects the mask or finds no implementation.
-    # Seen on an A100 and an H100 with TensorRT 11.4, and on an A100 with TensorRT 11.5 and TensorRT-RTX 1.7 and
-    # 1.8. The decomposition keeps the attention in FP32, as asked.
+    # value. It folds the query's cast only through a factor that it knows at build time: a given scale, or the
+    # default divisor of a static head size. The converters give both factors the query's rank. TensorRT then
+    # builds only if it can run the whole layer in one 16-bit type: all three inputs folded from it, no float
+    # mask, and the result cast back to it. A kept layer runs in that type. Otherwise the build crashes, rejects
+    # the mask or finds no implementation. Seen on an A100 and an H100 with TensorRT 11.4, and on an A100 with
+    # TensorRT 11.5 and TensorRT-RTX 1.7 and 1.8. The decomposition keeps the attention in FP32, as asked.
     query, key, value = node.args[:3]
     known_scale = node.kwargs.get("scale") is not None or _static_head_size(query)
     folded = [
