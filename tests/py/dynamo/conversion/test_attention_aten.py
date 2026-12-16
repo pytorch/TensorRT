@@ -483,9 +483,7 @@ class TestScaledDotProductAttention(DispatchTestCase):
         ]
     )
     def test_scale_and_divisor_have_the_query_rank(self, _, op, dtype, scale):
-        # At the query's rank the factor broadcasts, so static shapes do not expand it with a slice.
-        if dtype == torch.float32:
-            skip_if_trt_rtx_turing(self, "FP32 scaled dot-product attention")
+        # At the query's rank the factor broadcasts, so the elementwise converter does not expand it with a slice.
         shape = (2, 8, 64, 80)
         attention = {
             "sdpa": impl.attention.scaled_dot_product_attention,
@@ -518,6 +516,9 @@ class TestScaledDotProductAttention(DispatchTestCase):
             if layer.type == trt.LayerType.ELEMENTWISE
             and layer.get_input(0).name == "q"
         )
+        self.assertEqual(
+            trt.LayerType.SHAPE in {layer.type for layer in layers}, scale is None
+        )
         self.assertEqual(tuple(factor.shape), (1, 1, 1, 1))
         self.assertNotEqual(producers[factor.name].type, trt.LayerType.SLICE)
 
@@ -533,6 +534,8 @@ class TestScaledDotProductAttention(DispatchTestCase):
                     query, key, value, scale=scale
                 )
 
+        if dtype == torch.float32:
+            skip_if_trt_rtx_turing(self, "FP32 scaled dot-product attention")
         inputs = [torch.randn(shape, dtype=dtype) for _ in range(3)]
         self.run_test(Attention(), inputs, rtol=1e-2, atol=1e-2, enable_passes=True)
 

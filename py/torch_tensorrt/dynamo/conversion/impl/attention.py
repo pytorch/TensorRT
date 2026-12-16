@@ -396,8 +396,9 @@ def scaled_dot_product_attention(
         sqrt_q_dim = cast_trt_tensor(
             ctx, sqrt_q_dim, query.dtype, f"{name}_cast_sqrt_q_dim", target, source_ir
         )
-        # At the query's rank the division broadcasts. At a lower rank, static shapes
-        # expand the divisor to the query's shape.
+        # At the query's rank the division broadcasts. At a lower rank, the elementwise converter
+        # expands the divisor to a static query's shape. For a small query, TensorRT then keeps a
+        # constant of that shape.
         sqrt_q_dim = prepend_ones(
             ctx, sqrt_q_dim, f"{name}_sqrt_q_dim_prepend_ones", len(query.shape) - 1
         )
@@ -536,8 +537,9 @@ def scaled_dot_product_efficient_attention(
         sqrt_q_dim = cast_trt_tensor(
             ctx, sqrt_q_dim, query.dtype, f"{name}_cast_sqrt_q_dim", target, source_ir
         )
-        # At the query's rank the division broadcasts. At a lower rank, static shapes
-        # expand the divisor to the query's shape.
+        # At the query's rank the division broadcasts. At a lower rank, the elementwise converter
+        # expands the divisor to a static query's shape. For a small query, TensorRT then keeps a
+        # constant of that shape.
         sqrt_q_dim = prepend_ones(
             ctx, sqrt_q_dim, f"{name}_sqrt_q_dim_prepend_ones", len(query.shape) - 1
         )
