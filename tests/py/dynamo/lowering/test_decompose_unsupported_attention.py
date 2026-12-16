@@ -382,7 +382,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
     def test_attention_on_inputs_cast_to_fp32_is_decomposed_where_tensorrt_fails(self):
         # TensorRT folds the casts into its attention layer and builds only when the whole layer can run in
         # one 16-bit type: all inputs folded, no float mask, result cast back. A cast query with the default
-        # scale is always decomposed.
+        # scale is decomposed, except without keys and for the efficient op with is_causal and a bias.
         class Attention(nn.Module):
             def __init__(
                 self,
@@ -709,8 +709,8 @@ class TestDecomposeUnsupportedAttention(TestCase):
     def test_attention_with_a_dynamic_head_size_keeps_a_cast_query_only_with_a_given_scale(
         self,
     ):
-        # With a given scale, the rule keeps a layer whose inputs are all cast, also for a dynamic head size. With
-        # the default scale, it decomposes a cast query, as for a static head size.
+        # With a given scale, the rule keeps a layer whose inputs are all cast and whose result is cast back, also
+        # for a dynamic head size. With the default scale, it decomposes a cast query, as for a static head size.
         skip_if_trt_rtx_turing(self, "FP32 attention")
 
         class Attention(nn.Module):
@@ -755,6 +755,44 @@ class TestDecomposeUnsupportedAttention(TestCase):
                     inputs,
                     dynamic_shapes=({3: head_size},) * 3,
                 )
+                gm = decompose_unsupported_attention(program.module(), settings)
+                attention = [n for n in gm.graph.nodes if "attention" in str(n.target)]
+                self.assertEqual(bool(attention), kept)
+
+    def test_attention_without_keys_keeps_its_decision_for_a_cast_query(self):
+        # TensorRT cannot build the empty matmuls of the decomposition, so a query cast with the default scale does
+        # not change the decision for an attention without keys. No test builds the kept layer in TensorRT: with
+        # the default min_block_size it stays in PyTorch.
+        skip_if_trt_rtx_turing(self, "FP32 attention")
+
+        class Attention(nn.Module):
+            def __init__(self, cast):
+                super().__init__()
+                self.cast = cast
+
+            def forward(self, q, k, v):
+                q, k, v = (
+                    (
+                        torch.ops.aten._to_copy.default(t, dtype=torch.float32)
+                        if name in self.cast
+                        else t
+                    )
+                    for name, t in zip("qkv", (q, k, v))
+                )
+                return torch.ops.aten.scaled_dot_product_attention.default(q, k, v)
+
+        settings = CompilationSettings(min_block_size=1, decompose_attention=False)
+        for cast, kept in (("q", True), ("qkv", False)):
+            with self.subTest(cast=cast):
+                inputs = tuple(
+                    torch.randn(
+                        shape, dtype=torch.float16 if name in cast else torch.float32
+                    )
+                    for name, shape in zip(
+                        "qkv", ((1, 1, 3, 32), (1, 1, 0, 32), (1, 1, 0, 32))
+                    )
+                )
+                program = torch.export.export(Attention(cast), inputs)
                 gm = decompose_unsupported_attention(program.module(), settings)
                 attention = [n for n in gm.graph.nodes if "attention" in str(n.target)]
                 self.assertEqual(bool(attention), kept)
