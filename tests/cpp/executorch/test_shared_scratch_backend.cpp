@@ -86,6 +86,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -1764,6 +1765,44 @@ TEST_F(SharedScratchBackendTest, AnEngineNeedingNoActivationScratchRunsWithThePo
 // ---------------------------------------------------------------------------
 // An empty input to an engine that does need activation scratch
 // ---------------------------------------------------------------------------
+
+#ifdef TRT_MAJOR_RTX
+// Exercise dynamic execution independently of capture and staging. Installing
+// user-managed memory only at load leaves RTX's first specialized runner
+// uninitialized; a pointwise fixture can reach that with a zero-byte bound.
+TEST_F(SharedScratchBackendTest, ADynamicPointwiseEngineRunsAcrossShapeChangesWithAndWithoutThePool) {
+  constexpr std::uint32_t kSeed = 53;
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  for (const bool shared : {false, true}) {
+    SCOPED_TRACE(shared);
+    ASSERT_EQ(set_shared_scratch(backend_, shared), Error::Ok);
+    LoadedEngine engine;
+    ASSERT_EQ(engine.load(dynamic_staging_blob(), kSeed, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+    const void* const allocation = engine.handle()->private_scratch;
+    for (const int batch : {kDynBatch, kDynMaxBatch, 1, 8, kDynBatch}) {
+      SCOPED_TRACE(batch);
+      engine.use_batch(batch);
+      ASSERT_TRUE(engine.fill_output(kSentinel));
+      ASSERT_EQ(engine.run(stream), Error::Ok);
+      ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+      const std::vector<float> actual = engine.read_output();
+      ASSERT_EQ(actual.size(), engine.elems());
+      for (std::size_t i = 0; i < actual.size(); ++i) {
+        float expected = pattern(i, kSeed);
+        for (int repeat = 0; repeat < 2; ++repeat) {
+          expected = 1.0f / (1.0f + std::exp(-expected));
+          expected = std::tanh(expected);
+          expected /= 1.0f + std::abs(expected);
+        }
+        ASSERT_NEAR(actual[i], expected, 1e-6f) << "element " << i;
+      }
+      EXPECT_EQ(engine.handle()->private_scratch, allocation);
+    }
+  }
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+#endif
 
 // An empty batch inside the profile is a valid call, and on some GPUs the
 // per-shape query answers it with the same zero it gives for a failed query, from

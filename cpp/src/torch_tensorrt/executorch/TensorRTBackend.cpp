@@ -793,7 +793,6 @@ Error initialize_engine_io(EngineHandle& handle) {
             cudaGetErrorString(error));
         return Error::MemoryAllocationFailed;
       }
-      handle.exec_ctx->setDeviceMemoryV2(handle.private_scratch, bytes);
     }
   }
 #endif
@@ -3063,6 +3062,17 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
       return Error::InvalidState;
     }
   }
+#ifdef TRT_MAJOR_RTX
+  else {
+    // Dynamic shape binding can replace RTX's specialized runner. Install the
+    // load-time allocation on that runner, after shapes and I/O are bound, just
+    // as the pooled path does. A zero-byte requirement still needs an explicit
+    // install: skipping the call leaves a dynamic user-managed runner without
+    // its memory initialized, even when its pointwise network needs no scratch.
+    // This also covers a scratch-free engine that bypasses the shared pool.
+    ctx->setDeviceMemoryV2(engine->private_scratch, engine->engine->getDeviceMemorySizeV2());
+  }
+#endif
 
   // ------------------------------------------------------------------
   // 6. Enqueue inference on the current CUDA stream
