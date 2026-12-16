@@ -4619,8 +4619,7 @@ def turing_rejects_convolution(
 ) -> bool:
     """Reject FP32 3D convolution and deconvolution on Turing.
 
-    Before TensorRT-RTX 1.8, also reject grouped FP16 forward 3D convolution.
-    Account for FP64 truncation after partitioning.
+    Also reject grouped FP16 forward 3D convolution before TRT-RTX 1.8.
     """
     if spatial_rank != 3 or not trt_rtx_targets_turing(settings):
         return False
@@ -4651,8 +4650,7 @@ def convolution_capability_validator(
     """Reject convolutions that TRT-RTX cannot execute.
 
     TRT-RTX does not support transposed convolution with stride > 1 and dilation > 1.
-    On Turing, reject FP32 3D convolution and FP32 3D deconvolution.
-    Before TensorRT-RTX 1.8, also reject grouped FP16 3D convolution on Turing.
+    On Turing, there are more restrictions: see :func:`turing_rejects_convolution`.
     """
     if not ENABLED_FEATURES.tensorrt_rtx:
         return True
