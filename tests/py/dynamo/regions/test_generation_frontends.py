@@ -770,9 +770,10 @@ def test_worker_accepts_the_cutedsl_guide_example(tmp_path, phase, execution):
 
 
 @requires_gpu_plugins
-def test_worker_attributes_a_cutedsl_shared_memory_overrun_to_correctness(tmp_path):
+@pytest.mark.parametrize("offset", [0, 1], ids=["correct", "wrong"])
+def test_worker_checks_cutedsl_shared_memory_results(tmp_path, offset):
     require_cutedsl()
-    source = """import cutlass
+    source = f"""import cutlass
 import cutlass.cute as cute
 
 @cute.kernel
@@ -783,14 +784,17 @@ def rev(arg0, out0, BLOCK: cutlass.Constexpr):
     buf = smem.allocate_tensor(cutlass.Float32, cute.make_layout(BLOCK), byte_alignment=16)
     buf[tidx] = arg0[bidx * BLOCK + tidx]
     cute.arch.barrier()
-    out0[bidx * BLOCK + tidx] = buf[BLOCK - 1 - tidx]
+    out0[bidx * BLOCK + tidx] = buf[BLOCK - 1 - tidx] + {offset}.0
 """
+    # Underallocating shared memory is undefined behavior and can still return
+    # correct results. Reserve the full buffer and inject a numerical error to
+    # check that the worker attributes it to correctness reliably.
     candidate = {
         "source": source,
         "kernel_name": "rev",
         "grid": [4],
         "block": [256],
-        "shared_mem_bytes": 64,
+        "shared_mem_bytes": 256 * 4,
         "constants": [{"name": "BLOCK", "value": 256}],
     }
     result = _evaluate(
@@ -801,7 +805,11 @@ def rev(arg0, out0, BLOCK: cutlass.Constexpr):
         candidate,
         "search",
     )
-    assert result["status"] == "error" and result["stage"] == "correctness", result
+    if offset:
+        assert result["status"] == "error" and result["stage"] == "correctness", result
+    else:
+        assert result["status"] == "passed", result
+        assert result["execution"] == "launch", result
 
 
 CUDA_TYPES = {

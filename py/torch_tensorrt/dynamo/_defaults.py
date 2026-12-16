@@ -94,13 +94,17 @@ FALLBACK_DATA_DEPENDENT_OPS = False
 FALLBACK_PYTORCH_PLUGIN_OPS = False
 COLLAPSE_HIGH_RANK_PERMUTES = False
 CONVERT_ANTIALIASED_RESIZE = None
+GROUPED_MM_KERNEL = False
+# Off, so a default compile keeps a statically shaped aten._grouped_mm in TensorRT.
+GROUPED_MM_DENSE_MAX_MACS = None
 REPLACE_INTERLEAVE_STACK_WITH_CAT = False
+USE_FP32_POINTWISE = False
 
 # Global Performance Tuning (TensorRT build-route knobs)
 BUILD_ROUTE = None
 TUNE_BUILD_ROUTES = None
 TUNE_BUILD_ROUTE_FILE = None
-TUNING_SEARCH = "fast"
+TUNING_SEARCH = "mixed-fast"
 TUNING_TIMEOUT_S = -1
 TUNING_CACHE_FILE = None
 TUNING_CONTINUE = False

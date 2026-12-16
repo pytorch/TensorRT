@@ -512,11 +512,17 @@ def test_fp32_matmul_precision_highest_holds_convolutions_to_ieee_float32():
     def wrong(x, w):
         return torch.nn.functional.conv2d(x, w, padding=1) * 1.01
 
+    def cudnn(x, w):
+        # The relaxed allowance is measured with cuDNN, whose TF32 error can
+        # differ from im2col's across platforms and selected algorithms.
+        with _worker._tf32(True):
+            return torch.nn.functional.conv2d(x, w, padding=1)
+
     with _cudnn_tf32(True):
         for precision, candidate, passes in (
             ("highest", im2col(False), True),
             ("highest", im2col(True), False),
-            ("high", im2col(True), True),
+            ("high", cudnn, True),
             ("high", wrong, False),
         ):
             expected = _worker._expected(
@@ -526,6 +532,7 @@ def test_fp32_matmul_precision_highest_holds_convolutions_to_ieee_float32():
                 exact_reference=graph,
                 fp32_matmul_precision=precision,
             )
+            assert (expected.relaxed is not None) == (precision == "high")
             assert torch.backends.cudnn.allow_tf32
             try:
                 _worker._check_outputs(

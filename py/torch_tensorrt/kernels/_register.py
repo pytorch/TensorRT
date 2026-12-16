@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 import keyword
 import logging
@@ -14,7 +15,9 @@ from typing import (
     Dict,
     List,
     NamedTuple,
+    NoReturn,
     Optional,
+    Set,
     Tuple,
     Union,
     cast,
@@ -24,6 +27,7 @@ from typing import (
 import torch
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import ConverterPriority
 from torch_tensorrt.dynamo.conversion.plugins import custom_op
+from torch_tensorrt.kernels import _common
 from torch_tensorrt.kernels._qdp import (
     _patch_trt_shape_expr_reflected_ops,
     _QDPRegistrationState,
@@ -48,6 +52,7 @@ _GENERATED_PARAMETER_NAMES = frozenset(
         "_generic_plugin_desc",
         "_generic_plugin_impl",
         "_user_aot_fn",
+        "_check_shared_mem",
         "_kernel_name",
         "_ptx_str",
         "_trtp",
@@ -385,11 +390,91 @@ def _register_pytorch_op(
     return lib
 
 
+# Kernels (PTX, entry) whose shared_mem depends on input shapes, already reported.
+_UNCHECKED_SHARED_MEM_KERNELS: Set[Tuple[str, str]] = set()
+# Launches (PTX, entry, tactic) TensorRT may not use, already reported as invalid.
+_OVER_LIMIT_TACTICS: Set[Tuple[str, str, int]] = set()
+
+
+def _has_autotune(op_name: Optional[str]) -> bool:
+    from tensorrt.plugin._lib import QDP_REGISTRY
+
+    definition = QDP_REGISTRY.get(op_name) if op_name else None
+    return getattr(definition, "autotune_func", None) is not None
+
+
+def _check_aot_shared_mem(
+    kernel_name: str,
+    ptx: str,
+    launch_params: Any,
+    tactic: int,
+    op_name: Optional[str] = None,
+) -> None:
+    """Fail the engine build for a launch that would fail on every run.
+
+    The limit is read from the CUDA driver, and without it the launch is not
+    checked. TensorRT asks for a launch per custom tactic and per type and
+    format combination of an op's autotune, and can build with one it did not
+    ask about here, so for those this only warns. If the engine uses that
+    launch, it fails at run time.
+    """
+    shared_mem = getattr(launch_params, "shared_mem", None)
+    if shared_mem is None:
+        return
+    shared_mem = _common.constant_int(shared_mem)
+    if shared_mem is None:
+        if (ptx, kernel_name) not in _UNCHECKED_SHARED_MEM_KERNELS:
+            _UNCHECKED_SHARED_MEM_KERNELS.add((ptx, kernel_name))
+            _LOGGER.warning(
+                "The shared_mem of kernel '%s' depends on input shapes, so it is not "
+                "checked. A shape that needs more than the CUDA driver allows without "
+                "CUDA's opt-in, usually 48 KiB minus the kernel's static shared "
+                "memory, fails when the engine runs (%s).",
+                kernel_name,
+                _common.AOT_SHARED_MEM_ISSUE,
+            )
+        return
+    if shared_mem == 0:
+        return
+    if shared_mem < 0:
+        message = f"Kernel '{kernel_name}' has a negative shared_mem of {shared_mem}"
+    else:
+        max_shared_mem = _common.read_max_shared_mem(ptx, kernel_name)
+        if max_shared_mem is None or shared_mem <= max_shared_mem:
+            return
+        message = f"Kernel '{kernel_name}' " + _common.shared_mem_limit_message(
+            shared_mem, max_shared_mem
+        )
+    if tactic or _has_autotune(op_name):
+        if (ptx, kernel_name, tactic) not in _OVER_LIMIT_TACTICS:
+            _OVER_LIMIT_TACTICS.add((ptx, kernel_name, tactic))
+            _LOGGER.warning(
+                "%s. If TensorRT uses this launch (tactic %d), for example because "
+                "it is the op's only tactic or matches its input types, the engine "
+                "fails when it runs.",
+                message,
+                tactic,
+            )
+        return
+    _fail_engine_build(message + ".")
+
+
+def _fail_engine_build(message: str) -> NoReturn:
+    # TensorRT raises without this exception's text, and TRT_LOGGER adds errors
+    # logged during a build to the build's RuntimeError.
+    import tensorrt as trt
+    from torch_tensorrt.logging import TRT_LOGGER
+
+    TRT_LOGGER.log(trt.ILogger.Severity.ERROR, message)
+    raise ValueError(message)
+
+
 def _make_aot_impl(
     schema_info: OpSchemaInfo,
     ptx: str,
     kernel_name: str,
     user_aot_fn: Callable[..., Any],
+    op_name: Optional[str] = None,
 ) -> Callable[..., Any]:
     """Build the exact-signature QDP AOT callback without mutating registries.
 
@@ -414,6 +499,7 @@ def _aot_impl({sig}):
         launch_params, extra_args = result
     else:
         launch_params, extra_args = result, None
+    _check_shared_mem(_kernel_name, _ptx_str, launch_params, tactic)
     if extra_args is None:
         extra_args = _trtp.SymIntExprs(0)
     return (kernel_name, ptx, launch_params, extra_args)
@@ -421,6 +507,7 @@ def _aot_impl({sig}):
 
     fn_globals = {
         "_user_aot_fn": user_aot_fn,
+        "_check_shared_mem": functools.partial(_check_aot_shared_mem, op_name=op_name),
         "_kernel_name": kernel_name,
         "_ptx_str": ptx,
         "_trtp": trtp,
@@ -526,7 +613,8 @@ def register_precompiled_qdp_plugin(
     """Register an already-compiled PTX kernel as a TensorRT AOT QDP plugin.
 
     This is the single backend-independent funnel shared by ``cuda_kernel_op``,
-    ``ptx_op``, and ``triton_op`` after their respective compilation steps.
+    ``ptx_op``, and the AOT path of ``triton_op`` after their respective
+    compilation steps.
     It owns PyTorch custom-op, QDP AOT, and converter registration; it does not
     retain compiler-specific source, signatures, or constexpr metadata.
     """
@@ -548,7 +636,7 @@ def register_precompiled_qdp_plugin(
     _patch_trt_shape_expr_reflected_ops()
     ptx_text = _decode_and_validate_ptx(op_name, ptx, kernel_name)
     prepared_aot = (
-        _make_aot_impl(schema_info, ptx_text, kernel_name, aot_fn)
+        _make_aot_impl(schema_info, ptx_text, kernel_name, aot_fn, op_name)
         if use_aot_if_available
         else None
     )

@@ -13,6 +13,9 @@ from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt._Input import Input
 from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings, settings_are_compatible
+from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+    with_new_validator_state,
+)
 from torch_tensorrt.dynamo.conversion._symbolic_shape_capture import (
     extract_symbolic_shape_expressions,
 )
@@ -235,6 +238,8 @@ def pull_cached_engine(
     return None
 
 
+# convert_module and the engine cache key run their validators through here.
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def interpret_module_to_result(
     module: torch.fx.GraphModule,
     inputs: Sequence[Input],
@@ -308,6 +313,9 @@ def _interpret_module_to_result_impl(
     release_weights: Optional[Callable[[], int]] = None,
 ) -> SerializedInterpreterResult:
     """Interpret an FX module to a TRTInterpreterResult (single build, no GPT sweep)."""
+    from torch_tensorrt.dynamo.lowering.passes.use_fp32_pointwise import (
+        use_fp32_pointwise,
+    )
 
     symbolic_shape_expressions = extract_symbolic_shape_expressions(
         module,
@@ -362,6 +370,11 @@ def _interpret_module_to_result_impl(
             if serialized_interpreter_result is not None:  # hit the cache
                 return serialized_interpreter_result
 
+    # Here, where the network is built, rather than in lowering, so that code left
+    # to PyTorch keeps its dtype and every cast the pass adds lands in an engine.
+    original_module = module
+    module = use_fp32_pointwise(module, settings)
+
     output_dtypes = infer_module_output_dtypes(
         module, truncate_double=settings.truncate_double
     )
@@ -382,11 +395,13 @@ def _interpret_module_to_result_impl(
     )
 
     interpreter_result = interpreter.run()
-    # Delete the frozen parameters from the module to release CPU memory
+    # Delete the frozen parameters to release CPU memory. A rewritten copy shares
+    # them with the module it came from.
     del interpreter
-    for attr in dir(module):
-        if attr.startswith("_frozen_param"):
-            delattr(module, attr)
+    for gm in dict.fromkeys((module, original_module)):
+        for attr in dir(gm):
+            if attr.startswith("_frozen_param"):
+                delattr(gm, attr)
     # The built engine has its own copy of the weights, so the source copy can go before serializing.
     if release_weights is not None:
         release_weights()

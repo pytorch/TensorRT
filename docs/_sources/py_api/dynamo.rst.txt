@@ -36,7 +36,12 @@ Classes
 
 .. note::
 
-   ``low_memory`` is **experimental** in 2.15: its API will change in 2.16.
+   ``low_memory`` is **experimental**. In 2.16 it provides ``compile_settings`` and
+   ``low_mem.map_weights(model, checkpoint=...)`` (with ``stream_weights_from_disk=True`` to build the model
+   without allocating its weights). Pass ``existing_weights_file_for_mapping=`` instead of ``checkpoint=``
+   to reuse a complete, compatible safetensors file and save disk space. If omitted, the weights are saved
+   to a temporary cache file before mapping. In 2.15 ``low_memory`` took a function that builds the model
+   and a weights file.
 
 .. autoclass:: CompilationSettings
 

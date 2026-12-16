@@ -119,7 +119,9 @@ def test_invalid_pointer_alignment_is_rejected(alignment):
 
 def test_hardware_compatible_engines_decline_the_plugin(monkeypatch):
     layout = _common.analyze_signature(SIGNATURE, (1, 1), frontend="cutedsl_op")
-    artifact = _cutedsl.CompiledCuteDSLArtifact(b"", "kernel", (128, 1, 1), 0, (9, 0))
+    artifact = _cutedsl.CompiledCuteDSLArtifact(
+        b"", "kernel", (128, 1, 1), 0, (9, 0), 48 * 1024
+    )
     monkeypatch.setattr(_cutedsl, "validate_target", lambda *args: None)
     validate = _cutedsl.make_capability_validator("ns::op", layout, artifact)
     value = torch.empty(4, device="meta")
@@ -128,6 +130,71 @@ def test_hardware_compatible_engines_decline_the_plugin(monkeypatch):
     )
     assert validate(node, SimpleNamespace(hardware_compatible=False))
     assert not validate(node, SimpleNamespace(hardware_compatible=True))
+
+
+@skip_no_cuda
+@skip_no_qdp
+@pytest.mark.parametrize("has_eager_fn", [True, False])
+def test_kernel_needing_too_much_shared_memory_is_not_lowered(
+    monkeypatch, caplog, has_eager_fn
+):
+    cutlass = pytest.importorskip("cutlass")
+    cute = pytest.importorskip("cutlass.cute")
+    from torch_tensorrt.kernels import _register
+
+    captured = {}
+    monkeypatch.setattr(
+        _register,
+        "register_precompiled_qdp_plugin",
+        lambda **kwargs: captured.update(kwargs),
+    )
+
+    # 16 KiB of static shared memory, which only the driver knows about, leaves
+    # 32 KiB for dynamic memory, so 32 KiB and 16 bytes is 16 bytes too many.
+    @cute.kernel
+    def kernel(x: cute.Pointer, out: cute.Pointer):
+        tx, _, _ = cute.arch.thread_idx()
+        buffer = cute.arch.alloc_smem(cutlass.Float32, 4096)
+        buffer[tx] = x[tx]
+        cute.arch.barrier()
+        out[tx] = buffer[127 - tx]
+
+    def meta(x: torch.Tensor) -> torch.Tensor:
+        return torch.empty_like(x)
+
+    def eager(x):
+        return x.flip(0)
+
+    def register():
+        ttk.cutedsl_op(
+            f"ttk_test::cutedsl_shared_mem_limit_{has_eager_fn}",
+            kernel,
+            {"x": "*fp32", "out": "*fp32"},
+            meta,
+            grid=lambda i, o: 1,
+            block_size=128,
+            shared_mem=32 * 1024 + 16,
+            eager_fn=eager if has_eager_fn else None,
+        )
+
+    if not has_eager_fn:
+        with pytest.raises(RuntimeError, match="32784 bytes.*no PyTorch fallback"):
+            register()
+        assert captured == {}
+        return
+
+    with caplog.at_level("WARNING", logger=_common.__name__):
+        register()
+    assert captured["eager_fn"] is eager
+    assert "never lowered to TensorRT" in caplog.text
+    caplog.clear()
+    with caplog.at_level("WARNING", logger=_common.__name__):
+        value = torch.empty(128, device="meta")
+        node = SimpleNamespace(
+            args=(SimpleNamespace(meta={"val": value}),), meta={"val": value}
+        )
+        assert captured["capability_validator"](node) is False
+    assert "32784 bytes of dynamic shared memory" in caplog.text
 
 
 def _cached_kernel(x, n, out, block):

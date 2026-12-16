@@ -410,6 +410,35 @@ def test_cuda_toolchain_probe_retries_after_a_transient_driver_error(monkeypatch
     assert len(loads) == 2
 
 
+@pytest.mark.parametrize("loaded", [True, False])
+def test_cuda_toolchain_probe_reads_the_driver_result(monkeypatch, loaded):
+    # The CUDA C++ tests skip on a driver that rejects NVRTC's PTX and run on one
+    # that loads it, so the probe must read the result of a real load_ptx call.
+    pytest.importorskip("cuda.core")
+    if not torch.cuda.is_available():
+        pytest.skip("needs a CUDA device")
+    from cuda.bindings import driver
+
+    ok = driver.CUresult.CUDA_SUCCESS
+    rejected = driver.CUresult.CUDA_ERROR_UNSUPPORTED_PTX_VERSION
+    monkeypatch.setattr(
+        driver, "cuModuleLoadData", lambda ptx: (ok if loaded else rejected, None)
+    )
+    monkeypatch.setattr(driver, "cuModuleGetFunction", lambda module, name: (ok, None))
+    monkeypatch.setattr(
+        driver, "cuFuncGetAttribute", lambda attribute, function: (ok, 48 * 1024)
+    )
+    monkeypatch.setattr(driver, "cuModuleUnload", lambda module: (ok,))
+    monkeypatch.setattr(_cuda, "_TOOLCHAIN", {})
+    if loaded:
+        _cuda.verify_toolchain("cuda")
+        return
+    with pytest.raises(
+        RegionError, match="reported CUDA_ERROR_UNSUPPORTED_PTX_VERSION"
+    ):
+        _cuda.verify_toolchain("cuda")
+
+
 @pytest.mark.parametrize(
     "encoded, version, rejection, advice",
     [

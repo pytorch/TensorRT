@@ -44,7 +44,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=96915efa"></script>
+    <script src="../../../_static/documentation_options.js?v=270699c9"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -589,8 +589,8 @@ import torch_tensorrt
 </div>
 <div class="input_area highlight-ipython3 notranslate"><div class="highlight"><pre><span></span>model = MyModel().eval().cuda()
 
-# Define example input with batch size 2
-example_input = torch.randn(2, 3, 224, 224).cuda()
+# The engine is tuned for the size of the export example, so use the opt batch size, 8
+example_input = torch.randn(8, 3, 224, 224).cuda()
 
 # Define dynamic batch dimension using torch.export.Dim
 # This allows batch sizes from 1 to 32
@@ -692,7 +692,7 @@ output_bs16 = trt_gm(input_bs16)
 
 
 model2 = MultiDimModel().eval().cuda()
-example_input2 = torch.randn(2, 3, 128, 128).cuda()
+example_input2 = torch.randn(8, 3, 256, 256).cuda()
 
 # Define dynamic dimensions for batch and spatial dimensions
 dyn_batch2 = torch.export.Dim("batch", min=1, max=16)
@@ -849,6 +849,8 @@ with tempfile.TemporaryDirectory() as tmpdir:
     
   </p>
 </div>
+      
+        <div class="footer-item"><p class="legal-notice">The Linux Foundation has registered trademarks and uses trademarks. For more information, including terms of use, privacy policy, and trademark usage, please see our <a href="https://www.linuxfoundation.org/legal/policies">Policies</a> page. <a href="https://www.linuxfoundation.org/trademark-usage">Trademark Usage</a>. <a href="http://www.linuxfoundation.org/privacy">Privacy Policy</a>. <a href="https://www.linuxfoundation.org/legal/terms">Terms of Use</a>.</p></div>
       
     </div>
   

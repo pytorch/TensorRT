@@ -198,6 +198,14 @@ pkg_files(
 )
 
 pkg_files(
+    name = "executorch_compiled_kernel_plugin_pkg_files",
+    srcs = [
+        "//core/plugins:compiled_kernel_plugin_sources",
+    ],
+    prefix = "src/core/plugins/impl/",
+)
+
+pkg_files(
     name = "executorch_backend_cmake_module_pkg_files",
     srcs = [
         "cmake/Modules/FindTensorRT.cmake",
@@ -219,6 +227,7 @@ pkg_tar(
     srcs = [
         ":executorch_backend_cmake_module_pkg_files",
         ":executorch_backend_source_pkg_files",
+        ":executorch_compiled_kernel_plugin_pkg_files",
         ":executorch_reference_runner_pkg_files",
     ],
     mode = "0644",
@@ -233,15 +242,15 @@ pkg_tar(
     package_dir = "lib/",
 )
 
+# Linux standard and RTX archives both ship the reference runner and its source
+# package below, as required by verify-executorch-reference-runner.sh.
 pkg_tar(
     name = "bin",
     srcs = select({
         ":jetpack": [],
         ":no_package_executorch": [],
-        ":rtx_sbsa": [],
         ":rtx_win_arm64": [],
         ":rtx_win_x86_64": [],
-        ":rtx_x86_64": [],
         ":windows": [],
         "//conditions:default": [
             "//examples/executorch_reference_runner:example_executorch_runner",
@@ -282,10 +291,8 @@ pkg_tar(
     ] + select({
         ":jetpack": [],
         ":no_package_executorch": [],
-        ":rtx_sbsa": [],
         ":rtx_win_arm64": [],
         ":rtx_win_x86_64": [],
-        ":rtx_x86_64": [],
         ":windows": [],
         "//conditions:default": [
             ":executorch_extension_cuda_lib",
