@@ -104,6 +104,29 @@ class TestDecomposeDynamicSliceScatter(TestCase):
             M(), (cache, src), {"cache": None, "src": {0: L_dim}}, retry
         )
 
+    def test_src_from_complex_rotation(self):
+        """The complex lowering returns a new module before this pass adds nodes to it."""
+
+        class M(torch.nn.Module):
+            def forward(self, cache, x, angles):
+                xc = torch.view_as_complex(x.reshape(*x.shape[:-1], -1, 2))
+                rotation = torch.polar(torch.ones_like(angles), angles)
+                src = torch.view_as_real(xc * rotation).flatten(-2)
+                L = x.shape[2]
+                return torch.slice_scatter(cache, src, dim=2, start=L, end=2 * L)
+
+        # Zero angles keep the rotation exact, so the outputs compare exactly.
+        cache = torch.zeros(1, 4, 32, 8)
+        x = torch.randn(1, 4, 5, 8)
+        L_dim = Dim("L", min=2, max=16)
+        retry = (torch.zeros(1, 4, 32, 8), torch.randn(1, 4, 9, 8), torch.zeros(9, 4))
+        self._compile_and_check(
+            M(),
+            (cache, x, torch.zeros(5, 4)),
+            {"cache": None, "x": {2: L_dim}, "angles": {0: L_dim}},
+            retry,
+        )
+
     def test_src_of_another_dtype(self):
         """As in torch, src is written in the cache's dtype."""
 
