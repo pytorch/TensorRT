@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../../_static/documentation_options.js?v=2b8f3043"></script>
+    <script src="../../../../_static/documentation_options.js?v=9f4fb5cb"></script>
     <script src="../../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -1335,7 +1335,12 @@ document.write(`
         <span class="n">profiling_results_dir</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">profile_format</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"perfetto"</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">"""Enable engine profiling (optional path prefix and format for tracing output)."""</span>
+<span class="w">        </span><span class="sd">"""Enable engine profiling (optional path prefix and format for tracing output).</span>
+
+<span class="sd">        Profiling attaches a TensorRT layer profiler and records per-layer</span>
+<span class="sd">        timings on every call, which adds overhead; do not measure latency</span>
+<span class="sd">        while it is enabled.</span>
+<span class="sd">        """</span>
         <span class="n">engine</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_engine</span><span class="p">()</span>
 
         <span class="k">if</span> <span class="n">profiling_results_dir</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
@@ -1356,7 +1361,14 @@ document.write(`
 <div class="viewcode-block" id="TorchTensorRTModule.disable_profiling">
 <a class="viewcode-back" href="../../../../py_api/runtime.html#torch_tensorrt.runtime.TorchTensorRTModule.disable_profiling">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">disable_profiling</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">"""Disable engine profiling and clear the profiling flag on this module."""</span>
+<span class="w">        </span><span class="sd">"""Disable engine profiling and clear the profiling flag on this module.</span>
+
+<span class="sd">        Debug builds of the C++ runtime enable profiling on every engine they</span>
+<span class="sd">        construct, including deserialized engines, even though</span>
+<span class="sd">        ``profiling_enabled`` stays False; the overhead can dominate latency.</span>
+<span class="sd">        Call this on every ``TorchTensorRTModule`` before benchmarking with</span>
+<span class="sd">        such a build. The next call recreates the execution context.</span>
+<span class="sd">        """</span>
         <span class="n">engine</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_engine</span><span class="p">()</span>
         <span class="n">engine</span><span class="o">.</span><span class="n">disable_profiling</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">profiling_enabled</span> <span class="o">=</span> <span class="kc">False</span></div>

@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=2b8f3043"></script>
+    <script src="../../../_static/documentation_options.js?v=9f4fb5cb"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -477,12 +477,14 @@ document.write(`
 <span></span><span class="c1"># SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION &amp; AFFILIATES. All rights reserved.</span>
 <span class="c1"># SPDX-License-Identifier: BSD-3-Clause</span>
 
+<span class="kn">import</span><span class="w"> </span><span class="nn">ast</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">base64</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">copy</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">operator</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Callable</span><span class="p">,</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Sequence</span><span class="p">,</span> <span class="n">Set</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">,</span> <span class="n">Union</span>
 
+<span class="kn">import</span><span class="w"> </span><span class="nn">sympy</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch.utils._pytree</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">pytree</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch._export.non_strict_utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">make_constraints</span>
@@ -509,7 +511,11 @@ document.write(`
     <span class="n">create_cpp_engine</span><span class="p">,</span>
     <span class="n">plan_buffer</span><span class="p">,</span>
 <span class="p">)</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.runtime._TorchTensorRTModule</span><span class="w"> </span><span class="kn">import</span> <span class="n">ENGINE_IDX</span><span class="p">,</span> <span class="n">NAME_IDX</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.runtime._TorchTensorRTModule</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">ENGINE_IDX</span><span class="p">,</span>
+    <span class="n">NAME_IDX</span><span class="p">,</span>
+    <span class="n">TorchTensorRTModule</span><span class="p">,</span>
+<span class="p">)</span>
 
 <span class="n">logger</span> <span class="o">=</span> <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">(</span><span class="vm">__name__</span><span class="p">)</span>
 
@@ -964,6 +970,8 @@ document.write(`
     <span class="n">arg_inputs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Sequence</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">kwarg_inputs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">dynamic_shapes</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">input_contract</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">ExportedProgram</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">input_range_constraints</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">dict</span><span class="p">[</span><span class="n">Any</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ExportedProgram</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Creates a new Exported Program. This function takes an torch.fx.GraphModule which has TRT engines</span>
 <span class="sd">    and constructs an Exported Program object with the new IO node names and state_dict</span>
@@ -1023,10 +1031,18 @@ document.write(`
         <span class="n">node</span> <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">output_nodes</span> <span class="k">if</span> <span class="s2">"_kv_mutation_target"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">node</span><span class="o">.</span><span class="n">meta</span>
     <span class="p">]</span>
 
-    <span class="n">input_specs</span> <span class="o">=</span> <span class="p">[</span>
-        <span class="n">InputSpec</span><span class="p">(</span><span class="n">InputKind</span><span class="o">.</span><span class="n">USER_INPUT</span><span class="p">,</span> <span class="n">_user_input_arg</span><span class="p">(</span><span class="n">node</span><span class="p">),</span> <span class="n">node</span><span class="o">.</span><span class="n">target</span><span class="p">)</span>
-        <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">input_nodes</span>
-    <span class="p">]</span>
+    <span class="n">input_specs</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="p">[</span>
+            <span class="n">copy</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">spec</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">spec</span> <span class="ow">in</span> <span class="n">input_contract</span><span class="o">.</span><span class="n">graph_signature</span><span class="o">.</span><span class="n">input_specs</span>
+            <span class="k">if</span> <span class="n">spec</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="n">InputKind</span><span class="o">.</span><span class="n">USER_INPUT</span>
+        <span class="p">]</span>
+        <span class="k">if</span> <span class="n">input_contract</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+        <span class="k">else</span> <span class="p">[</span>
+            <span class="n">InputSpec</span><span class="p">(</span><span class="n">InputKind</span><span class="o">.</span><span class="n">USER_INPUT</span><span class="p">,</span> <span class="n">_user_input_arg</span><span class="p">(</span><span class="n">node</span><span class="p">),</span> <span class="n">node</span><span class="o">.</span><span class="n">target</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">input_nodes</span>
+        <span class="p">]</span>
+    <span class="p">)</span>
     <span class="n">output_specs</span> <span class="o">=</span> <span class="p">[</span>
         <span class="p">(</span>
             <span class="n">OutputSpec</span><span class="p">(</span>
@@ -1053,7 +1069,10 @@ document.write(`
     <span class="c1"># inputs supplied this matches retrace=True, which traces the same flat module</span>
     <span class="c1"># and likewise cannot re-nest.</span>
     <span class="n">codegen</span> <span class="o">=</span> <span class="n">gm</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">_codegen</span>
-    <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">codegen</span><span class="p">,</span> <span class="n">_PyTreeCodeGen</span><span class="p">):</span>
+    <span class="k">if</span> <span class="n">input_contract</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">in_spec</span> <span class="o">=</span> <span class="n">input_contract</span><span class="o">.</span><span class="n">call_spec</span><span class="o">.</span><span class="n">in_spec</span>
+        <span class="n">out_spec</span> <span class="o">=</span> <span class="n">input_contract</span><span class="o">.</span><span class="n">call_spec</span><span class="o">.</span><span class="n">out_spec</span>
+    <span class="k">elif</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">codegen</span><span class="p">,</span> <span class="n">_PyTreeCodeGen</span><span class="p">):</span>
         <span class="n">in_spec</span> <span class="o">=</span> <span class="n">codegen</span><span class="o">.</span><span class="n">pytree_info</span><span class="o">.</span><span class="n">in_spec</span>
         <span class="n">out_spec</span> <span class="o">=</span> <span class="n">codegen</span><span class="o">.</span><span class="n">pytree_info</span><span class="o">.</span><span class="n">out_spec</span>
     <span class="k">else</span><span class="p">:</span>
@@ -1096,6 +1115,15 @@ document.write(`
             <span class="p">),</span>
         <span class="p">)</span>
     <span class="p">]</span>
+    <span class="k">if</span> <span class="n">input_contract</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">source_signature</span> <span class="o">=</span> <span class="n">input_contract</span><span class="o">.</span><span class="n">module_call_graph</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">signature</span>
+        <span class="n">signature</span> <span class="o">=</span> <span class="n">module_call_graph</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">signature</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="n">signature</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+            <span class="ow">and</span> <span class="n">source_signature</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+            <span class="ow">and</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">source_signature</span><span class="p">,</span> <span class="s2">"forward_arg_names"</span><span class="p">)</span>
+        <span class="p">):</span>
+            <span class="n">signature</span><span class="o">.</span><span class="n">forward_arg_names</span> <span class="o">=</span> <span class="n">source_signature</span><span class="o">.</span><span class="n">forward_arg_names</span>
 
     <span class="c1"># make_constraints() needs the placeholders to lead the graph. Keep this call</span>
     <span class="c1"># after the copy-back block, because that block can put a get_attr ahead of them.</span>
@@ -1118,7 +1146,11 @@ document.write(`
     <span class="c1"># their ranges.</span>
     <span class="n">fake_mode</span> <span class="o">=</span> <span class="n">_detect_fake_mode_from_gm</span><span class="p">(</span><span class="n">gm</span><span class="p">)</span>
     <span class="n">range_constraints</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="n">Any</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
-    <span class="k">if</span> <span class="n">fake_mode</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">fake_mode</span><span class="o">.</span><span class="n">shape_env</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="k">if</span> <span class="n">input_range_constraints</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">range_constraints</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">input_range_constraints</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="n">input_contract</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">range_constraints</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">input_contract</span><span class="o">.</span><span class="n">range_constraints</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="n">fake_mode</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">fake_mode</span><span class="o">.</span><span class="n">shape_env</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">has_inputs</span> <span class="o">=</span> <span class="p">(</span><span class="n">arg_inputs</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">arg_inputs</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="ow">or</span> <span class="nb">bool</span><span class="p">(</span>
             <span class="n">kwarg_inputs</span>
         <span class="p">)</span>
@@ -1173,10 +1205,315 @@ document.write(`
         <span class="n">state_dict</span><span class="o">=</span><span class="n">state_dict</span><span class="p">,</span>
         <span class="n">range_constraints</span><span class="o">=</span><span class="n">range_constraints</span><span class="p">,</span>
         <span class="n">module_call_graph</span><span class="o">=</span><span class="n">module_call_graph</span><span class="p">,</span>
+        <span class="n">example_inputs</span><span class="o">=</span><span class="p">(</span>
+            <span class="n">_metadata_only_examples</span><span class="p">(</span><span class="n">input_contract</span><span class="o">.</span><span class="n">example_inputs</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">input_contract</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+            <span class="k">else</span> <span class="kc">None</span>
+        <span class="p">),</span>
         <span class="n">constants</span><span class="o">=</span><span class="n">constants</span><span class="p">,</span>
     <span class="p">)</span>
+    <span class="k">if</span> <span class="n">input_contract</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">hasattr</span><span class="p">(</span><span class="n">input_contract</span><span class="p">,</span> <span class="s2">"_guards_code"</span><span class="p">):</span>
+        <span class="c1"># PyTorch serializes these deferred input checks separately from the FX</span>
+        <span class="c1"># graph. They refer to the original placeholder names, which we keep.</span>
+        <span class="n">trt_exp_program</span><span class="o">.</span><span class="n">_guards_code</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">input_contract</span><span class="o">.</span><span class="n">_guards_code</span><span class="p">)</span>
 
     <span class="k">return</span> <span class="n">trt_exp_program</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_metadata_only_examples</span><span class="p">(</span><span class="n">examples</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+    <span class="c1"># PyTorch uses these leaves to recover guard argument paths at load time.</span>
+    <span class="c1"># Saving a real tensor view would also save its entire backing storage.</span>
+    <span class="k">return</span> <span class="n">pytree</span><span class="o">.</span><span class="n">tree_map_only</span><span class="p">(</span>
+        <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">,</span>
+        <span class="k">lambda</span> <span class="n">t</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">empty_strided</span><span class="p">(</span>
+            <span class="n">t</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">t</span><span class="o">.</span><span class="n">stride</span><span class="p">(),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">t</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="s2">"meta"</span>
+        <span class="p">),</span>
+        <span class="n">examples</span><span class="p">,</span>
+    <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_contract_placeholders</span><span class="p">(</span><span class="n">source</span><span class="p">:</span> <span class="n">ExportedProgram</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">]:</span>
+    <span class="n">user_input_names</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="n">spec</span><span class="o">.</span><span class="n">arg</span><span class="o">.</span><span class="n">name</span>
+        <span class="k">for</span> <span class="n">spec</span> <span class="ow">in</span> <span class="n">source</span><span class="o">.</span><span class="n">graph_signature</span><span class="o">.</span><span class="n">input_specs</span>
+        <span class="k">if</span> <span class="n">spec</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="n">InputKind</span><span class="o">.</span><span class="n">USER_INPUT</span>
+    <span class="p">}</span>
+    <span class="k">return</span> <span class="p">[</span>
+        <span class="n">node</span>
+        <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">source</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span>
+        <span class="k">if</span> <span class="n">node</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"placeholder"</span> <span class="ow">and</span> <span class="n">node</span><span class="o">.</span><span class="n">name</span> <span class="ow">in</span> <span class="n">user_input_names</span>
+    <span class="p">]</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">_copy_input_checks</span><span class="p">(</span>
+    <span class="n">source</span><span class="p">:</span> <span class="n">ExportedProgram</span><span class="p">,</span>
+    <span class="n">graph</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Graph</span><span class="p">,</span>
+    <span class="n">mapping</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">],</span>
+    <span class="o">*</span><span class="p">,</span>
+    <span class="n">include_tensor_metadata</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+    <span class="n">input_shape_ops</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">aten</span><span class="o">.</span><span class="n">sym_size</span><span class="o">.</span><span class="n">int</span><span class="p">,</span>
+        <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">aten</span><span class="o">.</span><span class="n">sym_stride</span><span class="o">.</span><span class="n">int</span><span class="p">,</span>
+        <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">aten</span><span class="o">.</span><span class="n">sym_numel</span><span class="o">.</span><span class="n">default</span><span class="p">,</span>
+    <span class="p">}</span>
+    <span class="n">assertions</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">aten</span><span class="o">.</span><span class="n">_assert_scalar</span><span class="o">.</span><span class="n">default</span><span class="p">,</span>
+        <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">aten</span><span class="o">.</span><span class="n">_assert_async</span><span class="o">.</span><span class="n">default</span><span class="p">,</span>
+        <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">aten</span><span class="o">.</span><span class="n">_assert_async</span><span class="o">.</span><span class="n">msg</span><span class="p">,</span>
+        <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">aten</span><span class="o">.</span><span class="n">sym_constrain_range</span><span class="o">.</span><span class="n">default</span><span class="p">,</span>
+        <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">aten</span><span class="o">.</span><span class="n">sym_constrain_range_for_size</span><span class="o">.</span><span class="n">default</span><span class="p">,</span>
+    <span class="p">}</span>
+    <span class="n">user_inputs</span> <span class="o">=</span> <span class="nb">set</span><span class="p">(</span><span class="n">mapping</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">is_nested_check</span><span class="p">(</span><span class="n">node</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">node</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"call_function"</span> <span class="ow">and</span> <span class="n">node</span><span class="o">.</span><span class="n">target</span> <span class="ow">in</span> <span class="n">assertions</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">is_top_level_check</span><span class="p">(</span><span class="n">node</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">node</span><span class="o">.</span><span class="n">op</span> <span class="o">!=</span> <span class="s2">"call_function"</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">False</span>
+        <span class="k">if</span> <span class="n">node</span><span class="o">.</span><span class="n">target</span> <span class="ow">in</span> <span class="n">assertions</span><span class="p">:</span>
+            <span class="k">return</span> <span class="kc">True</span>
+        <span class="c1"># torch.export emits _assert_tensor_metadata before .to() casts,</span>
+        <span class="c1"># including on intermediate activations, lifted weights, and inside</span>
+        <span class="c1"># wrap_with_autocast subgraphs. Only top-level checks on user inputs</span>
+        <span class="c1"># guard the public call interface.</span>
+        <span class="k">return</span> <span class="p">(</span>
+            <span class="n">include_tensor_metadata</span>
+            <span class="ow">and</span> <span class="n">node</span><span class="o">.</span><span class="n">target</span> <span class="o">==</span> <span class="n">torch</span><span class="o">.</span><span class="n">ops</span><span class="o">.</span><span class="n">aten</span><span class="o">.</span><span class="n">_assert_tensor_metadata</span><span class="o">.</span><span class="n">default</span>
+            <span class="ow">and</span> <span class="nb">bool</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">args</span><span class="p">)</span>
+            <span class="ow">and</span> <span class="n">node</span><span class="o">.</span><span class="n">args</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="ow">in</span> <span class="n">user_inputs</span>
+        <span class="p">)</span>
+
+    <span class="k">if</span> <span class="nb">any</span><span class="p">(</span>
+        <span class="n">is_nested_check</span><span class="p">(</span><span class="n">node</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">child</span> <span class="ow">in</span> <span class="n">source</span><span class="o">.</span><span class="n">graph_module</span><span class="o">.</span><span class="n">named_modules</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">name</span> <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">child</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">GraphModule</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">child</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span>
+    <span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"Cannot preserve an input check inside a nested deployment graph"</span>
+        <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">copy_check</span><span class="p">(</span><span class="n">node</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">node</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">mapping</span><span class="p">:</span>
+            <span class="c1"># Only reuse scalar expressions and queries on original user</span>
+            <span class="c1"># inputs. A data-dependent check may need the original computation</span>
+            <span class="c1"># or weights; fail explicitly instead of dropping or replaying it.</span>
+            <span class="k">if</span> <span class="n">node</span><span class="o">.</span><span class="n">op</span> <span class="o">!=</span> <span class="s2">"call_function"</span> <span class="ow">or</span> <span class="p">(</span>
+                <span class="ow">not</span> <span class="n">is_top_level_check</span><span class="p">(</span><span class="n">node</span><span class="p">)</span>
+                <span class="ow">and</span> <span class="n">node</span><span class="o">.</span><span class="n">target</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">input_shape_ops</span>
+                <span class="ow">and</span> <span class="nb">any</span><span class="p">(</span>
+                    <span class="nb">isinstance</span><span class="p">(</span><span class="n">arg</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"val"</span><span class="p">),</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">)</span>
+                    <span class="k">for</span> <span class="n">arg</span> <span class="ow">in</span> <span class="p">(</span><span class="n">node</span><span class="p">,</span> <span class="o">*</span><span class="n">node</span><span class="o">.</span><span class="n">all_input_nodes</span><span class="p">)</span>
+                <span class="p">)</span>
+            <span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Cannot preserve the input check at </span><span class="si">{</span><span class="n">node</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2"> in the deployment graph"</span>
+                <span class="p">)</span>
+            <span class="n">mapping</span><span class="p">[</span><span class="n">node</span><span class="p">]</span> <span class="o">=</span> <span class="n">graph</span><span class="o">.</span><span class="n">node_copy</span><span class="p">(</span><span class="n">node</span><span class="p">,</span> <span class="n">copy_check</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">mapping</span><span class="p">[</span><span class="n">node</span><span class="p">]</span>
+
+    <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">source</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">is_top_level_check</span><span class="p">(</span><span class="n">node</span><span class="p">):</span>
+            <span class="n">copy_check</span><span class="p">(</span><span class="n">node</span><span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">deployment_input_contract</span><span class="p">(</span><span class="n">program</span><span class="p">:</span> <span class="n">ExportedProgram</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">Any</span><span class="p">,</span> <span class="o">...</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""A conservative, positional signature for checking candidate rewrites.</span>
+
+<span class="sd">    A rewrite may rename inputs and symbolic dimensions. Anything we cannot</span>
+<span class="sd">    establish is equivalent (including opaque guard code) must prevent export.</span>
+<span class="sd">    """</span>
+    <span class="n">symbols</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="n">Any</span><span class="p">,</span> <span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">expression_key</span><span class="p">(</span><span class="n">expr</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+        <span class="n">expr</span> <span class="o">=</span> <span class="n">sympy</span><span class="o">.</span><span class="n">sympify</span><span class="p">(</span><span class="n">expr</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">symbol</span> <span class="ow">in</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">expr</span><span class="o">.</span><span class="n">free_symbols</span><span class="p">,</span> <span class="n">key</span><span class="o">=</span><span class="nb">str</span><span class="p">):</span>
+            <span class="k">if</span> <span class="n">symbol</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">symbols</span><span class="p">:</span>
+                <span class="n">symbols</span><span class="p">[</span><span class="n">symbol</span><span class="p">]</span> <span class="o">=</span> <span class="n">sympy</span><span class="o">.</span><span class="n">Symbol</span><span class="p">(</span><span class="sa">f</span><span class="s2">"dim_</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">symbols</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">expr</span><span class="o">.</span><span class="n">xreplace</span><span class="p">(</span><span class="n">symbols</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">value_key</span><span class="p">(</span><span class="n">value</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Any</span><span class="p">:</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">SymInt</span><span class="p">):</span>
+            <span class="k">return</span> <span class="n">expression_key</span><span class="p">(</span><span class="n">value</span><span class="o">.</span><span class="n">node</span><span class="o">.</span><span class="n">expr</span><span class="p">)</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">Tensor</span><span class="p">):</span>
+            <span class="k">return</span> <span class="p">(</span>
+                <span class="nb">type</span><span class="p">(</span><span class="n">value</span><span class="p">),</span>
+                <span class="n">value</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span>
+                <span class="n">value</span><span class="o">.</span><span class="n">device</span><span class="p">,</span>
+                <span class="nb">tuple</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="n">value_key</span><span class="p">,</span> <span class="n">value</span><span class="o">.</span><span class="n">shape</span><span class="p">)),</span>
+                <span class="nb">tuple</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="n">value_key</span><span class="p">,</span> <span class="n">value</span><span class="o">.</span><span class="n">stride</span><span class="p">())),</span>
+                <span class="n">value_key</span><span class="p">(</span><span class="n">value</span><span class="o">.</span><span class="n">storage_offset</span><span class="p">()),</span>
+                <span class="n">value</span><span class="o">.</span><span class="n">requires_grad</span><span class="p">,</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="n">value</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="nb">type</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">in</span> <span class="p">(</span><span class="nb">bool</span><span class="p">,</span> <span class="nb">int</span><span class="p">,</span> <span class="nb">float</span><span class="p">,</span> <span class="nb">str</span><span class="p">):</span>
+            <span class="k">return</span> <span class="nb">type</span><span class="p">(</span><span class="n">value</span><span class="p">),</span> <span class="nb">repr</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Cannot compare deployment constraints for </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">value</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+
+    <span class="n">placeholders</span> <span class="o">=</span> <span class="n">_contract_placeholders</span><span class="p">(</span><span class="n">program</span><span class="p">)</span>
+    <span class="n">metadata</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">value_key</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">meta</span><span class="p">[</span><span class="s2">"val"</span><span class="p">])</span> <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">placeholders</span><span class="p">)</span>
+    <span class="n">ranges</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="n">expression_key</span><span class="p">(</span><span class="n">expr</span><span class="p">):</span> <span class="p">(</span><span class="n">bounds</span><span class="o">.</span><span class="n">lower</span><span class="p">,</span> <span class="n">bounds</span><span class="o">.</span><span class="n">upper</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">expr</span><span class="p">,</span> <span class="n">bounds</span> <span class="ow">in</span> <span class="n">program</span><span class="o">.</span><span class="n">range_constraints</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+    <span class="p">}</span>
+    <span class="n">graph</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Graph</span><span class="p">()</span>
+    <span class="c1"># Placeholder metadata already captures dtype, device, shape, stride, and</span>
+    <span class="c1"># storage offset; omit pre-.to() _assert_tensor_metadata nodes so removing</span>
+    <span class="c1"># a redundant cast or autocast wrapper does not look like a contract change.</span>
+    <span class="n">_copy_input_checks</span><span class="p">(</span>
+        <span class="n">program</span><span class="p">,</span>
+        <span class="n">graph</span><span class="p">,</span>
+        <span class="p">{</span><span class="n">n</span><span class="p">:</span> <span class="n">graph</span><span class="o">.</span><span class="n">placeholder</span><span class="p">(</span><span class="sa">f</span><span class="s2">"arg_</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">n</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">placeholders</span><span class="p">)},</span>
+        <span class="n">include_tensor_metadata</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">positions</span> <span class="o">=</span> <span class="p">{</span><span class="n">node</span><span class="p">:</span> <span class="n">i</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">node</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span><span class="p">)}</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">arg_key</span><span class="p">(</span><span class="n">arg</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">node</span><span class="o">.</span><span class="n">Argument</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">node</span><span class="o">.</span><span class="n">Argument</span><span class="p">:</span>
+        <span class="c1"># Tag both kinds of leaves so a node at position 1 cannot compare equal</span>
+        <span class="c1"># to the literal 1 (or to a literal tuple matching a node's encoding).</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">arg</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">):</span>
+            <span class="k">return</span> <span class="p">(</span><span class="s2">"node"</span><span class="p">,</span> <span class="n">positions</span><span class="p">[</span><span class="n">arg</span><span class="p">])</span>
+        <span class="k">return</span> <span class="p">(</span><span class="s2">"literal"</span><span class="p">,</span> <span class="nb">type</span><span class="p">(</span><span class="n">arg</span><span class="p">)</span><span class="o">.</span><span class="vm">__qualname__</span><span class="p">,</span> <span class="n">arg</span><span class="p">)</span>
+
+    <span class="n">checks</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span>
+        <span class="p">(</span>
+            <span class="n">node</span><span class="o">.</span><span class="n">target</span><span class="p">,</span>
+            <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">node</span><span class="o">.</span><span class="n">map_aggregate</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">args</span><span class="p">,</span> <span class="n">arg_key</span><span class="p">),</span>
+            <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">node</span><span class="o">.</span><span class="n">map_aggregate</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">kwargs</span><span class="p">,</span> <span class="n">arg_key</span><span class="p">),</span>
+        <span class="p">)</span>
+        <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">graph</span><span class="o">.</span><span class="n">nodes</span>
+        <span class="k">if</span> <span class="n">node</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"call_function"</span>
+    <span class="p">)</span>
+    <span class="n">names</span> <span class="o">=</span> <span class="p">{</span><span class="n">node</span><span class="o">.</span><span class="n">name</span><span class="p">:</span> <span class="n">i</span> <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="n">node</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">placeholders</span><span class="p">)}</span>
+
+    <span class="k">class</span><span class="w"> </span><span class="nc">PositionalGuards</span><span class="p">(</span><span class="n">ast</span><span class="o">.</span><span class="n">NodeTransformer</span><span class="p">):</span>
+        <span class="k">def</span><span class="w"> </span><span class="nf">visit_Subscript</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">node</span><span class="p">:</span> <span class="n">ast</span><span class="o">.</span><span class="n">Subscript</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ast</span><span class="o">.</span><span class="n">AST</span><span class="p">:</span>
+            <span class="k">if</span> <span class="p">(</span>
+                <span class="nb">isinstance</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">ast</span><span class="o">.</span><span class="n">Name</span><span class="p">)</span>
+                <span class="ow">and</span> <span class="n">node</span><span class="o">.</span><span class="n">value</span><span class="o">.</span><span class="n">id</span> <span class="o">==</span> <span class="s2">"L"</span>
+                <span class="ow">and</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">node</span><span class="o">.</span><span class="n">slice</span><span class="p">,</span> <span class="n">ast</span><span class="o">.</span><span class="n">Constant</span><span class="p">)</span>
+                <span class="ow">and</span> <span class="n">node</span><span class="o">.</span><span class="n">slice</span><span class="o">.</span><span class="n">value</span> <span class="ow">in</span> <span class="n">names</span>
+            <span class="p">):</span>
+                <span class="n">node</span><span class="o">.</span><span class="n">slice</span> <span class="o">=</span> <span class="n">ast</span><span class="o">.</span><span class="n">Constant</span><span class="p">(</span><span class="n">names</span><span class="p">[</span><span class="n">node</span><span class="o">.</span><span class="n">slice</span><span class="o">.</span><span class="n">value</span><span class="p">])</span>
+            <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">generic_visit</span><span class="p">(</span><span class="n">node</span><span class="p">)</span>
+
+    <span class="n">guards</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span>
+        <span class="n">ast</span><span class="o">.</span><span class="n">dump</span><span class="p">(</span><span class="n">PositionalGuards</span><span class="p">()</span><span class="o">.</span><span class="n">visit</span><span class="p">(</span><span class="n">ast</span><span class="o">.</span><span class="n">parse</span><span class="p">(</span><span class="n">guard</span><span class="p">,</span> <span class="n">mode</span><span class="o">=</span><span class="s2">"eval"</span><span class="p">)))</span>
+        <span class="k">for</span> <span class="n">guard</span> <span class="ow">in</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">program</span><span class="p">,</span> <span class="s2">"_guards_code"</span><span class="p">,</span> <span class="p">())</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="p">(</span>
+        <span class="n">program</span><span class="o">.</span><span class="n">call_spec</span><span class="o">.</span><span class="n">in_spec</span><span class="p">,</span>
+        <span class="n">program</span><span class="o">.</span><span class="n">call_spec</span><span class="o">.</span><span class="n">out_spec</span><span class="p">,</span>
+        <span class="n">metadata</span><span class="p">,</span>
+        <span class="n">ranges</span><span class="p">,</span>
+        <span class="n">guards</span><span class="p">,</span>
+        <span class="n">checks</span><span class="p">,</span>
+    <span class="p">)</span>
+
+
+<span class="k">def</span><span class="w"> </span><span class="nf">export_for_deployment</span><span class="p">(</span>
+    <span class="n">module</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">,</span>
+    <span class="n">source</span><span class="p">:</span> <span class="n">ExportedProgram</span><span class="p">,</span>
+    <span class="o">*</span><span class="p">,</span>
+    <span class="n">graph_contract</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">ExportedProgram</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">ExportedProgram</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Prepare a serializable, guarded program without rebuilding its engines.</span>
+
+<span class="sd">    ``source`` supplies the public interface. For a re-exported hybrid graph,</span>
+<span class="sd">    ``graph_contract`` is the equivalent pre-lowering program whose FakeTensor</span>
+<span class="sd">    and symbol metadata belong to the graph being inlined.</span>
+<span class="sd">    """</span>
+    <span class="c1"># A bare engine has no FX body with metadata to reconcile. Its wrapper can</span>
+    <span class="c1"># be built entirely from the source, including the engine's output values.</span>
+    <span class="n">hybrid</span> <span class="o">=</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">GraphModule</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">hybrid</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="n">TorchTensorRTModule</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Cannot prepare </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">module</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2"> for deployment"</span><span class="p">)</span>
+    <span class="n">graph_contract</span> <span class="o">=</span> <span class="n">graph_contract</span> <span class="k">if</span> <span class="n">hybrid</span> <span class="ow">and</span> <span class="n">graph_contract</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">source</span>
+    <span class="k">if</span> <span class="nb">any</span><span class="p">(</span>
+        <span class="n">spec</span><span class="o">.</span><span class="n">kind</span> <span class="o">!=</span> <span class="n">OutputKind</span><span class="o">.</span><span class="n">USER_OUTPUT</span>
+        <span class="k">for</span> <span class="n">contract</span> <span class="ow">in</span> <span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="n">graph_contract</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">spec</span> <span class="ow">in</span> <span class="n">contract</span><span class="o">.</span><span class="n">graph_signature</span><span class="o">.</span><span class="n">output_specs</span>
+    <span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot preserve a mutating input contract for deployment"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">source</span><span class="p">,</span> <span class="s2">"_guards_code"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">and</span> <span class="n">source</span><span class="o">.</span><span class="n">example_inputs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"Cannot preserve the source export's guards without its input examples"</span>
+        <span class="p">)</span>
+    <span class="n">public_inputs</span> <span class="o">=</span> <span class="n">_contract_placeholders</span><span class="p">(</span><span class="n">source</span><span class="p">)</span>
+    <span class="n">graph_inputs</span> <span class="o">=</span> <span class="n">_contract_placeholders</span><span class="p">(</span><span class="n">graph_contract</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">public_inputs</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">graph_inputs</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"Cannot align the deployment graph with the source signature"</span><span class="p">)</span>
+    <span class="n">graph</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Graph</span><span class="p">()</span>
+    <span class="n">mapping</span><span class="p">:</span> <span class="nb">dict</span><span class="p">[</span><span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">public_input</span><span class="p">,</span> <span class="n">graph_input</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">public_inputs</span><span class="p">,</span> <span class="n">graph_inputs</span><span class="p">,</span> <span class="n">strict</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+        <span class="n">node</span> <span class="o">=</span> <span class="n">graph</span><span class="o">.</span><span class="n">node_copy</span><span class="p">(</span><span class="n">public_input</span><span class="p">)</span>
+        <span class="c1"># FX may uniquify builtins such as `input`. The contract's original</span>
+        <span class="c1"># placeholder names must stay available to PyTorch's guard machinery.</span>
+        <span class="n">node</span><span class="o">.</span><span class="n">name</span> <span class="o">=</span> <span class="n">public_input</span><span class="o">.</span><span class="n">name</span>
+        <span class="n">node</span><span class="o">.</span><span class="n">meta</span> <span class="o">=</span> <span class="n">graph_input</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+        <span class="n">mapping</span><span class="p">[</span><span class="n">graph_input</span><span class="p">]</span> <span class="o">=</span> <span class="n">node</span>
+    <span class="c1"># Both the lowered graph's flat inputs and the bare engine bindings are</span>
+    <span class="c1"># positional. Preserve the source's names and pytree on the outer graph.</span>
+    <span class="n">inputs</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">mapping</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
+    <span class="n">_copy_input_checks</span><span class="p">(</span><span class="n">graph_contract</span><span class="p">,</span> <span class="n">graph</span><span class="p">,</span> <span class="n">mapping</span><span class="p">)</span>
+
+    <span class="k">if</span> <span class="n">hybrid</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">module</span><span class="o">.</span><span class="n">meta</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"torch_tensorrt_regions"</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"Saving a model compiled with regions is not supported yet"</span>
+            <span class="p">)</span>
+        <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.lowering._buffer_lifting</span><span class="w"> </span><span class="kn">import</span> <span class="n">erase_export_guards</span>
+
+        <span class="n">wrapped</span> <span class="o">=</span> <span class="n">erase_export_guards</span><span class="p">(</span><span class="n">transform</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="n">share_tensors</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+        <span class="n">compiled_inputs</span> <span class="o">=</span> <span class="p">[</span><span class="n">n</span> <span class="k">for</span> <span class="n">n</span> <span class="ow">in</span> <span class="n">wrapped</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span> <span class="k">if</span> <span class="n">n</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"placeholder"</span><span class="p">]</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">compiled_inputs</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">inputs</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"Cannot align the compiled graph with the source input signature"</span>
+            <span class="p">)</span>
+        <span class="n">graph</span><span class="o">.</span><span class="n">output</span><span class="p">(</span>
+            <span class="n">graph</span><span class="o">.</span><span class="n">graph_copy</span><span class="p">(</span><span class="n">wrapped</span><span class="o">.</span><span class="n">graph</span><span class="p">,</span> <span class="nb">dict</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">compiled_inputs</span><span class="p">,</span> <span class="n">inputs</span><span class="p">)))</span>
+        <span class="p">)</span>
+        <span class="n">wrapped</span><span class="o">.</span><span class="n">graph</span> <span class="o">=</span> <span class="n">graph</span>
+        <span class="k">return</span> <span class="n">create_trt_exp_program</span><span class="p">(</span>
+            <span class="n">wrapped</span><span class="p">,</span>
+            <span class="n">input_contract</span><span class="o">=</span><span class="n">source</span><span class="p">,</span>
+            <span class="n">input_range_constraints</span><span class="o">=</span><span class="n">graph_contract</span><span class="o">.</span><span class="n">range_constraints</span><span class="p">,</span>
+        <span class="p">)</span>
+
+    <span class="n">engine</span> <span class="o">=</span> <span class="n">module</span>
+    <span class="n">output</span> <span class="o">=</span> <span class="nb">next</span><span class="p">(</span><span class="n">node</span> <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">source</span><span class="o">.</span><span class="n">graph</span><span class="o">.</span><span class="n">nodes</span> <span class="k">if</span> <span class="n">node</span><span class="o">.</span><span class="n">op</span> <span class="o">==</span> <span class="s2">"output"</span><span class="p">)</span>
+    <span class="n">outputs</span> <span class="o">=</span> <span class="n">output</span><span class="o">.</span><span class="n">args</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+    <span class="n">output_count</span> <span class="o">=</span> <span class="n">engine</span><span class="o">.</span><span class="n">num_user_outputs</span>
+    <span class="k">if</span> <span class="n">output_count</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">output_count</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">engine</span><span class="o">.</span><span class="n">output_binding_names</span><span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">outputs</span><span class="p">)</span> <span class="o">!=</span> <span class="n">output_count</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">all</span><span class="p">(</span>
+        <span class="nb">isinstance</span><span class="p">(</span><span class="n">node</span><span class="p">,</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">)</span> <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">outputs</span>
+    <span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"Cannot align the source export's outputs with the engine bindings"</span>
+        <span class="p">)</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">inputs</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="n">engine</span><span class="o">.</span><span class="n">input_binding_names</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"Cannot align the source export's inputs with the engine bindings"</span>
+        <span class="p">)</span>
+    <span class="n">call</span> <span class="o">=</span> <span class="n">graph</span><span class="o">.</span><span class="n">call_module</span><span class="p">(</span><span class="s2">"_run_on_acc_0"</span><span class="p">,</span> <span class="n">inputs</span><span class="p">)</span>
+    <span class="c1"># Inlining looks up the child by the FX node's name, which FX may uniquify.</span>
+    <span class="n">call</span><span class="o">.</span><span class="n">target</span> <span class="o">=</span> <span class="n">call</span><span class="o">.</span><span class="n">name</span>
+    <span class="n">call</span><span class="o">.</span><span class="n">meta</span><span class="p">[</span><span class="s2">"val"</span><span class="p">]</span> <span class="o">=</span> <span class="p">[</span><span class="n">node</span><span class="o">.</span><span class="n">meta</span><span class="p">[</span><span class="s2">"val"</span><span class="p">]</span> <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">outputs</span><span class="p">]</span>
+    <span class="n">graph</span><span class="o">.</span><span class="n">output</span><span class="p">(</span>
+        <span class="p">(</span><span class="n">call</span><span class="p">,)</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">outputs</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span>
+        <span class="k">else</span> <span class="nb">tuple</span><span class="p">(</span>
+            <span class="n">graph</span><span class="o">.</span><span class="n">call_function</span><span class="p">(</span><span class="n">operator</span><span class="o">.</span><span class="n">getitem</span><span class="p">,</span> <span class="p">(</span><span class="n">call</span><span class="p">,</span> <span class="n">i</span><span class="p">))</span>
+            <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">outputs</span><span class="p">))</span>
+        <span class="p">)</span>
+    <span class="p">)</span>
+    <span class="c1"># Inline into our new graph without copying the benchmarked engine.</span>
+    <span class="n">wrapped</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">GraphModule</span><span class="p">({</span><span class="n">call</span><span class="o">.</span><span class="n">name</span><span class="p">:</span> <span class="n">engine</span><span class="p">},</span> <span class="n">graph</span><span class="p">)</span>
+    <span class="n">inline_trt_modules</span><span class="p">(</span><span class="n">wrapped</span><span class="p">)</span>
+    <span class="n">wrapped</span><span class="o">.</span><span class="n">delete_all_unused_submodules</span><span class="p">()</span>
+    <span class="k">return</span> <span class="n">create_trt_exp_program</span><span class="p">(</span><span class="n">wrapped</span><span class="p">,</span> <span class="n">input_contract</span><span class="o">=</span><span class="n">source</span><span class="p">)</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_user_input_arg</span><span class="p">(</span><span class="n">node</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">fx</span><span class="o">.</span><span class="n">Node</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Union</span><span class="p">[</span><span class="n">TensorArgument</span><span class="p">,</span> <span class="n">ConstantArgument</span><span class="p">]:</span>

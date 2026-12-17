@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=2b8f3043"></script>
+    <script src="../_static/documentation_options.js?v=9f4fb5cb"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -674,7 +674,7 @@ to select device type.</p>
 </pre></div>
 </div>
 </p></li>
-<li><p><strong>disable_tf32</strong> (<em>bool</em>) – Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas</p></li>
+<li><p><strong>disable_tf32</strong> (<em>bool</em>) – Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas. TF32 rounding can grow in FP32 computations that feed results back into themselves, such as recurrences or triangular solves; set this when such a model fails validation. Eager PyTorch results with <code class="docutils literal notranslate"><span class="pre">torch.backends.cuda.matmul.allow_tf32</span></code> do not predict the TF32 kernels TensorRT selects. Default is False (TF32 enabled).</p></li>
 <li><p><strong>assume_dynamic_shape_support</strong> (<em>bool</em>) – Setting this to true enables the converters work for both dynamic and static shapes. Default: False</p></li>
 <li><p><strong>sparse_weights</strong> (<em>bool</em>) – Enable sparsity for convolution and fully connected layers.</p></li>
 <li><p><strong>engine_capability</strong> (<a class="reference internal" href="torch_tensorrt.html#torch_tensorrt.EngineCapability" title="torch_tensorrt.EngineCapability"><em>EngineCapability</em></a>) – Restrict kernel selection to safe gpu kernels or safe dla kernels</p></li>
@@ -687,7 +687,7 @@ to select device type.</p>
 <li><p><strong>use_complex_decomposition</strong> (<em>bool</em>) – Use PyTorch’s upstream complex decomposition (requires torch&gt;=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.</p></li>
 <li><p><strong>require_full_compilation</strong> (<em>bool</em>) – Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch</p></li>
 <li><p><strong>min_block_size</strong> (<em>python:int</em>) – The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT</p></li>
-<li><p><strong>torch_executed_ops</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>Target</em><em>]</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True. Listed operators are not decomposed first, so each runs whole in PyTorch.</p></li>
+<li><p><strong>torch_executed_ops</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>Target</em><em>]</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True. Listed operators are not decomposed first, so each runs whole in PyTorch. Entries must be <code class="docutils literal notranslate"><span class="pre">OpOverload</span></code> objects (<code class="docutils literal notranslate"><span class="pre">torch.ops.aten.relu.default</span></code>) or their fully qualified names (<code class="docutils literal notranslate"><span class="pre">&quot;torch.ops.aten.relu.default&quot;</span></code>) naming operators as they appear after lowering. Short names (<code class="docutils literal notranslate"><span class="pre">&quot;aten.relu.default&quot;</span></code>), overload packets (<code class="docutils literal notranslate"><span class="pre">torch.ops.aten.relu</span></code>) and operators removed by decompositions match nothing and are ignored without a warning.</p></li>
 <li><p><strong>torch_executed_modules</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>str</em><em>]</em><em>]</em>) – Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True</p></li>
 <li><p><strong>pass_through_build_failures</strong> (<em>bool</em>) – Error out if there are issues during compilation (only applicable to torch.compile workflows)</p></li>
 <li><p><strong>max_aux_streams</strong> (<em>Optional</em><em>[</em><em>python:int</em><em>]</em>) – Maximum streams in the engine</p></li>
@@ -918,7 +918,7 @@ to select device type.</p>
 </pre></div>
 </div>
 </p></li>
-<li><p><strong>disable_tf32</strong> (<em>bool</em>) – Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas</p></li>
+<li><p><strong>disable_tf32</strong> (<em>bool</em>) – Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas. TF32 rounding can grow in FP32 computations that feed results back into themselves, such as recurrences or triangular solves; set this when such a model fails validation. Eager PyTorch results with <code class="docutils literal notranslate"><span class="pre">torch.backends.cuda.matmul.allow_tf32</span></code> do not predict the TF32 kernels TensorRT selects. Default is False (TF32 enabled).</p></li>
 <li><p><strong>assume_dynamic_shape_support</strong> (<em>bool</em>) – Setting this to true enables the converters work for both dynamic and static shapes. Default: False</p></li>
 <li><p><strong>sparse_weights</strong> (<em>bool</em>) – Enable sparsity for convolution and fully connected layers.</p></li>
 <li><p><strong>engine_capability</strong> (<a class="reference internal" href="torch_tensorrt.html#torch_tensorrt.EngineCapability" title="torch_tensorrt.EngineCapability"><em>EngineCapability</em></a>) – Restrict kernel selection to safe gpu kernels or safe dla kernels</p></li>
@@ -931,7 +931,7 @@ to select device type.</p>
 <li><p><strong>use_complex_decomposition</strong> (<em>bool</em>) – Use PyTorch’s upstream complex decomposition (requires torch&gt;=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.</p></li>
 <li><p><strong>require_full_compilation</strong> (<em>bool</em>) – Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch</p></li>
 <li><p><strong>min_block_size</strong> (<em>python:int</em>) – The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT</p></li>
-<li><p><strong>torch_executed_ops</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>Target</em><em>]</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True. Listed operators are not decomposed first, so each runs whole in PyTorch.</p></li>
+<li><p><strong>torch_executed_ops</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>Target</em><em>]</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True. Listed operators are not decomposed first, so each runs whole in PyTorch. Entries must be <code class="docutils literal notranslate"><span class="pre">OpOverload</span></code> objects (<code class="docutils literal notranslate"><span class="pre">torch.ops.aten.relu.default</span></code>) or their fully qualified names (<code class="docutils literal notranslate"><span class="pre">&quot;torch.ops.aten.relu.default&quot;</span></code>) naming operators as they appear after lowering. Short names (<code class="docutils literal notranslate"><span class="pre">&quot;aten.relu.default&quot;</span></code>), overload packets (<code class="docutils literal notranslate"><span class="pre">torch.ops.aten.relu</span></code>) and operators removed by decompositions match nothing and are ignored without a warning.</p></li>
 <li><p><strong>torch_executed_modules</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>str</em><em>]</em><em>]</em>) – Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True</p></li>
 <li><p><strong>pass_through_build_failures</strong> (<em>bool</em>) – Error out if there are issues during compilation (only applicable to torch.compile workflows)</p></li>
 <li><p><strong>max_aux_streams</strong> (<em>Optional</em><em>[</em><em>python:int</em><em>]</em>) – Maximum streams in the engine</p></li>
@@ -1040,7 +1040,7 @@ to select device type.</p>
 </pre></div>
 </div>
 </p></li>
-<li><p><strong>disable_tf32</strong> (<em>bool</em>) – Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas</p></li>
+<li><p><strong>disable_tf32</strong> (<em>bool</em>) – Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas. TF32 rounding can grow in FP32 computations that feed results back into themselves, such as recurrences or triangular solves; set this when such a model fails validation. Eager PyTorch results with <code class="docutils literal notranslate"><span class="pre">torch.backends.cuda.matmul.allow_tf32</span></code> do not predict the TF32 kernels TensorRT selects. Default is False (TF32 enabled).</p></li>
 <li><p><strong>assume_dynamic_shape_support</strong> (<em>bool</em>) – Setting this to true enables the converters work for both dynamic and static shapes. Default: False</p></li>
 <li><p><strong>sparse_weights</strong> (<em>bool</em>) – Enable sparsity for convolution and fully connected layers.</p></li>
 <li><p><strong>capability</strong> (<a class="reference internal" href="torch_tensorrt.html#torch_tensorrt.EngineCapability" title="torch_tensorrt.EngineCapability"><em>EngineCapability</em></a>) – Restrict kernel selection to safe gpu kernels or safe dla kernels</p></li>
@@ -1053,7 +1053,7 @@ to select device type.</p>
 <li><p><strong>use_complex_decomposition</strong> (<em>bool</em>) – Use PyTorch’s upstream complex decomposition (requires torch&gt;=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.</p></li>
 <li><p><strong>require_full_compilation</strong> (<em>bool</em>) – Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch</p></li>
 <li><p><strong>min_block_size</strong> (<em>python:int</em>) – The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT</p></li>
-<li><p><strong>torch_executed_ops</strong> (<em>Collection</em><em>[</em><em>Target</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True. Listed operators are not decomposed first, so each runs whole in PyTorch.</p></li>
+<li><p><strong>torch_executed_ops</strong> (<em>Collection</em><em>[</em><em>Target</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True. Listed operators are not decomposed first, so each runs whole in PyTorch. Entries must be <code class="docutils literal notranslate"><span class="pre">OpOverload</span></code> objects (<code class="docutils literal notranslate"><span class="pre">torch.ops.aten.relu.default</span></code>) or their fully qualified names (<code class="docutils literal notranslate"><span class="pre">&quot;torch.ops.aten.relu.default&quot;</span></code>) naming operators as they appear after lowering. Short names (<code class="docutils literal notranslate"><span class="pre">&quot;aten.relu.default&quot;</span></code>), overload packets (<code class="docutils literal notranslate"><span class="pre">torch.ops.aten.relu</span></code>) and operators removed by decompositions match nothing and are ignored without a warning.</p></li>
 <li><p><strong>torch_executed_modules</strong> (<em>Collection</em><em>[</em><em>str</em><em>]</em>) – Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True</p></li>
 <li><p><strong>pass_through_build_failures</strong> (<em>bool</em>) – Error out if there are issues during compilation (only applicable to torch.compile workflows)</p></li>
 <li><p><strong>max_aux_stream</strong> (<em>Optional</em><em>[</em><em>python:int</em><em>]</em>) – Maximum streams in the engine</p></li>
@@ -1149,8 +1149,41 @@ Default is empty.</p></li>
 
 <dl class="py function">
 <dt class="sig sig-object py" id="torch_tensorrt.dynamo.refit_module_weights">
-<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.dynamo.</span></span><span class="sig-name descname"><span class="pre">refit_module_weights</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">List</span><span class="p"><span class="pre">[</span></span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">Any</span></span></span><a class="headerlink" href="#torch_tensorrt.dynamo.refit_module_weights" title="Link to this definition">#</a></dt>
-<dd></dd></dl>
+<span class="sig-prename descclassname"><span class="pre">torch_tensorrt.dynamo.</span></span><span class="sig-name descname"><span class="pre">refit_module_weights</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">compiled_module</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">GraphModule</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">ExportedProgram</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">new_weight_module</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">ExportedProgram</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">arg_inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">Tuple</span><span class="p"><span class="pre">[</span></span><span class="pre">Any</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="p"><span class="pre">...</span></span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">kwarg_inputs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">dict</span><span class="p"><span class="pre">[</span></span><span class="pre">str</span><span class="p"><span class="pre">,</span></span><span class="w"> </span><span class="pre">Any</span><span class="p"><span class="pre">]</span></span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">verify_output</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">in_place</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">GraphModule</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/dynamo/_refit.html#refit_module_weights"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.dynamo.refit_module_weights" title="Link to this definition">#</a></dt>
+<dd><p>Refit a compiled graph module with ExportedProgram. This performs weight updates in compiled_module without recompiling the engine.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>compiled_module</strong> – compiled TensorRT module that needs to be refitted.
+This compiled_module should be compmiled by torch_tensorrt.dynamo.compile
+or load it from disk using trt.load.</p></li>
+<li><p><strong>new_weight_module</strong> – exported program with the updated weights. This one should have the same model architecture as the compiled module.</p></li>
+<li><p><strong>arg_inputs</strong> – sample arg inputs. Optional, needed if output check</p></li>
+<li><p><strong>kwarg_inputs</strong> – sample kwarg inputs. Optional, needed if output check</p></li>
+<li><p><strong>verify_output</strong> – whether to verify output of refitted module</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>A new compiled TensorRT module that has the updated weights.</p>
+</dd>
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>RuntimeError</strong> – if autocast compiled the module and the new weights need ops in
+    FP32 that the engine runs in the low precision type, or the new graph lacks
+    ops that autocast kept in FP32 for their constants. Compile the model again.
+    An engine saved by an earlier version kept no ops in FP32 for their
+    constants, so it raises too when its new weights, or numbers in the
+    graph such as the -1e9 of x.clamp(min=-1e9), become inf in the low
+    precision type, and must be compiled again.</p></li>
+<li><p><strong>AssertionError</strong> – if in_place is True and the new weights cannot go into the
+    compiled engines, for example because fewer operations of new_weight_module
+    can run in TensorRT than min_block_size. Compile the module again in that
+    case. In the min_block_size case with in_place False, the new graph is
+    returned to run in PyTorch.</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
 
 </section>
 <section id="classes">
@@ -1263,7 +1296,7 @@ and a weights file.</p>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>workspace_size</strong> (<em>python:int</em>) – Workspace TRT is allowed to use for the module (0 is default)</p></li>
 <li><p><strong>min_block_size</strong> (<em>python:int</em>) – Minimum number of operators per TRT-Engine Block</p></li>
-<li><p><strong>torch_executed_ops</strong> (<em>Collection</em><em>[</em><em>Target</em><em>]</em>) – Collection of operations to run in Torch, regardless of converter coverage. Listed operators are not decomposed first, so each runs whole in PyTorch.</p></li>
+<li><p><strong>torch_executed_ops</strong> (<em>Collection</em><em>[</em><em>Target</em><em>]</em>) – Collection of operations to run in Torch, regardless of converter coverage. Listed operators are not decomposed first, so each runs whole in PyTorch. Entries must be <code class="docutils literal notranslate"><span class="pre">OpOverload</span></code> objects or their fully qualified names (<code class="docutils literal notranslate"><span class="pre">&quot;torch.ops.aten.relu.default&quot;</span></code>) naming post-lowering operators; other forms match nothing and are ignored without a warning</p></li>
 <li><p><strong>torch_executed_modules</strong> (<em>Collection</em><em>[</em><em>str</em><em>]</em>) – Collection of modules to run in Torch</p></li>
 <li><p><strong>pass_through_build_failures</strong> (<em>bool</em>) – Whether to fail on TRT engine build errors (True) or not (False)</p></li>
 <li><p><strong>max_aux_streams</strong> (<em>Optional</em><em>[</em><em>python:int</em><em>]</em>) – Maximum number of allowed auxiliary TRT streams for each engine</p></li>
@@ -1278,7 +1311,7 @@ or only a selected subset of them</p></li>
 <li><p><strong>require_full_compilation</strong> (<em>bool</em>) – Whether to require the graph is fully compiled in TensorRT.
 Only applicable for <cite>ir=”dynamo”</cite>; has no effect for <cite>torch.compile</cite> path</p></li>
 <li><p><strong>assume_dynamic_shape_support</strong> (<em>bool</em>) – Setting this to true enables the converters work for both dynamic and static shapes. Default: False</p></li>
-<li><p><strong>disable_tf32</strong> (<em>bool</em>) – Whether to disable TF32 computation for TRT layers</p></li>
+<li><p><strong>disable_tf32</strong> (<em>bool</em>) – Whether to disable TF32 computation for TRT layers. TF32 rounding can grow in recurrences or triangular solves, and eager PyTorch TF32 results do not predict TensorRT’s TF32 kernels</p></li>
 <li><p><strong>sparse_weights</strong> (<em>bool</em>) – Whether to allow the builder to use sparse weights</p></li>
 <li><p><strong>engine_capability</strong> (<em>trt.EngineCapability</em>) – Restrict kernel selection to safe gpu kernels or safe dla kernels</p></li>
 <li><p><strong>num_avg_timing_iters</strong> (<em>python:int</em>) – Number of averaging timing iterations used to select kernels</p></li>

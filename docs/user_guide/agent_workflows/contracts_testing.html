@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=2b8f3043"></script>
+    <script src="../../_static/documentation_options.js?v=9f4fb5cb"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -539,27 +539,28 @@ copies; exported modules retain their captured graph semantics. Mutations of
 inputs or registered model state are rejected. Mutation checks do not cover
 ordinary Python attributes or unregistered tensor attributes; models relying on
 such mutable state are outside the verification protocol.</p>
-<p>CPU measurements use wall-clock time. CUDA measurements report separate current
-stream event durations and synchronized wall-clock durations. CUDA work on other
-streams must join the measured stream before forward returns. The measurement
-device is inferred from inputs and registered parameters/buffers; forward calls
-that create work on another device are outside the protocol. Warmup, cloning,
-state checks, model copying, preprocessing, and input transfers are outside the
-timing scope. Serialized invocation and synchronization are recorded; this is
-not a concurrent throughput saturation test.</p>
+<p>CPU timing uses wall-clock time. CUDA timing reports both current-stream events
+and synchronized wall-clock time. Use one device and join work from other
+streams before forward returns. Set <code class="docutils literal notranslate"><span class="pre">device</span></code> if CUDA cannot be inferred from
+inputs or registered state, for example for a zero-input TensorRT engine.
+Only serial forwards are timed; setup, warmup, copies, transfers, and checks
+are outside the measurement.</p>
 <p>Reports retain every measured sample and median/mean/min/max statistics.
 Percentiles interpolate linearly between sorted samples at position
 <code class="docutils literal notranslate"><span class="pre">p/100*(n-1)</span></code>. Speedup is the reference median divided by the compiled median
 for the same timing scope. A zero compiled CUDA median does not produce a device
-speedup. Serial invocation throughput is <code class="docutils literal notranslate"><span class="pre">1000</span> <span class="pre">/</span> <span class="pre">median_wall_ms</span></code>; an explicit
+speedup. When <code class="docutils literal notranslate"><span class="pre">time_reference=False</span></code>, the reference timing is absent,
+<code class="docutils literal notranslate"><span class="pre">speedup</span></code> is empty, and <code class="docutils literal notranslate"><span class="pre">preprocessing.reference_timed</span></code> is false. The v0.1
+protocol still names the speedup formula used when both measurements exist.
+Serial invocation throughput is <code class="docutils literal notranslate"><span class="pre">1000</span> <span class="pre">/</span> <span class="pre">median_wall_ms</span></code>; an explicit
 batch size scales this to items per second. GPU-isolation status is caller
 supplied and defaults to <code class="docutils literal notranslate"><span class="pre">unknown</span></code>. CUDA graph benchmark modes are outside
 the current v0.1 contract.</p>
 </section>
 <section id="report-persistence">
 <h2>Report persistence<a class="headerlink" href="#report-persistence" title="Link to this heading">#</a></h2>
-<p>The Core APIs return typed reports and canonical JSON but do not choose an
-artifact directory, retention period, or publication policy. The
+<p>The Core APIs return typed reports and canonical JSON. Agents can choose what
+to try, when to stop, and where to keep or publish their results. The
 <code class="docutils literal notranslate"><span class="pre">ArtifactManifest</span></code> and <code class="docutils literal notranslate"><span class="pre">EnvironmentReport</span></code> contracts define interoperable
 document shapes for persistence layers without requiring one in Core.
 Integrity hashes are evidence against a trusted manifest, not signatures proving

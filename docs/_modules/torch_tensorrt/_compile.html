@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=2b8f3043"></script>
+    <script src="../../_static/documentation_options.js?v=9f4fb5cb"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -818,7 +818,7 @@ document.write(`
 
 <div class="viewcode-block" id="cross_compile_for_windows">
 <a class="viewcode-back" href="../../py_api/torch_tensorrt.html#torch_tensorrt.cross_compile_for_windows">[docs]</a>
-<span class="nd">@needs_cross_compile</span>
+<span class="nd">@needs_cross_compile</span>  <span class="c1"># type: ignore[misc, unused-ignore]</span>
 <span class="k">def</span><span class="w"> </span><span class="nf">cross_compile_for_windows</span><span class="p">(</span>
     <span class="n">module</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">,</span>
     <span class="n">file_path</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
@@ -1279,7 +1279,8 @@ document.write(`
 <span class="sd">                Defaults to True, except for ``output_format="executorch"``, where it defaults to False:</span>
 <span class="sd">                the compiled graph is lowered as it is, so no example inputs are needed.</span>
 <span class="sd">                A single TensorRT engine module, as ``compile(require_full_compilation=True)``</span>
-<span class="sd">                returns for a fully supported graph, is always retraced, so it needs example inputs.</span>
+<span class="sd">                returns for a fully supported graph, is always retraced, so it needs example inputs</span>
+<span class="sd">                unless the engine has no input bindings.</span>
 <span class="sd">                Give ``torch_tensorrt.Input`` ranges or ``dynamic_shapes`` to keep its shape range.</span>
 
 <span class="sd">                For TRT-compiled modules with dynamic shapes, both retrace=True and retrace=False are supported:</span>
@@ -1435,6 +1436,7 @@ document.write(`
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="n">CudaGraphsTorchTensorRTModule</span><span class="p">):</span>
         <span class="n">module</span> <span class="o">=</span> <span class="n">module</span><span class="o">.</span><span class="n">compiled_module</span>
     <span class="n">engine_dynamic_dims</span><span class="p">:</span> <span class="n">Dict</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="n">List</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="n">zero_input_engine</span> <span class="o">=</span> <span class="kc">False</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">module</span><span class="p">,</span> <span class="n">TorchTensorRTModule</span><span class="p">):</span>
         <span class="c1"># compile(require_full_compilation=True) returns a fully supported graph as one</span>
         <span class="c1"># engine module. It keeps no graph to save as it is, so it is retraced.</span>
@@ -1444,7 +1446,13 @@ document.write(`
                 <span class="s2">"returns. It has no graph to save without retracing, so leave retrace unset or "</span>
                 <span class="s2">"pass retrace=True, and give arg_inputs."</span>
             <span class="p">)</span>
-        <span class="k">if</span> <span class="n">inputs</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">arg_inputs</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">kwarg_inputs</span><span class="p">:</span>
+        <span class="n">zero_input_engine</span> <span class="o">=</span> <span class="ow">not</span> <span class="n">module</span><span class="o">.</span><span class="n">input_binding_names</span>
+        <span class="k">if</span> <span class="p">(</span>
+            <span class="ow">not</span> <span class="n">zero_input_engine</span>
+            <span class="ow">and</span> <span class="n">inputs</span> <span class="ow">is</span> <span class="kc">None</span>
+            <span class="ow">and</span> <span class="ow">not</span> <span class="n">arg_inputs</span>
+            <span class="ow">and</span> <span class="ow">not</span> <span class="n">kwarg_inputs</span>
+        <span class="p">):</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
                 <span class="s2">"This module is a single TensorRT engine, as compile(require_full_compilation=True) "</span>
                 <span class="s2">"returns. save() retraces it, so it needs example inputs: pass arg_inputs as "</span>
@@ -1996,8 +2004,10 @@ document.write(`
                         <span class="s2">"This may lead to incorrect tracing and overly restrictive shape guards when the exported program is loaded. Please specify the dynamic shapes either explicitly or derived from arg/kwarg inputs"</span>
                     <span class="p">)</span>
 
-                <span class="k">if</span> <span class="p">(</span><span class="n">arg_inputs</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">arg_inputs</span> <span class="o">==</span> <span class="p">())</span> <span class="ow">and</span> <span class="p">(</span>
-                    <span class="n">kwarg_tensors</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">kwarg_tensors</span> <span class="o">==</span> <span class="p">{}</span>
+                <span class="k">if</span> <span class="p">(</span>
+                    <span class="ow">not</span> <span class="n">zero_input_engine</span>
+                    <span class="ow">and</span> <span class="p">(</span><span class="n">arg_inputs</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">arg_inputs</span> <span class="o">==</span> <span class="p">())</span>
+                    <span class="ow">and</span> <span class="p">(</span><span class="n">kwarg_tensors</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">kwarg_tensors</span> <span class="o">==</span> <span class="p">{})</span>
                 <span class="p">):</span>
                     <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
                         <span class="s2">"Provided model is a torch.fx.GraphModule without existing shape metadata and retrace is True, however no inputs specs were provided. "</span>

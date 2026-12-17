@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=2b8f3043"></script>
+    <script src="../../../_static/documentation_options.js?v=9f4fb5cb"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -606,7 +606,7 @@ document.write(`
 <span class="sd">    Args:</span>
 <span class="sd">        workspace_size (int): Workspace TRT is allowed to use for the module (0 is default)</span>
 <span class="sd">        min_block_size (int): Minimum number of operators per TRT-Engine Block</span>
-<span class="sd">        torch_executed_ops (Collection[Target]): Collection of operations to run in Torch, regardless of converter coverage. Listed operators are not decomposed first, so each runs whole in PyTorch.</span>
+<span class="sd">        torch_executed_ops (Collection[Target]): Collection of operations to run in Torch, regardless of converter coverage. Listed operators are not decomposed first, so each runs whole in PyTorch. Entries must be ``OpOverload`` objects or their fully qualified names (``"torch.ops.aten.relu.default"``) naming post-lowering operators; other forms match nothing and are ignored without a warning</span>
 <span class="sd">        torch_executed_modules (Collection[str]): Collection of modules to run in Torch</span>
 <span class="sd">        pass_through_build_failures (bool): Whether to fail on TRT engine build errors (True) or not (False)</span>
 <span class="sd">        max_aux_streams (Optional[int]): Maximum number of allowed auxiliary TRT streams for each engine</span>
@@ -621,7 +621,7 @@ document.write(`
 <span class="sd">        require_full_compilation (bool): Whether to require the graph is fully compiled in TensorRT.</span>
 <span class="sd">            Only applicable for `ir="dynamo"`; has no effect for `torch.compile` path</span>
 <span class="sd">        assume_dynamic_shape_support (bool): Setting this to true enables the converters work for both dynamic and static shapes. Default: False</span>
-<span class="sd">        disable_tf32 (bool): Whether to disable TF32 computation for TRT layers</span>
+<span class="sd">        disable_tf32 (bool): Whether to disable TF32 computation for TRT layers. TF32 rounding can grow in recurrences or triangular solves, and eager PyTorch TF32 results do not predict TensorRT's TF32 kernels</span>
 <span class="sd">        sparse_weights (bool): Whether to allow the builder to use sparse weights</span>
 <span class="sd">        engine_capability (trt.EngineCapability): Restrict kernel selection to safe gpu kernels or safe dla kernels</span>
 <span class="sd">        num_avg_timing_iters (int): Number of averaging timing iterations used to select kernels</span>
