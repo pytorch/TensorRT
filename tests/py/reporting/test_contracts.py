@@ -123,6 +123,7 @@ def test_canonical_order_and_numerical_roundtrip():
         ("input_reset", "reuse"),
         ("synchronization", "none"),
         ("speedup_method", "mean_ratio"),
+        ("speedup_method", None),
         ("inference_mode", 1),
         ("cuda_graphs", 0),
     ],

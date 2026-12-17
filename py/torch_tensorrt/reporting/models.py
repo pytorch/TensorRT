@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import PurePosixPath
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 SCHEMA_VERSION = "0.1"
 
@@ -119,13 +119,13 @@ class Model:
         """Serialize this contract model to a validated JSON-compatible object."""
         from .serialization import to_dict
 
-        return to_dict(self)
+        return cast(dict[str, Any], to_dict(self))
 
     def to_json(self) -> str:
         """Serialize this contract model to deterministic compact JSON."""
         from .serialization import to_json
 
-        return to_json(self)
+        return cast(str, to_json(self))
 
     @classmethod
     def from_dict(cls, value: dict[str, Any]) -> Any:
