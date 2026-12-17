@@ -4,10 +4,13 @@
 """Whitebox tests for the RuntimeSettings data model + dispatch."""
 
 import dataclasses
+import gc
 import io
 import os
 import tempfile
 import unittest
+import warnings
+import weakref
 
 import pytest
 import torch
@@ -59,8 +62,10 @@ class TestRuntimeSettingsDataModel(TestCase):
         rs = RuntimeSettings()
         self.assertEqual(rs.dynamic_shapes_kernel_specialization_strategy, "lazy")
         self.assertEqual(rs.cuda_graph_strategy, "disabled")
-        # Defaults to the per-user temp path from _defaults.py (mirrors ENGINE_CACHE_DIR).
-        self.assertEqual(rs.runtime_cache, RUNTIME_CACHE_PATH)
+        # TRT-RTX defaults to the per-user temp path from _defaults.py (mirrors
+        # ENGINE_CACHE_DIR). Standard TensorRT has no runtime cache.
+        expected = RUNTIME_CACHE_PATH if ENABLED_FEATURES.tensorrt_rtx else None
+        self.assertEqual(rs.runtime_cache, expected)
 
     def test_invalid_ds_strategy_raises_at_post_init(self):
         with self.assertRaises(ValueError):
@@ -97,6 +102,84 @@ class TestRuntimeSettingsDataModel(TestCase):
     def test_runtime_cache_as_path_string(self):
         rs = RuntimeSettings(runtime_cache="/tmp/whatever.bin")
         self.assertEqual(rs.runtime_cache, "/tmp/whatever.bin")
+
+
+_NOT_HONORED = "RuntimeSettings is only honored on TRT-RTX builds"
+
+
+def _not_honored_warnings(caught):
+    return [w for w in caught if _NOT_HONORED in str(w.message)]
+
+
+def _trt_modules(compiled):
+    from torch_tensorrt.dynamo.runtime._TorchTensorRTModule import (
+        TorchTensorRTModule,
+    )
+
+    return [
+        m for _, m in compiled.named_modules() if isinstance(m, TorchTensorRTModule)
+    ]
+
+
+@unittest.skipIf(
+    ENABLED_FEATURES.tensorrt_rtx,
+    "Standard TensorRT behavior; TRT-RTX honors RuntimeSettings",
+)
+class TestRuntimeSettingsOnStandardTensorRT(TestCase):
+    """Standard TensorRT has no runtime cache: the default settings stay
+    silent, and a module never builds a cache or touches its file."""
+
+    def test_default_settings_do_not_warn(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            RuntimeSettings().merge(cuda_graph_strategy="disabled")
+            RuntimeSettings(runtime_cache=None)
+            RuntimeSettings(runtime_cache="")
+        self.assertEqual(_not_honored_warnings(caught), [])
+
+    def test_non_default_settings_warn(self):
+        for overrides in (
+            {"runtime_cache": "/tmp/whatever.bin"},
+            {"cuda_graph_strategy": "whole_graph_capture"},
+            {"dynamic_shapes_kernel_specialization_strategy": "eager"},
+        ):
+            with self.subTest(**overrides):
+                with self.assertWarnsRegex(UserWarning, _NOT_HONORED):
+                    RuntimeSettings(**overrides)
+
+    def test_compile_builds_no_runtime_cache_and_does_not_warn(self):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            compiled = _compile_simple()
+        self.assertEqual(_not_honored_warnings(caught), [])
+        modules = _trt_modules(compiled)
+        self.assertTrue(modules, "expected a TorchTensorRTModule")
+        for module in modules:
+            self.assertIsNone(module._implicit_cache_handle)
+            self.assertIsNone(module.runtime_settings.runtime_cache)
+
+    def test_path_string_does_not_touch_the_file(self):
+        compiled = _compile_simple()
+        modules = _trt_modules(compiled)
+        self.assertTrue(modules, "expected a TorchTensorRTModule")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "runtime_cache.bin")
+            with open(path, "wb") as f:
+                f.write(b"cache bytes")
+            with self.assertWarnsRegex(UserWarning, _NOT_HONORED):
+                settings = RuntimeSettings(runtime_cache=path)
+            apply_runtime_settings(compiled, settings)
+            # A load or a save takes a file lock next to the file.
+            self.assertEqual(os.listdir(tmp), ["runtime_cache.bin"])
+            for module in modules:
+                self.assertIsNone(module._implicit_cache_handle)
+                self.assertIsNone(module.runtime_settings.runtime_cache)
+            # A module saves its implicit cache when it is deleted.
+            refs = [weakref.ref(m) for m in modules]
+            del compiled, modules, module
+            gc.collect()
+            self.assertTrue(all(ref() is None for ref in refs))
+            self.assertEqual(os.listdir(tmp), ["runtime_cache.bin"])
 
 
 @unittest.skipIf(

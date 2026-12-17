@@ -165,8 +165,8 @@ class TestEngineSetupMemory(unittest.TestCase):
         cls.plan, cls.weights = _build_plan(width=4096, layers=2)
 
     def _module(self) -> TorchTensorRTModule:
-        # Setup loads the default runtime cache file if the file exists. TRT-RTX runs
-        # of the user save kernels to that file, so other tests make it larger. Lazy
+        # On TRT-RTX, setup loads the default runtime cache file if the file exists.
+        # TRT-RTX runs of the user save kernels to that file, so other tests make it larger. Lazy
         # init lets the test turn the cache off before setup, to measure only the plan.
         module = TorchTensorRTModule(
             serialized_engine=self.plan,
