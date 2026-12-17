@@ -1218,7 +1218,7 @@ TEST_F(SharedEnginesTest, EngineAllocationFailureReportsMemoryAndTensorRTReason)
   expect_load_failure_diagnostics("deserialize TensorRT engine");
 }
 
-TEST_F(SharedEnginesTest, ContextAllocationFailureReportsMemoryAndTensorRTReason) {
+TEST_F(SharedEnginesTest, ContextScratchAllocationUsesTheExpectedAllocator) {
   ASSERT_NE(shared_runtime_for_testing(), nullptr);
   FailingAllocator allocator;
   ScopedGpuAllocator installed(allocator);
@@ -1228,9 +1228,24 @@ TEST_F(SharedEnginesTest, ContextAllocationFailureReportsMemoryAndTensorRTReason
   allocator.fail = true;
   last_trt_error.clear();
   load_error.clear();
+#ifdef TRT_MAJOR_RTX
+  // RTX contexts use kUSER_MANAGED and the delegate allocates private scratch
+  // through cudaMalloc, independently of the runtime's IGpuAllocator. The
+  // cudaMalloc failure is covered by SharedScratchBackendTest instead.
+  ASSERT_EQ(second.load(blob_), Error::Ok);
+  EXPECT_EQ(allocator.failures.load(), 0);
+  const int64_t scratch_bytes = first.engine()->getDeviceMemorySizeV2();
+  ASSERT_GE(scratch_bytes, 0);
+  EXPECT_EQ(first.handle().private_scratch != nullptr, scratch_bytes > 0);
+  EXPECT_EQ(second.handle().private_scratch != nullptr, scratch_bytes > 0);
+  if (scratch_bytes > 0) {
+    EXPECT_NE(first.handle().private_scratch, second.handle().private_scratch);
+  }
+#else
   EXPECT_EQ(second.load(blob_), Error::MemoryAllocationFailed);
   ASSERT_GT(allocator.failures, 0);
   expect_load_failure_diagnostics("create TensorRT execution context");
+#endif
 }
 
 TEST_F(SharedEnginesTest, TruncatedEngineReportsInvalidProgramAndTensorRTReason) {
