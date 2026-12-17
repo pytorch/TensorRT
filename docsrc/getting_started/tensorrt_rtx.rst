@@ -177,7 +177,8 @@ RTX-Specific Dependencies
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Download the TensorRT-RTX tarball from https://developer.nvidia.com/tensorrt-rtx.
-Torch-TensorRT currently uses TensorRT-RTX version **1.7.1.116**.
+Torch-TensorRT currently uses TensorRT-RTX version **1.8.2.18**.
+Rebuild existing TensorRT-RTX engines when upgrading the runtime.
 
 Once downloaded:
 
@@ -185,15 +186,15 @@ Once downloaded:
 
 .. code-block:: sh
 
-    # If TensorRT-RTX is extracted in /your_local_download_path/TensorRT-RTX-1.7.1.116
-    export LD_LIBRARY_PATH=/your_local_download_path/TensorRT-RTX-1.7.1.116/lib:$LD_LIBRARY_PATH
+    # If TensorRT-RTX is extracted in /your_local_download_path/TensorRT-RTX-1.8.2.18
+    export LD_LIBRARY_PATH=/your_local_download_path/TensorRT-RTX-1.8.2.18/lib:$LD_LIBRARY_PATH
 
-**On Windows**, add the tarball ``lib`` directory to the system ``PATH``:
+**On Windows**, add the archive ``bin`` directory to the system ``PATH``:
 
 .. code-block:: sh
 
-    # If TensorRT-RTX is downloaded in C:\your_local_download_path\TensorRT-RTX-1.7.1.116
-    set PATH="%PATH%;C:\your_local_download_path\TensorRT-RTX-1.7.1.116\lib"
+    # If TensorRT-RTX is downloaded in C:\your_local_download_path\TensorRT-RTX-1.8.2.18
+    set PATH="%PATH%;C:\your_local_download_path\TensorRT-RTX-1.8.2.18\bin"
     echo %PATH% | findstr TensorRT-RTX
 
 Install TensorRT-RTX Wheel

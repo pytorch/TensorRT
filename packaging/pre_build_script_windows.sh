@@ -50,7 +50,7 @@ ls -lart $TORCH_INSTALL_PATH/include/fmt/
 case "${CU_VERSION}" in
     cu13*)
         export TENSORRT_CUDA_VERSION_UPPER_BOUND="13.5"
-        export TENSORRT_RTX_CUDA_VERSION_UPPER_BOUND="13.4"
+        export TENSORRT_RTX_CUDA_VERSION_UPPER_BOUND="13.5"
         ;;
     *)
         echo "ERROR: Unsupported CUDA version '${CU_VERSION}' for TensorRT archive selection."
