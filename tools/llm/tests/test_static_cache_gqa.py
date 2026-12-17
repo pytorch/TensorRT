@@ -73,12 +73,7 @@ def compiled(request):
     with torch.no_grad():
         ep = torch.export.export(model, (x,), dynamic_shapes=({1: seq},), strict=False)
         trt_mod = torch_tensorrt.dynamo.compile(
-            ep,
-            inputs=[x],
-            enabled_precisions={torch.half},
-            use_explicit_typing=False,
-            min_block_size=1,
-            disable_tf32=True,
+            ep, inputs=[x], min_block_size=1, disable_tf32=True
         )
     return model, trt_mod, kv_heads
 

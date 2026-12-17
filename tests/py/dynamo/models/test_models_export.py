@@ -1081,6 +1081,7 @@ def test_fp8_mha_fused_kernel(ir, repeat_kv):
     """
     import json
 
+    import modelopt.torch.quantization  # noqa: F401  # registers tensorrt.quantize_op
     import tensorrt as trt
     import torch_tensorrt
 

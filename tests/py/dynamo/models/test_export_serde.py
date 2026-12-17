@@ -76,7 +76,7 @@ def test_base_full_compile(tmpdir):
 
 
 @pytest.mark.unit
-def test_save_defaults_to_pickle_protocol_for_large_engines(ir, tmpdir):
+def test_save_defaults_to_pickle_protocol_for_large_engines(tmpdir):
     """``torchtrt.save`` must default to a pickle protocol that can hold an engine > 4 GiB.
 
     Protocols 2/3 raise ``OverflowError: serializing a string larger than 4 GiB`` once the
@@ -90,7 +90,6 @@ def test_save_defaults_to_pickle_protocol_for_large_engines(ir, tmpdir):
     x = torch.randn(2, 8).cuda()
     compile_spec = {
         "inputs": [torchtrt.Input(x.shape, dtype=torch.float)],
-        "ir": ir,
         "min_block_size": 1,
         "cache_built_engines": False,
         "reuse_cached_engines": False,
