@@ -1028,7 +1028,9 @@ def test_fp8_mha_softmax_quantizer_annotation(ir):
     # ...but not through ops that change values.
     def _casts(graph, node):
         return graph.call_function(
-            torch.ops.aten._to_copy.default, args=(node,), kwargs={"dtype": torch.float32}
+            torch.ops.aten._to_copy.default,
+            args=(node,),
+            kwargs={"dtype": torch.float32},
         )
 
     gm_cast = _build_sdpa_input_quant_graph(exponent_bits=4, between=_casts)
