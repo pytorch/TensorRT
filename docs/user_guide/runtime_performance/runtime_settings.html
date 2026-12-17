@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=270699c9"></script>
+    <script src="../../_static/documentation_options.js?v=2b8f3043"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -879,7 +879,7 @@ inference if you can, but the eager bind is non-negotiable for NCCL safety.</p>
 </section>
 <section id="default-runtime-cache-is-shared-per-user-concurrent-processes-can-lose-kernels">
 <h3>Default <code class="docutils literal notranslate"><span class="pre">runtime_cache</span></code> is shared per-user — concurrent processes can lose kernels<a class="headerlink" href="#default-runtime-cache-is-shared-per-user-concurrent-processes-can-lose-kernels" title="Link to this heading">#</a></h3>
-<p><code class="docutils literal notranslate"><span class="pre">RuntimeSettings()</span></code> defaults <code class="docutils literal notranslate"><span class="pre">runtime_cache</span></code> to
+<p>On TensorRT-RTX, <code class="docutils literal notranslate"><span class="pre">RuntimeSettings()</span></code> defaults <code class="docutils literal notranslate"><span class="pre">runtime_cache</span></code> to
 <code class="docutils literal notranslate"><span class="pre">{tmpdir}/torch_tensorrt_{user}/runtime_cache.bin</span></code>. The file is protected
 by a filelock against corruption, but <strong>not</strong> against lost-update races:</p>
 <div class="highlight-cpp notranslate"><div class="highlight"><pre><span></span><span class="n">proc</span><span class="w"> </span><span class="n">A</span><span class="o">:</span><span class="w"> </span><span class="n">load</span><span class="w"> </span><span class="o">-&gt;</span><span class="w"> </span><span class="p">{</span><span class="n">a1</span><span class="p">,</span><span class="n">a2</span><span class="p">};</span><span class="w"> </span><span class="n">generate</span><span class="w"> </span><span class="p">{</span><span class="n">a3</span><span class="p">};</span><span class="w"> </span><span class="n">save</span><span class="w">  </span><span class="o">-&gt;</span><span class="w"> </span><span class="n">file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="n">a1</span><span class="p">,</span><span class="n">a2</span><span class="p">,</span><span class="n">a3</span><span class="p">}</span>
@@ -924,7 +924,10 @@ not need to iterate submodules manually. The context managers do the same walk.<
 <h3>Non-TensorRT-RTX builds emit a warning, do nothing<a class="headerlink" href="#non-tensorrt-rtx-builds-emit-a-warning-do-nothing" title="Link to this heading">#</a></h3>
 <p>Constructing a non-default <code class="docutils literal notranslate"><span class="pre">RuntimeSettings()</span></code> on a non-RTX build emits a
 <code class="docutils literal notranslate"><span class="pre">UserWarning</span></code> and the settings have no effect. The dispatch path still
-runs; it is just a no-op on the engine side. If you are shipping
+runs; it is just a no-op on the engine side. The default <code class="docutils literal notranslate"><span class="pre">runtime_cache</span></code> is
+<code class="docutils literal notranslate"><span class="pre">None</span></code> there, and a module does not read or write a cache file, even for a
+path string. The <code class="docutils literal notranslate"><span class="pre">runtime_cache(...)</span></code> context manager still loads and saves
+its file, because the caller owns that cache. If you are shipping
 cross-RTX/non-RTX code, you can suppress the warning with
 <code class="docutils literal notranslate"><span class="pre">warnings.simplefilter(&quot;once&quot;,</span> <span class="pre">UserWarning)</span></code>.</p>
 </section>

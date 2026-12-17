@@ -18,13 +18,11 @@ install_cuda_aarch64() {
     if [[ ${CU_VERSION:0:4} == "cu13" ]]; then
         # cu13: https://github.com/pytorch/pytorch/blob/main/.ci/docker/ci_commit_pins/nccl.txt
         # NVIDIA RHEL/SBSA NCCL RPMs are published per CUDA minor.
-        if [[ ${CU_VERSION} == "cu134" ]]; then
-            nccl_version="2.30.7-1"
-            # PyTorch is pinned to NCCL 2.30.7, whose newest SBSA RPM was
-            # published for CUDA 13.3. There is no 2.30.7+cuda13.4 RPM.
-            # NCCL built with an older CUDA 13.x toolkit is compatible with
-            # the CUDA 13.4 toolkit used by this build.
-            nccl_cuda_version="13.3"
+        if [[ ${CU_VERSION} == "cu134" || ${CU_VERSION} == "cu135" ]]; then
+            nccl_version="2.32.3-1"
+            # NCCL 2.32.3's CUDA 13 SBSA RPM is built for CUDA 13.4.
+            # Reuse it for cu135 to preserve the PyTorch NCCL version pin.
+            nccl_cuda_version="13.4"
         elif [[ ${CU_VERSION} == "cu132" ]]; then
             nccl_version="2.29.7-1"
             nccl_cuda_version="13.2"
@@ -52,12 +50,12 @@ install_cuda_aarch64() {
                    libnccl-devel-${nccl_version}+cuda${nccl_cuda_version} \
                    libnccl-static-${nccl_version}+cuda${nccl_cuda_version}
     dnf clean all
-    # nvshmem version is from https://github.com/pytorch/pytorch/blob/f9fa138a3910bd1de1e7acb95265fa040672a952/.ci/docker/common/install_cuda.sh#L67
-    nvshmem_version=3.3.24
-    nvshmem_path="https://developer.download.nvidia.com/compute/redist/nvshmem/${nvshmem_version}/builds/cuda${CUDA_MAJOR_VERSION}/txz/agnostic/aarch64"
+    # nvshmem version is from https://github.com/pytorch/pytorch/blame/main/.ci/docker/common/install_cuda.sh
+    nvshmem_version=3.8.0
+    nvshmem_path="https://developer.download.nvidia.com/compute/nvshmem/redist/libnvshmem/linux-sbsa"
     nvshmem_prefix="libnvshmem-linux-sbsa-${nvshmem_version}_cuda${CUDA_MAJOR_VERSION}-archive"
     nvshmem_tarname="${nvshmem_prefix}.tar.xz"
-    curl -L ${nvshmem_path}/${nvshmem_tarname} -o nvshmem.tar.xz
+    curl --fail --location --retry 3 "${nvshmem_path}/${nvshmem_tarname}" -o nvshmem.tar.xz || return 1
     tar -xJf nvshmem.tar.xz
     cp -a ${nvshmem_prefix}/lib/* /usr/local/cuda/lib64/
     cp -a ${nvshmem_prefix}/include/* /usr/local/cuda/include/

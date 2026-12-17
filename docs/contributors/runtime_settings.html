@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=270699c9"></script>
+    <script src="../_static/documentation_options.js?v=2b8f3043"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -526,7 +526,7 @@ public API.</p>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>Runtime settings only take effect on TensorRT-RTX builds. On standard
-TensorRT the knobs validate and are stored, but have no runtime effect.</p>
+TensorRT the knobs have no runtime effect.</p>
 </div>
 <section id="goal">
 <h2>Goal<a class="headerlink" href="#goal" title="Link to this heading">#</a></h2>
@@ -676,7 +676,7 @@ to an engine whose cache only materializes on first execution.</p>
 </tr>
 </thead>
 <tbody>
-<tr class="row-even"><td><p><strong>Engine-implicit</strong> — the module builds it from a path string in the settings</p></td>
+<tr class="row-even"><td><p><strong>Engine-implicit</strong> — the module builds it from a path string in the settings (TensorRT-RTX only)</p></td>
 <td><p>the module</p></td>
 <td><p>automatically: when replaced by a new cache, on garbage collection, and at interpreter exit</p></td>
 </tr>
@@ -738,7 +738,7 @@ coupling and keeps a plain scoped setter.)</p>
 <li><p>The scoped context managers are not reentrant across threads — overlapping
 <code class="docutils literal notranslate"><span class="pre">runtime_config</span></code> blocks on the same module from different threads are
 unsupported.</p></li>
-<li><p>The default per-user cache path is safe against corruption (it is file-locked)
+<li><p>The default per-user cache path (TensorRT-RTX only) is safe against corruption (it is file-locked)
 but not against lost updates under concurrent processes; for CI or sweeps,
 give each worker its own path or opt out.</p></li>
 <li><p>Multi-device (NCCL) engines pay one extra execution-context rebuild for a

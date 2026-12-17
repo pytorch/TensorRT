@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=270699c9"></script>
+    <script src="../../../_static/documentation_options.js?v=2b8f3043"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -714,7 +714,7 @@ document.write(`
 <span class="sd">        use_complex_decomposition (bool): Use PyTorch's upstream complex decomposition (requires torch&gt;=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.</span>
 <span class="sd">        require_full_compilation (bool): Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch</span>
 <span class="sd">        min_block_size (int): The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT</span>
-<span class="sd">        torch_executed_ops (Collection[Target]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True</span>
+<span class="sd">        torch_executed_ops (Collection[Target]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True. Listed operators are not decomposed first, so each runs whole in PyTorch.</span>
 <span class="sd">        torch_executed_modules (Collection[str]): Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but ``require_full_compilation`` is True</span>
 <span class="sd">        pass_through_build_failures (bool): Error out if there are issues during compilation (only applicable to torch.compile workflows)</span>
 <span class="sd">        max_aux_stream (Optional[int]): Maximum streams in the engine</span>
@@ -1101,7 +1101,7 @@ document.write(`
 <span class="sd">        use_complex_decomposition (bool): Use PyTorch's upstream complex decomposition (requires torch&gt;=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.</span>
 <span class="sd">        require_full_compilation (bool): Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch</span>
 <span class="sd">        min_block_size (int): The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT</span>
-<span class="sd">        torch_executed_ops (Optional[Collection[Target]]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True</span>
+<span class="sd">        torch_executed_ops (Optional[Collection[Target]]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True. Listed operators are not decomposed first, so each runs whole in PyTorch.</span>
 <span class="sd">        torch_executed_modules (Optional[Collection[str]]): Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but ``require_full_compilation`` is True</span>
 <span class="sd">        pass_through_build_failures (bool): Error out if there are issues during compilation (only applicable to torch.compile workflows)</span>
 <span class="sd">        max_aux_streams (Optional[int]): Maximum streams in the engine</span>
@@ -2972,7 +2972,7 @@ document.write(`
 <span class="sd">        use_complex_decomposition (bool): Use PyTorch's upstream complex decomposition (requires torch&gt;=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.</span>
 <span class="sd">        require_full_compilation (bool): Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch</span>
 <span class="sd">        min_block_size (int): The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT</span>
-<span class="sd">        torch_executed_ops (Optional[Collection[Target]]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True</span>
+<span class="sd">        torch_executed_ops (Optional[Collection[Target]]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True. Listed operators are not decomposed first, so each runs whole in PyTorch.</span>
 <span class="sd">        torch_executed_modules (Optional[Collection[str]]): Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but ``require_full_compilation`` is True</span>
 <span class="sd">        pass_through_build_failures (bool): Error out if there are issues during compilation (only applicable to torch.compile workflows)</span>
 <span class="sd">        max_aux_streams (Optional[int]): Maximum streams in the engine</span>

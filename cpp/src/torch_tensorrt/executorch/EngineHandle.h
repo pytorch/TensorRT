@@ -39,6 +39,9 @@ struct EngineHandle {
   std::shared_ptr<nvinfer1::ICudaEngine> engine;
 #ifdef TRT_MAJOR_RTX
   TRTUniquePtr<nvinfer1::IRuntimeConfig> runtime_config;
+  // RTX engines built for caller stream capture require kUSER_MANAGED even
+  // with pooling disabled. Keep their private scratch until context teardown.
+  void* private_scratch = nullptr;
 #endif
   TRTUniquePtr<nvinfer1::IExecutionContext> exec_ctx;
   std::vector<std::string> input_binding_names;
@@ -109,8 +112,7 @@ struct EngineHandle {
   // question the uses of this flag ask. A discrete card answers no: it can reach pageable memory, but
   // only by faulting pages in one at a time, so it takes the staged-copy path instead.
   bool pageable_host_access = false;
-  // Whether exec_ctx was created kUSER_MANAGED, because
-  // kSharedActivationScratchKey was on at this handle's load. Such a context takes
+  // Whether kSharedActivationScratchKey was on at this handle's load. Such a context takes
   // its activation scratch from the shared per-device pool on every call, unless
   // claims_pooled_scratch below is false, in which case the engine needs none and
   // never claims from the pool at all.
@@ -119,7 +121,7 @@ struct EngineHandle {
   // only where shared_scratch above is on, and then only where the engine reports
   // needing activation scratch under some shape; a handle loaded with the option
   // off keeps this false and says nothing about what its engine needs, because it
-  // has its own kSTATIC scratch either way. It is a predicate and not a size
+  // has its own private scratch either way. It is a predicate and not a size
   // because the size is not the amount to install while TensorRT can size the
   // bound shapes (pooled_scratch_bytes_for_shapes): enqueueV3 refuses a
   // kUSER_MANAGED context with no device memory once the engine needs any, however

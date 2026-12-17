@@ -267,8 +267,23 @@ jobs:
         # device skips, its target exits zero and is reported as a passing target
         # that covered nothing -- 27 of the suite's 96 cases, the whole of
         # test_shared_scratch_backend.
+        backend_test_status=0
         bazel test //tests/cpp/executorch:executorch_backend_tests \
           --compilation_mode opt "${bazel_flags[@]}" --test_output=errors \
           --test_summary=detailed \
           --test_env=LD_LIBRARY_PATH \
-          --test_env=TORCHTRT_EXECUTORCH_REQUIRE_CUDA=1
+          --test_env=TORCHTRT_EXECUTORCH_REQUIRE_CUDA=1 || backend_test_status=$?
+        if [[ "${backend_test_status}" -ne 0 && "${TORCH_TENSORRT_EXECUTORCH_USE_RTX}" == 1 ]]; then
+          # A native crash has no gtest failure detail. Reproduce it under a
+          # debugger on the GPU runner, preserving the original test status.
+          if ! command -v gdb >/dev/null 2>&1; then
+            yum install -y gdb || true
+          fi
+          if command -v gdb >/dev/null 2>&1; then
+            TORCHTRT_EXECUTORCH_REQUIRE_CUDA=1 bazel run \
+              //tests/cpp/executorch:test_shared_scratch_backend \
+              --compilation_mode opt "${bazel_flags[@]}" \
+              --run_under="gdb --batch -ex 'set pagination off' -ex run -ex 'thread apply all bt' --args" || true
+          fi
+        fi
+        exit "${backend_test_status}"

@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=270699c9"></script>
+    <script src="../../../_static/documentation_options.js?v=2b8f3043"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -542,8 +542,8 @@ document.write(`
     <span class="n">REPLACE_INTERLEAVE_STACK_WITH_CAT</span><span class="p">,</span>
     <span class="n">REQUIRE_FULL_COMPILATION</span><span class="p">,</span>
     <span class="n">REUSE_CACHED_ENGINES</span><span class="p">,</span>
-    <span class="n">STORE_REPEATED_CONSTANTS_ONCE</span><span class="p">,</span>
     <span class="n">SPARSE_WEIGHTS</span><span class="p">,</span>
+    <span class="n">STORE_REPEATED_CONSTANTS_ONCE</span><span class="p">,</span>
     <span class="n">STRIP_ENGINE_WEIGHTS</span><span class="p">,</span>
     <span class="n">TARGET_COMPUTE_CAPABILITIES</span><span class="p">,</span>
     <span class="n">TILING_OPTIMIZATION_LEVEL</span><span class="p">,</span>
@@ -606,7 +606,7 @@ document.write(`
 <span class="sd">    Args:</span>
 <span class="sd">        workspace_size (int): Workspace TRT is allowed to use for the module (0 is default)</span>
 <span class="sd">        min_block_size (int): Minimum number of operators per TRT-Engine Block</span>
-<span class="sd">        torch_executed_ops (Collection[Target]): Collection of operations to run in Torch, regardless of converter coverage</span>
+<span class="sd">        torch_executed_ops (Collection[Target]): Collection of operations to run in Torch, regardless of converter coverage. Listed operators are not decomposed first, so each runs whole in PyTorch.</span>
 <span class="sd">        torch_executed_modules (Collection[str]): Collection of modules to run in Torch</span>
 <span class="sd">        pass_through_build_failures (bool): Whether to fail on TRT engine build errors (True) or not (False)</span>
 <span class="sd">        max_aux_streams (Optional[int]): Maximum number of allowed auxiliary TRT streams for each engine</span>
