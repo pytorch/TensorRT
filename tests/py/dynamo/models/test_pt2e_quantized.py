@@ -8,6 +8,7 @@ import pytest
 import torch
 import torch_tensorrt
 from parameterized import parameterized
+from torch.testing._internal.common_cuda import tf32_off
 from torch.testing._internal.common_utils import TestCase, run_tests
 from torch_tensorrt.dynamo.backend import backends
 
@@ -150,11 +151,15 @@ def _pytorch_targets(module: torch.fx.GraphModule) -> set:
 @unittest.skipIf(not torch.cuda.is_available(), "Skip because CUDA is not available")
 class TestPT2EQuantized(TestCase):
     def compile_and_compare(self, model, x, **settings):
-        exported = torch.export.export(model, (x,))
-        compiled = torch_tensorrt.dynamo.compile(
-            exported, inputs=[x], min_block_size=1, disable_tf32=True, **settings
-        )
-        self.assert_close_up_to_one_step(compiled(x), model(x), OUTPUT_SCALE)
+        # Match disable_tf32=True in the eager reference too. cuDNN allows
+        # TF32 by default; its reduced precision can move activations across
+        # quantization bins and amplify differences in the following linear.
+        with tf32_off():
+            exported = torch.export.export(model, (x,))
+            compiled = torch_tensorrt.dynamo.compile(
+                exported, inputs=[x], min_block_size=1, disable_tf32=True, **settings
+            )
+            self.assert_close_up_to_one_step(compiled(x), model(x), OUTPUT_SCALE)
         return compiled
 
     def assert_close_up_to_one_step(self, actual, expected, step, max_moved=None):
