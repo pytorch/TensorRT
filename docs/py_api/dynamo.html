@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=16e4431a"></script>
+    <script src="../_static/documentation_options.js?v=5477b3b0"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -687,7 +687,7 @@ to select device type.</p>
 <li><p><strong>use_complex_decomposition</strong> (<em>bool</em>) – Use PyTorch’s upstream complex decomposition (requires torch&gt;=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.</p></li>
 <li><p><strong>require_full_compilation</strong> (<em>bool</em>) – Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch</p></li>
 <li><p><strong>min_block_size</strong> (<em>python:int</em>) – The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT</p></li>
-<li><p><strong>torch_executed_ops</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>Target</em><em>]</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True</p></li>
+<li><p><strong>torch_executed_ops</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>Target</em><em>]</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True. Listed operators are not decomposed first, so each runs whole in PyTorch.</p></li>
 <li><p><strong>torch_executed_modules</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>str</em><em>]</em><em>]</em>) – Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True</p></li>
 <li><p><strong>pass_through_build_failures</strong> (<em>bool</em>) – Error out if there are issues during compilation (only applicable to torch.compile workflows)</p></li>
 <li><p><strong>max_aux_streams</strong> (<em>Optional</em><em>[</em><em>python:int</em><em>]</em>) – Maximum streams in the engine</p></li>
@@ -793,7 +793,9 @@ Default is empty.</p></li>
 <p>Exports a <code class="docutils literal notranslate"><span class="pre">torch.export.ExportedProgram</span></code> from either a <code class="docutils literal notranslate"><span class="pre">torch.nn.Module</span></code> or torch.fx.GraphModule``. Applies Torch-TensorRT operator decompositions during
 that export so <code class="docutils literal notranslate"><span class="pre">dynamo.compile</span></code> can skip a second AOT retrace when the decomp table matches.
 Ops that <code class="docutils literal notranslate"><span class="pre">compile</span></code>’s pre-export lowering passes need to see under the given settings are
-left undecomposed, and with <code class="docutils literal notranslate"><span class="pre">enable_autocast=True</span></code> the whole graph is.</p>
+left undecomposed, and with <code class="docutils literal notranslate"><span class="pre">enable_autocast=True</span></code> the whole graph is.
+Pass the same <code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code> as to <code class="docutils literal notranslate"><span class="pre">compile</span></code>: <code class="docutils literal notranslate"><span class="pre">trace</span></code> leaves a listed
+operator undecomposed, and <code class="docutils literal notranslate"><span class="pre">compile</span></code> cannot undo a decomposition that <code class="docutils literal notranslate"><span class="pre">trace</span></code> applied.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -929,7 +931,7 @@ to select device type.</p>
 <li><p><strong>use_complex_decomposition</strong> (<em>bool</em>) – Use PyTorch’s upstream complex decomposition (requires torch&gt;=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.</p></li>
 <li><p><strong>require_full_compilation</strong> (<em>bool</em>) – Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch</p></li>
 <li><p><strong>min_block_size</strong> (<em>python:int</em>) – The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT</p></li>
-<li><p><strong>torch_executed_ops</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>Target</em><em>]</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True</p></li>
+<li><p><strong>torch_executed_ops</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>Target</em><em>]</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True. Listed operators are not decomposed first, so each runs whole in PyTorch.</p></li>
 <li><p><strong>torch_executed_modules</strong> (<em>Optional</em><em>[</em><em>Collection</em><em>[</em><em>str</em><em>]</em><em>]</em>) – Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True</p></li>
 <li><p><strong>pass_through_build_failures</strong> (<em>bool</em>) – Error out if there are issues during compilation (only applicable to torch.compile workflows)</p></li>
 <li><p><strong>max_aux_streams</strong> (<em>Optional</em><em>[</em><em>python:int</em><em>]</em>) – Maximum streams in the engine</p></li>
@@ -1051,7 +1053,7 @@ to select device type.</p>
 <li><p><strong>use_complex_decomposition</strong> (<em>bool</em>) – Use PyTorch’s upstream complex decomposition (requires torch&gt;=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.</p></li>
 <li><p><strong>require_full_compilation</strong> (<em>bool</em>) – Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch</p></li>
 <li><p><strong>min_block_size</strong> (<em>python:int</em>) – The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT</p></li>
-<li><p><strong>torch_executed_ops</strong> (<em>Collection</em><em>[</em><em>Target</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True</p></li>
+<li><p><strong>torch_executed_ops</strong> (<em>Collection</em><em>[</em><em>Target</em><em>]</em>) – Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True. Listed operators are not decomposed first, so each runs whole in PyTorch.</p></li>
 <li><p><strong>torch_executed_modules</strong> (<em>Collection</em><em>[</em><em>str</em><em>]</em>) – Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> is True</p></li>
 <li><p><strong>pass_through_build_failures</strong> (<em>bool</em>) – Error out if there are issues during compilation (only applicable to torch.compile workflows)</p></li>
 <li><p><strong>max_aux_stream</strong> (<em>Optional</em><em>[</em><em>python:int</em><em>]</em>) – Maximum streams in the engine</p></li>
@@ -1261,7 +1263,7 @@ and a weights file.</p>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>workspace_size</strong> (<em>python:int</em>) – Workspace TRT is allowed to use for the module (0 is default)</p></li>
 <li><p><strong>min_block_size</strong> (<em>python:int</em>) – Minimum number of operators per TRT-Engine Block</p></li>
-<li><p><strong>torch_executed_ops</strong> (<em>Collection</em><em>[</em><em>Target</em><em>]</em>) – Collection of operations to run in Torch, regardless of converter coverage</p></li>
+<li><p><strong>torch_executed_ops</strong> (<em>Collection</em><em>[</em><em>Target</em><em>]</em>) – Collection of operations to run in Torch, regardless of converter coverage. Listed operators are not decomposed first, so each runs whole in PyTorch.</p></li>
 <li><p><strong>torch_executed_modules</strong> (<em>Collection</em><em>[</em><em>str</em><em>]</em>) – Collection of modules to run in Torch</p></li>
 <li><p><strong>pass_through_build_failures</strong> (<em>bool</em>) – Whether to fail on TRT engine build errors (True) or not (False)</p></li>
 <li><p><strong>max_aux_streams</strong> (<em>Optional</em><em>[</em><em>python:int</em><em>]</em>) – Maximum number of allowed auxiliary TRT streams for each engine</p></li>

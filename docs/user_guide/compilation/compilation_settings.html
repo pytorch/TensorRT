@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=16e4431a"></script>
+    <script src="../../_static/documentation_options.js?v=5477b3b0"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -581,7 +581,8 @@ Use <a class="reference internal" href="../../tutorials/compilation_analysis/dry
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">set()</span></code></p></td>
 <td><p>Force specific <code class="docutils literal notranslate"><span class="pre">torch.ops</span></code> targets to run in PyTorch regardless of converter
-support. Example: <code class="docutils literal notranslate"><span class="pre">{torch.ops.aten.add.Tensor}</span></code> to keep all adds in PyTorch.</p></td>
+support. Example: <code class="docutils literal notranslate"><span class="pre">{torch.ops.aten.add.Tensor}</span></code> to keep all adds in PyTorch.
+Listed operators are not decomposed first, so each runs whole in PyTorch.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>

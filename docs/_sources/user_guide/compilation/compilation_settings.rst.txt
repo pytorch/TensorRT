@@ -44,6 +44,7 @@ Core Parameters
      - ``set()``
      - Force specific ``torch.ops`` targets to run in PyTorch regardless of converter
        support. Example: ``{torch.ops.aten.add.Tensor}`` to keep all adds in PyTorch.
+       Listed operators are not decomposed first, so each runs whole in PyTorch.
    * - ``require_full_compilation``
      - ``False``
      - Raise an error if any node cannot be placed in TensorRT. Useful for CI
