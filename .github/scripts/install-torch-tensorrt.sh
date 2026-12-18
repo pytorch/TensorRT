@@ -57,6 +57,19 @@ python -m pip uninstall -y torch torchvision
 python -m pip install --force-reinstall --pre ${TORCHVISION} --index-url ${INDEX_URL} --extra-index-url https://pypi.org/simple
 python -m pip install --force-reinstall --pre ${TORCH} --index-url ${INDEX_URL} --extra-index-url https://pypi.org/simple
 
+# The cu135 test index has no MSLK >=1.0.0 wheels, which otherwise prevents
+# TorchAO-enabled suites from installing their dependencies before tests run:
+# https://github.com/pytorch/TensorRT/actions/runs/50382379593/job/155447424996
+# Install separately from the selected channel on supported CUDA variants.
+# --no-deps preserves the PyTorch version selected above. Tests requiring MSLK
+# already skip when it is unavailable; other TorchAO coverage can still run.
+# TODO: Once cu135 MSLK wheels are available, remove this block and restore
+# MSLK to the torchao_quantization dependency group in pyproject.toml.
+if [[ ${INSTALL_TORCHAO_QUANTIZATION} == 1 && ${PLATFORM} == linux &&
+    (${CHANNEL} == nightly || ${CU_VERSION} == cu132 || ${CU_VERSION} == cu134) ]]; then
+    python -m pip install --pre --no-deps "mslk>=1.0.0" --index-url "${INDEX_URL}"
+fi
+
 # Prepend the venv's NVIDIA CUDA runtime libs to LD_LIBRARY_PATH.
 SITE_PACKAGES="$(python -c 'import sysconfig; print(sysconfig.get_path("platlib"))')"
 case "${CU_VERSION}" in
