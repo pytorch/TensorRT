@@ -431,6 +431,7 @@ class TestSplitSequenceFirstAttentionHeadsVersions(unittest.TestCase):
             ("tensorrt", "11.4.0.106", True),
             ("tensorrt", "11.5.0", True),
             ("tensorrt_rtx", "1.7.1", True),
+            ("tensorrt_rtx", "1.8.2", True),
         ):
             with (
                 self.subTest(package=package, version=version),
