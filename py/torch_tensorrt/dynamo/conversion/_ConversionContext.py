@@ -4,7 +4,7 @@
 import weakref
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Hashable, NamedTuple, Optional
+from typing import Any, Hashable, NamedTuple, Optional, Sequence, Union
 
 import torch
 import torch.fx
@@ -90,6 +90,11 @@ class ConversionContext:
     # isn't already a user output is added to the network outputs, and for
     # carrying the alias mapping forward into ``TRTInterpreterResult``.
     aliased_outputs: list[AliasedOutput] = field(default_factory=list)
+    # The name, shape in the graph, min shape and max shape of each input. The serialized-engine
+    # API only warns when the Input shapes leave the range of the shape in the graph.
+    input_shape_ranges: list[
+        tuple[str, Sequence[Union[int, torch.SymInt]], Sequence[int], Sequence[int]]
+    ] = field(default_factory=list)
 
     def record_weight(self, name: str, weight: torch.Tensor) -> None:
         """

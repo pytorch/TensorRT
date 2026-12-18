@@ -810,6 +810,17 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
                 f"Unable to access shape spec for input: {target} (got: {current_input})"
             )
 
+        if not current_input.is_shape_tensor:
+            if current_input.shape_mode == Input._ShapeMode.DYNAMIC:
+                assert isinstance(current_input.shape, dict)
+                lows = current_input.shape["min_shape"]
+                highs = current_input.shape["max_shape"]
+            else:
+                lows = highs = current_input.shape
+            val = self._cur_node.meta.get("val") if self._cur_node is not None else None
+            if isinstance(val, torch.Tensor):
+                self.ctx.input_shape_ranges.append((target, val.shape, lows, highs))
+
         trt_input_dtype = current_input.dtype.to(trt.DataType, use_default=True)
         _LOGGER.debug(
             f"Adding input to in-progress INetwork: {binding_name} "
