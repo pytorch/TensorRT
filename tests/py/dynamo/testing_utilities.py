@@ -9,8 +9,13 @@ from typing import Any, List, Optional, Sequence, Set
 import torch
 from torch._dynamo.utils import detect_fake_mode
 from torch._functorch.aot_autograd import aot_export_joint_simple
+from torch_tensorrt._features import ENABLED_FEATURES
+from torch_tensorrt._utils import trt_rtx_targets_turing
 from torch_tensorrt.dynamo import partitioning
 from torch_tensorrt.dynamo._settings import CompilationSettings
+from torch_tensorrt.dynamo.conversion._TRTInterpreter import (
+    set_rtx_compute_capabilities,
+)
 from torch_tensorrt.dynamo.lowering import (
     get_decompositions,
     post_lowering,
@@ -50,6 +55,29 @@ def grouped_mm_kernel_requirements_missing() -> Optional[str]:
         except (ImportError, ValueError):
             continue
     return "cuda-python is not installed"
+
+
+def builder_config_for_current_gpu(builder: Any) -> Any:
+    """Return a builder config for a hand-built plan that runs on the current GPU.
+
+    The TensorRT-RTX default targets do not include Turing (SM 7.5), so a plan built
+    with a default config does not deserialize there. Target the current GPU, as a
+    Torch-TensorRT build does.
+    """
+    config = builder.create_builder_config()
+    if ENABLED_FEATURES.tensorrt_rtx:
+        set_rtx_compute_capabilities(config, None)
+    return config
+
+
+def convertible_gemm_dtype() -> torch.dtype:
+    """Return the dtype for a test GEMM (nn.Linear, matmul) that must convert.
+
+    TensorRT-RTX has no FP32 GEMM on Turing (SM 7.5), so an FP32 GEMM does not convert
+    there: it runs in PyTorch, or an entry point with no partitioner rejects it. A test
+    that is not about FP32 uses FP16 on Turing instead.
+    """
+    return torch.float16 if trt_rtx_targets_turing() else torch.float32
 
 
 def fx_dynamo_testing_backend(

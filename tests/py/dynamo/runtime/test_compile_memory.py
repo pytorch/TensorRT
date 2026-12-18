@@ -19,6 +19,8 @@ from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
 from torch_tensorrt.logging import TRT_LOGGER
 from torch_tensorrt.runtime import RuntimeSettings
 
+from ..testing_utilities import builder_config_for_current_gpu
+
 import tensorrt as trt  # isort: skip  # imported after torch_tensorrt for RTX alias
 
 
@@ -68,7 +70,9 @@ def _build_plan(width: int = 2048, layers: int = 8) -> Tuple[bytes, List[torch.T
         ).get_output(0)
     t.name = "y"
     net.mark_output(t)
-    plan = builder.build_serialized_network(net, builder.create_builder_config())
+    plan = builder.build_serialized_network(
+        net, builder_config_for_current_gpu(builder)
+    )
     return bytes(plan), weights
 
 

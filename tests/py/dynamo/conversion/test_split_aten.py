@@ -10,6 +10,7 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     has_static_shapes_in_args,
 )
 
+from ..testing_utilities import convertible_gemm_dtype
 from .harness import DispatchTestCase
 
 
@@ -253,9 +254,10 @@ class TestSplitConverterNoDim(DispatchTestCase):
                 scale, shift = torch.ops.aten.split_with_sizes.default(mod, [3, 3], -1)
                 return x * scale + shift
 
+        dtype = convertible_gemm_dtype()
         self.run_test(
-            FoldedModulationModule(),
-            [torch.randn(2, 3)],
+            FoldedModulationModule().to(dtype),
+            [torch.randn(2, 3, dtype=dtype)],
             use_dynamo_tracer=True,
         )
 

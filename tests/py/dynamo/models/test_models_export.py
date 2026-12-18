@@ -724,12 +724,12 @@ def test_base_int8_dynamic_shape(ir, dtype):
             assert torch.allclose(output_pyt, outputs_trt, rtol=5e-2, atol=5e-2)
 
 
-# TensorRT-RTX cannot build an INT4 dequantize into a matmul on Turing (SM 7.5).
+# TensorRT-RTX cannot build INT4 for Turing (SM 7.5).
 _skip_int4_on_trt_rtx_turing = unittest.skipIf(
     torchtrt.ENABLED_FEATURES.tensorrt_rtx
     and torch.cuda.is_available()
     and torch.cuda.get_device_capability() == (7, 5),
-    "INT4 dequantize into a matmul is not supported on TensorRT-RTX for Turing (SM 7.5)",
+    "INT4 is not supported on TensorRT-RTX for Turing (SM 7.5)",
 )
 
 
