@@ -57,6 +57,13 @@ python -m pip uninstall -y torch torchvision
 python -m pip install --force-reinstall --pre ${TORCHVISION} --index-url ${INDEX_URL} --extra-index-url https://pypi.org/simple
 python -m pip install --force-reinstall --pre ${TORCH} --index-url ${INDEX_URL} --extra-index-url https://pypi.org/simple
 
+# Install MSLK after torch so it cannot replace the version under test.
+# Release wheels are available for cu132 and cu134, but not cu135.
+if [[ ${INSTALL_TORCHAO_QUANTIZATION} == 1 && ${PLATFORM} == linux &&
+    (${CHANNEL} == nightly || ${CU_VERSION} == cu132 || ${CU_VERSION} == cu134) ]]; then
+    python -m pip install --pre --no-deps "mslk>=1.0.0" --index-url "${INDEX_URL}"
+fi
+
 # Prepend the venv's NVIDIA CUDA runtime libs to LD_LIBRARY_PATH.
 SITE_PACKAGES="$(python -c 'import sysconfig; print(sysconfig.get_path("platlib"))')"
 case "${CU_VERSION}" in
