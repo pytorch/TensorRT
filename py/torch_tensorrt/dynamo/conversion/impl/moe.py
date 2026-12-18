@@ -174,6 +174,12 @@ def grouped_mm_kernel(
     # The kernel is compiled for mat2's group count and K. It would read the wrong
     # number of offsets, or read mat1's rows at the wrong stride.
     groups, k, _ = mat2.shape
+    # offs built or sliced at run time leaves TensorRT with -1 for its length. Another
+    # length fails the reshape at run time, or at build time if a profile gives it.
+    if tuple(offs.shape) == (-1,):
+        offs = impl.shuffle.reshape(
+            ctx, target, source_ir, f"{name}_offs_length_{groups}", offs, (groups,)
+        )
     if tuple(offs.shape) != (groups,):
         raise ValueError(
             f"grouped_mm: offs must have shape ({groups},), one offset per group of "
