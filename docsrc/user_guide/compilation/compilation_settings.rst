@@ -626,7 +626,21 @@ Graph Partitioning
        again, so it needs Triton and cuda-python, as the build does. On GPUs with
        compute capability 9.0 or newer it uses sm_80 instructions, the same code as on
        A100. On any GPU, A100 included, it can be slower than PyTorch's grouped matrix
-       multiply at large row counts, so measure it. Other ops use the dense lowering and
+       multiply at large row counts, so measure it.
+       When the weight is the output of ``tensorrt.dequantize_nvfp4_experts`` or
+       ``tensorrt.dequantize_mxfp8_experts`` (expert weights kept in NVFP4 or MXFP8, see
+       :ref:`quantized_experts`), a second kernel reads the packed weights, so the
+       engine stores them packed rather than as 16-bit weights. It also takes a batched
+       matrix multiply of gathered expert weights, ``torch.bmm(weight[index],
+       x.unsqueeze(-1))`` with a 2-D ``x``. It needs constant packed weights, bfloat16
+       or float16 matrices, static K, N and group count, K a multiple of 64 for NVFP4 or
+       128 for MXFP8, and int32 offsets or an int32 or int64 index; N can be any size above 0.
+       It computes each row with CUDA cores, not tensor cores, so with many rows per
+       expert it can be slower than the 16-bit kernel; measure it. Below compute
+       capability 10.0 it builds code for the GPU itself, and from 10.0 on, Jetson Thor
+       included, sm_80 code. A pair it does not take keeps its dequantize, which is
+       folded into 16-bit weights when the engine is built if the packed weights are
+       constants, and a warning says why. Other ops use the dense lowering and
        ``grouped_mm_dense_max_macs``.
    * - ``grouped_mm_dense_max_macs``
      - ``None``
