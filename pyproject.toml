@@ -135,7 +135,13 @@ modelopt_quantization = [
 
 torchao_quantization = [
     "torchao>=0.17",
-    "mslk>=1.0.0; sys_platform == 'linux'",
+    # Temporarily commented out: the cu135 test index has no MSLK >=1.0.0 wheels,
+    # so this dependency prevents all TorchAO-enabled suites from installing:
+    # https://github.com/pytorch/TensorRT/actions/runs/50382379593/job/155447424996
+    # CI installs MSLK separately for supported channel/CUDA combinations.
+    # TODO: Once cu135 MSLK wheels are available, uncomment this dependency and
+    # remove the separate MSLK installation in install-torch-tensorrt.sh.
+    # "mslk>=1.0.0; sys_platform == 'linux'",
 ]
 
 # Optional runtime deps for the torch_tensorrt.kernels QDP-plugin layer,
