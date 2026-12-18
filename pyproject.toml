@@ -135,8 +135,8 @@ modelopt_quantization = [
 
 torchao_quantization = [
     "torchao>=0.17",
+    "mslk>=1.0.0; sys_platform == 'linux'",
 ]
-# MSLK is installed separately by CI for supported channel/CUDA combinations.
 
 # Optional runtime deps for the torch_tensorrt.kernels QDP-plugin layer,
 # which compiles user-supplied CUDA C++ kernels via NVRTC. The high-level
