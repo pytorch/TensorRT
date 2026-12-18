@@ -33,6 +33,7 @@ _STRING_ARGUMENTS = {
     "padding",
     "padding_side",
     "reduce",
+    "round",  # aten::_to_dtype_rounded selects a floating-point rounding direction.
     "rounding_mode",
     "side",
 }

@@ -4,7 +4,7 @@
 """Print the version of the ExecuTorch runtime companion built beside a torch-tensorrt wheel.
 
 The companion keeps its own base version and takes the wheel's channel suffix and CUDA label,
-so 2.16.0.dev20261019+cu132 pairs with 0.3.0.dev20261019+cu132. A release wheel for PyPI has no
+so 2.17.0.dev20261214+cu132 pairs with 0.4.0.dev20261214+cu132. A release wheel for PyPI has no
 label, and neither does its companion. The build workflows export the result before building
 either wheel, so the companion and the main wheel's requirement on it read the same value.
 
