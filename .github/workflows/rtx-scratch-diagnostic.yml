@@ -1,0 +1,54 @@
+name: RTX Scratch Diagnostic
+
+on:
+  pull_request:
+    types: [synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    if: github.event.pull_request.number == 5164
+    runs-on: mt-l-x86aavx2-11-41-a10g
+    timeout-minutes: 90
+    container:
+      image: pytorch/manylinux2_28-builder:cuda13.4
+      options: --gpus all --shm-size=1g
+    env:
+      PYTHON_VERSION: '3.11'
+      PACKAGE_TYPE: wheel
+      REPOSITORY: pytorch/tensorrt
+      REF: ''
+      CU_VERSION: cu134
+      ARCH: x86_64
+      USE_TRT_RTX: 'true'
+    steps:
+      - name: Clean workspace
+        run: |
+          find "${GITHUB_WORKSPACE}" -mindepth 1 -delete 2>/dev/null || true
+          mkdir -p "${GITHUB_WORKSPACE}"
+      - uses: actions/checkout@v6
+        with:
+          repository: pytorch/test-infra
+          path: test-infra
+      - uses: pytorch/test-infra/.github/actions/setup-ssh@main
+        with:
+          github-secret: ${{ github.token }}
+      - uses: pytorch/test-infra/.github/actions/set-channel@main
+      - uses: pytorch/test-infra/.github/actions/setup-binary-builds@main
+        with:
+          repository: pytorch/tensorrt
+          ref: ''
+          setup-miniconda: true
+          python-version: '3.11'
+          cuda-version: cu134
+          arch: x86_64
+      - uses: pytorch/test-infra/.github/actions/run-script-with-cache@main
+        with:
+          repository: pytorch/tensorrt
+          script: packaging/pre_build_script.sh
+      - uses: pytorch/test-infra/.github/actions/run-script-with-cache@main
+        with:
+          repository: pytorch/tensorrt
+          script: .github/scripts/diagnose-rtx-scratch.sh
