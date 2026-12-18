@@ -22,6 +22,8 @@ from torch_tensorrt.dynamo.runtime._offloaded_engines import (
     offload_engines_to_disk,
 )
 
+from ..testing_utilities import convertible_gemm_dtype
+
 pytestmark = pytest.mark.skipif(
     platform.system() == "Windows",
     reason="compile_and_save raises NotImplementedError on Windows",
@@ -63,8 +65,9 @@ def test_exported_program_loads_the_engines_once_all_are_built(tmp_path, monkeyp
     monkeypatch.setattr(TorchTensorRTModule, "setup_engine", recording_setup)
 
     torch.manual_seed(0)
-    model = _TwoEngines().eval().cuda()
-    x = torch.randn(4, 64, device="cuda")
+    dtype = convertible_gemm_dtype()
+    model = _TwoEngines().eval().cuda().to(dtype)
+    x = torch.randn(4, 64, device="cuda", dtype=dtype)
     path = tmp_path / "model.ep"
     torch_tensorrt.compile_and_save(
         torch.export.export(model, (x,)),
@@ -168,8 +171,14 @@ def test_a_fully_supported_graph_with_require_full_compilation(tmp_path, monkeyp
         return real_save(module, *args, **kwargs)
 
     monkeypatch.setattr(_compile, "save", recording_save)
-    model = torch.nn.Sequential(torch.nn.Linear(64, 64), torch.nn.ReLU()).eval().cuda()
-    x = torch.randn(4, 64, device="cuda")
+    dtype = convertible_gemm_dtype()
+    model = (
+        torch.nn.Sequential(torch.nn.Linear(64, 64), torch.nn.ReLU())
+        .eval()
+        .cuda()
+        .to(dtype)
+    )
+    x = torch.randn(4, 64, device="cuda", dtype=dtype)
     path = tmp_path / "model.ep"
     torch_tensorrt.compile_and_save(
         torch.export.export(model, (x,)),
@@ -196,10 +205,11 @@ def test_engine_files_are_deleted_when_compilation_fails(tmp_path, monkeypatch):
         return real_convert(*args, **kwargs)
 
     monkeypatch.setattr(_compiler, "convert_module", failing_second)
-    x = torch.randn(4, 64, device="cuda")
+    dtype = convertible_gemm_dtype()
+    x = torch.randn(4, 64, device="cuda", dtype=dtype)
     with pytest.raises(RuntimeError, match="build failed"):
         torch_tensorrt.compile_and_save(
-            torch.export.export(_TwoEngines().eval().cuda(), (x,)),
+            torch.export.export(_TwoEngines().eval().cuda().to(dtype), (x,)),
             tmp_path / "model.ep",
             arg_inputs=[x],
             min_block_size=1,
