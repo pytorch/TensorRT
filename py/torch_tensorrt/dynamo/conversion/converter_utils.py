@@ -1436,6 +1436,8 @@ def prepend_ones(
         more 1s prepended to the beginning of `tensor` shape.
     """
     layer = ctx.net.add_shuffle(tensor)
+    # The new shape copies every size, so a 0 in it is an empty dim, not a placeholder.
+    layer.zero_is_placeholder = False
 
     # If there're dynamic dim in tensor's shape, we need to use shape layer to
     # compute the final shape.
