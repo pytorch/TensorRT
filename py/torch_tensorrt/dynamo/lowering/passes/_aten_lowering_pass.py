@@ -223,6 +223,7 @@ def post_lowering(
 
     fake_mode = torch._export.utils._detect_fake_mode_from_gm(gm)
     fake_tensor_updater = FakeTensorUpdater(gm)
+    snapshot_graph = gm.graph
     # Batch DCE/lint/recompile across passes. LazyGraphModule.recompile only marks
     # forward dirty; code generation runs if a caller later executes the module.
     set_defer_graph_cleanup(True)
@@ -234,6 +235,10 @@ def post_lowering(
     # A pass may return a new module; compilation audits the regions it holds.
     attach_region_records(gm, region_records)
     if fake_mode is not None:
+        # A pass may return a new graph. Snapshot it, so the refresh starts from
+        # the nodes with no metadata. Rerunning all its nodes fails on nonzero.
+        if gm.graph is not snapshot_graph:
+            fake_tensor_updater = FakeTensorUpdater(gm)
         fake_tensor_updater.incremental_update(fake_mode)
 
     # A branch shared by several cond nodes is lowered once.
