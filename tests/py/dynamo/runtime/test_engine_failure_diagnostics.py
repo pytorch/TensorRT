@@ -6,6 +6,8 @@ from torch.testing._internal.common_utils import TestCase, run_tests
 from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
 from torch_tensorrt.dynamo.runtime._TRTEngine import TRTEngine
 
+from ..testing_utilities import builder_config_for_current_gpu
+
 INPUT_SHAPE = (8, 16)
 
 
@@ -92,7 +94,7 @@ class TestEngineFailureDiagnostics(TestCase):
         out = network.add_elementwise(a, a, trt.ElementWiseOperation.SUM).get_output(0)
         out.name = "out"
         network.mark_output(out)
-        config = builder.create_builder_config()
+        config = builder_config_for_current_gpu(builder)
         profile = builder.create_optimization_profile()
         for name in ("a", "b"):
             profile.set_shape(name, (1,), (4,), (8,))

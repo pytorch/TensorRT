@@ -12,6 +12,8 @@ import torch
 from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
 
+from ..testing_utilities import builder_config_for_current_gpu
+
 pytestmark = [
     pytest.mark.unit,
     pytest.mark.skipif(
@@ -88,7 +90,9 @@ def profiling_setup(tmp_path):
     output = network.add_activation(tensor, trt.ActivationType.RELU).get_output(0)
     output.name = "output"
     network.mark_output(output)
-    plan = builder.build_serialized_network(network, builder.create_builder_config())
+    plan = builder.build_serialized_network(
+        network, builder_config_for_current_gpu(builder)
+    )
     assert plan is not None
     modules = [
         TorchTensorRTModule(

@@ -22,7 +22,10 @@ from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
 )
 from torch_tensorrt.kernels import _common, _triton
 
-from ..testing_utilities import grouped_mm_kernel_requirements_missing
+from ..testing_utilities import (
+    convertible_gemm_dtype,
+    grouped_mm_kernel_requirements_missing,
+)
 from .harness import DispatchTestCase, skip_if_trt_rtx_turing
 
 
@@ -193,6 +196,29 @@ class TestGroupedMMConverter(DispatchTestCase):
             [x],
             use_dynamo_tracer=True,
         )
+
+    @parameterized.expand(
+        [
+            ("float32_turing", torch.float32, True, False),
+            ("float16_turing", torch.float16, True, True),
+            ("float32_not_turing", torch.float32, False, True),
+        ]
+    )
+    def test_grouped_mm_validator_declines_fp32_on_turing(
+        self, _, dtype, turing, expected
+    ):
+        # The dense lowering is a GEMM, and TensorRT-RTX has no FP32 GEMM on Turing
+        # (SM 7.5), so an FP32 op runs in PyTorch when Turing is a target, also when
+        # the compile must run fully in TensorRT.
+        node = self._grouped_mm_node(
+            dtype=dtype, groups=4, rows=64, k=32, n=32, kernel=False
+        )
+        full = CompilationSettings(require_full_compilation=True)
+        with patch.object(
+            aten_ops_converters, "trt_rtx_targets_turing", return_value=turing
+        ):
+            self.assertEqual(grouped_mm_validator(node), expected)
+            self.assertEqual(grouped_mm_validator(node, full), expected)
 
     @parameterized.expand(
         [
@@ -535,8 +561,8 @@ class TestGroupedMMConverter(DispatchTestCase):
         # on the same graph, as a compile does.
         from torch_tensorrt.dynamo import partitioning
 
-        node = self._grouped_mm_node(kernel=False)
-        node.args[0].meta["val"] = node.args[0].meta["val"].float()
+        # The kernel does not take FP32 matrices, so each run of the validator warns.
+        node = self._grouped_mm_node(dtype=torch.float32, kernel=False)
         gm = torch.fx.GraphModule({}, node.graph)
         with (
             patch.object(DYNAMO_CONVERTERS, "compilation_settings", _KERNEL_ON),
@@ -554,19 +580,23 @@ class TestGroupedMMConverter(DispatchTestCase):
         from torch_tensorrt import Input
         from torch_tensorrt.dynamo import conversion
 
+        # TensorRT-RTX has no FP32 GEMM on Turing. Thus, use FP16 tensors with int64
+        # offsets, so that the conversion still warns.
         node = self._grouped_mm_node(
-            dtype=torch.float32, groups=4, rows=64, k=32, n=32, kernel=False
+            dtype=torch.float16, groups=4, rows=64, k=32, n=32, kernel=False
         )
+        offs = node.args[2]
+        offs.meta["val"] = offs.meta["val"].to(torch.int64)
         gm = torch.fx.GraphModule({}, node.graph)
         inputs = [
-            Input(shape=(64, 32), dtype=torch.float32),
-            Input(shape=(4, 32, 32), dtype=torch.float32),
-            Input(shape=(4,), dtype=torch.int32),
+            Input(shape=(64, 32), dtype=torch.float16),
+            Input(shape=(4, 32, 32), dtype=torch.float16),
+            Input(shape=(4,), dtype=torch.int64),
         ]
         with self.assertLogs(aten_ops_converters.__name__, level="WARNING") as logs:
             for _ in range(2):
                 getattr(conversion, entry)(gm, inputs, _KERNEL_ON)
-        warnings = [line for line in logs.output if "torch.float32" in line]
+        warnings = [line for line in logs.output if "torch.int64" in line]
         self.assertEqual(len(warnings), 2, logs.output)
 
     @parameterized.expand([("compile",), ("torch_compile",)])
@@ -585,8 +615,9 @@ class TestGroupedMMConverter(DispatchTestCase):
 
             return wrapped
 
-        model = nn.Linear(8, 8).eval().cuda()
-        inputs = (torch.randn(2, 8, device="cuda"),)
+        dtype = convertible_gemm_dtype()
+        model = nn.Linear(8, 8).eval().to("cuda", dtype)
+        inputs = (torch.randn(2, 8, device="cuda", dtype=dtype),)
         lowering = _compiler if entry == "compile" else backends
         with (
             patch.object(lowering, "post_lowering", probe(lowering.post_lowering)),
