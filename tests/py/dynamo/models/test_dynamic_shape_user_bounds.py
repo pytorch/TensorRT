@@ -136,6 +136,28 @@ def test_extract_var_range_info_does_not_widen_lower_bound():
 
 
 @pytest.mark.unit
+def test_size_fixed_at_2_keeps_its_range():
+    """A size fixed at 2 by a check is a number in the graph, so the engine must not
+    take 1 to 2 rows for it, which ops such as torch.split cannot handle."""
+
+    class Split(torch.nn.Module):
+        def forward(self, x):
+            torch._check(x.shape[0] == 2)
+            a, b = torch.split(x, 1)
+            return a + b
+
+    x = torch.randn(2, 8, device="cuda")
+    ep = torch.export.export(
+        Split(), (x,), dynamic_shapes=({0: torch.export.Dim.AUTO},)
+    )
+    _, sym_dim = _first_sym_placeholder(ep, sym_dim=0)
+    assert sym_dim is not None
+    assert extract_var_range_info(sym_dim)["min"] == 2
+    compiled = torchtrt.dynamo.compile(ep, arg_inputs=[x], min_block_size=1)
+    torch.testing.assert_close(compiled(x), Split()(x))
+
+
+@pytest.mark.unit
 def test_extract_var_range_info_does_not_override_finite_max():
     """A finite exporter max must win over ``user_symbol_bounds``."""
 

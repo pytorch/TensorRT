@@ -606,8 +606,9 @@ def extract_var_range_info(
     # Unbounded lower shouldn't happen for tensor dims; fall back to 1.
     min_val = min_val_opt if min_val_opt is not None else 1
 
-    # Torchdynamo 0/1 specialization outlier
-    min_val = 1 if min_val == 2 else min_val
+    # Torchdynamo 0/1 specialization outlier. A size fixed at 2, for example by
+    # torch._check(x.shape[0] == 2), has no symbol left and keeps its minimum.
+    min_val = 1 if min_val == 2 and expr.free_symbols else min_val
 
     # Apply user bounds whenever present. ``_build_user_symbol_bounds`` already
     # rejects user ranges that exceed the exporter, so the only cases reaching
