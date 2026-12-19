@@ -32,6 +32,7 @@ from torch_tensorrt.dynamo._DryRunTracker import (
 )
 from torch_tensorrt.dynamo._engine_cache import BaseEngineCache, DiskEngineCache
 from torch_tensorrt.dynamo._exporter import replace_execute_engine_no_op_node
+from torch_tensorrt.dynamo._low_memory import bind_exported_weights
 from torch_tensorrt.dynamo._reporting import (
     build_engine_with_reporting,
     current_collector,
@@ -430,6 +431,7 @@ def cross_compile_for_windows(
     exported_program = pre_export_lowering(exported_program, settings)
     exported_program = maybe_run_decompositions(exported_program, settings)
     exported_program = remove_alias_from_exported_program(exported_program)
+    exported_program = bind_exported_weights(exported_program)
 
     gm = exported_program.module()
     logger.debug("Input graph: " + str(gm.graph))
@@ -907,6 +909,7 @@ def compile(
     captured = exported_program.graph_module
     exported_program = maybe_run_decompositions(exported_program, settings)
     exported_program = remove_alias_from_exported_program(exported_program)
+    exported_program = bind_exported_weights(exported_program)
 
     check_decomposed_regions(captured, exported_program.graph_module)
     from torch_tensorrt.dynamo.region_compilation._validation import (
@@ -2670,6 +2673,7 @@ def convert_exported_program_to_serialized_trt_engine(
     exported_program = pre_export_lowering(exported_program, settings)
     exported_program = maybe_run_decompositions(exported_program, settings)
     exported_program = remove_alias_from_exported_program(exported_program)
+    exported_program = bind_exported_weights(exported_program)
 
     gm = exported_program.module()
     # Move the weights in the state_dict to CPU

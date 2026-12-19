@@ -30,6 +30,8 @@ from typing import (
 )
 
 import torch
+import torch.utils._pytree as pytree
+from torch._subclasses.fake_tensor import FakeTensorMode
 from torch.multiprocessing.reductions import StorageWeakRef
 from torch.nn.modules.module import register_module_parameter_registration_hook
 from torch.utils._python_dispatch import is_traceable_wrapper_subclass
@@ -100,6 +102,31 @@ def _place_parameter_on_meta(
 
 # Installed once so entering and leaving low_memory never mutates PyTorch's global hook dict concurrently.
 register_module_parameter_registration_hook(_place_parameter_on_meta)
+
+# The weight each stand-in that ``low_memory.export`` traced with takes the place of.
+_weights_of_stand_ins: WeakIdKeyDictionary = WeakIdKeyDictionary()
+
+
+def weight_behind(tensor: torch.Tensor) -> torch.Tensor:
+    """The weight a stand-in from ``low_memory.export`` takes the place of, or ``tensor`` itself."""
+    weight: torch.Tensor = _weights_of_stand_ins.get(tensor, tensor)
+    return weight
+
+
+def bind_exported_weights(
+    exported_program: torch.export.ExportedProgram,
+) -> torch.export.ExportedProgram:
+    """Put the weights in place of the stand-ins a program from ``low_memory.export`` holds.
+
+    Call after the program is lowered, which reads only the stand-ins' shapes, dtypes and devices, and before
+    anything reads their values, such as constant folding. The weights stay where they are (mapped weights on the
+    host) while the graph keeps the device it was traced on, as with ``offload_module_to_cpu``.
+    """
+    for name, tensor in exported_program.state_dict.items():
+        weight = _weights_of_stand_ins.get(tensor)
+        if weight is not None:
+            exported_program.state_dict[name] = weight
+    return exported_program
 
 
 def stop_placing_parameters_on_meta() -> None:
@@ -370,6 +397,66 @@ class low_memory:
         self.report = report
         self._mapped_models.append(model)
         return report
+
+    def export(
+        self,
+        module: torch.nn.Module,
+        args: Tuple[Any, ...],
+        kwargs: Optional[Dict[str, Any]] = None,
+        *,
+        device: Union[str, torch.device] = "cuda",
+        **export_kwargs: Any,
+    ) -> torch.export.ExportedProgram:
+        """``torch.export.export(module, args, kwargs)`` traced as the module runs on ``device``, without copying
+        its weights there.
+
+        The module's parameters are replaced, while it is traced, by stand-ins on ``device`` that hold no memory,
+        so code that depends on the device, such as a ``torch.autocast("cuda")`` region, traces as on the GPU while
+        the weights :meth:`map_weights` mapped stay in their file. Its buffers and the inputs are copied to
+        ``device``. ``torch_tensorrt.dynamo.compile`` and ``compile_and_save`` lower the program as traced and then
+        put the weights in place of the stand-ins, before anything reads their values. Other export arguments,
+        such as ``dynamic_shapes`` and ``strict``, go to ``torch.export.export``.
+        """
+        device = torch.device(device)
+        fake_mode = FakeTensorMode(allow_non_fake_inputs=True)
+        saved = [
+            (owner, dict(owner._parameters), dict(owner._buffers))
+            for owner in module.modules()
+        ]
+        stand_ins: Dict[int, torch.nn.Parameter] = {}
+        try:
+            for owner, parameters, buffers in saved:
+                for name, parameter in parameters.items():
+                    if parameter is None:
+                        continue
+                    if id(parameter) not in stand_ins:
+                        with fake_mode:
+                            stand_in = torch.nn.Parameter(
+                                torch.empty(
+                                    parameter.shape,
+                                    dtype=parameter.dtype,
+                                    device=device,
+                                ),
+                                requires_grad=False,
+                            )
+                        stand_ins[id(parameter)] = stand_in
+                        _weights_of_stand_ins[stand_in] = parameter
+                    owner._parameters[name] = stand_ins[id(parameter)]
+                for name, buffer in buffers.items():
+                    if buffer is not None:
+                        owner._buffers[name] = buffer.to(device)
+            traced_args, traced_kwargs = pytree.tree_map_only(
+                torch.Tensor,
+                lambda t: fake_mode.from_tensor(t.to(device)),
+                (tuple(args), dict(kwargs or {})),
+            )
+            return torch.export.export(
+                module, traced_args, traced_kwargs, **export_kwargs
+            )
+        finally:
+            for owner, parameters, buffers in saved:
+                owner._parameters.update(parameters)
+                owner._buffers.update(buffers)
 
     def __exit__(
         self,

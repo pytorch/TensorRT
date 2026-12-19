@@ -620,6 +620,61 @@ def test_compile_a_model_built_inside_the_block_from_disk(tmp_path, source_arg):
     )
 
 
+class _AutocastModel(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.proj = torch.nn.Linear(8, 8)
+        self.out = torch.nn.Linear(8, 8)
+        self.out.weight = self.proj.weight
+
+    def forward(self, x):
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            return self.out(torch.relu(self.proj(x)))
+
+
+@needs_file_deletion
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+def test_export_traces_as_on_the_gpu_and_compiles_with_the_mapped_weights(tmp_path):
+    torch.manual_seed(0)
+    reference = _AutocastModel().eval()
+    path = tmp_path / "model.safetensors"
+    save_file(
+        {k: v for k, v in reference.state_dict().items() if k != "out.weight"},
+        str(path),
+    )
+    x = torch.randn(3, 8)
+    with torch.no_grad():
+        expected = reference.cuda()(x.cuda())
+    with low_memory(stream_weights_from_disk=True) as low_mem:
+        model = _AutocastModel().eval()
+        low_mem.map_weights(
+            model,
+            path,
+            checkpoint_key=lambda key: "proj.weight" if key == "out.weight" else key,
+        )
+        weights = _tensors(model)
+        with torch.no_grad():
+            # On the host the CUDA autocast region does nothing, so the output stays float32.
+            assert torch.export.export(model, (x,)).module()(x).dtype == torch.float32
+            program = low_mem.export(model, (x,))
+        assert _tensors(model) == weights
+        assert all(not t.is_cuda for t in weights)
+        assert model.out.weight is model.proj.weight
+        trt_model = torch_tensorrt.dynamo.compile(
+            program, inputs=[x.cuda()], min_block_size=1, **low_mem.compile_settings
+        )
+    out = trt_model(x.cuda())
+    assert out.dtype == torch.bfloat16
+    torch.testing.assert_close(out, expected, rtol=1e-2, atol=1e-2)
+
+
+def test_bind_exported_weights_leaves_a_program_without_stand_ins():
+    program = torch.export.export(_loaded(), (torch.randn(3, 8),))
+    state_dict = dict(program.state_dict)
+    assert _low_memory.bind_exported_weights(program) is program
+    assert dict(program.state_dict) == state_dict
+
+
 @needs_file_deletion
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_a_model_on_the_gpu_moves_to_the_cpu():
