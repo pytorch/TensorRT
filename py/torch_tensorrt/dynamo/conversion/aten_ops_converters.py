@@ -53,6 +53,7 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 from torch_tensorrt.dynamo.conversion.converter_utils import (
     UINT8_DATA_MOVEMENT_OPS,
     args_bounds_check,
+    cast_trt_tensor,
     enforce_tensor_types,
     extend_attr_to_tuple,
     get_positive_dim,
@@ -5457,21 +5458,41 @@ def aten_ops_addmm_activation(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    bias, use_gelu = args[0], kwargs.get("use_gelu", False)
+    out_dtype = _enums.dtype._from(bias.dtype)
+    bias_is_weight = (
+        ctx.current_node is not None
+        and getattr(ctx.current_node.args[0], "op", None) == "get_attr"
+    )
+    # At beta=1 PyTorch's CUDA op adds the bias and applies GELU in float32 and rounds
+    # once. For a bfloat16 output, a float32 bias keeps the add and the GELU in float32,
+    # though the GEMM still rounds the product to bfloat16 first. At beta=0 nothing is
+    # added and the GELU stays in bfloat16. Only a bias that is a weight is cast: one
+    # from an engine input is broadcast in its own kernel, which float32 makes slower.
+    # Float16 is left alone: TensorRT fuses its GELU into a GEMM that accumulates in
+    # float32, and with the casts it picks one that accumulates in float16.
+    if use_gelu and out_dtype == _enums.dtype.bf16 and bias_is_weight:
+        bias = cast_trt_tensor(
+            ctx, bias, torch.float32, f"{name}_bias_float32", target, SourceIR.ATEN
+        )
     out = impl.addmm.addmm(
         ctx,
         target,
         SourceIR.ATEN,
         f"{name}_addmm",
-        args[0],
+        bias,
         args[1],
         args[2],
         beta=kwargs.get("beta", 1),
         alpha=kwargs.get("alpha", 1),
     )
-    if kwargs.get("use_gelu", False):
+    if use_gelu:
         # PyTorch's CUDA op applies the tanh approximation of GELU at every beta.
-        return impl.activation.gelu(
+        out = impl.activation.gelu(
             ctx, target, SourceIR.ATEN, f"{name}_gelu", out, "tanh"
+        )
+        return cast_trt_tensor(
+            ctx, out, out_dtype, f"{name}_output", target, SourceIR.ATEN
         )
     return impl.activation.relu(ctx, target, SourceIR.ATEN, f"{name}_relu", out)
 
