@@ -11,7 +11,10 @@ from torch.fx._lazy_graph_module import _LazyGraphModule
 from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch_tensorrt._enums import dtype
 from torch_tensorrt._utils import is_tegra_platform
-from torch_tensorrt.dynamo._low_memory import stop_placing_parameters_on_meta
+from torch_tensorrt.dynamo._low_memory import (
+    stop_placing_parameters_on_meta,
+    weight_behind,
+)
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.lowering.passes._FakeTensorUpdater import FakeTensorUpdater
 from torch_tensorrt.dynamo.lowering.passes._undecomposed_graph import (
@@ -359,7 +362,10 @@ def pre_export_lowering(
             "enable_autocast), so they may find nothing to rewrite. Pass the same "
             "settings to dynamo.trace as to compile, or export with torch.export."
         )
-    weights = _get_weights_the_graph_reads(ep)
+    weights = {
+        name: weight_behind(tensor)
+        for name, tensor in _get_weights_the_graph_reads(ep).items()
+    }
     if not settings.dryrun:  # a dry run builds no engine: shapes are enough
         _raise_if_weights_on_meta(weights)
     raise_if_mapped_files_changed(weights.values())
