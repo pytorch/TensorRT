@@ -523,6 +523,36 @@ class TestScaledDotProductAttention(DispatchTestCase):
         self.assertNotEqual(producers[factor.name].type, trt.LayerType.SLICE)
         # This test checks only the network. The other tests in this file check the accuracy.
 
+    @parameterized.expand(["sdpa", "efficient"])
+    def test_query_cast_to_fp32_with_the_default_scale_builds(self, op):
+        # With a cast query, an FP32 key and value and the default scale, TensorRT fails to build the attention
+        # layer. The lowering pass decomposes it, so the model builds and matches PyTorch with a dynamic batch.
+        skip_if_trt_rtx_turing(self, "FP32 scaled dot-product attention")
+
+        class Attention(nn.Module):
+            def forward(self, query, key, value):
+                query = torch.ops.aten._to_copy.default(query, dtype=torch.float32)
+                if op == "efficient":
+                    return (
+                        torch.ops.aten._scaled_dot_product_efficient_attention.default(
+                            query, key, value, None, False
+                        )[0]
+                    )
+                return torch.ops.aten.scaled_dot_product_attention.default(
+                    query, key, value
+                )
+
+        input_specs = [
+            Input(
+                min_shape=(1, 2, 16, 32),
+                opt_shape=(2, 2, 16, 32),
+                max_shape=(4, 2, 16, 32),
+                dtype=dtype,
+            )
+            for dtype in (torch.float16, torch.float32, torch.float32)
+        ]
+        self.run_test_with_dynamic_shape(Attention(), input_specs, rtol=1e-2, atol=1e-2)
+
     @parameterized.expand([("query", 0), ("value", 2)])
     def test_sdpa_constant_input(self, _, index):
         shape = (2, 8, 32, 16)
