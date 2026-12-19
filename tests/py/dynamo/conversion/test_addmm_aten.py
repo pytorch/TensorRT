@@ -141,6 +141,38 @@ class TestAddmmConverter(DispatchTestCase):
         # The engine rounds the product to 16 bits before the bias and the activation.
         self.run_test(AddmmActivation(use_gelu), inputs, rtol=2e-2, atol=2e-2)
 
+    def test_addmm_activation_bfloat16_gelu_rounding(self):
+        skip_if_trt_rtx_turing(self, "bfloat16")
+
+        class Linear(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.weight = nn.Parameter(torch.randn(512, 256) / 512**0.5)
+                self.bias = nn.Parameter(torch.randn(256) * 0.1)
+
+            def forward(self, x):
+                return torch.ops.aten._addmm_activation.default(
+                    self.bias, x, self.weight, use_gelu=True
+                )
+
+        torch.manual_seed(0)
+        model = Linear().bfloat16().cuda()
+        x = torch.randn(256, 512, dtype=torch.bfloat16).cuda()
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, (x,)), arg_inputs=[x], min_block_size=1
+        )
+        self.assertEqual(
+            sum("_run_on_acc" in name for name, _ in compiled.named_children()), 1
+        )
+        reference = nn.functional.gelu(
+            x.float() @ model.weight.float() + model.bias.float(), approximate="tanh"
+        )
+        error = (compiled(x).float() - reference).abs().mean()
+        rounding = (reference.bfloat16().float() - reference).abs().mean()
+        # PyTorch's CUDA op rounds once. With the bias add and GELU in float32 the
+        # engine is about 1.45 roundings away, and about 2.35 with them in bfloat16.
+        self.assertLess(error, 1.8 * rounding)
+
     @parameterized.expand([(True,), (False,)])
     def test_addmm_activation_parameters(self, use_gelu):
         skip_if_trt_rtx_turing(self, "aten._addmm_activation (an FP32 GEMM)")
