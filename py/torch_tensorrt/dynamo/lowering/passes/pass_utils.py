@@ -94,6 +94,27 @@ def clean_up_graph_after_modifications(
     return _run_graph_cleanup(gm)
 
 
+def node_subgraphs(node: torch.fx.Node) -> List[torch.fx.GraphModule]:
+    """The GraphModules a higher order op node takes as arguments, in argument order.
+
+    A subgraph argument is a get_attr of a GraphModule. The ops' schemas can't say which arguments these are:
+    ``gen_schema`` types them as ``Any`` and needs the call's values.
+    """
+    subgraphs: List[torch.fx.GraphModule] = []
+    for arg in node.args:
+        if not isinstance(arg, torch.fx.Node) or arg.op != "get_attr":
+            continue
+        attr: Any = node.graph.owning_module
+        try:
+            for atom in str(arg.target).split("."):
+                attr = getattr(attr, atom)
+        except AttributeError:
+            continue
+        if isinstance(attr, torch.fx.GraphModule):
+            subgraphs.append(attr)
+    return subgraphs
+
+
 def iter_control_flow_subgraphs(
     gm: torch.fx.GraphModule,
 ) -> List[torch.fx.GraphModule]:
@@ -103,32 +124,19 @@ def iter_control_flow_subgraphs(
     post_lowering) will visit them when processing each returned module.
     """
     higher_order = getattr(torch.ops, "higher_order", None)
-    # The positions of each op's subgraph arguments.
-    subgraph_args = {
-        op: positions
-        for op, positions in (
-            (getattr(higher_order, "cond", None), slice(1, 3)),
-            (getattr(higher_order, "scan", None), slice(0, 1)),
-            (getattr(higher_order, "while_loop", None), slice(0, 2)),
+    ops = {
+        op
+        for op in (
+            getattr(higher_order, name, None) for name in ("cond", "scan", "while_loop")
         )
         if op is not None
     }
-    subgraphs: List[torch.fx.GraphModule] = []
-    for node in gm.graph.nodes:
-        if node.op != "call_function" or node.target not in subgraph_args:
-            continue
-        for arg in node.args[subgraph_args[node.target]]:
-            if not isinstance(arg, torch.fx.Node) or arg.op != "get_attr":
-                continue
-            attr: Any = gm
-            try:
-                for atom in str(arg.target).split("."):
-                    attr = getattr(attr, atom)
-            except AttributeError:
-                continue
-            if isinstance(attr, torch.fx.GraphModule):
-                subgraphs.append(attr)
-    return subgraphs
+    return [
+        subgraph
+        for node in gm.graph.nodes
+        if node.op == "call_function" and node.target in ops
+        for subgraph in node_subgraphs(node)
+    ]
 
 
 def get_tensor_placeholders(

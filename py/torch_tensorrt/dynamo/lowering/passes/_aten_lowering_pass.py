@@ -21,6 +21,7 @@ from torch_tensorrt.dynamo.lowering.passes.pass_utils import (
     flush_deferred_graph_cleanup,
     iter_control_flow_subgraphs,
     keep_copy,
+    node_subgraphs,
     set_defer_graph_cleanup,
     trace_intermediate_node_outputs,
 )
@@ -400,19 +401,11 @@ def _lift_loop_constants(ep: torch.export.ExportedProgram) -> None:
     run_decompositions can't functionalize tensor constants in loop subgraphs.
     A while loop's condition and body must both accept the same input list.
     """
-    subgraph_count = {
-        torch.ops.higher_order.scan: 1,
-        torch.ops.higher_order.while_loop: 2,
-    }
+    loops = (torch.ops.higher_order.scan, torch.ops.higher_order.while_loop)
     gm = ep.graph_module
     specs = ep.graph_signature.input_specs
-    for node in [n for n in gm.graph.nodes if n.target in subgraph_count]:
-        bodies = []
-        for arg in node.args[: subgraph_count[node.target]]:
-            assert isinstance(arg, torch.fx.Node) and arg.op == "get_attr"
-            body = gm.get_submodule(str(arg.target))
-            assert isinstance(body, torch.fx.GraphModule)
-            bodies.append(body)
+    for node in [n for n in gm.graph.nodes if n.target in loops]:
+        bodies = node_subgraphs(node)
         constants = [
             (i, n)
             for i, body in enumerate(bodies)
