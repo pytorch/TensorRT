@@ -24,7 +24,7 @@ def remove_input_alias_fixing_clones(
     pass and reproduces the condition below to predict whether a mutated buffer's
     write will reach the converter reading a direct network input. Loosening the
     condition -- or deleting the pass, as the TODO above invites -- invalidates that
-    prediction, and a mis-prediction is not a lost optimization: the write is filed
+    prediction, and an incorrect prediction can break buffer write-back: the write is filed
     copy-back, its value re-attached as a graph output, the engine aliases the buffer
     anyway, and the compiled module raises on every call. Keep the two in step, or
     update the classifier in the same change. ``compile()`` cross-checks the
@@ -41,6 +41,8 @@ def remove_input_alias_fixing_clones(
             node.op == "placeholder"
             and len(node.users) == 1
             and list(node.users)[0].target == torch.ops.aten.clone.default
+            and list(node.users)[0].kwargs.get("memory_format")
+            is not torch.contiguous_format
         ):
             modified_graph = True
 

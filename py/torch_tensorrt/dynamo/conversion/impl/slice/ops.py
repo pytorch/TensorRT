@@ -850,6 +850,49 @@ def has_storage_of_its_own(node: Any) -> bool:
     return not viewed or (isinstance(value, torch.Tensor) and value.numel() == 1)
 
 
+def as_strided_gather_indices(
+    input_shape: Sequence[int],
+    size: Sequence[int],
+    stride: Sequence[int],
+    storage_offset: int,
+    input_stride: Optional[Sequence[int]] = None,
+    input_offset: int = 0,
+) -> Optional[np.ndarray]:
+    """Map storage offsets to logical flat indices, or reject inaccessible storage."""
+
+    def offsets(
+        shape: Sequence[int], strides: Sequence[int], offset: int
+    ) -> np.ndarray:
+        positions = np.full(tuple(shape), offset, dtype=np.int64)
+        for axis, (extent, step) in enumerate(zip(shape, strides)):
+            broadcast_shape = [1] * len(shape)
+            broadcast_shape[axis] = extent
+            positions += (
+                np.arange(extent, dtype=np.int64).reshape(broadcast_shape) * step
+            )
+        return positions.ravel()
+
+    indices = offsets(size, stride, storage_offset)
+    if not indices.size:
+        return indices.astype(np.int32)
+    if input_stride is None:
+        if indices.min() < 0 or indices.max() >= math.prod(input_shape):
+            return None
+        return indices.astype(np.int32)
+
+    positions = offsets(input_shape, input_stride, input_offset)
+    if not positions.size:
+        return None
+    order = positions.argsort()
+    sorted_positions = positions[order]
+    locations = sorted_positions.searchsorted(indices)
+    if (locations == positions.size).any() or not np.array_equal(
+        sorted_positions[locations], indices
+    ):
+        return None
+    return order[locations].astype(np.int32)
+
+
 def as_strided(
     ctx: ConversionContext,
     target: Target,
@@ -859,6 +902,8 @@ def as_strided(
     size: Sequence[int],
     stride: Sequence[int],
     storage_offset: Optional[int],
+    input_stride: Optional[Sequence[int]] = None,
+    input_offset: int = 0,
 ) -> TRTTensor:
     if len(input.shape) == 0:
         if ctx.current_node is None or not has_storage_of_its_own(
@@ -871,32 +916,18 @@ def as_strided(
         input = impl.shuffle.reshape(ctx, target, source_ir, f"{name}_1d", input, (1,))
     # Ensure storage_offset is an integer before passing to nested
     if storage_offset is None:
-        storage_offset = 0
+        storage_offset = input_offset
 
     flatten_shape = flatten_dims(input, 0, -1)
     flatten_output = impl.shuffle.reshape(
         ctx, target, source_ir, f"{name}_reshape_flatten_output", input, flatten_shape
     )
 
-    indices = []
-
-    # Recursive function to compute indices for as_strided operation
-    def nested(
-        rank: int, size: Sequence[int], stride: Sequence[int], current: int, dim: int
-    ) -> None:
-        if (
-            dim == rank
-        ):  # If the current dimension equals the rank, append the computed index
-            indices.append(current)
-            return
-        for i in range(size[dim]):  # Recursively compute indices across dimensions
-            nested(
-                rank, size, stride, current + stride[dim] * i, dim + 1
-            )  # Calculate the index for the current dimension and recursively explore further dimensions
-
-    nested(len(size), size, stride, storage_offset, 0)
-
-    indices = np.array(indices, dtype=np.int32)
+    indices = as_strided_gather_indices(
+        tuple(input.shape), size, stride, storage_offset, input_stride, input_offset
+    )
+    if indices is None:
+        raise RuntimeError(f"{name}: as_strided reads memory outside its input")
 
     indices_tensor = get_trt_tensor(ctx, indices, f"{name}_indices")
 
