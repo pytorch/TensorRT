@@ -33,6 +33,13 @@ def apply_remove_num_users_is_0_nodes(gm: torch.fx.GraphModule) -> bool:
             # the model returns None. Other unused writes (e.g. to buffers
             # baked into a standalone engine) retain the existing removal.
             and not _is_matching_writeback(node)
+            # The write-back of an in-place update of a user input (e.g. a cache).
+            # Keep functionalized plugin write-backs too: the write-back can
+            # be the only consumer that keeps a chain of mutations live.
+            and not (
+                node.target == torch.ops.aten.copy_.default
+                and node.args[0].op == "placeholder"
+            )
         ):
             gm.graph.erase_node(node)
             erased += 1
