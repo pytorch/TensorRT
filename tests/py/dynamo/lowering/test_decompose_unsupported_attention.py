@@ -1,3 +1,4 @@
+import contextlib
 import platform
 import unittest
 from types import SimpleNamespace
@@ -20,8 +21,130 @@ from torch_tensorrt.dynamo.lowering.passes.decompose_unsupported_attention impor
 from ..quantization_utils import quantization_available
 from ..testing_utilities import lower_graph_testing
 
+# TensorRT's attention layer and bfloat16 need SM 8.0; before it attention is decomposed.
+BEFORE_SM80 = torch.cuda.is_available() and torch.cuda.get_device_capability() < (8, 0)
+needs_sm80 = unittest.skipIf(
+    BEFORE_SM80, "needs SM 8.0 for TensorRT's attention layer and bfloat16"
+)
+
+
+@contextlib.contextmanager
+def _targeting(capability):
+    """Compile for a GPU of this compute capability with standard TensorRT."""
+    with (
+        mock.patch(
+            "torch_tensorrt._features.ENABLED_FEATURES",
+            ENABLED_FEATURES._replace(tensorrt_rtx=False),
+        ),
+        mock.patch("torch.cuda.get_device_capability", return_value=capability),
+        mock.patch("torch.cuda.is_available", return_value=True),
+    ):
+        yield
+
 
 class TestDecomposeUnsupportedAttention(TestCase):
+    def test_attention_before_ampere_is_decomposed(self):
+        # TensorRT's attention layer does not build before SM 8.0, so on a T4 or a V100
+        # the attention must reach TensorRT as matmul and softmax.
+        class SDPA(nn.Module):
+            def forward(self, q, k, v):
+                return torch.ops.aten.scaled_dot_product_attention.default(q, k, v)
+
+        inputs = tuple(torch.randn(1, 2, 4, 8) for _ in range(3))
+        for capability, decomposed in (((7, 0), True), ((7, 5), True), ((8, 0), False)):
+            with self.subTest(capability=capability), _targeting(capability):
+                gm = torch.export.export(SDPA(), inputs).module()
+                settings = CompilationSettings(decompose_attention=False)
+                sdpa = next(
+                    n
+                    for n in gm.graph.nodes
+                    if n.target == torch.ops.aten.scaled_dot_product_attention.default
+                )
+                self.assertEqual(
+                    scaled_dot_product_attention_validator(sdpa, settings),
+                    not decomposed,
+                )
+
+                gm = decompose_unsupported_attention(gm, settings)
+
+                remaining = [
+                    n
+                    for n in gm.graph.nodes
+                    if n.target == torch.ops.aten.scaled_dot_product_attention.default
+                ]
+                self.assertEqual(not remaining, decomposed)
+                torch.testing.assert_close(gm(*inputs), SDPA()(*inputs))
+
+    def test_efficient_attention_with_dropout_stays_for_pytorch_before_ampere(self):
+        # The decomposition applies no dropout, so an efficient attention with dropout stays in PyTorch.
+        class Efficient(nn.Module):
+            def __init__(self, dropout):
+                super().__init__()
+                self.dropout = dropout
+
+            def forward(self, q, k, v):
+                return torch.ops.aten._scaled_dot_product_efficient_attention.default(
+                    q, k, v, None, True, self.dropout
+                )[0]
+
+        inputs = tuple(torch.randn(1, 2, 4, 8) for _ in range(3))
+        settings = CompilationSettings(decompose_attention=False)
+        for dropout, decomposed in ((0.0, True), (0.1, False)):
+            with self.subTest(dropout=dropout), _targeting((7, 5)):
+                gm = torch.export.export(Efficient(dropout), inputs).module()
+                gm = decompose_unsupported_attention(gm, settings)
+                attention = [n for n in gm.graph.nodes if "attention" in str(n.target)]
+                self.assertEqual(not attention, decomposed)
+
+    def test_fully_masked_16_bit_query_gives_zeros_before_ampere(self):
+        # PyTorch gives zeros for a query that the mask hides all keys from. Before SM 8.0 the 16-bit attention
+        # is decomposed, and the decomposition may run in PyTorch, where a plain 16-bit softmax gives NaN.
+        class Attention(nn.Module):
+            def __init__(self, op):
+                super().__init__()
+                self.op = op
+
+            def forward(self, q, k, v, mask):
+                if self.op == "efficient":
+                    return (
+                        torch.ops.aten._scaled_dot_product_efficient_attention.default(
+                            q, k, v, mask, False
+                        )[0]
+                    )
+                return torch.ops.aten.scaled_dot_product_attention.default(
+                    q, k, v, mask
+                )
+
+        settings = CompilationSettings(decompose_attention=False)
+        for op, mask_dtype in (
+            ("sdpa", torch.bool),
+            ("sdpa", torch.float16),
+            ("efficient", torch.float16),
+        ):
+            with self.subTest(op=op, mask=mask_dtype), _targeting((7, 5)):
+                torch.manual_seed(0)
+                inputs = [
+                    torch.randn(1, 2, 4, 8, dtype=torch.float16) for _ in range(3)
+                ]
+                visible = torch.ones(1, 2, 4, 4, dtype=torch.bool)
+                visible[0, :, 1] = False
+                if mask_dtype != torch.bool:
+                    visible = torch.zeros(visible.shape, dtype=mask_dtype).masked_fill(
+                        ~visible, float("-inf")
+                    )
+                inputs.append(visible)
+                gm = torch.export.export(Attention(op), tuple(inputs)).module()
+                gm = decompose_unsupported_attention(gm, settings)
+
+                self.assertFalse(
+                    [n for n in gm.graph.nodes if "attention" in str(n.target)]
+                )
+                q, k, v, mask = inputs
+                expected = torch.nn.functional.scaled_dot_product_attention(
+                    q, k, v, attn_mask=mask
+                )
+                torch.testing.assert_close(gm(*inputs), expected, rtol=1e-2, atol=1e-2)
+
     def test_turing_fp32_attention_left_intact_for_pytorch_fallback(self):
         class SDPA(nn.Module):
             def forward(self, q, k, v):
@@ -90,6 +213,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
         targets = {n.target for n in gm.graph.nodes if n.op == "call_function"}
         self.assertNotIn(torch.ops.aten.scaled_dot_product_attention.default, targets)
 
+    @needs_sm80
     def test_equal_kv_shapes_left_intact(self):
         class MHA(nn.Module):
             def forward(self, q, k, v):
@@ -104,6 +228,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
         targets = {n.target for n in gm.graph.nodes if n.op == "call_function"}
         self.assertIn(torch.ops.aten.scaled_dot_product_attention.default, targets)
 
+    @needs_sm80
     def test_attention_with_a_constant_key_is_left_for_pytorch(self):
         # TensorRT's attention layer gets a constant key wrong in FP16 and BF16. FP32 matches an
         # input key, and a key that takes its batch from an input keeps the layer as before.
@@ -378,6 +503,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
             with self.subTest(str(node.target)):
                 self.assertTrue(validator(node))
 
+    @needs_sm80
     def test_attention_on_inputs_cast_to_fp32_is_decomposed_where_tensorrt_fails(self):
         # TensorRT folds the casts into its attention layer and builds only when the whole layer can run in
         # one 16-bit type: all inputs folded (the query only with a given scale), no float mask, result cast back.
@@ -481,6 +607,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
                 torch.testing.assert_close(gm(*inputs), expected)
 
     @unittest.skipIf(not torch.cuda.is_available(), "builds a TensorRT engine")
+    @needs_sm80
     def test_attention_on_inputs_cast_to_fp32_builds(self):
         import torch_tensorrt
 
@@ -567,6 +694,8 @@ class TestDecomposeUnsupportedAttention(TestCase):
                 fully_masked=fully_masked,
                 upcast=upcast,
             ):
+                if dtype == torch.bfloat16 and BEFORE_SM80:
+                    self.skipTest("bfloat16 needs SM 8.0")
                 torch.manual_seed(0)
                 inputs = [
                     torch.randn(2, 4, 16, 32, device="cuda", dtype=dtype)
@@ -733,6 +862,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
                     trt_model(*inputs), model(*inputs), rtol=1e-2, atol=1e-2
                 )
 
+    @needs_sm80
     def test_attentions_sharing_a_bf16_query_are_decomposed(self):
         # Wan2.1's image-to-video cross-attention reads one query against text and image keys.
         class TwoAttentions(nn.Module):
@@ -761,6 +891,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
                         gm(*inputs), TwoAttentions()(*inputs), rtol=1e-2, atol=1e-2
                     )
 
+    @needs_sm80
     def test_attentions_reading_one_tensor_in_different_dtypes_are_kept(self):
         # Only one of the two queries is bfloat16, so they cannot become one tensor in TensorRT.
         class TwoDtypes(nn.Module):
@@ -822,6 +953,7 @@ class TestDecomposeUnsupportedAttention(TestCase):
                 )
 
     @unittest.skipIf(not torch.cuda.is_available(), "builds a TensorRT engine")
+    @needs_sm80
     def test_attentions_sharing_a_query_build(self):
         # TensorRT crashed or failed building these before the attentions were decomposed.
         import torch_tensorrt
