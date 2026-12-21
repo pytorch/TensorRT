@@ -82,8 +82,8 @@ Native build on Windows ARM64
       python -m pip install --upgrade pip
       python -m pip install numpy packaging pyyaml setuptools==77.0.3 wheel fmt build
 
-      # Install the Windows ARM64 PyTorch 2.16 nightly.
-      python -m pip install --pre "torch>=2.16.0.dev,<2.17.0" --index-url https://pypi.nvidia.com/nvtorch_oot_nightly/torch/
+      # Install the Windows ARM64 PyTorch 2.17 nightly.
+      python -m pip install --pre "torch>=2.17.0.dev,<2.18.0" --index-url https://pypi.nvidia.com/nvtorch_oot_nightly/torch/
 
       # build the native windows on arm TensorRT-RTX wheel
       python setup.py bdist_wheel --use-rtx
