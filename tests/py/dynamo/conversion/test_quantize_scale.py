@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import unittest
+from typing import Any
 from unittest import mock
 
 import numpy as np
@@ -16,6 +17,15 @@ from torch_tensorrt.dynamo.conversion import aten_ops_converters, impl
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 
 from .harness import skip_if_trt_rtx_turing
+
+
+# TensorRT-RTX cannot build INT4 for Turing, so there the validators send the INT4 to
+# PyTorch before their other checks. To test the other checks on every GPU, also on
+# Turing, patch trt_rtx_targets_turing to False.
+def _patch_trt_rtx_targets_turing(turing: bool) -> Any:
+    return mock.patch.object(
+        aten_ops_converters, "trt_rtx_targets_turing", return_value=turing
+    )
 
 
 @unittest.skipIf(not torch.cuda.is_available(), "Skip because CUDA is not available")
@@ -252,7 +262,7 @@ class TestQuantizeScale(TestCase):
         # The INT4 constant takes the reshape's shape, keeps the block rows, or, for a
         # per-channel amax, keeps the weight's shape with one block per row. A
         # refittable engine dequantizes in float32.
-        skip_if_trt_rtx_turing(self, "INT4 dequantize into a matmul")
+        skip_if_trt_rtx_turing(self, "INT4")
         weight = torch.randn(512, 256, dtype=torch.bfloat16)
         blocks = weight.reshape(1024, 128)
         x = torch.randn(4, 256, dtype=torch.bfloat16)
@@ -331,7 +341,8 @@ class TestQuantizeScale(TestCase):
             torch.ops.aten.mul.Tensor,
             (graph.placeholder("w"), graph.placeholder("amax"), 4, 0),
         )
-        self.assertFalse(aten_ops_converters.quantize_op_validator(node))
+        with _patch_trt_rtx_targets_turing(False):
+            self.assertFalse(aten_ops_converters.quantize_op_validator(node))
 
     def test_quantize_the_converter_cannot_build_runs_in_pytorch(self):
         # The converter builds only INT8, FP8 and INT4, and reads these arguments by
@@ -347,7 +358,7 @@ class TestQuantizeScale(TestCase):
 
     def test_int4_quantize_unsigned_or_on_tensorrt_rtx_for_turing_runs_in_pytorch(self):
         module = torch.nn.Module()
-        module.register_buffer("weight", torch.randn(4, 128))
+        module.register_buffer("weight", torch.randn(4, 128, dtype=torch.bfloat16))
         graph = torch.fx.Graph()
         node = graph.call_function(
             torch.ops.aten.mul.Tensor, (graph.get_attr("weight"), torch.ones(4), 4, 0)
@@ -355,9 +366,7 @@ class TestQuantizeScale(TestCase):
         graph.output(node)
         torch.fx.GraphModule(module, graph)
         for turing in (False, True):
-            with mock.patch.object(
-                aten_ops_converters, "trt_rtx_targets_turing", return_value=turing
-            ):
+            with _patch_trt_rtx_targets_turing(turing):
                 self.assertEqual(
                     aten_ops_converters.quantize_op_validator(node), not turing
                 )
@@ -365,7 +374,52 @@ class TestQuantizeScale(TestCase):
         args = node.args
         for unsigned_args, kwargs in (((True,), {}), ((), {"unsigned": True})):
             node.args, node.kwargs = args + unsigned_args, kwargs
-            self.assertFalse(aten_ops_converters.quantize_op_validator(node))
+            with _patch_trt_rtx_targets_turing(False):
+                self.assertFalse(aten_ops_converters.quantize_op_validator(node))
+
+    def test_int4_quantize_into_float32_on_tensorrt_rtx_runs_in_pytorch(self):
+        # TensorRT-RTX fuses a float32 INT4 dequantize with more than one block in a
+        # row into the matmul, and then cannot create the execution context. The INT4
+        # constant has more than one block in a row only in the matmul weight's layout.
+        def supported(dtype, layout, tensorrt_rtx):
+            module = torch.nn.Module()
+            module.register_buffer("weight", torch.randn(4, 128, dtype=dtype))
+            graph = torch.fx.Graph()
+            node = graph.call_function(
+                torch.ops.aten.mul.Tensor,
+                (graph.get_attr("weight"), torch.ones(4), 4, 0),
+            )
+            output = node
+            if layout == "matmul_weight":
+                output = graph.call_function(
+                    torch.ops.aten.reshape.default, (node, [2, 256])
+                )
+                output.meta["val"] = torch.empty(2, 256, dtype=dtype)
+            graph.output(output)
+            torch.fx.GraphModule(module, graph)
+            features = impl.quantize.ENABLED_FEATURES._replace(
+                tensorrt_rtx=tensorrt_rtx
+            )
+            with (
+                mock.patch.object(impl.quantize, "ENABLED_FEATURES", features),
+                _patch_trt_rtx_targets_turing(False),
+            ):
+                return aten_ops_converters.quantize_op_validator(node)
+
+        for dtype in (torch.float32, torch.bfloat16):
+            for layout in ("matmul_weight", "block_rows"):
+                for tensorrt_rtx in (False, True):
+                    with self.subTest(
+                        dtype=dtype, layout=layout, tensorrt_rtx=tensorrt_rtx
+                    ):
+                        self.assertEqual(
+                            supported(dtype, layout, tensorrt_rtx),
+                            not (
+                                tensorrt_rtx
+                                and dtype == torch.float32
+                                and layout == "matmul_weight"
+                            ),
+                        )
 
     def test_fp8_run_time_amax_with_float64_default_dtype(self):
         # TensorRT has no float64, so the constants must not follow the default dtype.
@@ -396,10 +450,10 @@ class TestQuantizeScale(TestCase):
             if zero_point is not None:
                 module.register_buffer("zero_point", torch.full((64, 16), zero_point))
                 args += (graph.get_attr("zero_point"),)
-            kwargs = {}
+            kwargs = {"output_dtype": torch.bfloat16}
             if keywords:
                 # The converter reads these by position.
-                kwargs = dict(zip(("input", "block_size", "scale"), args))
+                kwargs.update(zip(("input", "block_size", "scale"), args))
                 args = ()
             node = graph.call_function(torch.ops.aten.mul.Tensor, args, kwargs)
             graph.output(node)
@@ -408,23 +462,91 @@ class TestQuantizeScale(TestCase):
             with FakeTensorMode(allow_non_fake_inputs=True):
                 return aten_ops_converters.torchao_dequantize_affine_validator(node)
 
-        for values in (range(-32, 32), [8], [-9]):
-            self.assertFalse(supported(*values))
-        self.assertTrue(supported(-8, 7))
-        self.assertFalse(supported(-8, 7, keywords=True))
-        # TensorRT rejects a nonzero zero-point; a zero one still converts.
-        self.assertFalse(supported(-8, 7, zero_point=1))
-        self.assertTrue(supported(-8, 7, zero_point=0))
-        # Per-row int8 weights are not packed into INT4.
-        self.assertTrue(supported(-128, 127, block_size=(1, 256)))
-        # Their dequantize ignores the zero-point.
-        self.assertFalse(supported(-128, 127, block_size=(1, 256), zero_point=3))
-        # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing.
-        with mock.patch.object(
-            aten_ops_converters, "trt_rtx_targets_turing", return_value=True
-        ):
+        with _patch_trt_rtx_targets_turing(False):
+            for values in (range(-32, 32), [8], [-9]):
+                self.assertFalse(supported(*values))
+            self.assertTrue(supported(-8, 7))
+            self.assertFalse(supported(-8, 7, keywords=True))
+            # TensorRT rejects a nonzero zero-point; a zero one still converts.
+            self.assertFalse(supported(-8, 7, zero_point=1))
+            self.assertTrue(supported(-8, 7, zero_point=0))
+            # Per-row int8 weights are not packed into INT4.
+            self.assertTrue(supported(-128, 127, block_size=(1, 256)))
+            # Their dequantize ignores the zero-point.
+            self.assertFalse(supported(-128, 127, block_size=(1, 256), zero_point=3))
+        with _patch_trt_rtx_targets_turing(True):
             self.assertFalse(supported(-8, 7))
             self.assertTrue(supported(-128, 127, block_size=(1, 256)))
+
+    def test_int4_dequantize_into_float32_on_tensorrt_rtx_runs_in_pytorch(self):
+        # TensorRT-RTX fuses an INT4 dequantize with a constant scale and a float32
+        # output into the matmul, and then cannot create the execution context. It does
+        # not fuse a dequantize with a run-time scale. A scale that the graph computes
+        # from constants only is a constant in TensorRT.
+        def supported(scale, output_dtype, tensorrt_rtx, positional=False):
+            module = torch.nn.Module()
+            module.register_buffer("qdata", torch.zeros(64, 256, dtype=torch.int8))
+            module.register_buffer("scale", torch.ones(64, 2))
+            graph = torch.fx.Graph()
+            if scale.endswith("run_time"):
+                scale_arg = graph.placeholder("scale")
+            else:
+                scale_arg = graph.get_attr("scale")
+            if scale.startswith("computed"):
+                scale_arg = graph.call_function(
+                    torch.ops.aten.clone.default, (scale_arg,)
+                )
+            args = (graph.get_attr("qdata"), [1, 128], scale_arg)
+            kwargs = {}
+            if positional:
+                args += (None, torch.int8, -8, 7, output_dtype)
+            elif output_dtype is not None:
+                kwargs["output_dtype"] = output_dtype
+            node = graph.call_function(torch.ops.aten.mul.Tensor, args, kwargs)
+            graph.output(node)
+            torch.fx.GraphModule(module, graph)
+            features = impl.quantize.ENABLED_FEATURES._replace(
+                tensorrt_rtx=tensorrt_rtx
+            )
+            with (
+                mock.patch.object(impl.quantize, "ENABLED_FEATURES", features),
+                _patch_trt_rtx_targets_turing(False),
+                FakeTensorMode(allow_non_fake_inputs=True),
+            ):
+                return aten_ops_converters.torchao_dequantize_affine_validator(node)
+
+        # None is the schema default, float32. TensorRT has no float64.
+        for output_dtype in (
+            None,
+            torch.float32,
+            torch.float64,
+            torch.bfloat16,
+            torch.float16,
+        ):
+            float32 = output_dtype in (None, torch.float32, torch.float64)
+            for scale in (
+                "constant",
+                "computed_constant",
+                "run_time",
+                "computed_run_time",
+            ):
+                for tensorrt_rtx in (False, True):
+                    with self.subTest(
+                        output_dtype=output_dtype,
+                        scale=scale,
+                        tensorrt_rtx=tensorrt_rtx,
+                    ):
+                        self.assertEqual(
+                            supported(scale, output_dtype, tensorrt_rtx),
+                            not (
+                                tensorrt_rtx
+                                and float32
+                                and not scale.endswith("run_time")
+                            ),
+                        )
+        # The converter also reads output_dtype by position.
+        self.assertFalse(supported("constant", torch.float32, True, positional=True))
+        self.assertTrue(supported("constant", torch.bfloat16, True, positional=True))
 
     def _int4_matmul(
         self,
@@ -440,7 +562,15 @@ class TestQuantizeScale(TestCase):
 
         With refit_qdata, the engine is refit with those weights before it runs.
         """
-        skip_if_trt_rtx_turing(self, "INT4 dequantize into a matmul")
+        skip_if_trt_rtx_turing(self, "INT4")
+        # The validators send this dequantize to PyTorch on TensorRT-RTX.
+        if impl.quantize.tensorrt_rtx_cannot_run_int4_dequantize(
+            dtype, constant_scale=not runtime_scale
+        ):
+            self.skipTest(
+                "TensorRT-RTX cannot run an INT4 dequantize with a constant scale "
+                "into float32"
+            )
         builder = trt.Builder(trt.Logger(trt.Logger.ERROR))
         network = builder.create_network(
             1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)
@@ -552,7 +682,7 @@ class TestQuantizeScale(TestCase):
 
     def test_int4_dequantize_in_the_scale_dtype_adds_no_cast(self):
         # A cast between the DQ and its matmul stops TensorRT from fusing them.
-        skip_if_trt_rtx_turing(self, "INT4 dequantize into a matmul")
+        skip_if_trt_rtx_turing(self, "INT4")
         qdata = torch.randint(-8, 8, (64, 256), dtype=torch.int8)
         scale = torch.rand(64, 2, dtype=torch.bfloat16) + 0.5
         for runtime_scale in (False, True):

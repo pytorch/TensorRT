@@ -40,6 +40,8 @@ def trace(
     that export so ``dynamo.compile`` can skip a second AOT retrace when the decomp table matches.
     Ops that ``compile``'s pre-export lowering passes need to see under the given settings are
     left undecomposed, and with ``enable_autocast=True`` the whole graph is.
+    Pass the same ``torch_executed_ops`` as to ``compile``: ``trace`` leaves a listed
+    operator undecomposed, and ``compile`` cannot undo a decomposition that ``trace`` applied.
 
     Arguments:
         mod (torch.nn.Module | torch.fx.GraphModule): Source module to later be compiled by Torch-TensorRT's dynamo fronted
@@ -109,15 +111,36 @@ def trace(
 
         export_context = export_torch_mode()
 
-    with export_context:
-        exp_program = export_with_tensorrt_decomps(
-            mod,
-            args=tuple(torch_arg_inputs),
-            kwargs=torch_kwarg_inputs,
-            dynamic_shapes=dynamic_shapes,
-            strict=kwargs.get("strict", False),
-            settings=settings_from_kwargs(kwargs),
+    if kwargs.get("regions"):
+        raise ValueError(
+            "regions= selects modules when a model is compiled: pass it to "
+            "torch_tensorrt.compile or torch_tensorrt.dynamo.compile, not to "
+            "torch_tensorrt.dynamo.trace"
         )
+
+    with export_context:
+        if kwargs.get("undecomposed"):
+            # regions= rules select modules in the program as torch.export
+            # records it; compile() decomposes the program after capture.
+            exp_program = torch.export.export(
+                mod,
+                args=tuple(torch_arg_inputs),
+                kwargs=torch_kwarg_inputs,
+                dynamic_shapes=dynamic_shapes,
+                strict=kwargs.get("strict", False),
+                preserve_module_call_signature=tuple(
+                    kwargs.get("preserve_module_call_signature", ())
+                ),
+            )
+        else:
+            exp_program = export_with_tensorrt_decomps(
+                mod,
+                args=tuple(torch_arg_inputs),
+                kwargs=torch_kwarg_inputs,
+                dynamic_shapes=dynamic_shapes,
+                strict=kwargs.get("strict", False),
+                settings=settings_from_kwargs(kwargs),
+            )
 
     return exp_program
 

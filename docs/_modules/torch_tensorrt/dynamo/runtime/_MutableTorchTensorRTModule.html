@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../../_static/documentation_options.js?v=c42a3a7b"></script>
+    <script src="../../../../_static/documentation_options.js?v=5c090df2"></script>
     <script src="../../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -491,11 +491,14 @@ document.write(`
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch_tensorrt</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">torch.export._trace</span><span class="w"> </span><span class="kn">import</span> <span class="n">_export</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt._Device</span><span class="w"> </span><span class="kn">import</span> <span class="n">Device</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo</span><span class="w"> </span><span class="kn">import</span> <span class="n">_defaults</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._compiler</span><span class="w"> </span><span class="kn">import</span> <span class="nb">compile</span> <span class="k">as</span> <span class="n">dynamo_compile</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo._refit</span><span class="w"> </span><span class="kn">import</span> <span class="n">refit_module_weights</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.lowering._export_with_decomps</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">export_with_tensorrt_decomps</span><span class="p">,</span>
+    <span class="n">settings_from_kwargs</span><span class="p">,</span>
+<span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.utils</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">deallocate_module</span><span class="p">,</span>
     <span class="n">is_quantized_by_modelopt</span><span class="p">,</span>
@@ -584,7 +587,7 @@ document.write(`
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_is_modelopt_quantized</span><span class="p">(</span><span class="n">model</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Return True if the model has been quantized with the modelopt library."""</span>
-    <span class="k">return</span> <span class="n">is_quantized_by_modelopt</span><span class="p">(</span><span class="n">model</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">bool</span><span class="p">(</span><span class="n">is_quantized_by_modelopt</span><span class="p">(</span><span class="n">model</span><span class="p">))</span>
 
 
 <span class="k">def</span><span class="w"> </span><span class="nf">_offload_original_model</span><span class="p">(</span><span class="n">module</span><span class="p">:</span> <span class="s2">"MutableTorchTensorRTModule"</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
@@ -660,7 +663,7 @@ document.write(`
 
 <span class="sd">                device=torch_tensorrt.Device("dla:1", allow_gpu_fallback=True)</span>
 
-<span class="sd">            disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas</span>
+<span class="sd">            disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas. TF32 rounding can grow in FP32 computations that feed results back into themselves, such as recurrences or triangular solves; set this when such a model fails validation. Eager PyTorch results with ``torch.backends.cuda.matmul.allow_tf32`` do not predict the TF32 kernels TensorRT selects. Default is False (TF32 enabled).</span>
 <span class="sd">            assume_dynamic_shape_support (bool): Setting this to true enables the converters work for both dynamic and static shapes. Default: False</span>
 <span class="sd">            sparse_weights (bool): Enable sparsity for convolution and fully connected layers.</span>
 <span class="sd">            immutable_weights (bool): Build non-refittable engines. This is useful for some layers that are not refittable.</span>
@@ -673,7 +676,7 @@ document.write(`
 <span class="sd">            truncate_double (bool): Truncate weights provided in double (float64) to float32</span>
 <span class="sd">            require_full_compilation (bool): Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch</span>
 <span class="sd">            min_block_size (int): The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT</span>
-<span class="sd">            torch_executed_ops (Collection[Target]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True</span>
+<span class="sd">            torch_executed_ops (Collection[Target]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True. Listed operators are not decomposed first, so each runs whole in PyTorch. Entries must be ``OpOverload`` objects (``torch.ops.aten.relu.default``) or their fully qualified names (``"torch.ops.aten.relu.default"``) naming operators as they appear after lowering. Short names (``"aten.relu.default"``), overload packets (``torch.ops.aten.relu``) and operators removed by decompositions match nothing and are ignored without a warning.</span>
 <span class="sd">            torch_executed_modules (List[str]): List of modules that must be run in PyTorch. An error will be thrown if this list is not empty but ``require_full_compilation`` is True</span>
 <span class="sd">            pass_through_build_failures (bool): Error out if there are issues during compilation (only applicable to torch.compile workflows)</span>
 <span class="sd">            max_aux_stream (Optional[int]): Maximum streams in the engine</span>
@@ -904,25 +907,16 @@ document.write(`
 
 
     <span class="k">def</span><span class="w"> </span><span class="nf">get_exported_program</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">ExportedProgram</span><span class="p">:</span>
-
         <span class="k">def</span><span class="w"> </span><span class="nf">export_fn</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">ExportedProgram</span><span class="p">:</span>
-            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">prefer_deferred_runtime_asserts_over_guards</span><span class="p">:</span>
-                <span class="k">return</span> <span class="n">_export</span><span class="p">(</span>
-                    <span class="bp">self</span><span class="o">.</span><span class="n">original_model</span><span class="p">,</span>
-                    <span class="bp">self</span><span class="o">.</span><span class="n">arg_inputs</span><span class="p">,</span>
-                    <span class="n">kwargs</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">kwarg_inputs</span><span class="p">,</span>
-                    <span class="n">dynamic_shapes</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_get_total_dynamic_shapes</span><span class="p">(),</span>
-                    <span class="n">strict</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">strict</span><span class="p">,</span>
-                    <span class="n">prefer_deferred_runtime_asserts_over_guards</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">prefer_deferred_runtime_asserts_over_guards</span><span class="p">,</span>
-                <span class="p">)</span>
-            <span class="k">else</span><span class="p">:</span>
-                <span class="k">return</span> <span class="n">torch</span><span class="o">.</span><span class="n">export</span><span class="o">.</span><span class="n">export</span><span class="p">(</span>
-                    <span class="bp">self</span><span class="o">.</span><span class="n">original_model</span><span class="p">,</span>
-                    <span class="bp">self</span><span class="o">.</span><span class="n">arg_inputs</span><span class="p">,</span>
-                    <span class="n">kwargs</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">kwarg_inputs</span><span class="p">,</span>
-                    <span class="n">dynamic_shapes</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_get_total_dynamic_shapes</span><span class="p">(),</span>
-                    <span class="n">strict</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">strict</span><span class="p">,</span>
-                <span class="p">)</span>
+            <span class="k">return</span> <span class="n">export_with_tensorrt_decomps</span><span class="p">(</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">original_model</span><span class="p">,</span>
+                <span class="n">args</span><span class="o">=</span><span class="nb">tuple</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">arg_inputs</span><span class="p">),</span>
+                <span class="n">kwargs</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">kwarg_inputs</span><span class="p">,</span>
+                <span class="n">dynamic_shapes</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_get_total_dynamic_shapes</span><span class="p">(),</span>
+                <span class="n">strict</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">strict</span><span class="p">,</span>
+                <span class="n">prefer_deferred_runtime_asserts_over_guards</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">prefer_deferred_runtime_asserts_over_guards</span><span class="p">,</span>
+                <span class="n">settings</span><span class="o">=</span><span class="n">settings_from_kwargs</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">additional_settings</span><span class="p">),</span>
+            <span class="p">)</span>
 
         <span class="c1"># Check if the model has been quantized with modelopt</span>
         <span class="k">if</span> <span class="n">_is_modelopt_quantized</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">original_model</span><span class="p">):</span>
@@ -1493,6 +1487,8 @@ document.write(`
     
   </p>
 </div>
+      
+        <div class="footer-item"><p class="legal-notice">The Linux Foundation has registered trademarks and uses trademarks. For more information, including terms of use, privacy policy, and trademark usage, please see our <a href="https://www.linuxfoundation.org/legal/policies">Policies</a> page. <a href="https://www.linuxfoundation.org/trademark-usage">Trademark Usage</a>. <a href="http://www.linuxfoundation.org/privacy">Privacy Policy</a>. <a href="https://www.linuxfoundation.org/legal/terms">Terms of Use</a>.</p></div>
       
     </div>
   

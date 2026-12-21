@@ -177,7 +177,8 @@ RTX-Specific Dependencies
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Download the TensorRT-RTX tarball from https://developer.nvidia.com/tensorrt-rtx.
-Torch-TensorRT currently uses TensorRT-RTX version **1.7.1.116**.
+Torch-TensorRT currently uses TensorRT-RTX version **1.8.2.18**.
+Rebuild existing TensorRT-RTX engines when upgrading the runtime.
 
 Once downloaded:
 
@@ -185,15 +186,15 @@ Once downloaded:
 
 .. code-block:: sh
 
-    # If TensorRT-RTX is extracted in /your_local_download_path/TensorRT-RTX-1.7.1.116
-    export LD_LIBRARY_PATH=/your_local_download_path/TensorRT-RTX-1.7.1.116/lib:$LD_LIBRARY_PATH
+    # If TensorRT-RTX is extracted in /your_local_download_path/TensorRT-RTX-1.8.2.18
+    export LD_LIBRARY_PATH=/your_local_download_path/TensorRT-RTX-1.8.2.18/lib:$LD_LIBRARY_PATH
 
-**On Windows**, add the tarball ``lib`` directory to the system ``PATH``:
+**On Windows**, add the archive ``bin`` directory to the system ``PATH``:
 
 .. code-block:: sh
 
-    # If TensorRT-RTX is downloaded in C:\your_local_download_path\TensorRT-RTX-1.7.1.116
-    set PATH="%PATH%;C:\your_local_download_path\TensorRT-RTX-1.7.1.116\lib"
+    # If TensorRT-RTX is downloaded in C:\your_local_download_path\TensorRT-RTX-1.8.2.18
+    set "PATH=%PATH%;C:\your_local_download_path\TensorRT-RTX-1.8.2.18\bin"
     echo %PATH% | findstr TensorRT-RTX
 
 Install TensorRT-RTX Wheel
@@ -315,15 +316,15 @@ correctly. If not, clean the environment and rebuild.
     python -m pip list | grep tensorrt
 
     # Check if libtorchtrt.so links to the correct tensorrt_rtx shared object
-    trt_install_path=$(python -m pip show torch-tensorrt | grep "Location" | awk '{print $2}')/torch_tensorrt
+    trt_install_path=$(python -m pip show torch-tensorrt-rtx | grep "Location" | awk '{print $2}')/torch_tensorrt
 
-    # Verify libtensorrt_rtx.so.1 is linked, and libnvinfer.so.10 is NOT
-    ldd $trt_install_path/lib/libtorchtrt.so
+    # Verify libtensorrt_rtx.so.1 is linked, and libnvinfer.so.11 is NOT
+    ldd "$trt_install_path/lib/libtorchtrt.so"
 
 **Windows:**
 
 .. code-block:: sh
 
-    # Check if tensorrt_rtx_1_0.dll is linked, and libnvinfer.dll is NOT
-    cd py/torch_tensorrt
+    # Check if tensorrt_rtx_1_8.dll is linked, and nvinfer_11.dll is NOT
+    cd py/torch_tensorrt/lib
     dumpbin /DEPENDENTS torchtrt.dll

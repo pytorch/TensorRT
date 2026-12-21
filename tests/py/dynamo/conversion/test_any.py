@@ -3,6 +3,7 @@
 
 import torch
 import torch.nn as nn
+import torch_tensorrt
 from parameterized import parameterized
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt import Input
@@ -186,6 +187,40 @@ class TestAnyConverter(DispatchTestCase):
             AnyDims(),
             inputs,
         )
+
+    @parameterized.expand(
+        [
+            (
+                "int64_min",
+                lambda x: torch.ops.aten.any.dim(x, 1),
+                torch.tensor([[-(2**63), 0], [0, 0]]),
+            ),
+            # An int32 product is int64, here exactly -2**63.
+            (
+                "int32_product",
+                lambda x: torch.ops.aten.any.dim(torch.ops.aten.prod.dim_int(x, 1), 0),
+                torch.tensor([[-(2**31), 2**16, 2**16], [0, 1, 1]], dtype=torch.int32),
+            ),
+        ]
+    )
+    def test_any_of_int64_min(self, _, op, x):
+        class Any(nn.Module):
+            def forward(self, x):
+                return op(x)
+
+        self.run_test(Any(), [x])
+
+    def test_any_over_an_empty_dim(self):
+        # TensorRT cannot build this reduction, so it runs in PyTorch.
+        class Any(nn.Module):
+            def forward(self, x):
+                return torch.ops.aten.any.dim(x, 1)
+
+        x = torch.zeros((2, 0), device="cuda")
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(Any(), (x,)), arg_inputs=[x], min_block_size=1
+        )
+        torch.testing.assert_close(compiled(x), Any()(x), rtol=0, atol=0)
 
 
 class TestAnyConverterDynamic(DispatchTestCase):

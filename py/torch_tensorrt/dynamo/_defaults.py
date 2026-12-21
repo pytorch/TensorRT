@@ -100,14 +100,18 @@ DEDUPLICATE_WEIGHTS = False
 FALLBACK_DATA_DEPENDENT_OPS = False
 FALLBACK_PYTORCH_PLUGIN_OPS = False
 COLLAPSE_HIGH_RANK_PERMUTES = False
-CONVERT_ANTIALIASED_RESIZE = False
+CONVERT_ANTIALIASED_RESIZE = None
+GROUPED_MM_KERNEL = False
+# Off, so a default compile keeps a statically shaped aten._grouped_mm in TensorRT.
+GROUPED_MM_DENSE_MAX_MACS = None
 REPLACE_INTERLEAVE_STACK_WITH_CAT = False
+USE_FP32_POINTWISE = False
 
 # Global Performance Tuning (TensorRT build-route knobs)
 BUILD_ROUTE = None
 TUNE_BUILD_ROUTES = None
 TUNE_BUILD_ROUTE_FILE = None
-TUNING_SEARCH = "fast"
+TUNING_SEARCH = "mixed-fast"
 TUNING_TIMEOUT_S = -1
 TUNING_CACHE_FILE = None
 TUNING_CONTINUE = False
@@ -141,8 +145,9 @@ DEBUG_LOGGING_DIR = os.path.join(
 # ---------------------------------------------------------------------------
 DYNAMIC_SHAPES_KERNEL_SPECIALIZATION_STRATEGY = "lazy"
 CUDA_GRAPH_STRATEGY = "disabled"
-# Default to a per-user temp file (mirrors ENGINE_CACHE_DIR). Users can override
-# via ``RuntimeSettings(runtime_cache="/different/path")`` or a runtime CM.
+# Default to a per-user temp file (mirrors ENGINE_CACHE_DIR) on TRT-RTX only.
+# Users can override via ``RuntimeSettings(runtime_cache="/different/path")``
+# or a runtime CM.
 RUNTIME_CACHE_PATH = os.path.join(
     tempfile.gettempdir(), f"torch_tensorrt_{current_user}/runtime_cache.bin"
 )

@@ -43,6 +43,18 @@ class TestSortConverter(DispatchTestCase):
             use_dynamo_tracer=True,
         )
 
+    def test_sort_bool(self):
+        # TensorRT's TopK rejects bool, so the sort runs in int32. Equal values can come
+        # in any order, so only the sorted values are compared. Adding a bool to them
+        # gives 1 for True + True, and 2 if they stayed int32.
+        class Sort(nn.Module):
+            def forward(self, x):
+                values = torch.ops.aten.sort.default(x, -1, True)[0]
+                return torch.ops.aten._to_copy.default(values + x, dtype=torch.float32)
+
+        inputs = [torch.tensor([[True, False, True], [False, False, True]])]
+        self.run_test(Sort(), inputs, enable_passes=True, use_dynamo_tracer=True)
+
 
 class TestSortConverterDynamic(DispatchTestCase):
     @parameterized.expand(

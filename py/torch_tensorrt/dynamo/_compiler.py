@@ -10,7 +10,7 @@ import logging
 import operator
 import os
 import platform
-from typing import Any, Collection, Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Collection, Dict, List, Optional, Sequence, Tuple, Union
 
 import sympy
 import torch
@@ -63,6 +63,9 @@ from torch_tensorrt.dynamo.conversion import (
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     DYNAMO_CONVERTERS as CONVERTERS,
 )
+from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+    with_new_validator_state,
+)
 from torch_tensorrt.dynamo.debug._DebuggerConfig import DebuggerConfig
 from torch_tensorrt.dynamo.debug._supports_debugger import fn_supports_debugger
 from torch_tensorrt.dynamo.lowering import (
@@ -95,6 +98,7 @@ from torch_tensorrt.dynamo.runtime._offloaded_engines import (
 from torch_tensorrt.dynamo.tools.weight_mapping import has_mapped_weights
 from torch_tensorrt.dynamo.utils import (
     deallocate_module,
+    extract_var_range_info,
     get_cpu_memory_usage,
     get_flat_args_with_check,
     get_output_metadata,
@@ -122,8 +126,9 @@ def validate_compiler_kwargs(kwargs: Dict[str, Any], api: Any) -> None:
     validate_compiler_options(kwargs, valid_options, api.__name__)
 
 
-@needs_cross_compile  # type: ignore[misc]
-@with_compiler_lock  # type: ignore[misc]
+@needs_cross_compile
+@with_compiler_lock  # type: ignore[misc, unused-ignore]
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def cross_compile_for_windows(
     exported_program: ExportedProgram,
     inputs: Optional[Sequence[Sequence[Any]]] = None,
@@ -185,8 +190,10 @@ def cross_compile_for_windows(
     fallback_data_dependent_ops: bool = _defaults.FALLBACK_DATA_DEPENDENT_OPS,
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
     collapse_high_rank_permutes: bool = _defaults.COLLAPSE_HIGH_RANK_PERMUTES,
-    convert_antialiased_resize: bool = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    convert_antialiased_resize: Optional[bool] = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    grouped_mm_dense_max_macs: Optional[int] = _defaults.GROUPED_MM_DENSE_MAX_MACS,
     replace_interleave_stack_with_cat: bool = _defaults.REPLACE_INTERLEAVE_STACK_WITH_CAT,
+    use_fp32_pointwise: bool = _defaults.USE_FP32_POINTWISE,
     **kwargs: Any,
 ) -> torch.fx.GraphModule:
     """Compile an ExportedProgram module using TensorRT in Linux for Inference in Windows
@@ -221,7 +228,7 @@ def cross_compile_for_windows(
 
             device=torch_tensorrt.Device("dla:1", allow_gpu_fallback=True)
 
-        disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas
+        disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas. TF32 rounding can grow in FP32 computations that feed results back into themselves, such as recurrences or triangular solves; set this when such a model fails validation. Eager PyTorch results with ``torch.backends.cuda.matmul.allow_tf32`` do not predict the TF32 kernels TensorRT selects. Default is False (TF32 enabled).
         assume_dynamic_shape_support (bool): Setting this to true enables the converters work for both dynamic and static shapes. Default: False
         sparse_weights (bool): Enable sparsity for convolution and fully connected layers.
         capability (torch_tensorrt.EngineCapability): Restrict kernel selection to safe gpu kernels or safe dla kernels
@@ -234,7 +241,7 @@ def cross_compile_for_windows(
         use_complex_decomposition (bool): Use PyTorch's upstream complex decomposition (requires torch>=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.
         require_full_compilation (bool): Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch
         min_block_size (int): The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT
-        torch_executed_ops (Collection[Target]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True
+        torch_executed_ops (Collection[Target]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True. Listed operators are not decomposed first, so each runs whole in PyTorch. Entries must be ``OpOverload`` objects (``torch.ops.aten.relu.default``) or their fully qualified names (``"torch.ops.aten.relu.default"``) naming operators as they appear after lowering. Short names (``"aten.relu.default"``), overload packets (``torch.ops.aten.relu``) and operators removed by decompositions match nothing and are ignored without a warning.
         torch_executed_modules (Collection[str]): Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but ``require_full_compilation`` is True
         pass_through_build_failures (bool): Error out if there are issues during compilation (only applicable to torch.compile workflows)
         max_aux_stream (Optional[int]): Maximum streams in the engine
@@ -283,9 +290,11 @@ def cross_compile_for_windows(
         deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Default is False.
         fallback_data_dependent_ops (bool): If True, operators whose converters require a TensorRT output allocator (i.e. data-dependent output shapes, such as nonzero) are added to torch_executed_ops and run in PyTorch instead of being lowered into a TensorRT engine. This is useful when targeting runtimes that cannot consume a TensorRT output allocator. Default is False.
         fallback_pytorch_plugin_ops (bool): If True, operators whose converters insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel) run in PyTorch instead of being lowered into a TensorRT engine. An accumulating aten.index_put with one 1-D index then stays in TensorRT through TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Otherwise the operator runs in PyTorch. Use it for runtimes without PyTorch, such as the ExecuTorch TensorRT runtime. Default is False.
-        collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Only static shapes are rewritten. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
-        convert_antialiased_resize (bool): Run antialiased bilinear and bicubic resize (F.interpolate with antialias=True) in TensorRT instead of PyTorch, so it does not split the graph. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
+        collapse_high_rank_permutes (bool): Rewrite chains over more than 8 dimensions, TensorRT's limit, as chains of at most 8 dimensions that give the same values: a reshape, permute, reshape chain as reshapes and permutes, and an unsqueeze, expand, reshape chain as a reshape and an expand on 3 dimensions. Window and patch layouts build such chains, such as neighborhood attention and the patches made by the Qwen2-VL and Qwen3-VL processors in transformers. From 5.8 on, the Qwen2-VL image processor builds the expand chain instead of the permute chain. These patches are in the graph only when the preprocessing is exported with the model. A chain is left in PyTorch when the permuted or repeated tensor does not have a static shape or has a size of 0, or when torch_executed_modules keeps the permute, or an op of an expand chain, in PyTorch. Every chain of one kind is left there when torch_executed_ops lists one of its ops, and every chain when it lists a clone or a reshape. A chain is also left there when anything but a reshape or a clone reads the permuted or repeated tensor, a graph output included, or anything but a reshape reads such a clone. A permute chain also needs the permute to be the only reader of the reshape before it. An expand chain also needs float32, float16, bfloat16, int32, int64, uint8 or bool data, the expand to be the only reader of the unsqueeze, to repeat the tensor only along the new dimension, and each reshape that reads it to have a static shape, and at most 8 dimensions after any permute rewrite. Left in PyTorch, each chain splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
+        convert_antialiased_resize (Optional[bool]): Which antialiased resizes (F.interpolate with antialias=True) run in TensorRT instead of PyTorch, so they do not split the graph. None converts float32 bilinear downscales with at most 6 input pixels per output pixel along each axis (up to about 3x), except one that depends on another antialiased resize that converts with no convolution or torch.matmul between them, since TensorRT can fuse the two into one kernel that builds and runs slowly. It also keeps a resize in PyTorch when its output, directly or through pointwise operations, is read by anything other than the graph output, a convolution, another resize of the same kind, a Linear over the channels after permute(0, 2, 3, 1) or a matrix multiply along the height that takes the resize after permute(0, 1, 3, 2) as its left operand, since TensorRT can fuse it into a matrix multiply along the width and round differently. It converts no upscales, nothing on TensorRT-RTX, in hardware-compatible, version-compatible or Windows cross-compiled engines, or with optimization_level, tiling_optimization_level, l2_limit_for_tiling, build_route, tune_build_routes or tune_build_route_file changed from their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson Orin and H100), where it logs that once. Its output matched PyTorch's CUDA kernel bit for bit on H100, A10G and Jetson AGX Orin. True converts every bilinear and bicubic resize, float64 ones only with truncate_double=True, and computes in float32. float32 inputs can then differ from PyTorch by a few float32 roundings, enough to change a value that is rounded to an integer afterwards, and float16 and bfloat16 inputs can differ at their own precision, since PyTorch's kernel rounds its weights and its first pass to the input dtype. False keeps them all in PyTorch, as does listing the operator, such as torch.ops.aten._upsample_bilinear2d_aa.default, in torch_executed_ops; use either to get PyTorch's exact output, for example before rounding to uint8. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is None.
+        grouped_mm_dense_max_macs (Optional[int]): Leave aten._grouped_mm, the grouped matrix multiply of mixture-of-experts layers, to PyTorch when its TensorRT lowering would do more than this many multiply-adds (groups * rows * K * N). That lowering multiplies every row by every group's weight, while PyTorch computes only each row's own group. None turns the limit off. The limit does not apply to an op with one group or under require_full_compilation=True. torch.compile turns require_full_compilation off, so there only None keeps the op in TensorRT. The lowering handles static shapes only, so it never takes an op with a dynamic row count, whatever this is: the op then runs in PyTorch, or the compile fails where no operator can be left to PyTorch. Keep None where the op cannot run outside TensorRT: an ExecuTorch save without a partitioner that takes aten._grouped_mm (such as the CUDA partitioner) stops with a missing out variant, and where PyTorch has no fast kernel for it (such as float32, or bfloat16 on an A100) it copies the group offsets to the host, so a module that runs it cannot be captured whole by CUDA graphs. Default is None. Above 2**38 the dense lowering was slower than PyTorch in every case measured on H100 and A100.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
+        use_fp32_pointwise (bool): Compute chains of common 16-bit pointwise ops and reductions inside each TensorRT engine in float32, and round a value to 16 bits only where it leaves such a chain. This can make results closer to a float32 run, but can cost run time and memory; see the CompilationSettings Reference in the user guide. Default is False.
         **kwargs: Any,
     Returns:
         torch.fx.GraphModule: Compiled FX Module, when run it will execute via TensorRT
@@ -398,7 +407,9 @@ def cross_compile_for_windows(
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
         "collapse_high_rank_permutes": collapse_high_rank_permutes,
         "convert_antialiased_resize": convert_antialiased_resize,
+        "grouped_mm_dense_max_macs": grouped_mm_dense_max_macs,
         "replace_interleave_stack_with_cat": replace_interleave_stack_with_cat,
+        "use_fp32_pointwise": use_fp32_pointwise,
     }
 
     # disable the following settings is not supported for cross compilation for windows feature
@@ -417,6 +428,9 @@ def cross_compile_for_windows(
 
     settings = CompilationSettings(**compilation_options)
     logger.info("Compilation Settings: %s\n", settings)
+    from torch_tensorrt.dynamo.region_compilation._capture import reject_region_capture
+
+    reject_region_capture(exported_program, "cross-compilation")
     stage_start(Stage.LOWERING)
     exported_program = pre_export_lowering(exported_program, settings)
     exported_program = maybe_run_decompositions(exported_program, settings)
@@ -459,7 +473,8 @@ def cross_compile_for_windows(
     return trt_gm
 
 
-@with_compiler_lock  # type: ignore[misc]
+@with_compiler_lock  # type: ignore[misc, unused-ignore]
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def compile(
     exported_program: ExportedProgram,
     inputs: Optional[Sequence[Sequence[Any]]] = None,
@@ -546,8 +561,11 @@ def compile(
     fallback_data_dependent_ops: bool = _defaults.FALLBACK_DATA_DEPENDENT_OPS,
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
     collapse_high_rank_permutes: bool = _defaults.COLLAPSE_HIGH_RANK_PERMUTES,
-    convert_antialiased_resize: bool = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    convert_antialiased_resize: Optional[bool] = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    grouped_mm_kernel: bool = _defaults.GROUPED_MM_KERNEL,
+    grouped_mm_dense_max_macs: Optional[int] = _defaults.GROUPED_MM_DENSE_MAX_MACS,
     replace_interleave_stack_with_cat: bool = _defaults.REPLACE_INTERLEAVE_STACK_WITH_CAT,
+    use_fp32_pointwise: bool = _defaults.USE_FP32_POINTWISE,
     build_route: Optional[str] = _defaults.BUILD_ROUTE,
     tune_build_routes: Optional[str] = _defaults.TUNE_BUILD_ROUTES,
     tune_build_route_file: Optional[str] = _defaults.TUNE_BUILD_ROUTE_FILE,
@@ -560,6 +578,7 @@ def compile(
     accuracy_algorithm: str = _defaults.ACCURACY_ALGORITHM,
     accuracy_atol: float = _defaults.ACCURACY_ATOL,
     accuracy_rtol: float = _defaults.ACCURACY_RTOL,
+    regions: Optional[collections.abc.Mapping[Any, Any]] = None,
     **kwargs: Any,
 ) -> torch.fx.GraphModule:
     """Compile an ExportedProgram module for NVIDIA GPUs using TensorRT
@@ -596,7 +615,7 @@ def compile(
 
             device=torch_tensorrt.Device("dla:1", allow_gpu_fallback=True)
 
-        disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas
+        disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas. TF32 rounding can grow in FP32 computations that feed results back into themselves, such as recurrences or triangular solves; set this when such a model fails validation. Eager PyTorch results with ``torch.backends.cuda.matmul.allow_tf32`` do not predict the TF32 kernels TensorRT selects. Default is False (TF32 enabled).
         assume_dynamic_shape_support (bool): Setting this to true enables the converters work for both dynamic and static shapes. Default: False
         sparse_weights (bool): Enable sparsity for convolution and fully connected layers.
         engine_capability (torch_tensorrt.EngineCapability): Restrict kernel selection to safe gpu kernels or safe dla kernels
@@ -609,7 +628,7 @@ def compile(
         use_complex_decomposition (bool): Use PyTorch's upstream complex decomposition (requires torch>=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.
         require_full_compilation (bool): Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch
         min_block_size (int): The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT
-        torch_executed_ops (Optional[Collection[Target]]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True
+        torch_executed_ops (Optional[Collection[Target]]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True. Listed operators are not decomposed first, so each runs whole in PyTorch. Entries must be ``OpOverload`` objects (``torch.ops.aten.relu.default``) or their fully qualified names (``"torch.ops.aten.relu.default"``) naming operators as they appear after lowering. Short names (``"aten.relu.default"``), overload packets (``torch.ops.aten.relu``) and operators removed by decompositions match nothing and are ignored without a warning.
         torch_executed_modules (Optional[Collection[str]]): Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but ``require_full_compilation`` is True
         pass_through_build_failures (bool): Error out if there are issues during compilation (only applicable to torch.compile workflows)
         max_aux_streams (Optional[int]): Maximum streams in the engine
@@ -680,21 +699,25 @@ def compile(
         deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Default is False.
         fallback_data_dependent_ops (bool): If True, operators whose converters require a TensorRT output allocator (i.e. data-dependent output shapes, such as nonzero) are added to torch_executed_ops and run in PyTorch instead of being lowered into a TensorRT engine. This is useful when targeting runtimes that cannot consume a TensorRT output allocator. Default is False.
         fallback_pytorch_plugin_ops (bool): If True, operators whose converters insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel) run in PyTorch instead of being lowered into a TensorRT engine. An accumulating aten.index_put with one 1-D index then stays in TensorRT through TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Otherwise the operator runs in PyTorch. Use it for runtimes without PyTorch, such as the ExecuTorch TensorRT runtime. Default is False.
-        collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Only static shapes are rewritten. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
-        convert_antialiased_resize (bool): Run antialiased bilinear and bicubic resize (F.interpolate with antialias=True) in TensorRT instead of PyTorch, so it does not split the graph. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
+        collapse_high_rank_permutes (bool): Rewrite chains over more than 8 dimensions, TensorRT's limit, as chains of at most 8 dimensions that give the same values: a reshape, permute, reshape chain as reshapes and permutes, and an unsqueeze, expand, reshape chain as a reshape and an expand on 3 dimensions. Window and patch layouts build such chains, such as neighborhood attention and the patches made by the Qwen2-VL and Qwen3-VL processors in transformers. From 5.8 on, the Qwen2-VL image processor builds the expand chain instead of the permute chain. These patches are in the graph only when the preprocessing is exported with the model. A chain is left in PyTorch when the permuted or repeated tensor does not have a static shape or has a size of 0, or when torch_executed_modules keeps the permute, or an op of an expand chain, in PyTorch. Every chain of one kind is left there when torch_executed_ops lists one of its ops, and every chain when it lists a clone or a reshape. A chain is also left there when anything but a reshape or a clone reads the permuted or repeated tensor, a graph output included, or anything but a reshape reads such a clone. A permute chain also needs the permute to be the only reader of the reshape before it. An expand chain also needs float32, float16, bfloat16, int32, int64, uint8 or bool data, the expand to be the only reader of the unsqueeze, to repeat the tensor only along the new dimension, and each reshape that reads it to have a static shape, and at most 8 dimensions after any permute rewrite. Left in PyTorch, each chain splits the graph, and the partitioner can then hand many large tensors across one engine boundary. Fewer, larger engines can need much more time and memory to build and to run, so measure it. Default is False.
+        convert_antialiased_resize (Optional[bool]): Which antialiased resizes (F.interpolate with antialias=True) run in TensorRT instead of PyTorch, so they do not split the graph. None converts float32 bilinear downscales with at most 6 input pixels per output pixel along each axis (up to about 3x), except one that depends on another antialiased resize that converts with no convolution or torch.matmul between them, since TensorRT can fuse the two into one kernel that builds and runs slowly. It also keeps a resize in PyTorch when its output, directly or through pointwise operations, is read by anything other than the graph output, a convolution, another resize of the same kind, a Linear over the channels after permute(0, 2, 3, 1) or a matrix multiply along the height that takes the resize after permute(0, 1, 3, 2) as its left operand, since TensorRT can fuse it into a matrix multiply along the width and round differently. It converts no upscales, nothing on TensorRT-RTX, in hardware-compatible, version-compatible or Windows cross-compiled engines, or with optimization_level, tiling_optimization_level, l2_limit_for_tiling, build_route, tune_build_routes or tune_build_route_file changed from their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson Orin and H100), where it logs that once. Its output matched PyTorch's CUDA kernel bit for bit on H100, A10G and Jetson AGX Orin. True converts every bilinear and bicubic resize, float64 ones only with truncate_double=True, and computes in float32. float32 inputs can then differ from PyTorch by a few float32 roundings, enough to change a value that is rounded to an integer afterwards, and float16 and bfloat16 inputs can differ at their own precision, since PyTorch's kernel rounds its weights and its first pass to the input dtype. False keeps them all in PyTorch, as does listing the operator, such as torch.ops.aten._upsample_bilinear2d_aa.default, in torch_executed_ops; use either to get PyTorch's exact output, for example before rounding to uint8. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is None.
+        grouped_mm_kernel (bool): Run aten._grouped_mm, the grouped matrix multiply of mixture-of-experts layers, in TensorRT with a grouped GEMM kernel that computes only each row's own group. Large layers then skip the dense lowering's extra work, and a dynamic row count stays in TensorRT instead of splitting the graph, so a mixture-of-experts program can build as one engine. The cost: the kernel is a TensorRT plugin compiled with Triton when the engine is built, and its PTX is stored in the engine, so the engine needs a CUDA driver at least as new as the build machine's. It takes ops with bfloat16 or float16 matrices, int32 offsets, no bias, out_dtype unset or equal to the input dtype, static K, N and group count, and K and N that are multiples of 8, on GPUs with compute capability 8.0 or newer, with TensorRT plugins, Triton 3.5 or newer (3.7 or newer at compute capability 11.0, Jetson Thor, whose code the ptxas of older releases cannot build) and cuda-python installed (cuda-python reads the driver's PTX limit). It is not used for hardware-compatible engines or when cross-compiling for Windows. When the GPU, the installed packages or these settings rule it out, a warning says why. Refitting such a program converts it again, so it needs Triton and cuda-python, as the build does. On GPUs with compute capability 9.0 or newer it uses sm_80 instructions, the same code as on A100. On any GPU, A100 included, it can be slower than PyTorch's grouped matrix multiply at large row counts, so measure it. Other ops use the dense lowering and grouped_mm_dense_max_macs. Default is False.
+        grouped_mm_dense_max_macs (Optional[int]): Leave aten._grouped_mm, the grouped matrix multiply of mixture-of-experts layers, to PyTorch when its TensorRT lowering would do more than this many multiply-adds (groups * rows * K * N). That lowering multiplies every row by every group's weight, while PyTorch computes only each row's own group. It applies only to ops the grouped GEMM kernel does not take (see grouped_mm_kernel). None turns the limit off. The limit does not apply to an op with one group or under require_full_compilation=True. torch.compile turns require_full_compilation off, so there only None keeps such an op in TensorRT. The dense lowering handles static shapes only, so it never takes such an op with a dynamic row count, whatever this is: the op then runs in PyTorch, or the compile fails where no operator can be left to PyTorch. Keep None where the op cannot run outside TensorRT: an ExecuTorch save without a partitioner that takes aten._grouped_mm (such as the CUDA partitioner) stops with a missing out variant, and where PyTorch has no fast kernel for it (such as float32, or bfloat16 on an A100) it copies the group offsets to the host, so a module that runs it cannot be captured whole by CUDA graphs. Default is None. Above 2**38 the dense lowering was slower than PyTorch in every case measured on H100 and A100.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
+        use_fp32_pointwise (bool): Compute chains of common 16-bit pointwise ops and reductions inside each TensorRT engine in float32, and round a value to 16 bits only where it leaves such a chain. This can make results closer to a float32 run, but can cost run time and memory; see the CompilationSettings Reference in the user guide. Default is False.
         build_route (Optional[str]): TensorRT Global Performance Tuning build route string (space-separated "-knob=value" tokens). None uses the default route. This feature requires TensorRT with Global Performance Tuning enabled; currently unavailable on TensorRT-RTX / Windows.
         tune_build_routes (Optional[str]): Build-route expression for an autotuning sweep that runs each candidate in a spawned child process (e.g. "-slice_fusion=[on|off] -kgen:codegen:cuda_tile=[0|1|2|3]"). None disables tuning.
         tune_build_route_file (Optional[str]): Path to a file with one route token per line (same as "tune_build_routes"). Mutually exclusive with "tune_build_routes".
-        tuning_search (str): Search algorithm: "fast", "full", or "mixed". Default is "fast". "fast" runs a baseline with all knobs at default, then varies one knob at a time. "full" runs a full grid search. "mixed" runs "fast" first, and then "full" only on knobs that improved performance.
+        tuning_search (str): Search algorithm: "mixed-fast" (default), "fast", "full", or "mixed". "fast" benchmarks the baseline and varies one knob at a time. "full" runs a full grid search. "mixed" runs "fast", then tries all candidate values of up to ten improving knobs when at least two knobs improved. "mixed-fast" runs "fast", then combines the single best values of up to seven improving knobs, adding at most 120 trials.
         tuning_timeout_s (int): Time budget for the entire tuning process. The current iteration finishes before the loop stops. Use -1 (default) to disable the timeout. Helpful for capping large "full" sweeps.
         tuning_cache_file (Optional[str]): JSONL path for tuning results / resume.
         tuning_continue (bool): Resume an interrupted sweep from "tuning_cache_file". When it is True, "tuning_cache_file" must be provided; "tune_build_routes", "tune_build_route_file", and "tuning_dry_run" must not be provided.
-        tuning_dry_run (bool): Enumerate candidate routes without building engines.
+        tuning_dry_run (bool): Enumerate candidate routes without building engines. Requires an explicit tuning_search="fast" or "full" (not supported with "mixed" or the default "mixed-fast").
         accuracy_threshold (Optional[float]): Max allowed accuracy loss between the engine outputs and eager Torch reference outputs; routes with accuracy loss above this threshold are excluded from best-engine selection. "None" skips accuracy checks.
         accuracy_algorithm (str): Loss metric: "l0", "l1", "l2", "lInf", or "cos" (lower is better).
         accuracy_atol (float): Absolute tolerance for "accuracy_algorithm="l0"".
         accuracy_rtol (float): Relative tolerance for "accuracy_algorithm="l0"".
+        regions (Optional[Mapping]): Rules that place whole submodules in regions without editing their source, keyed by module path (``"encoder.layers.*.mlp"``; ``*`` matches one name and ``**`` any number) or by module class. Each value is a ``torch_tensorrt.region.ExecuteInTorch``, ``FusedOp`` or ``FusedKernel`` rule. The program's own ``torch_tensorrt.region`` scopes are honored with or without rules. Default is None.
         **kwargs: Any,
     Returns:
         torch.fx.GraphModule: Compiled FX Module, when run it will execute via TensorRT
@@ -722,6 +745,17 @@ def compile(
             raise ValueError(
                 f"autocast_low_precision_type must be one of torch.float16, torch.bfloat16, dtype.f16, dtype.bf16, got {autocast_low_precision_type}"
             )
+
+    if (
+        use_fp32_pointwise
+        and enable_autocast
+        and autocast_low_precision_type is not None
+    ):
+        logger.warning(
+            "use_fp32_pointwise and enable_autocast are both set. Most pointwise ops "
+            "that autocast moves to 16 bits compute in float32 again, so the two "
+            "together add casts for little gain."
+        )
 
     if use_fp32_acc:
         logger.debug(
@@ -839,7 +873,10 @@ def compile(
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
         "collapse_high_rank_permutes": collapse_high_rank_permutes,
         "convert_antialiased_resize": convert_antialiased_resize,
+        "grouped_mm_kernel": grouped_mm_kernel,
+        "grouped_mm_dense_max_macs": grouped_mm_dense_max_macs,
         "replace_interleave_stack_with_cat": replace_interleave_stack_with_cat,
+        "use_fp32_pointwise": use_fp32_pointwise,
         "build_route": build_route,
         "tune_build_routes": tune_build_routes,
         "tune_build_route_file": tune_build_route_file,
@@ -857,8 +894,32 @@ def compile(
     settings = CompilationSettings(**compilation_options)
 
     logger.info("Compilation Settings: %s\n", settings)
+    from torch_tensorrt.dynamo.region_compilation import (
+        check_decomposed_regions,
+        configure_region_backends,
+        has_region_markers,
+        materialize_regions,
+        region_hop_records,
+        select_exported_regions,
+        validate_eval_mode,
+        validate_region_mutations,
+    )
+
+    if regions or has_region_markers(exported_program.graph_module):
+        # Capture rewrites the graph: keep the caller's program as it was traced,
+        # so that it can be saved or compiled again, with other rules.
+        exported_program = _copy_program_graph(exported_program)
+        if regions:
+            select_exported_regions(exported_program, regions)
+        # Capture renames the values that recorded submodule calls refer to.
+        for entry in exported_program.module_call_graph:
+            if entry.fqn:
+                entry.signature = None
     stage_start(Stage.LOWERING)
     exported_program = pre_export_lowering(exported_program, settings)
+    captured = exported_program.graph_module
+    validate_eval_mode(captured)
+
     lowering_cache = None
     lowering_cache_key = None
     lowering_cache_entry = None
@@ -870,6 +931,9 @@ def compile(
                 "require_full_compilation=True, use_fast_partitioner=True, dryrun=False, "
                 "enable_autocast=False, and use_distributed_mode_trace=False"
             )
+        elif region_hop_records(captured):
+            # Region bodies and their backend configuration are not in the cache key.
+            logger.info("Lowering cache bypassed for a graph with explicit regions")
         elif exported_program.range_constraints:
             # Cached tensor metadata has concrete sizes, not the symbol bounds
             # compile_module uses to validate and narrow dynamic input profiles.
@@ -896,14 +960,19 @@ def compile(
         logger.info(
             "Reusing cached lowered graph; skipping decomposition and post-lowering"
         )
-        _copyback_mutation_buffers = gm.meta.get("_copyback_mutation_buffers", [])
-        _copyback_bindings = gm.meta.get("_copyback_bindings", [])
-        _predicted_kv_bindings = gm.meta.get("_predicted_kv_bindings", [])
-        _no_kv_alias_writes = gm.meta.get("_no_kv_alias_writes", [])
     else:
         exported_program = maybe_run_decompositions(exported_program, settings)
         exported_program = remove_alias_from_exported_program(exported_program)
-        gm = exported_program.module()
+
+        check_decomposed_regions(captured, exported_program.graph_module)
+        validate_region_mutations(exported_program)
+        gm = materialize_regions(
+            exported_program.module(),
+            captured,
+            settings,
+            # A generated kernel is validated on the tensors these give its region.
+            example_inputs=(arg_inputs, kwarg_inputs),
+        )
         logger.debug("Input graph: " + str(gm.graph))
 
         # Lift mutated buffers from get_attr to placeholders BEFORE post_lowering's
@@ -912,10 +981,11 @@ def compile(
         # module-held cache). Returns a fresh GraphModule whose forward signature
         # reflects the new placeholders.
         gm, lifted_buffers = lift_mutated_buffers(gm, settings)
-        _copyback_mutation_buffers = gm.meta.get("_copyback_mutation_buffers", [])
-        _copyback_bindings = gm.meta.get("_copyback_bindings", [])
-        _predicted_kv_bindings = gm.meta.get("_predicted_kv_bindings", [])
-        _no_kv_alias_writes = gm.meta.get("_no_kv_alias_writes", [])
+
+    _copyback_mutation_buffers = gm.meta.get("_copyback_mutation_buffers", [])
+    _copyback_bindings = gm.meta.get("_copyback_bindings", [])
+    _predicted_kv_bindings = gm.meta.get("_predicted_kv_bindings", [])
+    _no_kv_alias_writes = gm.meta.get("_no_kv_alias_writes", [])
 
     if lifted_buffers:
         # Append each lifted buffer as an engine input AFTER the user inputs.
@@ -1010,6 +1080,8 @@ def compile(
     # mutation the caller cannot act on, so the compiled module keeps the arity of
     # the model it was compiled from.
     hide_copyback_outputs(trt_gm, len(_copyback_mutation_buffers))
+    if not settings.dryrun:
+        configure_region_backends(trt_gm)
     return trt_gm
 
 
@@ -1157,20 +1229,87 @@ def _insert_complex_io_adapters(
         partitioned_module.recompile()
 
 
+def _flatten_inputs_like_placeholders(
+    gm: torch.fx.GraphModule,
+    sample_arg_inputs: Sequence[Any],
+    sample_kwarg_inputs: Optional[dict[Any, Any]],
+    placeholder_names: Sequence[str],
+) -> List[Any]:
+    """Flatten the user inputs into the order of the graph placeholders."""
+    # Use _in_spec.flatten_up_to to preserve export-time kwarg ordering.
+    # Without it, match kwargs by placeholder name and take the args in order:
+    # the arg/kwarg split can differ from export time (flatten_up_to then
+    # raises), and lifted mutated buffers drop _in_spec and come after the
+    # kwarg placeholders while their Inputs are appended to the args. Export
+    # can rename an argument (X becomes x), so a kwarg named after no
+    # placeholder follows the args, by position as before. Next to a lifted
+    # buffer that position is wrong, so raise rather than guess.
+    in_spec = getattr(gm, "_in_spec", None)
+    try:
+        if in_spec is None:
+            raise AttributeError("_in_spec not found on graph module")
+        return list(
+            in_spec.flatten_up_to((tuple(sample_arg_inputs), sample_kwarg_inputs))
+        )
+    except (ValueError, AttributeError):
+        kwargs = sample_kwarg_inputs or {}
+        unnamed = [k for k in kwargs if k not in placeholder_names]
+        lifted = [
+            n.name
+            for n in gm.graph.nodes
+            if n.op == "placeholder" and "_lifted_buffer" in n.meta
+        ]
+        if unnamed and lifted:
+            raise ValueError(
+                f"kwarg_inputs {unnamed} match no program input by name, so they can "
+                f"only be matched by position, and the Inputs of the mutated buffers "
+                f"{lifted} would take their places. Pass these inputs in arg_inputs "
+                f"instead, in the order of the program inputs "
+                f"{[n for n in placeholder_names if n not in kwargs and n not in lifted]}."
+            )
+        args = iter(
+            torch.utils._pytree.tree_leaves(
+                [*sample_arg_inputs, *(kwargs[k] for k in unnamed)]
+            )
+        )
+        return [
+            kwargs[name] if name in kwargs else next(args, None)
+            for name in placeholder_names
+        ]
+
+
 def _build_user_symbol_bounds(
     gm: torch.fx.GraphModule,
     sample_arg_inputs: Sequence[Input],
     sample_kwarg_inputs: dict[Any, Any],
     graph_signature: torch.export.graph_signature.ExportGraphSignature,
-) -> Dict[sympy.Symbol, Tuple[int, int]]:
+    *,
+    engine_follows_export: bool = True,
+) -> Tuple[Dict[sympy.Symbol, Tuple[int, int]], List[str]]:
     """Map ``sympy.Symbol -> (min, max)`` from dynamic ``Input``s, used to
     fill ``Dim.DYNAMIC`` upper bounds without mutating ``ShapeEnv``.
 
     Validates against finite exporter bounds: ``user_max > exp_max`` and
     ``user_min < exp_min`` raise (TRT would reject those shapes at runtime);
     a strict subset narrows the engine profile to the user's bounds (info
-    log only); the ``user_min=1, exp_min=2`` case warns -- it's PyTorch's
-    0/1 specialization artifact, not a user error.
+    log only); the ``user_min=1, exp_min=2`` case is a debug log -- it's
+    PyTorch's 0/1 specialization artifact, not a user error. When
+    ``engine_follows_export`` is False, for callers whose engine takes the
+    ``Input`` range as given, nothing raises: a wrong number of dimensions, a range
+    past the exported one or a range on a static dimension only warns, and the
+    1->2 case is silent.
+
+    Also returns, for :func:`_warn_ignored_opt_shapes`, the dims where the
+    engine opt is the export example and not a plain ``Input.opt_shape``. A dim
+    is listed when all of these hold:
+
+    - it is a dynamic dimension of the export,
+    - no ``Input.profiles`` covers it,
+    - ``opt_shape`` differs from the export example there,
+    - the export example is inside the ``Input`` range.
+
+    Without ``engine_follows_export`` the engine takes the opt as given, so no
+    dim is listed.
     """
     # ep.module() strips lifted params/buffers from the graph, so all_placeholders
     # only contains USER_INPUT nodes, but graph_signature.input_specs still lists
@@ -1188,24 +1327,22 @@ def _build_user_symbol_bounds(
         if name in placeholder_by_name
     ]
 
-    # Use _in_spec.flatten_up_to to preserve export-time kwarg ordering.
-    # Fall back to name-based kwarg lookup when the arg/kwarg split differs
-    # from export time (which would cause flatten_up_to to raise an arity error).
-    in_spec = getattr(gm, "_in_spec", None)
-    try:
-        if in_spec is None:
-            raise AttributeError("_in_spec not found on graph module")
-        flat_inputs = in_spec.flatten_up_to(
-            (tuple(sample_arg_inputs), sample_kwarg_inputs)
-        )
-    except (ValueError, AttributeError):
-        flat_inputs = list(sample_arg_inputs)
-        if isinstance(sample_kwarg_inputs, dict):
-            for name in user_input_names[len(sample_arg_inputs) :]:
-                if name in sample_kwarg_inputs:
-                    flat_inputs.append(sample_kwarg_inputs[name])
+    flat_inputs = _flatten_inputs_like_placeholders(
+        gm, sample_arg_inputs, sample_kwarg_inputs, user_input_names
+    )
 
     user_symbol_bounds: Dict[sympy.Symbol, Tuple[int, int]] = {}
+    # The profiles set the opt of these symbols, so they get no opt warning.
+    profiled_symbols = {
+        dim.node.expr
+        for node, inp in zip(placeholders, flat_inputs)
+        if isinstance(inp, Input)
+        and inp.profiles
+        and isinstance(node.meta.get("val"), torch.Tensor)
+        for dim in node.meta["val"].size()
+        if isinstance(dim, torch.SymInt) and isinstance(dim.node.expr, sympy.Symbol)
+    }
+    ignored_opts: List[str] = []
 
     for node, inp in zip(placeholders, flat_inputs):
         if not (isinstance(inp, Input) and inp.shape_mode == Input._ShapeMode.DYNAMIC):
@@ -1218,22 +1355,35 @@ def _build_user_symbol_bounds(
         max_shape = inp.shape["max_shape"]
 
         if len(fake_val.size()) != len(min_shape):
-            raise ValueError(
+            rank_mismatch = (
                 f"Input '{node.target}' has {len(fake_val.size())} dimensions in "
                 f"the exported program, but the provided Input specifies "
                 f"{len(min_shape)} dimensions. Ensure Input.min_shape, "
                 f"Input.opt_shape, and Input.max_shape each have "
                 f"{len(fake_val.size())} entries."
             )
+            if not engine_follows_export:
+                logger.warning(rank_mismatch)
+                continue
+            raise ValueError(rank_mismatch)
 
         for d, dim in enumerate(fake_val.size()):
             if not isinstance(dim, torch.SymInt):
                 if min_shape[d] != dim or max_shape[d] != dim:
-                    raise ValueError(
+                    static_mismatch = (
                         f"Input '{node.target}' dim {d} is static (size={int(dim)}) "
                         f"in the exported program, but the provided Input has "
-                        f"min_shape[{d}]={min_shape[d]}, max_shape[{d}]={max_shape[d]}. "
-                        f"Static dimensions must be fixed."
+                        f"min_shape[{d}]={min_shape[d]}, max_shape[{d}]={max_shape[d]}."
+                    )
+                    if not engine_follows_export:
+                        logger.warning(
+                            "%s The program was exported for this size only, so the "
+                            "engine may reject other sizes or give wrong results.",
+                            static_mismatch,
+                        )
+                        continue
+                    raise ValueError(
+                        f"{static_mismatch} Static dimensions must be fixed."
                     )
                 continue
             expr = dim.node.expr
@@ -1249,17 +1399,39 @@ def _build_user_symbol_bounds(
                     expr,
                 )
                 continue
-            if expr in user_symbol_bounds:
-                continue
+            # Input accepts a short opt_shape, and the engine ignores it here, so skip the check.
+            if (
+                engine_follows_export
+                and expr not in profiled_symbols
+                and d < len(inp.shape["opt_shape"])
+            ):
+                user_opt = int(inp.shape["opt_shape"][d])
+                example_opt = extract_var_range_info(dim).get("opt")
+                # An example outside the Input range fails the build later with its own error.
+                if (
+                    example_opt is not None
+                    and user_opt != example_opt
+                    and min_shape[d] <= example_opt <= max_shape[d]
+                ):
+                    ignored_opts.append(
+                        f"'{node.target}' dim {d} (opt_shape {user_opt}, "
+                        f"export example {example_opt})"
+                    )
             user_min = int(min_shape[d])
             user_max = int(max_shape[d])
-            user_symbol_bounds[expr] = (user_min, user_max)
-            logger.debug(
-                "Recorded user-supplied bounds for %s: [%d, %d]",
-                expr,
-                user_min,
-                user_max,
-            )
+            if expr in user_symbol_bounds:
+                # The engine takes the first range given for a shared size. Without
+                # engine_follows_export it takes each Input's range, so check each one.
+                if engine_follows_export:
+                    continue
+            else:
+                user_symbol_bounds[expr] = (user_min, user_max)
+                logger.debug(
+                    "Recorded user-supplied bounds for %s: [%d, %d]",
+                    expr,
+                    user_min,
+                    user_max,
+                )
 
             # The exported program may already bound this symbol to a finite
             # range (e.g. Dim("batch", min=10, max=20)). The compiled TRT
@@ -1295,6 +1467,15 @@ def _build_user_symbol_bounds(
                 f"exported program range [{exp_min}, {exp_max}]."
             )
 
+            below_min = user_min < exp_min and not (user_min == 1 and exp_min == 2)
+            if not engine_follows_export and (user_max > exp_max or below_min):
+                logger.warning(
+                    "%s The program was exported for this range only, so the "
+                    "engine may give wrong results outside it.",
+                    mismatch,
+                )
+                continue
+
             if user_max > exp_max:
                 raise ValueError(
                     f"{mismatch} Input.max_shape ({user_max}) exceeds the "
@@ -1309,13 +1490,14 @@ def _build_user_symbol_bounds(
             if user_min < exp_min:
                 # 1->2 is the 0/1 specialization artifact, not a user error.
                 if user_min == 1 and exp_min == 2:
-                    logger.warning(
-                        "%s Input.min_shape=1 but the exported program's min "
-                        "is 2 (PyTorch 0/1 specialization -- Dim(min=1) is "
-                        "recorded as min=2). The compiled engine's min will "
-                        "be 2.",
-                        mismatch,
-                    )
+                    if engine_follows_export:
+                        # extract_var_range_info maps the min of 2 back to 1.
+                        logger.debug(
+                            "%s Input.min_shape=1 but the exported program's min "
+                            "is 2 (PyTorch 0/1 specialization -- Dim(min=1) is "
+                            "recorded as min=2). The engine keeps min 1.",
+                            mismatch,
+                        )
                     continue
                 raise ValueError(
                     f"{mismatch} Input.min_shape ({user_min}) is below the "
@@ -1340,7 +1522,20 @@ def _build_user_symbol_bounds(
                 exp_max,
             )
 
-    return user_symbol_bounds
+    return user_symbol_bounds, ignored_opts
+
+
+def _warn_ignored_opt_shapes(ignored_opts: List[str]) -> None:
+    if ignored_opts:
+        logger.warning(
+            "The engine is tuned for the size of the export example, not for "
+            "Input.opt_shape, on %s. To tune it for another size, pass "
+            "Input(profiles=[{'min_shape': ..., 'opt_shape': ..., 'max_shape': ...}]) "
+            "with one entry (or as many entries as the profiles of the other inputs), "
+            "or export the program with an example of that size (not possible for "
+            "a size of 1).",
+            ", ".join(ignored_opts),
+        )
 
 
 def _warn_if_refit_source_released(settings: CompilationSettings) -> None:
@@ -1365,7 +1560,27 @@ def _placeholders_are_engine_bindings(gm: torch.fx.GraphModule) -> bool:
     return True
 
 
+def _copy_program_graph(exported_program: ExportedProgram) -> ExportedProgram:
+    """Copy a program's graph and signature; the copy shares the weights."""
+    graph_module = copy.deepcopy(exported_program.graph_module)
+    # Copying renames a node called like a builtin, such as the ``input`` of
+    # nn.Sequential, and the signature refers to nodes by name.
+    renamed = False
+    for original, copied in zip(exported_program.graph.nodes, graph_module.graph.nodes):
+        if copied.name != original.name:
+            copied.name = original.name
+            if copied.op == "placeholder":
+                copied.target = original.target
+            renamed = True
+    if renamed:
+        graph_module.recompile()
+    return exported_program._update(
+        graph_module, copy.deepcopy(exported_program.graph_signature)
+    )
+
+
 @with_compiler_lock  # type: ignore[misc]
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 # Register the original function so Debugger can update its keyword defaults.
 @fn_supports_debugger  # type: ignore[misc]
 def compile_module(
@@ -1391,6 +1606,18 @@ def compile_module(
     Returns:
         Compiled FX GraphModule
     """
+    from torch_tensorrt.dynamo.region_compilation import (
+        assert_no_unresolved_regions,
+        attach_region_records,
+        audit_region_placement,
+        get_region_records,
+        is_torch_region_node,
+    )
+    from torch_tensorrt.dynamo.region_compilation._types import REGION_META_KEY
+
+    assert_no_unresolved_regions(gm)
+    region_records = get_region_records(gm)
+
     if any(v.requires_grad for v in gm.state_dict().values()):
         logger.warning(
             "The model may be in training mode, which may affect the performance of the compiled model!"
@@ -1413,12 +1640,12 @@ def compile_module(
     # Forwarded to the partitioner to fill Dim.DYNAMIC upper bounds.
     # Read-only w.r.t. ShapeEnv so range_constraints survive save/re-export.
     # graph_signature is None on the torch.compile path, which has no ExportedProgram.
-    user_symbol_bounds = (
+    user_symbol_bounds, ignored_opts = (
         _build_user_symbol_bounds(
             gm, sample_arg_inputs, sample_kwarg_inputs, graph_signature
         )
         if graph_signature is not None
-        else {}
+        else ({}, [])
     )
 
     # Configure user compilation settings to converters.
@@ -1491,6 +1718,9 @@ def compile_module(
         if settings.offload_module_to_cpu:
             pin_torch_executed_state(gm, to_torch_device(settings.device))
         restore_reshape(gm)
+        audit_region_placement(
+            gm, region_records, require_plugins_in_trt=not settings.dryrun
+        )
         return gm
     else:
         logger.debug(
@@ -1532,9 +1762,32 @@ def compile_module(
         and not defer_engine_setup_to_load()
     )
 
+    # Multi-profile propagation: build the map from export source
+    # symbols to per-profile bounds once, from the top-level inputs, then reuse
+    # it to attach the same profiles (by index) to the inputs of every engine,
+    # on the whole-graph path and on the partitioned path.
+    top_level_inputs = _flatten_inputs_like_placeholders(
+        gm,
+        sample_arg_inputs,
+        sample_kwarg_inputs,
+        [n.name for n in gm.graph.nodes if n.op == "placeholder"],
+    )
+    num_profiles = validate_optimization_profiles(top_level_inputs)
+    profile_source_bounds = None
+    if num_profiles:
+        logger.info(
+            f"Building engine(s) with {num_profiles} "
+            "optimization profiles (selected by index)"
+        )
+        profile_source_bounds = partitioning.build_profile_source_bounds(
+            gm, top_level_inputs, num_profiles
+        )
+
     # Every computational op is TRT-legal: skip AccNodesFinder / tag / split and
     # convert the lowered graph as a single engine. Mixed graphs still partition, and so does
-    # compile_and_save, since save() takes the partitioned GraphModule, not a bare engine module.
+    # compile_and_save, for every format, since the compile does not know the format: its
+    # ExecuTorch save lowers the GraphModule as it is, with no example inputs, while save() can
+    # only retrace a bare engine module from inputs.
     # Graphs with non-tensor inputs (Flux `return_dict`) also partition, since those inputs
     # cannot be engine bindings.
     if (
@@ -1543,17 +1796,21 @@ def compile_module(
         and not settings.enable_resource_partitioning
         and not defer_engine_setup_to_load()
         and _placeholders_are_engine_bindings(gm)
+        and not region_records
     ):
         logger.info(
             "require_full_compilation + full operator support: "
             "skipping partitioner, converting whole graph"
         )
+        _warn_ignored_opt_shapes(ignored_opts)
         dryrun_tracker.analysis_report = partition_analysis(
             gm, gm, op_support, settings, whole_graph=True
         )
         if settings.dryrun:
             convert_inputs = partitioning.construct_submodule_inputs(
                 gm,
+                profile_source_bounds=profile_source_bounds,
+                num_profiles=num_profiles,
                 user_symbol_bounds=user_symbol_bounds,
             )
             record_partition_inputs("_run_on_acc_0", convert_inputs)
@@ -1576,15 +1833,19 @@ def compile_module(
         # are not TRT bindings.
         convert_inputs = partitioning.construct_submodule_inputs(
             gm,
+            profile_source_bounds=profile_source_bounds,
+            num_profiles=num_profiles,
             user_symbol_bounds=user_symbol_bounds,
             example_tensors=False,
         )
-        read: Set[int] = set()
+        release = None
         if weight_releaser is not None:
             weight_releaser.count_readers([gm])
             if weight_releaser.release_unread_storages():
                 release_host_and_device_memory()
-            read = set(weight_storages(gm))
+            release = weight_releaser.release_once_built(
+                set(weight_storages(gm)), "_run_on_acc_0"
+            )
         record_partition_inputs("_run_on_acc_0", convert_inputs)
         with report_released_weights_on_failure(weight_releaser, "_run_on_acc_0"):
             trt_module = build_engine_with_reporting(
@@ -1595,14 +1856,15 @@ def compile_module(
                 name="_run_on_acc_0",
                 engine_cache=engine_cache,
                 skip_conversion_validation=skip_conversion_validation,
+                release_weights=release,
             )
-        if (
-            weight_releaser is not None
-            and weight_releaser.release_storages_after_build(read, "_run_on_acc_0")
-        ):
-            release_host_and_device_memory()
-        if set_up_deferred_engines:
-            trt_module.setup_engine()
+            # Releases if conversion did not (tuning sweep, cache hit with strip_engine_weights=True).
+            if release is not None and release():
+                release_host_and_device_memory()
+            if set_up_deferred_engines:
+                trt_module.setup_engine()
+        # save() rebuilds the model's output structure from it, which the engine does not keep.
+        trt_module._out_spec = getattr(gm, "_out_spec", None)
         return trt_module
 
     # Store the original input spec for later use
@@ -1686,6 +1948,10 @@ def compile_module(
             analysis_source, partitioned_module, op_support, settings
         )
     del analysis_source
+    attach_region_records(partitioned_module, region_records)
+    audit_region_placement(
+        partitioned_module, region_records, require_plugins_in_trt=not settings.dryrun
+    )
 
     dryrun_tracker.unsupported_ops = supported_ops.fallback_operators
 
@@ -1711,25 +1977,11 @@ def compile_module(
         if "_run_on_acc" not in node.name:
             continue
         submodule_node_dict[node.name] = node
+    # The warning is about the engine, so only a graph with a TensorRT part gets it.
+    if submodule_node_dict:
+        _warn_ignored_opt_shapes(ignored_opts)
 
     preserve_module_specs(original_in_spec, original_out_spec, partitioned_module)
-
-    # Multi-profile propagation: build the map from export source
-    # symbols to per-profile bounds once, from the top-level inputs, then reuse
-    # it to attach the same profiles (by index) to every TRT submodule's inputs.
-    top_level_inputs: List[Input] = list(sample_arg_inputs)
-    if isinstance(sample_kwarg_inputs, dict):
-        top_level_inputs.extend(sample_kwarg_inputs.values())
-    num_profiles = validate_optimization_profiles(top_level_inputs)
-    profile_source_bounds = None
-    if num_profiles:
-        logger.info(
-            f"Building engine(s) with {num_profiles} "
-            "optimization profiles (selected by index)"
-        )
-        profile_source_bounds = partitioning.build_profile_source_bounds(
-            partitioned_module, top_level_inputs, num_profiles
-        )
 
     # Store TRT replicas of Torch subgraphs
     trt_modules = {}
@@ -1761,14 +2013,23 @@ def compile_module(
             if attr.startswith("_frozen_param") and attr not in still_read:
                 delattr(gm, attr)
 
+    torch_region_children = {
+        str(node.target)
+        for node in partitioned_module.graph.nodes
+        if is_torch_region_node(partitioned_module, node)
+    }
     for name, _ in partitioned_module.named_children():
         submodule = getattr(partitioned_module, name)
         # filter on the GraphModule
         if not isinstance(submodule, torch.fx.graph_module.GraphModule):
             continue
         # Criteria for a module to be convertible to TRT
-        if settings.use_fast_partitioner and "_run_on_acc" not in name:
-            dryrun_tracker.to_run_in_torch.extend(parse_non_trt_nodes(submodule))
+        if (
+            settings.use_fast_partitioner and "_run_on_acc" not in name
+        ) or name in torch_region_children:
+            # The global partitioner's parent already reports its region calls.
+            if name not in torch_region_children:
+                dryrun_tracker.to_run_in_torch.extend(parse_non_trt_nodes(submodule))
             logger.debug(
                 "Submodule in PyTorch: %s\n %s",
                 str(name),
@@ -1857,10 +2118,12 @@ def compile_module(
         if not settings.dryrun:
             # Collected before conversion, which deletes the submodule's frozen parameters. Only the keys:
             # holding the storages would keep those frozen parameters alive after conversion frees them.
-            read = (
-                set(weight_storages(submodule))
+            release = (
+                weight_releaser.release_once_built(
+                    set(weight_storages(submodule)), name
+                )
                 if weight_releaser is not None
-                else set()
+                else None
             )
             with report_released_weights_on_failure(weight_releaser, name):
                 trt_module = build_engine_with_reporting(
@@ -1871,24 +2134,30 @@ def compile_module(
                     name=name,
                     engine_cache=engine_cache,
                     skip_conversion_validation=skip_conversion_validation,
+                    release_weights=release,
                 )
-
-            if (
-                (settings.lazy_engine_init or defer_engine_setup_to_load())
-                and _debugger_config
-                and (
-                    _debugger_config.save_engine_profile
-                    or _debugger_config.save_layer_info
-                )
-            ):
-                # Profiling and layer info need the engine.
-                trt_module.setup_engine()
+                # Releases if conversion did not (tuning sweep, cache hit with strip_engine_weights=True).
+                if release is not None and release():
+                    release_host_and_device_memory()
+                if (
+                    (settings.lazy_engine_init or defer_engine_setup_to_load())
+                    and _debugger_config
+                    and (
+                        _debugger_config.save_engine_profile
+                        or _debugger_config.save_layer_info
+                    )
+                ):
+                    # Profiling and layer info need the engine.
+                    trt_module.setup_engine()
             trt_modules[name] = trt_module
-            if (
-                weight_releaser is not None
-                and weight_releaser.release_storages_after_build(read, name)
-            ):
-                release_host_and_device_memory()
+            plugin_ids = tuple(
+                node.meta[REGION_META_KEY]["id"]
+                for node in submodule.graph.nodes
+                if node.op == "call_function"
+                and node.meta.get(REGION_META_KEY, {}).get("route") == "plugin"
+            )
+            if plugin_ids:
+                trt_module._torch_tensorrt_plugin_regions = plugin_ids
 
             if _debugger_config:
                 if _debugger_config.save_engine_profile:
@@ -1934,7 +2203,8 @@ def compile_module(
         setattr(partitioned_module, name, trt_module)
         if set_up_deferred_engines:
             trt_module = getattr(partitioned_module, name)
-            trt_module.setup_engine()
+            with report_released_weights_on_failure(weight_releaser, name):
+                trt_module.setup_engine()
 
     # compile() offloaded gm before this call, so the state that runs in PyTorch must go
     # back to the device: the PyTorch nodes the global partitioner leaves in this graph,
@@ -2147,7 +2417,8 @@ def _resolve_pytree_binding_names(
     return list(leaves)
 
 
-@with_compiler_lock  # type: ignore[misc]
+@with_compiler_lock  # type: ignore[misc, unused-ignore]
+@with_new_validator_state  # type: ignore[misc, unused-ignore]
 def convert_exported_program_to_serialized_trt_engine(
     exported_program: ExportedProgram,
     inputs: Optional[Sequence[Sequence[Any]]] = None,
@@ -2207,8 +2478,10 @@ def convert_exported_program_to_serialized_trt_engine(
     deduplicate_weights: bool = _defaults.DEDUPLICATE_WEIGHTS,
     fallback_pytorch_plugin_ops: bool = _defaults.FALLBACK_PYTORCH_PLUGIN_OPS,
     collapse_high_rank_permutes: bool = _defaults.COLLAPSE_HIGH_RANK_PERMUTES,
-    convert_antialiased_resize: bool = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    convert_antialiased_resize: Optional[bool] = _defaults.CONVERT_ANTIALIASED_RESIZE,
+    grouped_mm_kernel: bool = _defaults.GROUPED_MM_KERNEL,
     replace_interleave_stack_with_cat: bool = _defaults.REPLACE_INTERLEAVE_STACK_WITH_CAT,
+    use_fp32_pointwise: bool = _defaults.USE_FP32_POINTWISE,
     lift_mutable_buffers: bool = False,
     arg_input_binding_names: Any = None,
     kwarg_input_binding_names: Any = None,
@@ -2266,7 +2539,7 @@ def convert_exported_program_to_serialized_trt_engine(
 
             device=torch_tensorrt.Device("dla:1", allow_gpu_fallback=True)
 
-        disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas
+        disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas. TF32 rounding can grow in FP32 computations that feed results back into themselves, such as recurrences or triangular solves; set this when such a model fails validation. Eager PyTorch results with ``torch.backends.cuda.matmul.allow_tf32`` do not predict the TF32 kernels TensorRT selects. Default is False (TF32 enabled).
         assume_dynamic_shape_support (bool): Setting this to true enables the converters work for both dynamic and static shapes. Default: False
         sparse_weights (bool): Enable sparsity for convolution and fully connected layers.
         engine_capability (torch_tensorrt.EngineCapability): Restrict kernel selection to safe gpu kernels or safe dla kernels
@@ -2279,7 +2552,7 @@ def convert_exported_program_to_serialized_trt_engine(
         use_complex_decomposition (bool): Use PyTorch's upstream complex decomposition (requires torch>=2.14) instead of the legacy hand-rolled complex rewriter. Falls back to the legacy pass when unavailable.
         require_full_compilation (bool): Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch
         min_block_size (int): The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT
-        torch_executed_ops (Optional[Collection[Target]]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True
+        torch_executed_ops (Optional[Collection[Target]]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True. Listed operators are not decomposed first, so each runs whole in PyTorch. Entries must be ``OpOverload`` objects (``torch.ops.aten.relu.default``) or their fully qualified names (``"torch.ops.aten.relu.default"``) naming operators as they appear after lowering. Short names (``"aten.relu.default"``), overload packets (``torch.ops.aten.relu``) and operators removed by decompositions match nothing and are ignored without a warning.
         torch_executed_modules (Optional[Collection[str]]): Collection of modules that must be run in PyTorch. An error will be thrown if this collection is not empty but ``require_full_compilation`` is True
         pass_through_build_failures (bool): Error out if there are issues during compilation (only applicable to torch.compile workflows)
         max_aux_streams (Optional[int]): Maximum streams in the engine
@@ -2325,9 +2598,11 @@ def convert_exported_program_to_serialized_trt_engine(
         store_repeated_constants_once (bool): Store repeated constant data once, not once per copy. To do this, keep an expand or repeat of a constant out of constant folding when folding it would store over 1 MiB more. The engine then stores the small input once, and TensorRT makes the copies at run time. This shrinks engines that broadcast a constant over the batch, such as an attention mask or bias built from small tables. The size includes the clones, permutes, unsqueezes, expands, repeats and slices after the broadcast, since they only hand it on. Some broadcasts still fold. One that a matmul or a convolution reads folds, and so does the query, key or value of attention, because they run slower on a broadcast. One that a quantization op reads folds, because a kept int8 broadcast reaches it as int32, which TensorRT does not dequantize. So does one that a PT2E quantize or dequantize reads as its scale or zero point, which TensorRT needs as constants. One also folds when its reader has no other input that stays in the graph after folding (a graph input, for example), as with a cast, a reshape or a multiply by a number, because that reader would then run on every copy. With decompose_attention=True the attention mask usually folds for that reason, since the decomposition often inverts it or adds zeros to it first. A complex broadcast also folds when use_complex_decomposition is on, which is its default with PyTorch 2.14 or newer. A folded constant whose values repeat along a dimension, such as one of these broadcasts, is also stored as one slice along that dimension when that saves over 1 MiB, every reader is elementwise and gives an output of the same shape and strides from the slice, and the other inputs of those readers have static shapes. A refittable engine keeps the whole constant, since refitted weights may not repeat. Under torch.compile, weights and buffers are engine inputs, not constants, so this setting does not change their broadcasts. It can change speed either way, so measure it. Default is False.
         deduplicate_weights (bool): Add a weight that several layers read to the TensorRT network once instead of once per layer, and give the linear layers that share a weight one transposed copy of it. This cuts engine-build host memory for models that reuse weights, such as a denoising loop unrolled into one graph, most of all in float32 builds with disable_tf32=True and in refittable engines. TensorRT may pick other kernels, so results can round differently, and some models need more memory instead, so measure it. Default is False.
         fallback_pytorch_plugin_ops (bool): If True, skip converters that insert a TensorRT plugin that runs PyTorch (such as aten.index_put with accumulate=True, which uses Torch-TensorRT's ScatterAdd plugin, or a generated plugin without an AOT kernel), so the engine runs without PyTorch. This function builds one engine for the whole program, so an operator that only such a converter supports fails to convert. An accumulating aten.index_put with one 1-D index then uses TensorRT's ScatterElements plugin, which needs no PyTorch. This needs float32, float16, bfloat16, int32 or int64 data. The input and the values it receives (the input's shape with the indexed dimension set to the index length) must stay under 2**31 elements, so every dynamic size needs an upper bound in the exported program, such as torch.export.Dim(max=...), that keeps them there. Default is False.
-        collapse_high_rank_permutes (bool): Rewrite a reshape, permute, reshape chain over more than 8 dimensions, TensorRT's limit, as reshapes and permutes of at most 8 dimensions that give the same values. Window and patch layouts, such as neighborhood attention and the Qwen2-VL image patches, build such chains. This function builds one engine, so without the rewrite such a chain makes the conversion fail. Only static shapes are rewritten. A large engine can need much more time and memory to build and to run, so measure it. Default is False.
-        convert_antialiased_resize (bool): Convert antialiased bilinear and bicubic resize (F.interpolate with antialias=True) to TensorRT. This function builds one engine, so without this setting such a resize makes the conversion fail. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is False.
+        collapse_high_rank_permutes (bool): Rewrite chains over more than 8 dimensions, TensorRT's limit, as chains of at most 8 dimensions that give the same values: a reshape, permute, reshape chain as reshapes and permutes, and an unsqueeze, expand, reshape chain as a reshape and an expand on 3 dimensions. Window and patch layouts build such chains, such as neighborhood attention and the patches made by the Qwen2-VL and Qwen3-VL processors in transformers. From 5.8 on, the Qwen2-VL image processor builds the expand chain instead of the permute chain. These patches are in the graph only when the preprocessing is exported with the model. The rewrite is skipped when the permuted or repeated tensor does not have a static shape or has a size of 0, or when torch_executed_modules keeps the permute, or an op of an expand chain, in PyTorch. Every chain of one kind is skipped when torch_executed_ops lists one of its ops, and every chain when it lists a clone or a reshape. A chain is also skipped when anything but a reshape or a clone reads the permuted or repeated tensor, a graph output included, or anything but a reshape reads such a clone. A permute chain also needs the permute to be the only reader of the reshape before it. An expand chain also needs float32, float16, bfloat16, int32, int64, uint8 or bool data, the expand to be the only reader of the unsqueeze, to repeat the tensor only along the new dimension, and each reshape that reads it to have a static shape, and at most 8 dimensions after any permute rewrite. This function builds one engine, so without the rewrite such a chain makes the conversion fail. A large engine can need much more time and memory to build and to run, so measure it. Default is False.
+        convert_antialiased_resize (Optional[bool]): Which antialiased resizes (F.interpolate with antialias=True) convert to TensorRT. None converts float32 bilinear downscales with at most 6 input pixels per output pixel along each axis (up to about 3x), except one that depends on another antialiased resize that converts with no convolution or torch.matmul between them, since TensorRT can fuse the two into one kernel that builds and runs slowly. It also does not convert a resize when its output, directly or through pointwise operations, is read by anything other than the graph output, a convolution, another resize of the same kind, a Linear over the channels after permute(0, 2, 3, 1) or a matrix multiply along the height that takes the resize after permute(0, 1, 3, 2) as its left operand, since TensorRT can fuse it into a matrix multiply along the width and round differently. It converts no upscales, nothing on TensorRT-RTX, in hardware-compatible, version-compatible or Windows cross-compiled engines, or with optimization_level, tiling_optimization_level, l2_limit_for_tiling, build_route, tune_build_routes or tune_build_route_file changed from their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson Orin and H100), where it logs that once. Its output matched PyTorch's CUDA kernel bit for bit on H100, A10G and Jetson AGX Orin. True converts every bilinear and bicubic resize, float64 ones only with truncate_double=True, and computes in float32. float32 inputs can then differ from PyTorch by a few float32 roundings, enough to change a value that is rounded to an integer afterwards, and float16 and bfloat16 inputs can differ at their own precision, since PyTorch's kernel rounds its weights and its first pass to the input dtype. False converts none. This function builds one engine, so a resize that is not converted makes the conversion fail. Only static input and output heights and widths and floating-point inputs are converted. Some sizes run slower than in PyTorch, so measure it. Default is None.
+        grouped_mm_kernel (bool): Run aten._grouped_mm with the grouped GEMM kernel where it applies (see compile). This function builds one engine, so an op with a dynamic row count that the kernel declines makes the conversion fail. Default is False.
         replace_interleave_stack_with_cat (bool): Write a stack whose only user is a reshape that merges the new axis into a neighbor axis, as in torch.stack([even, odd], dim=3).flatten(2, 3) for a 2x upsample, as a concatenation of unsqueezed inputs. This can make large, image-sized interleaves faster on GPUs where TensorRT fuses the region around them, but slower where TensorRT runs them as separate layers and adds copies, so measure it. Only programs from torch.export are rewritten, not torch.compile graphs. Default is False.
+        use_fp32_pointwise (bool): Compute chains of common 16-bit pointwise ops and reductions inside each TensorRT engine in float32, and round a value to 16 bits only where it leaves such a chain. This can make results closer to a float32 run, but can cost run time and memory; see the CompilationSettings Reference in the user guide. Default is False.
         **kwargs: Any,
     Returns:
         bytes: Serialized TensorRT engine, can either be saved to a file or deserialized via TensorRT APIs
@@ -2446,11 +2721,16 @@ def convert_exported_program_to_serialized_trt_engine(
         "fallback_pytorch_plugin_ops": fallback_pytorch_plugin_ops,
         "collapse_high_rank_permutes": collapse_high_rank_permutes,
         "convert_antialiased_resize": convert_antialiased_resize,
+        "grouped_mm_kernel": grouped_mm_kernel,
         "replace_interleave_stack_with_cat": replace_interleave_stack_with_cat,
+        "use_fp32_pointwise": use_fp32_pointwise,
     }
 
     settings = CompilationSettings(**compilation_options)
     logger.info("Compilation Settings: %s\n", settings)
+    from torch_tensorrt.dynamo.region_compilation._capture import reject_region_capture
+
+    reject_region_capture(exported_program, "serialized-engine-only output")
     exported_program = pre_export_lowering(exported_program, settings)
     exported_program = maybe_run_decompositions(exported_program, settings)
     exported_program = remove_alias_from_exported_program(exported_program)
@@ -2458,6 +2738,16 @@ def convert_exported_program_to_serialized_trt_engine(
     gm = exported_program.module()
     # Move the weights in the state_dict to CPU
     logger.debug("Input graph: " + str(gm.graph))
+
+    # compile() refuses input specs that do not fit the exported program. They only
+    # warn here, since some graphs work with them.
+    _build_user_symbol_bounds(
+        gm,
+        trt_arg_inputs,
+        trt_kwarg_inputs or {},
+        exported_program.graph_signature,
+        engine_follows_export=False,
+    )
 
     # Optional: lift mutated module buffers from get_attr to placeholder so the
     # engine treats them as input bindings (enabling KV-cache aliasing for

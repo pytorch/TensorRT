@@ -5,6 +5,7 @@ from typing import Dict, Optional
 from unittest.mock import patch
 
 import torch
+from torch_tensorrt import region
 from torch_tensorrt._Input import Input
 from torch_tensorrt.dynamo import _compiler
 from torch_tensorrt.dynamo._engine_cache import BaseEngineCache, DiskEngineCache
@@ -143,6 +144,28 @@ class TestDiskLoweringCache(unittest.TestCase):
         value = torch.randn(3, 4, device="cuda")
         torch.testing.assert_close(compiled(value), model(value))
         self.assertFalse(store.blobs)
+
+    @unittest.skipUnless(torch.cuda.is_available(), "needs CUDA")
+    def test_explicit_regions_bypass_cache_and_keep_validation(self) -> None:
+        class _WithRegion(torch.nn.Module):
+            def forward(self, value: torch.Tensor) -> torch.Tensor:
+                with region.execute_in_torch(name="kept"):
+                    result = value.sin()
+                return result + 1
+
+        inputs = (self.inputs[0].cuda(),)
+        program = torch.export.export(_WithRegion().eval(), inputs)
+        with patch.object(DiskLoweringCache, "get_hash") as get_hash:
+            with self.assertRaisesRegex(region.RegionError, "require_full_compilation"):
+                _compiler.compile(
+                    program,
+                    inputs,
+                    require_full_compilation=True,
+                    cache_lowered_graphs=True,
+                    reuse_cached_lowered_graphs=True,
+                    custom_engine_cache=MemoryEngineCache(),
+                )
+            get_hash.assert_not_called()
 
     def test_key_is_stable_for_scalar_buffers(self) -> None:
         # 0-dim tensors cannot be viewed as uint8; hashing must not fall back to

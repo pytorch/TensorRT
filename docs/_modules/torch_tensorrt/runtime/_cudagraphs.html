@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=c42a3a7b"></script>
+    <script src="../../../_static/documentation_options.js?v=5c090df2"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -557,6 +557,16 @@ document.write(`
         <span class="n">compiled_module</span><span class="p">:</span> <span class="n">torch</span><span class="o">.</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">,</span>
         <span class="n">cuda_graph_strategy</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.dynamo.region_compilation</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+            <span class="n">RegionError</span><span class="p">,</span>
+            <span class="n">get_region_records</span><span class="p">,</span>
+        <span class="p">)</span>
+
+        <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="n">r</span><span class="o">.</span><span class="n">route</span> <span class="o">==</span> <span class="s2">"torch"</span> <span class="k">for</span> <span class="n">r</span> <span class="ow">in</span> <span class="n">get_region_records</span><span class="p">(</span><span class="n">compiled_module</span><span class="p">)):</span>
+            <span class="k">raise</span> <span class="n">RegionError</span><span class="p">(</span>
+                <span class="s2">"CUDA graphs do not support a model with execute_in_torch or "</span>
+                <span class="s2">"fused_op regions yet"</span>
+            <span class="p">)</span>
         <span class="k">global</span> <span class="n">_PY_RT_CUDAGRAPHS</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">old_mode</span> <span class="o">=</span> <span class="n">_PY_RT_CUDAGRAPHS</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span> <span class="o">=</span> <span class="n">compiled_module</span>
@@ -581,10 +591,16 @@ document.write(`
 
         <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span><span class="p">,</span> <span class="n">torch_tensorrt</span><span class="o">.</span><span class="n">MutableTorchTensorRTModule</span><span class="p">):</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">old_module</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span><span class="o">.</span><span class="n">gm</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span><span class="o">.</span><span class="n">gm</span> <span class="o">=</span> <span class="n">get_cuda_graph_module</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span><span class="o">.</span><span class="n">gm</span><span class="p">)</span>
+            <span class="n">wrapped</span> <span class="o">=</span> <span class="n">get_cuda_graph_module</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span><span class="o">.</span><span class="n">gm</span><span class="p">)</span>
+            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">wrapped</span><span class="p">,</span> <span class="n">CudaGraphsTorchTensorRTModule</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">cudagraphs_module</span> <span class="o">=</span> <span class="n">wrapped</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span><span class="o">.</span><span class="n">gm</span> <span class="o">=</span> <span class="n">wrapped</span>
             <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="k">return</span> <span class="n">get_cuda_graph_module</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span><span class="p">)</span>
+            <span class="n">wrapped</span> <span class="o">=</span> <span class="n">get_cuda_graph_module</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">compiled_module</span><span class="p">)</span>
+            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">wrapped</span><span class="p">,</span> <span class="n">CudaGraphsTorchTensorRTModule</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">cudagraphs_module</span> <span class="o">=</span> <span class="n">wrapped</span>
+            <span class="k">return</span> <span class="n">wrapped</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__exit__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="n">args</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
         <span class="c1"># Restore the exact integer mode (0=STANDARD, 1=SUBGRAPH, 2=WHOLE_GRAPH).</span>
@@ -659,6 +675,21 @@ document.write(`
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">_CudagraphsContextManager</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""Wrap ``compiled_module`` for outer torch.cuda.CUDAGraph capture/replay.</span>
 
+<span class="sd">    Call the module returned by ``with enable_cudagraphs(m) as cg:``. When the</span>
+<span class="sd">    graph has no PyTorch-executed partitions, each TensorRT engine captures its</span>
+<span class="sd">    own graph and ``cg`` is ``m``; otherwise ``cg`` wraps the whole module in</span>
+<span class="sd">    ``CudaGraphsTorchTensorRTModule``. Modules that need a dynamic output</span>
+<span class="sd">    allocator (data-dependent output shapes) raise ``RuntimeError``.</span>
+
+<span class="sd">    The first call records a graph; later calls copy inputs into the</span>
+<span class="sd">    persistent buffers created by that recording and replay it, re-recording</span>
+<span class="sd">    only after an input-shape, stream or execution-context change. Outputs are</span>
+<span class="sd">    copied out of the graph's buffers, so callers may keep them. Make every</span>
+<span class="sd">    call in the same autograd mode as the recording call: buffers recorded</span>
+<span class="sd">    under ``torch.inference_mode()`` are inference tensors, and a later call</span>
+<span class="sd">    outside inference mode fails with "Inplace update to inference tensor".</span>
+<span class="sd">    Exiting the context restores the previous CUDA Graphs mode.</span>
+
 <span class="sd">    ``cuda_graph_strategy`` (TRT-RTX-only) collapses the formerly-nested</span>
 <span class="sd">    ``runtime_config(..., cuda_graph_strategy=...)`` + ``enable_cudagraphs``</span>
 <span class="sd">    pair into a single context manager. The strategy is applied state-only</span>
@@ -724,6 +755,8 @@ document.write(`
     
   </p>
 </div>
+      
+        <div class="footer-item"><p class="legal-notice">The Linux Foundation has registered trademarks and uses trademarks. For more information, including terms of use, privacy policy, and trademark usage, please see our <a href="https://www.linuxfoundation.org/legal/policies">Policies</a> page. <a href="https://www.linuxfoundation.org/trademark-usage">Trademark Usage</a>. <a href="http://www.linuxfoundation.org/privacy">Privacy Policy</a>. <a href="https://www.linuxfoundation.org/legal/terms">Terms of Use</a>.</p></div>
       
     </div>
   

@@ -47,6 +47,14 @@ class TestAbsConverter(DispatchTestCase):
             inputs,
         )
 
+    def test_abs_bool(self):
+        # TensorRT's ABS rejects bool.
+        class Abs(nn.Module):
+            def forward(self, input):
+                return torch.ops.aten.abs.default(input)
+
+        self.run_test(Abs(), [torch.tensor([True, False, True])])
+
 
 if __name__ == "__main__":
     run_tests()

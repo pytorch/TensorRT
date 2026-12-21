@@ -86,6 +86,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -293,6 +294,11 @@ std::vector<std::uint8_t> build_engine_blob(bool needs_scratch, int rows = kRows
   if (config == nullptr) {
     return {};
   }
+#ifdef TRT_MAJOR_RTX
+  // These fixtures also record caller-owned CUDA graphs. RTX needs this flag
+  // at build time to prevent runtime allocations that make them non-capturable.
+  config->setFlag(nvinfer1::BuilderFlag::kREQUIRE_USER_ALLOCATION);
+#endif
   nvinfer1::IOptimizationProfile* profile = builder->createOptimizationProfile();
   const nvinfer1::Dims3 shape{1, rows, cols};
   profile->setDimensions("input_0", nvinfer1::OptProfileSelector::kMIN, shape);
@@ -307,9 +313,9 @@ std::vector<std::uint8_t> build_engine_blob(bool needs_scratch, int rows = kRows
   return wrap_engine_plan(*plan);
 }
 
-// The scratch-needing network again, over a leading dimension the caller chooses
-// per call, with an empty batch as the profile minimum.
-std::vector<std::uint8_t> build_dynamic_batch_engine_blob() {
+// Dynamic I/O for either scratch sizing (including an empty batch) or staging
+// and capture (positive batches and a pointwise network).
+std::vector<std::uint8_t> build_dynamic_batch_engine_blob(bool needs_scratch = true) {
   static BuilderLogger logger;
 
   TRTUniquePtr<nvinfer1::IBuilder> builder(nvinfer1::createInferBuilder(logger));
@@ -323,7 +329,14 @@ std::vector<std::uint8_t> build_dynamic_batch_engine_blob() {
 
   nvinfer1::ITensor* input =
       network->addInput("input_0", nvinfer1::DataType::kFLOAT, nvinfer1::Dims3{-1, kDynRows, kDynCols});
-  if (input == nullptr || !add_scratch_needing_net(*network, *input)) {
+  if (input == nullptr) {
+    return {};
+  }
+  // Staging and shape-change tests need dynamic I/O, not reduction scratch.
+  // RTX 1.7 CI fails the softmax network's size queries and crashes while
+  // warming that fixture for a staging test. Keep the sizing fixture separate.
+  const bool built = needs_scratch ? add_scratch_needing_net(*network, *input) : add_scratch_free_net(*network, *input);
+  if (!built) {
     return {};
   }
 
@@ -331,8 +344,13 @@ std::vector<std::uint8_t> build_dynamic_batch_engine_blob() {
   if (config == nullptr) {
     return {};
   }
+#ifdef TRT_MAJOR_RTX
+  // The dynamic fixture must also support the caller-owned capture tests.
+  config->setFlag(nvinfer1::BuilderFlag::kREQUIRE_USER_ALLOCATION);
+#endif
   nvinfer1::IOptimizationProfile* profile = builder->createOptimizationProfile();
-  profile->setDimensions("input_0", nvinfer1::OptProfileSelector::kMIN, nvinfer1::Dims3{0, kDynRows, kDynCols});
+  profile->setDimensions(
+      "input_0", nvinfer1::OptProfileSelector::kMIN, nvinfer1::Dims3{needs_scratch ? 0 : 1, kDynRows, kDynCols});
   profile->setDimensions("input_0", nvinfer1::OptProfileSelector::kOPT, nvinfer1::Dims3{kDynBatch, kDynRows, kDynCols});
   profile->setDimensions(
       "input_0", nvinfer1::OptProfileSelector::kMAX, nvinfer1::Dims3{kDynMaxBatch, kDynRows, kDynCols});
@@ -457,9 +475,19 @@ std::size_t measure_engine_scratch(
   if (engine == nullptr) {
     return 0;
   }
-  // kUSER_MANAGED so the probe context itself allocates no scratch to measure.
+  // Match the delegate's runtime configuration, including specialization.
+#ifdef TRT_MAJOR_RTX
+  TRTUniquePtr<nvinfer1::IRuntimeConfig> config(engine->createRuntimeConfig());
+  if (config == nullptr || !config->setCudaGraphStrategy(nvinfer1::CudaGraphStrategy::kDISABLED)) {
+    return 0;
+  }
+  config->setDynamicShapesKernelSpecializationStrategy(nvinfer1::DynamicShapesKernelSpecializationStrategy::kEAGER);
+  config->setExecutionContextAllocationStrategy(nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED);
+  TRTUniquePtr<nvinfer1::IExecutionContext> ctx(engine->createExecutionContext(config.get()));
+#else
   TRTUniquePtr<nvinfer1::IExecutionContext> ctx(
       engine->createExecutionContext(nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED));
+#endif
   if (ctx == nullptr) {
     return 0;
   }
@@ -766,6 +794,9 @@ class FailedDeviceAllocations {
 struct LiveContext {
   TRTUniquePtr<nvinfer1::IRuntime> runtime;
   TRTUniquePtr<nvinfer1::ICudaEngine> engine;
+#ifdef TRT_MAJOR_RTX
+  TRTUniquePtr<nvinfer1::IRuntimeConfig> config;
+#endif
   TRTUniquePtr<nvinfer1::IExecutionContext> ctx;
 };
 
@@ -784,7 +815,17 @@ bool open_user_managed_context(const std::vector<std::uint8_t>& blob, int rows, 
   if (out.engine == nullptr) {
     return false;
   }
+#ifdef TRT_MAJOR_RTX
+  out.config.reset(out.engine->createRuntimeConfig());
+  if (out.config == nullptr || !out.config->setCudaGraphStrategy(nvinfer1::CudaGraphStrategy::kDISABLED)) {
+    return false;
+  }
+  out.config->setDynamicShapesKernelSpecializationStrategy(nvinfer1::DynamicShapesKernelSpecializationStrategy::kEAGER);
+  out.config->setExecutionContextAllocationStrategy(nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED);
+  out.ctx.reset(out.engine->createExecutionContext(out.config.get()));
+#else
   out.ctx.reset(out.engine->createExecutionContext(nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED));
+#endif
   if (out.ctx == nullptr) {
     return false;
   }
@@ -819,7 +860,10 @@ class CountingErrorRecorder final : public nvinfer1::IErrorRecorder {
     return false;
   }
   void clear() noexcept override {}
-  bool reportError(nvinfer1::ErrorCode, ErrorDesc) noexcept override {
+  bool reportError(nvinfer1::ErrorCode, ErrorDesc desc) noexcept override {
+    if (desc != nullptr && std::strstr(desc, "Shape values must be Myelin-allocated") != nullptr) {
+      myelin_shape_error.store(true);
+    }
     reported.fetch_add(1);
     return false;
   }
@@ -840,12 +884,14 @@ class CountingErrorRecorder final : public nvinfer1::IErrorRecorder {
     reattached.store(0);
     detached.store(0);
     reported.store(0);
+    myelin_shape_error.store(false);
     reached_zero.store(false);
   }
 
   std::atomic<int> reattached{0};
   std::atomic<int> detached{0};
   std::atomic<int> reported{0};
+  std::atomic<bool> myelin_shape_error{false};
   // Whether TensorRT ever left this recorder with no references. A recorder that
   // deletes itself there -- the shape the interface documents -- would be gone.
   std::atomic<bool> reached_zero{false};
@@ -853,6 +899,19 @@ class CountingErrorRecorder final : public nvinfer1::IErrorRecorder {
  private:
   RefCount refs_ = 0;
 };
+
+// A zero is an empty-batch measurement only when TensorRT reported no error.
+// Keep the recorder alive until it is detached from the live context.
+bool measure_live_scratch(LiveContext& live, std::size_t& bytes, bool* myelin_shape_error = nullptr) {
+  CountingErrorRecorder recorder;
+  live.ctx->setErrorRecorder(&recorder);
+  bytes = live.ctx->updateDeviceMemorySizeForShapes();
+  live.ctx->setErrorRecorder(nullptr);
+  if (myelin_shape_error != nullptr) {
+    *myelin_shape_error = recorder.myelin_shape_error.load();
+  }
+  return recorder.reported.load() == 0;
+}
 
 // Set by a run that is supposed to have a GPU. A skip is then a failure, rather
 // than a green target that covered nothing.
@@ -892,13 +951,17 @@ class SharedScratchBackendTest : public ::testing::Test {
     scratch_free_blob_ = build_engine_blob(false);
     big_blob_ = build_engine_blob(true, kBigRows, kBigCols);
     dynamic_blob_ = build_dynamic_batch_engine_blob();
-    if (blob_.empty() || scratch_free_blob_.empty() || big_blob_.empty() || dynamic_blob_.empty()) {
+#ifdef TRT_MAJOR_RTX
+    dynamic_staging_blob_ = build_dynamic_batch_engine_blob(false);
+#else
+    dynamic_staging_blob_ = dynamic_blob_;
+#endif
+    if (blob_.empty() || scratch_free_blob_.empty() || big_blob_.empty() || dynamic_blob_.empty() ||
+        dynamic_staging_blob_.empty()) {
       return;
     }
     scratch_bytes_ = measure_engine_scratch(blob_);
     big_scratch_bytes_ = measure_engine_scratch(big_blob_, kBigRows, kBigCols);
-    empty_batch_scratch_bytes_ = measure_engine_scratch(dynamic_blob_, kDynRows, kDynCols, 0);
-    dynamic_batch_scratch_bytes_ = measure_engine_scratch(dynamic_blob_, kDynRows, kDynCols, kDynBatch);
     scratch_free_engine_bytes_ = engine_scratch_requirement(scratch_free_blob_);
     dynamic_engine_bytes_ = engine_scratch_requirement(dynamic_blob_);
   }
@@ -941,6 +1004,7 @@ class SharedScratchBackendTest : public ::testing::Test {
     ASSERT_FALSE(scratch_free_blob_.empty()) << "TensorRT could not build the scratch-free fixture engine";
     ASSERT_FALSE(big_blob_.empty()) << "TensorRT could not build the larger fixture engine";
     ASSERT_FALSE(dynamic_blob_.empty()) << "TensorRT could not build the dynamic-batch fixture engine";
+    ASSERT_FALSE(dynamic_staging_blob_.empty()) << "TensorRT could not build the dynamic staging fixture engine";
     ASSERT_EQ(set_shared_scratch(backend_, false), Error::Ok);
     // The pool outlives every test in this file, and most of them depend on what
     // it holds when they start: one expects a growth, one expects none, one
@@ -980,6 +1044,10 @@ class SharedScratchBackendTest : public ::testing::Test {
 
   const std::vector<std::uint8_t>& dynamic_blob() const {
     return dynamic_blob_;
+  }
+
+  const std::vector<std::uint8_t>& dynamic_staging_blob() const {
+    return dynamic_staging_blob_;
   }
 
   // Defined below, next to the cases that call them.
@@ -1048,10 +1116,9 @@ class SharedScratchBackendTest : public ::testing::Test {
   static std::vector<std::uint8_t> scratch_free_blob_;
   static std::vector<std::uint8_t> big_blob_;
   static std::vector<std::uint8_t> dynamic_blob_;
+  static std::vector<std::uint8_t> dynamic_staging_blob_;
   static std::size_t scratch_bytes_;
   static std::size_t big_scratch_bytes_;
-  static std::size_t empty_batch_scratch_bytes_;
-  static std::size_t dynamic_batch_scratch_bytes_;
   static std::int64_t scratch_free_engine_bytes_;
   static std::int64_t dynamic_engine_bytes_;
   static int skipped_for_no_device_;
@@ -1063,10 +1130,9 @@ std::vector<std::uint8_t> SharedScratchBackendTest::blob_;
 std::vector<std::uint8_t> SharedScratchBackendTest::scratch_free_blob_;
 std::vector<std::uint8_t> SharedScratchBackendTest::big_blob_;
 std::vector<std::uint8_t> SharedScratchBackendTest::dynamic_blob_;
+std::vector<std::uint8_t> SharedScratchBackendTest::dynamic_staging_blob_;
 std::size_t SharedScratchBackendTest::scratch_bytes_ = 0;
 std::size_t SharedScratchBackendTest::big_scratch_bytes_ = 0;
-std::size_t SharedScratchBackendTest::empty_batch_scratch_bytes_ = 0;
-std::size_t SharedScratchBackendTest::dynamic_batch_scratch_bytes_ = 0;
 std::int64_t SharedScratchBackendTest::scratch_free_engine_bytes_ = -1;
 std::int64_t SharedScratchBackendTest::dynamic_engine_bytes_ = -1;
 int SharedScratchBackendTest::skipped_for_no_device_ = 0;
@@ -1240,6 +1306,28 @@ TEST_F(SharedScratchBackendTest, EachEngineCapturesTheSettingInEffectAtItsOwnLoa
 // The pooled execute() path
 // ---------------------------------------------------------------------------
 
+#ifdef TRT_MAJOR_RTX
+TEST_F(SharedScratchBackendTest, AFailedPrivateScratchAllocationIsReportedAndALaterLoadSucceeds) {
+  // Keep the engine shared so the second load allocates only its I/O and
+  // private scratch, not weights. The failure threshold must spare the I/O.
+  LoadedEngine first;
+  ASSERT_EQ(first.load(blob(), 7), Error::Ok);
+  ASSERT_GT(scratch_bytes_, kBytes);
+  ASSERT_NE(first.handle()->private_scratch, nullptr);
+  {
+    LoadedEngine failed;
+    FailedDeviceAllocations no_scratch(scratch_bytes_);
+    EXPECT_EQ(failed.load(blob(), 7), Error::MemoryAllocationFailed);
+    cudaGetLastError();
+  }
+  LoadedEngine recovered;
+  ASSERT_EQ(recovered.load(blob(), 7), Error::Ok);
+  ASSERT_NE(recovered.handle()->private_scratch, nullptr);
+  EXPECT_NE(recovered.handle()->private_scratch, first.handle()->private_scratch);
+  ASSERT_EQ(recovered.run_on_the_synchronized_path(), Error::Ok);
+}
+#endif
+
 TEST_F(SharedScratchBackendTest, APooledEngineProducesWhatAPrivateScratchEngineProduces) {
   cudaStream_t stream = nullptr;
   ASSERT_EQ(cudaStreamCreate(&stream), cudaSuccess);
@@ -1250,6 +1338,9 @@ TEST_F(SharedScratchBackendTest, APooledEngineProducesWhatAPrivateScratchEngineP
   // is, so the comparison at the end is worth nothing unless each arm is pinned
   // to the side it stands for.
   ASSERT_FALSE(priv.handle()->shared_scratch);
+#ifdef TRT_MAJOR_RTX
+  ASSERT_NE(priv.handle()->private_scratch, nullptr);
+#endif
   ASSERT_EQ(priv.run(stream), Error::Ok);
   ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
   const std::vector<float> expected = priv.read_output();
@@ -1258,6 +1349,9 @@ TEST_F(SharedScratchBackendTest, APooledEngineProducesWhatAPrivateScratchEngineP
   LoadedEngine pooled;
   ASSERT_EQ(pooled.load(blob(), 7), Error::Ok);
   ASSERT_TRUE(pooled.handle()->shared_scratch);
+#ifdef TRT_MAJOR_RTX
+  EXPECT_EQ(pooled.handle()->private_scratch, nullptr);
+#endif
   ASSERT_EQ(pooled.run(stream), Error::Ok);
   ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
   const std::vector<float> actual = pooled.read_output();
@@ -1672,6 +1766,44 @@ TEST_F(SharedScratchBackendTest, AnEngineNeedingNoActivationScratchRunsWithThePo
 // An empty input to an engine that does need activation scratch
 // ---------------------------------------------------------------------------
 
+#ifdef TRT_MAJOR_RTX
+// Exercise dynamic execution independently of capture and staging. Installing
+// user-managed memory only at load leaves RTX's first specialized runner
+// uninitialized; a pointwise fixture can reach that with a zero-byte bound.
+TEST_F(SharedScratchBackendTest, ADynamicPointwiseEngineRunsAcrossShapeChangesWithAndWithoutThePool) {
+  constexpr std::uint32_t kSeed = 53;
+  cudaStream_t stream = nullptr;
+  ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
+  for (const bool shared : {false, true}) {
+    SCOPED_TRACE(shared);
+    ASSERT_EQ(set_shared_scratch(backend_, shared), Error::Ok);
+    LoadedEngine engine;
+    ASSERT_EQ(engine.load(dynamic_staging_blob(), kSeed, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+    const void* const allocation = engine.handle()->private_scratch;
+    for (const int batch : {kDynBatch, kDynMaxBatch, 1, 8, kDynBatch}) {
+      SCOPED_TRACE(batch);
+      engine.use_batch(batch);
+      ASSERT_TRUE(engine.fill_output(kSentinel));
+      ASSERT_EQ(engine.run(stream), Error::Ok);
+      ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
+      const std::vector<float> actual = engine.read_output();
+      ASSERT_EQ(actual.size(), engine.elems());
+      for (std::size_t i = 0; i < actual.size(); ++i) {
+        float expected = pattern(i, kSeed);
+        for (int repeat = 0; repeat < 2; ++repeat) {
+          expected = 1.0f / (1.0f + std::exp(-expected));
+          expected = std::tanh(expected);
+          expected /= 1.0f + std::abs(expected);
+        }
+        ASSERT_NEAR(actual[i], expected, 1e-6f) << "element " << i;
+      }
+      EXPECT_EQ(engine.handle()->private_scratch, allocation);
+    }
+  }
+  ASSERT_EQ(cudaStreamDestroy(stream), cudaSuccess);
+}
+#endif
+
 // An empty batch inside the profile is a valid call, and on some GPUs the
 // per-shape query answers it with the same zero it gives for a failed query, from
 // an engine whose own requirement is not zero. Other GPUs answer a real size for
@@ -1690,15 +1822,30 @@ TEST_F(SharedScratchBackendTest, AnEngineNeedingNoActivationScratchRunsWithThePo
 // for. The capacity is read directly rather than inferred from device-wide
 // memory, which cannot resolve the difference reliably.
 TEST_F(SharedScratchBackendTest, AnEmptyInputRunsWithThePoolEnabled) {
-  if (empty_batch_scratch_bytes_ != 0) {
-    GTEST_SKIP() << "an empty batch asks " << empty_batch_scratch_bytes_
+  LiveContext empty_probe;
+  ASSERT_TRUE(open_user_managed_context(dynamic_blob(), kDynRows, kDynCols, 0, empty_probe));
+  std::size_t empty_batch_scratch_bytes = 0;
+  bool myelin_shape_error = false;
+  const bool empty_query_ok = measure_live_scratch(empty_probe, empty_batch_scratch_bytes, &myelin_shape_error);
+#if defined(TRT_MAJOR_RTX) && TRT_MAJOR_RTX == 1 && TRT_MINOR_RTX == 7
+  if (!empty_query_ok && myelin_shape_error) {
+    GTEST_SKIP() << "RTX cannot size this dynamic softmax fixture; its zero is an error, not an empty-batch size";
+  }
+#endif
+  ASSERT_TRUE(empty_query_ok) << "TensorRT failed the empty-batch size query";
+  LiveContext nonempty_probe;
+  ASSERT_TRUE(open_user_managed_context(dynamic_blob(), kDynRows, kDynCols, kDynBatch, nonempty_probe));
+  std::size_t dynamic_batch_scratch_bytes = 0;
+  ASSERT_TRUE(measure_live_scratch(nonempty_probe, dynamic_batch_scratch_bytes));
+  if (empty_batch_scratch_bytes != 0) {
+    GTEST_SKIP() << "an empty batch asks " << empty_batch_scratch_bytes
                  << " bytes of activation scratch on this GPU, so no call here reaches the per-shape zero";
   }
   ASSERT_GT(dynamic_engine_bytes_, 0)
       << "the dynamic fixture engine reports no activation scratch of its own, so the zero above is the "
          "scratch-free case rather than the empty-input one";
-  ASSERT_GT(dynamic_batch_scratch_bytes_, 0u) << "the same engine reports no activation scratch at batch " << kDynBatch
-                                              << " either, so the zero above says nothing about the batch being empty";
+  ASSERT_GT(dynamic_batch_scratch_bytes, 0u) << "the same engine reports no activation scratch at batch " << kDynBatch
+                                             << " either, so the zero above says nothing about the batch being empty";
 
   cudaStream_t stream = nullptr;
   ASSERT_EQ(cudaStreamCreate(&stream), cudaSuccess);
@@ -1744,8 +1891,8 @@ TEST_F(SharedScratchBackendTest, AnEmptyInputRunsWithThePoolEnabled) {
   ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
   const std::vector<float> actual = pooled.read_output();
   const std::size_t after_non_empty = shared_scratch_capacity_for_testing(device);
-  EXPECT_EQ(after_non_empty, dynamic_batch_scratch_bytes_)
-      << "the pool holds " << after_non_empty << " bytes after a call needing " << dynamic_batch_scratch_bytes_
+  EXPECT_EQ(after_non_empty, dynamic_batch_scratch_bytes)
+      << "the pool holds " << after_non_empty << " bytes after a call needing " << dynamic_batch_scratch_bytes
       << ", so it was not sized to what that call asked for";
 
   // A second empty call, now that the pool holds a real requirement: it must be
@@ -1807,12 +1954,40 @@ TEST_F(SharedScratchBackendTest, AnUndersizedScratchInstallIsSeenAsRefused) {
   EXPECT_EQ(cudaFree(one_byte), cudaSuccess);
 }
 
+// A failed dynamic query must use the profile bound, even when the returned
+// value is zero. RTX 1.7's dynamic softmax fixture reaches this without NonZero.
+TEST_F(SharedScratchBackendTest, AFailedDynamicScratchQueryUsesTheProfileBound) {
+  LiveContext live;
+  ASSERT_TRUE(open_user_managed_context(dynamic_blob(), kDynRows, kDynCols, kDynBatch, live));
+  std::size_t bytes = 0;
+  if (measure_live_scratch(live, bytes)) {
+    GTEST_SKIP() << "TensorRT can size this dynamic fixture, so it does not exercise the failed-query fallback";
+  }
+  const int profile = live.ctx->getOptimizationProfile();
+  const int64_t bound = live.engine->getDeviceMemorySizeForProfileV2(profile);
+  ASSERT_GT(bound, 0);
+  EXPECT_EQ(pooled_scratch_bytes_for_shapes(*live.ctx, 0), static_cast<std::size_t>(bound));
+  void* buffer = nullptr;
+  ASSERT_EQ(cudaMalloc(&buffer, static_cast<std::size_t>(bound)), cudaSuccess);
+  EXPECT_TRUE(install_pooled_scratch(*live.ctx, buffer, static_cast<std::size_t>(bound), 0));
+  EXPECT_EQ(cudaFree(buffer), cudaSuccess);
+}
+
 // The safe cause, which has to keep working: an empty batch expects nothing, so
 // the one-byte buffer is accepted and no refusal may be invented for it.
 TEST_F(SharedScratchBackendTest, AOneByteScratchInstallForAnEmptyBatchIsAccepted) {
   LiveContext empty_batch;
   ASSERT_TRUE(open_user_managed_context(dynamic_blob(), kDynRows, kDynCols, 0, empty_batch));
-  const std::size_t empty_need = empty_batch.ctx->updateDeviceMemorySizeForShapes();
+  std::size_t empty_need = 0;
+  bool myelin_shape_error = false;
+  const bool query_ok = measure_live_scratch(empty_batch, empty_need, &myelin_shape_error);
+#if defined(TRT_MAJOR_RTX) && TRT_MAJOR_RTX == 1 && TRT_MINOR_RTX == 7
+  if (!query_ok && myelin_shape_error) {
+    GTEST_SKIP()
+        << "RTX failed the empty-batch size query; a zero from that failure does not permit a one-byte install";
+  }
+#endif
+  ASSERT_TRUE(query_ok) << "TensorRT failed the empty-batch size query";
   if (empty_need != 0) {
     GTEST_SKIP() << "an empty batch asks " << empty_need
                  << " bytes of activation scratch on this GPU, so execute() never hands it the one-byte buffer";
@@ -2331,7 +2506,7 @@ TEST_F(SharedScratchBackendTest, AnUnpooledRunOnACapturingCallerStreamIsRecorded
 // the capture ends.
 TEST_F(SharedScratchBackendTest, AStagingGrowthOnACapturingCallerStreamIsRefused) {
   LoadedEngine engine;
-  ASSERT_EQ(engine.load(dynamic_blob(), 53, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+  ASSERT_EQ(engine.load(dynamic_staging_blob(), 53, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
   ASSERT_FALSE(engine.handle()->shared_scratch);
   // Off the 256-byte boundary, so every call copies it into a staging buffer.
   char* unaligned = nullptr;
@@ -2401,7 +2576,7 @@ TEST_F(SharedScratchBackendTest, AStagingGrowthOnACapturingCallerStreamIsRefused
 // cannot wait for it on a capturing stream.
 TEST_F(SharedScratchBackendTest, AGrowthOfALaterBindingOnACapturingCallerStreamQueuesNothing) {
   LoadedEngine engine;
-  ASSERT_EQ(engine.load(dynamic_blob(), 56, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+  ASSERT_EQ(engine.load(dynamic_staging_blob(), 56, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
   ASSERT_FALSE(engine.handle()->shared_scratch);
   // Off the 256-byte boundary, so both are copied through staging buffers.
   char* unaligned_in = nullptr;
@@ -2520,7 +2695,7 @@ TEST_F(SharedScratchBackendTest, AStagingBufferARecordedCallUsesOutlivesALargerC
   ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
   {
     LoadedEngine engine;
-    ASSERT_EQ(engine.load(dynamic_blob(), 54, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+    ASSERT_EQ(engine.load(dynamic_staging_blob(), 54, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
     ASSERT_FALSE(engine.handle()->shared_scratch);
     ASSERT_EQ(cudaMalloc(&unaligned_in, engine.bytes() + sizeof(float)), cudaSuccess);
     ASSERT_EQ(cudaMemset(unaligned_in, 0, engine.bytes() + sizeof(float)), cudaSuccess);
@@ -2574,7 +2749,7 @@ TEST_F(SharedScratchBackendTest, AStagingBufferARecordedCallUsesOutlivesALargerC
 // not keep one buffer per batch.
 TEST_F(SharedScratchBackendTest, RecordingAtEveryLargerBatchKeepsFewStagingBuffers) {
   LoadedEngine engine;
-  ASSERT_EQ(engine.load(dynamic_blob(), 62, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+  ASSERT_EQ(engine.load(dynamic_staging_blob(), 62, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
   ASSERT_FALSE(engine.handle()->shared_scratch);
   char* unaligned = nullptr;
   ASSERT_EQ(cudaMalloc(&unaligned, engine.bytes() + sizeof(float)), cudaSuccess);
@@ -2606,7 +2781,7 @@ TEST_F(SharedScratchBackendTest, RecordingAtEveryLargerBatchKeepsFewStagingBuffe
 // be allocated, a call that fits in the size it needs still runs.
 TEST_F(SharedScratchBackendTest, AGrowthAfterARecordingFitsTheProfileAndTheMemoryLeft) {
   LoadedEngine engine;
-  ASSERT_EQ(engine.load(dynamic_blob(), 63, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+  ASSERT_EQ(engine.load(dynamic_staging_blob(), 63, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
   ASSERT_FALSE(engine.handle()->shared_scratch);
   char* unaligned = nullptr;
   ASSERT_EQ(cudaMalloc(&unaligned, engine.bytes() + sizeof(float)), cudaSuccess);
@@ -2660,7 +2835,7 @@ TEST_F(SharedScratchBackendTest, AGrowthAfterARecordingFitsTheProfileAndTheMemor
 // not in the caller's graph, so a later call that outgrows it frees it.
 TEST_F(SharedScratchBackendTest, AStagingBufferARecordedCallDidNotBindIsFreedWhenOutgrown) {
   LoadedEngine engine;
-  ASSERT_EQ(engine.load(dynamic_blob(), 58, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
+  ASSERT_EQ(engine.load(dynamic_staging_blob(), 58, kDynRows, kDynCols, kDynMaxBatch), Error::Ok);
   ASSERT_FALSE(engine.handle()->shared_scratch);
   char* unaligned = nullptr;
   ASSERT_EQ(cudaMalloc(&unaligned, engine.bytes() + sizeof(float)), cudaSuccess);
@@ -2699,7 +2874,7 @@ TEST_F(SharedScratchBackendTest, AStagingBufferARecordedCallDidNotBindIsFreedWhe
 TEST_F(SharedScratchBackendTest, ACaptureAfterAShapeChangeInTheSameProfileIsRefused) {
   constexpr int kBatch = 8;
   LoadedEngine engine;
-  ASSERT_EQ(engine.load(dynamic_blob(), 59, kDynRows, kDynCols, kBatch), Error::Ok);
+  ASSERT_EQ(engine.load(dynamic_staging_blob(), 59, kDynRows, kDynCols, kBatch), Error::Ok);
   ASSERT_FALSE(engine.handle()->shared_scratch);
   cudaStream_t stream = nullptr;
   ASSERT_EQ(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking), cudaSuccess);
@@ -2773,7 +2948,7 @@ TEST_F(SharedScratchBackendTest, ACaptureAfterAShapeChangeInTheSameProfileIsRefu
 TEST_F(SharedScratchBackendTest, ACaptureAfterAFailedCallBoundNewShapesIsRefused) {
   constexpr int kBatch = 8;
   LoadedEngine engine;
-  ASSERT_EQ(engine.load(dynamic_blob(), 65, kDynRows, kDynCols, kBatch), Error::Ok);
+  ASSERT_EQ(engine.load(dynamic_staging_blob(), 65, kDynRows, kDynCols, kBatch), Error::Ok);
   ASSERT_FALSE(engine.handle()->shared_scratch);
   void* aligned_in = nullptr;
   ASSERT_EQ(cudaMalloc(&aligned_in, engine.bytes()), cudaSuccess);

@@ -172,6 +172,67 @@ class TestWhereConverter(DispatchTestCase):
         condition = torch.tensor([[True, False, True, False]])
         self.run_test(Where(), (condition, x, y))
 
+    @parameterized.expand([("0d_second", False), ("0d_first", True)])
+    def test_0d_int64_next_to_argmax(self, _, swap):
+        # An argmax is int64 in PyTorch, though the engine holds it in int32, so the 0-dim
+        # int64 value keeps its high bits.
+        class Where(nn.Module):
+            def forward(self, condition, x, y):
+                if swap:
+                    return torch.ops.aten.where.self(condition, y, x.argmax(-1))
+                return torch.ops.aten.where.self(condition, x.argmax(-1), y)
+
+        condition = torch.tensor([True, False, True, False])
+        x = torch.tensor([[0.0, 3.0], [2.0, 1.0], [1.0, 5.0], [9.0, 0.0]])
+        y = torch.tensor(2**63 - 1)
+        self.run_test(
+            Where(), (condition, x, y), rtol=0, atol=0, use_dynamo_tracer=True
+        )
+
+    @parameterized.expand([("int64", torch.int64), ("int32", torch.int32)])
+    def test_int64_promotion(self, _, y_dtype):
+        # The int64 values are past the int32 range.
+        class Where(nn.Module):
+            def forward(self, condition, x, y):
+                return torch.ops.aten.where.self(condition, x, y)
+
+        condition = torch.tensor([True, False, True])
+        x = torch.tensor([2**32, 5, -(2**33)])
+        y = torch.tensor([1, -7, 3], dtype=y_dtype)
+        self.run_test(Where(), (condition, x, y), rtol=0, atol=0)
+
+    @parameterized.expand(
+        [
+            ("0d_second", False, True),
+            ("0d_first", True, True),
+            ("0d_second_shape_propagation", False, False),
+            ("0d_first_shape_propagation", True, False),
+        ]
+    )
+    def test_0d_int64_does_not_widen_int32(self, _, swap, exported):
+        # The result is int32, so 2**32 + 1 becomes 1.
+        class Where(nn.Module):
+            def forward(self, condition, x, y):
+                return torch.ops.aten._to_copy.default(
+                    torch.ops.aten.where.self(condition, x, y), dtype=torch.float32
+                )
+
+        condition = torch.tensor([True, False])
+        x = torch.tensor([3, 7], dtype=torch.int32)
+        y = torch.tensor(2**32 + 1)
+        if swap:
+            x, y = y, x
+        # The converter reads the result dtype from the exported graph or from shape
+        # propagation.
+        self.run_test(
+            Where(),
+            (condition, x, y),
+            rtol=0,
+            atol=0,
+            use_dynamo_tracer=exported,
+            propagate_shapes=not exported,
+        )
+
 
 class TestWhereBoolDtypePreservation(DispatchTestCase):
     def test_where_bool_bool_output_is_bool_not_int32(self):

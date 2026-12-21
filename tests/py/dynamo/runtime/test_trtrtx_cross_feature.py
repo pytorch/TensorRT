@@ -63,7 +63,6 @@ class TestTRTRTXCrossFeature(TestCase):
             model,
             ir="dynamo",
             inputs=[spec],
-            enabled_precisions={torch.float32},
             min_block_size=1,
             require_full_compilation=True,
         )

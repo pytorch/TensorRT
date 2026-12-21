@@ -202,6 +202,20 @@ there, where PyTorch raises.
         fallback_pytorch_plugin_ops=True,
     )
 
+Mixture-of-experts layers
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+With ``grouped_mm_dense_max_macs`` set, large mixture-of-experts layers that the grouped GEMM
+kernel does not take (see ``grouped_mm_kernel``) leave ``aten._grouped_mm`` to PyTorch when its
+TensorRT lowering would do more than that many multiply-adds (see the compilation settings). In a
+``.pte`` the op then needs a partitioner that takes it, such as ExecuTorch's CUDA partitioner
+(which cannot lower it on sm_80 GPUs such as A100 yet, see
+`pytorch/executorch#24902 <https://github.com/pytorch/executorch/issues/24902>`_).
+Without one, saving stops with ``Missing out variants: {'aten::_grouped_mm'}``. Leave
+``grouped_mm_dense_max_macs`` at ``None`` to keep it in the TensorRT engine instead, or, for bfloat16
+and float16, set ``grouped_mm_kernel=True``, whose engine needs a CUDA driver at least as new as
+the build machine's. An op with a dynamic row count stays out of the engine unless the kernel takes it.
+
 Keep inputs and outputs on the GPU
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -276,6 +290,34 @@ Treat a ``.ptd`` file as trusted input, the same as a ``.pte``. The engines in i
     name. Save two programs into one directory with the same ``external_engine_data``, and the
     ``.ptd`` holds only the second program's engines, so the first fails to load. Name the file
     after its program, as above, or give each program its own directory.
+
+Stream the engines from files during the save
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+By default ``save()`` copies each engine into memory before it writes the program, so a model with
+large engines needs that much more host memory. On Linux, pass a folder as ``engine_offload_dir``,
+and each engine goes to a file in a private ``torch_tensorrt_engines_*`` directory there and is
+streamed into the ``.pte`` or ``.ptd`` from it. Each engine still passes through host memory once
+while it is written to its file, but with the C++ runtime the save no longer keeps a copy of
+every engine (the Python runtime still holds one per engine until the save ends):
+
+.. code-block:: python
+
+    torch_tensorrt.save(
+        trt_gm, "model.pte", output_format="executorch", engine_offload_dir="/data/engines"
+    )
+
+The folder is created if missing (its parents are not). It needs room for every engine at once,
+and should be on a disk, not a RAM-backed ``tmpfs``. The folder and every folder above it must
+belong to you or root, and others must not be able to write to them unless they have the sticky bit,
+as ``/tmp`` does. Otherwise the folder is refused, since another user could replace an engine file
+before the save copies it. In a container that runs as root, a folder mounted from the host
+usually belongs to the host user, so use a folder inside the container. The private directory is
+removed when
+the save returns or raises, and the folder and its other files stay; a process killed during the
+save can leave the directory behind.
+``torch_tensorrt.compile_and_save`` takes the same argument. It always keeps its engines in files,
+in ``TMPDIR`` unless a folder is given.
 
 ----
 

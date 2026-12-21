@@ -13,6 +13,7 @@ Core
    dynamo
    logging
    runtime
+   region
    kernels
    executorch
    ../indices/supported_ops

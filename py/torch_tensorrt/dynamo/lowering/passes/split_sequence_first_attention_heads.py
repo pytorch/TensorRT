@@ -230,7 +230,7 @@ def _split_heads(
 
 
 def _has_the_attention_bug() -> bool:
-    """Whether the installed TensorRT is 11.3, 11.4, 11.5 or TensorRT-RTX 1.7.
+    """Whether TensorRT is 11.3, 11.4, 11.5 or TensorRT-RTX is 1.7 or 1.8.
 
     These versions can build a fused kernel that gives wrong results for float16 and
     bfloat16 attention whose heads are split as the module docstring describes.
@@ -240,7 +240,7 @@ def _has_the_attention_bug() -> bool:
     so they fail with a version that has the bug but is not in this list.
     """
     if trt._package_name == "tensorrt_rtx":
-        return bool(trt.__version__.startswith("1.7."))
+        return bool(trt.__version__.startswith(("1.7.", "1.8.")))
     return bool(trt.__version__.startswith(("11.3.", "11.4.", "11.5.")))
 
 
@@ -258,7 +258,7 @@ def split_sequence_first_attention_heads(
     empty or has a length that depends on the data, such as one that a mask selects, and
     attention that torch_executed_ops or torch_executed_modules keep in PyTorch are left
     as they are. With a TensorRT version other than 11.3, 11.4, 11.5 and TensorRT-RTX
-    1.7 the pass does nothing.
+    1.7 or 1.8 the pass does nothing.
     """
     if not _has_the_attention_bug():
         return gm

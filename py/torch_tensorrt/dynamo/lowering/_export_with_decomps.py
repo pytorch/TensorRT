@@ -209,6 +209,7 @@ def maybe_run_decompositions(
         settings.decompose_attention,
         settings.use_distributed_mode_trace,
         settings.use_fp32_acc,
+        torch_executed_ops=settings.torch_executed_ops,
     )
     if not _is_post_dispatch_aten(exported_program):
         logger.info("Running run_decompositions: the graph is not yet ATen IR")
@@ -239,8 +240,9 @@ def export_with_tensorrt_decomps(
     """Capture ``mod`` and apply Torch-TRT decompositions in a single AOT trace.
 
     Exports with stock ``torch.export`` instead when a pre-export lowering pass
-    needs the graph undecomposed under ``settings``, or when this PyTorch build
-    cannot thread a decomp table through export.
+    needs the graph undecomposed under ``settings``, when this PyTorch build
+    cannot thread a decomp table through export, or when the model has
+    ``torch_tensorrt.region`` scopes.
     """
     export_kwargs = dict(kwargs or {})
     needs_undecomposed = pre_export_lowering_needs_undecomposed_graph(settings)
@@ -249,17 +251,8 @@ def export_with_tensorrt_decomps(
         and hasattr(torch.export._trace, "_export_to_aten_ir")
         and hasattr(torch.export._trace, "_aot_export_joint_with_descriptors")
     )
-    if needs_undecomposed or not can_inject:
-        if needs_undecomposed:
-            logger.info(
-                "Exporting without Torch-TRT decomps: a pre-export lowering pass "
-                "needs the graph undecomposed; compile() will run_decompositions."
-            )
-        else:
-            logger.warning(
-                "Cannot apply Torch-TRT decomps during export on this PyTorch build; "
-                "falling back to torch.export. compile() will run_decompositions."
-            )
+
+    def export_undecomposed() -> ExportedProgram:
         # As MutableTorchTensorRTModule exported before one-shot decomposition.
         if prefer_deferred_runtime_asserts_over_guards:
             return _export(
@@ -278,6 +271,19 @@ def export_with_tensorrt_decomps(
             strict=strict,
         )
 
+    if needs_undecomposed or not can_inject:
+        if needs_undecomposed:
+            logger.info(
+                "Exporting without Torch-TRT decomps: a pre-export lowering pass "
+                "needs the graph undecomposed; compile() will run_decompositions."
+            )
+        else:
+            logger.warning(
+                "Cannot apply Torch-TRT decomps during export on this PyTorch build; "
+                "falling back to torch.export. compile() will run_decompositions."
+            )
+        return export_undecomposed()
+
     # A decomposition that cannot apply to a node, such as scatter_add over a
     # symbolic extent, declines and leaves the op in place; recording the table ops
     # left in the graph keeps compile from retracing for them.
@@ -286,6 +292,7 @@ def export_with_tensorrt_decomps(
         settings.decompose_attention,
         settings.use_distributed_mode_trace,
         settings.use_fp32_acc,
+        torch_executed_ops=settings.torch_executed_ops,
     )
     logger.info(
         "export_with_tensorrt_decomps: exporting with decomp_table (%d entries)",
@@ -301,4 +308,14 @@ def export_with_tensorrt_decomps(
                 strict=strict,
                 prefer_deferred_runtime_asserts_over_guards=prefer_deferred_runtime_asserts_over_guards,
             )
+    from torch_tensorrt.dynamo.region_compilation import records_region_scopes
+
+    if records_region_scopes(exported_program.graph_module):
+        # Decomposition wraps the region markers in effect tokens, which region
+        # capture cannot pair, so the model is exported again as it is.
+        logger.info(
+            "Exporting again without Torch-TRT decomps: the model has region "
+            "scopes; compile() will run_decompositions."
+        )
+        return export_undecomposed()
     return _record_applied(exported_program, table)

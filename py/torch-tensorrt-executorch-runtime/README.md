@@ -206,7 +206,7 @@ export CHANNEL=nightly
 export BUILD_VERSION=0.3.0.dev0
 export TORCH_INSTALL_PATH="$(python -c 'import torch; print(torch.__path__[0])')"
 export TENSORRT_CUDA_VERSION_UPPER_BOUND=13.5
-export TENSORRT_RTX_CUDA_VERSION_UPPER_BOUND=13.4
+export TENSORRT_RTX_CUDA_VERSION_UPPER_BOUND=13.5
 envsubst < toolchains/ci_workspaces/MODULE.bazel.tmpl > MODULE.bazel
 ```
 
@@ -222,7 +222,7 @@ python -m pip install pyyaml patchelf tensorrt-cu13 \
   --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" \
   --extra-index-url "https://download.pytorch.org/whl/test/${CU_VERSION}" \
   --extra-index-url https://pypi.nvidia.com/ \
-  "executorch==1.6.0.dev20261202"
+  "executorch==1.7.0.dev20261212"
 export TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION="0.3.0.dev0+${CU_VERSION}"
 python -m pip wheel --no-build-isolation --no-deps \
   --wheel-dir dist py/torch-tensorrt-executorch-runtime

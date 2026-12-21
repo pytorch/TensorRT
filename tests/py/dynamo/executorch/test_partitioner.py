@@ -14,11 +14,16 @@ from torch_tensorrt.executorch.partitioner import TensorRTPartitioner  # noqa: E
 def test_partitioner_tags_proposed_partitions(monkeypatch):
     class FakeCapabilityPartitioner:
         def __init__(
-            self, graph_module, operator_support, allows_single_node_partition
+            self,
+            graph_module,
+            operator_support,
+            allows_single_node_partition,
+            skip_horizontal_fusion,
         ):
             self.graph_module = graph_module
             self.operator_support = operator_support
             self.allows_single_node_partition = allows_single_node_partition
+            assert skip_horizontal_fusion
 
         def propose_partitions(self):
             node_a = SimpleNamespace(meta={})
@@ -52,6 +57,42 @@ def test_partitioner_tags_proposed_partitions(monkeypatch):
 
     assert tagged["called"]
     assert sorted(result.partition_tags.keys()) == ["tensorrt_1", "tensorrt_2"]
+
+
+@pytest.mark.unit
+def test_independent_engines_get_one_delegate_each(monkeypatch):
+    """Two engines with no data flow between them become two delegates, since the backend runs one engine
+    per delegate; horizontal fusion would have put both in one partition."""
+    import torch
+    from torch.fx.passes.operator_support import OperatorSupportBase
+
+    class ReluAsEngine(OperatorSupportBase):
+        def is_node_supported(self, submodules, node):
+            return (
+                node.op == "call_function"
+                and node.target == torch.ops.aten.relu.default
+            )
+
+    class TwoIndependentEngines(torch.nn.Module):
+        def forward(self, x, y):
+            return torch.relu(x) + torch.relu(y)
+
+    monkeypatch.setattr(
+        "torch_tensorrt.executorch.partitioner.TensorRTOperatorSupport", ReluAsEngine
+    )
+    program = torch.export.export(
+        TwoIndependentEngines(), (torch.randn(2), torch.randn(2))
+    )
+    result = TensorRTPartitioner().partition(program)
+
+    engines = [
+        node
+        for node in program.graph_module.graph.nodes
+        if node.target == torch.ops.aten.relu.default
+    ]
+    assert len(engines) == 2
+    assert len({node.meta["delegation_tag"] for node in engines}) == 2
+    assert len(result.partition_tags) == 2
 
 
 @pytest.mark.unit

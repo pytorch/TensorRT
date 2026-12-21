@@ -5,7 +5,8 @@ set(lib_name "core_plugins")
 add_library(${lib_name} OBJECT)
 
 target_sources(${lib_name}
-    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/impl/interpolate_plugin.cpp"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/impl/compiled_kernel_plugin.cpp"
+            "${CMAKE_CURRENT_SOURCE_DIR}/impl/interpolate_plugin.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/impl/normalize_plugin.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/impl/scatter_add_plugin.cpp"
             "${CMAKE_CURRENT_SOURCE_DIR}/register_plugins.cpp"
@@ -24,10 +25,11 @@ target_include_directories(${lib_name}
 # The plugins pull in <ATen/cuda/CUDAEvent.h> / torch/torch.h, whose structs use
 # alignas(c10::hardware_destructive_interference_size). GCC 12+ flags that
 # ABI-sensitive constant via -Winterference-size (fatal under -Werror). Silence
-# it on GCC/Clang; MSVC has no such warning.
+# it on GCC only: Clang has no such warning and, under -Werror, rejects the
+# unknown option (-Wunknown-warning-option); MSVC has no such warning either.
 target_compile_options(${lib_name}
     PRIVATE
-        $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>:-Wno-interference-size>
+        $<$<CXX_COMPILER_ID:GNU>:-Wno-interference-size>
 )
 
 target_link_libraries(${lib_name}
@@ -44,6 +46,7 @@ target_link_libraries(${lib_name}
 install(FILES ${HEADER_FILES} DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/torch_tensorrt/core/plugins/")
 install(
     FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/impl/compiled_kernel_plugin.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/impl/interpolate_plugin.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/impl/normalize_plugin.h"
         "${CMAKE_CURRENT_SOURCE_DIR}/impl/scatter_add_plugin.h"

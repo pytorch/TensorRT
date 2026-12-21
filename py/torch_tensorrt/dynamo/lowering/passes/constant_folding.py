@@ -438,6 +438,11 @@ class _TorchTensorRTConstantFolder(ConstantFolder):  # type: ignore[misc]
 
     # TODO: Update this function when quantization is added
     def is_impure(self, node: torch.fx.node.Node) -> bool:
+        from torch_tensorrt.dynamo.region_compilation._types import REGION_META_KEY
+
+        # Constant-input regions must still execute on their requested backend.
+        if REGION_META_KEY in node.meta and node.op != "placeholder":
+            return True
         return _core._kept_by_folder(node, self.quantization_ops)
 
 

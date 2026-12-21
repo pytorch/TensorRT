@@ -11,6 +11,7 @@ from torch.fx._lazy_graph_module import _LazyGraphModule
 from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch_tensorrt._enums import dtype
 from torch_tensorrt._utils import is_tegra_platform
+from torch_tensorrt.dynamo._low_memory import stop_placing_parameters_on_meta
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.lowering.passes._FakeTensorUpdater import FakeTensorUpdater
 from torch_tensorrt.dynamo.lowering.passes._undecomposed_graph import (
@@ -201,9 +202,16 @@ def post_lowering(
     gm: torch.fx.GraphModule, settings: CompilationSettings = CompilationSettings()
 ) -> torch.fx.GraphModule:
     """Apply post-export lowering and defer code generation until Python execution."""
+    stop_placing_parameters_on_meta()
     logging.debug(
         f"Invoking DynamoPassManager and applying lowering passes: {ATEN_POST_LOWERING_PASSES}"
     )
+    from torch_tensorrt.dynamo.region_compilation import (
+        attach_region_records,
+        get_region_records,
+    )
+
+    region_records = get_region_records(gm)
 
     if not isinstance(gm, _LazyGraphModule):
         original_gm = gm
@@ -223,6 +231,8 @@ def post_lowering(
         gm = flush_deferred_graph_cleanup(gm)
     finally:
         set_defer_graph_cleanup(False)
+    # A pass may return a new module; compilation audits the regions it holds.
+    attach_region_records(gm, region_records)
     if fake_mode is not None:
         fake_tensor_updater.incremental_update(fake_mode)
 
@@ -337,6 +347,7 @@ def pre_export_lowering(
     With refit, autocast keeps the precisions that settings recorded for the engine
     instead of choosing them again.
     """
+    stop_placing_parameters_on_meta()
     if ep.dialect == "ATEN" and pre_export_lowering_needs_undecomposed_graph(settings):
         # The program is already decomposed, so a pass that matches an op the
         # decompositions rewrite finds nothing and silently does nothing. This is
@@ -355,6 +366,17 @@ def pre_export_lowering(
     logging.debug(
         f"Invoking DynamoPassManager and applying lowering passes: {ATEN_PRE_LOWERING_PASSES}"
     )
+
+    from torch_tensorrt.dynamo.region_compilation import (
+        is_region_hop,
+        normalize_region_scopes,
+        region_hop_records,
+        validate_region_settings,
+    )
+
+    # Extract regions before other passes can move or erase their operations.
+    ep = normalize_region_scopes(ep)
+    validate_region_settings(settings, region_hop_records(ep.graph_module))
 
     # Only for rule-based autocast to collect the intermediate node outputs
     if settings.enable_autocast:
@@ -407,6 +429,12 @@ def pre_export_lowering(
         # stays as it was.
         ep = _copy_program(ep)
     gm = ep.graph_module
+    # Pre-export passes may enter region bodies; post-lowering treats them as leaves.
+    for node in gm.graph.nodes:
+        if is_region_hop(node):
+            body_target = str(node.args[0].target)
+            child = gm.get_submodule(body_target)
+            gm.set_submodule(body_target, ATEN_PRE_LOWERING_PASSES(child, settings))
     gm = ATEN_PRE_LOWERING_PASSES(gm, settings)
     for sub in iter_cond_subgraphs(gm):
         ATEN_PRE_LOWERING_PASSES(sub, settings)

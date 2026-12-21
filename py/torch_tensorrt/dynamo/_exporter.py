@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
+import ast
 import base64
 import copy
 import logging
 import operator
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
+import sympy
 import torch
 import torch.utils._pytree as pytree
 from torch._export.non_strict_utils import make_constraints
@@ -33,7 +35,11 @@ from torch_tensorrt.dynamo.runtime._serialized_engine_layout import (
     create_cpp_engine,
     plan_buffer,
 )
-from torch_tensorrt.dynamo.runtime._TorchTensorRTModule import ENGINE_IDX, NAME_IDX
+from torch_tensorrt.dynamo.runtime._TorchTensorRTModule import (
+    ENGINE_IDX,
+    NAME_IDX,
+    TorchTensorRTModule,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +114,10 @@ def export(
             a write into the program's tensors, or a backend that frees them after lowering, changes ``gm``
             too, and an in-place refit of ``gm`` changes the program's PyTorch weights but not its engines.
     """
+    if getattr(gm, "meta", {}).get("torch_tensorrt_regions"):
+        from torch_tensorrt.region import RegionError
+
+        raise RegionError("Saving a model compiled with regions is not supported yet")
     patched_module = transform(
         gm,
         cross_compile_module,
@@ -481,6 +491,8 @@ def create_trt_exp_program(
     arg_inputs: Optional[Sequence[torch.Tensor]] = None,
     kwarg_inputs: Optional[Dict[str, torch.Tensor]] = None,
     dynamic_shapes: Optional[Dict[str, Tuple[int, ...]]] = None,
+    input_contract: Optional[ExportedProgram] = None,
+    input_range_constraints: Optional[dict[Any, Any]] = None,
 ) -> ExportedProgram:
     """Creates a new Exported Program. This function takes an torch.fx.GraphModule which has TRT engines
     and constructs an Exported Program object with the new IO node names and state_dict
@@ -540,10 +552,18 @@ def create_trt_exp_program(
         node for node in output_nodes if "_kv_mutation_target" not in node.meta
     ]
 
-    input_specs = [
-        InputSpec(InputKind.USER_INPUT, _user_input_arg(node), node.target)
-        for node in input_nodes
-    ]
+    input_specs = (
+        [
+            copy.copy(spec)
+            for spec in input_contract.graph_signature.input_specs
+            if spec.kind == InputKind.USER_INPUT
+        ]
+        if input_contract is not None
+        else [
+            InputSpec(InputKind.USER_INPUT, _user_input_arg(node), node.target)
+            for node in input_nodes
+        ]
+    )
     output_specs = [
         (
             OutputSpec(
@@ -570,7 +590,10 @@ def create_trt_exp_program(
     # inputs supplied this matches retrace=True, which traces the same flat module
     # and likewise cannot re-nest.
     codegen = gm.graph._codegen
-    if isinstance(codegen, _PyTreeCodeGen):
+    if input_contract is not None:
+        in_spec = input_contract.call_spec.in_spec
+        out_spec = input_contract.call_spec.out_spec
+    elif isinstance(codegen, _PyTreeCodeGen):
         in_spec = codegen.pytree_info.in_spec
         out_spec = codegen.pytree_info.out_spec
     else:
@@ -613,6 +636,15 @@ def create_trt_exp_program(
             ),
         )
     ]
+    if input_contract is not None:
+        source_signature = input_contract.module_call_graph[0].signature
+        signature = module_call_graph[0].signature
+        if (
+            signature is not None
+            and source_signature is not None
+            and hasattr(source_signature, "forward_arg_names")
+        ):
+            signature.forward_arg_names = source_signature.forward_arg_names
 
     # make_constraints() needs the placeholders to lead the graph. Keep this call
     # after the copy-back block, because that block can put a get_attr ahead of them.
@@ -635,7 +667,11 @@ def create_trt_exp_program(
     # their ranges.
     fake_mode = _detect_fake_mode_from_gm(gm)
     range_constraints: Dict[Any, Any] = {}
-    if fake_mode is not None and fake_mode.shape_env is not None:
+    if input_range_constraints is not None:
+        range_constraints = dict(input_range_constraints)
+    elif input_contract is not None:
+        range_constraints = dict(input_contract.range_constraints)
+    elif fake_mode is not None and fake_mode.shape_env is not None:
         has_inputs = (arg_inputs is not None and len(arg_inputs) > 0) or bool(
             kwarg_inputs
         )
@@ -690,10 +726,315 @@ def create_trt_exp_program(
         state_dict=state_dict,
         range_constraints=range_constraints,
         module_call_graph=module_call_graph,
+        example_inputs=(
+            _metadata_only_examples(input_contract.example_inputs)
+            if input_contract is not None
+            else None
+        ),
         constants=constants,
     )
+    if input_contract is not None and hasattr(input_contract, "_guards_code"):
+        # PyTorch serializes these deferred input checks separately from the FX
+        # graph. They refer to the original placeholder names, which we keep.
+        trt_exp_program._guards_code = list(input_contract._guards_code)
 
     return trt_exp_program
+
+
+def _metadata_only_examples(examples: Any) -> Any:
+    # PyTorch uses these leaves to recover guard argument paths at load time.
+    # Saving a real tensor view would also save its entire backing storage.
+    return pytree.tree_map_only(
+        torch.Tensor,
+        lambda t: torch.empty_strided(
+            t.shape, t.stride(), dtype=t.dtype, device="meta"
+        ),
+        examples,
+    )
+
+
+def _contract_placeholders(source: ExportedProgram) -> list[torch.fx.Node]:
+    user_input_names = {
+        spec.arg.name
+        for spec in source.graph_signature.input_specs
+        if spec.kind == InputKind.USER_INPUT
+    }
+    return [
+        node
+        for node in source.graph.nodes
+        if node.op == "placeholder" and node.name in user_input_names
+    ]
+
+
+def _copy_input_checks(
+    source: ExportedProgram,
+    graph: torch.fx.Graph,
+    mapping: dict[torch.fx.Node, torch.fx.Node],
+    *,
+    include_tensor_metadata: bool = True,
+) -> None:
+    input_shape_ops = {
+        torch.ops.aten.sym_size.int,
+        torch.ops.aten.sym_stride.int,
+        torch.ops.aten.sym_numel.default,
+    }
+    assertions = {
+        torch.ops.aten._assert_scalar.default,
+        torch.ops.aten._assert_async.default,
+        torch.ops.aten._assert_async.msg,
+        torch.ops.aten.sym_constrain_range.default,
+        torch.ops.aten.sym_constrain_range_for_size.default,
+    }
+    user_inputs = set(mapping)
+
+    def is_nested_check(node: torch.fx.Node) -> bool:
+        return node.op == "call_function" and node.target in assertions
+
+    def is_top_level_check(node: torch.fx.Node) -> bool:
+        if node.op != "call_function":
+            return False
+        if node.target in assertions:
+            return True
+        # torch.export emits _assert_tensor_metadata before .to() casts,
+        # including on intermediate activations, lifted weights, and inside
+        # wrap_with_autocast subgraphs. Only top-level checks on user inputs
+        # guard the public call interface.
+        return (
+            include_tensor_metadata
+            and node.target == torch.ops.aten._assert_tensor_metadata.default
+            and bool(node.args)
+            and node.args[0] in user_inputs
+        )
+
+    if any(
+        is_nested_check(node)
+        for name, child in source.graph_module.named_modules()
+        if name and isinstance(child, torch.fx.GraphModule)
+        for node in child.graph.nodes
+    ):
+        raise ValueError(
+            "Cannot preserve an input check inside a nested deployment graph"
+        )
+
+    def copy_check(node: torch.fx.Node) -> torch.fx.Node:
+        if node not in mapping:
+            # Only reuse scalar expressions and queries on original user
+            # inputs. A data-dependent check may need the original computation
+            # or weights; fail explicitly instead of dropping or replaying it.
+            if node.op != "call_function" or (
+                not is_top_level_check(node)
+                and node.target not in input_shape_ops
+                and any(
+                    isinstance(arg.meta.get("val"), torch.Tensor)
+                    for arg in (node, *node.all_input_nodes)
+                )
+            ):
+                raise ValueError(
+                    f"Cannot preserve the input check at {node.name} in the deployment graph"
+                )
+            mapping[node] = graph.node_copy(node, copy_check)
+        return mapping[node]
+
+    for node in source.graph.nodes:
+        if is_top_level_check(node):
+            copy_check(node)
+
+
+def deployment_input_contract(program: ExportedProgram) -> tuple[Any, ...]:
+    """A conservative, positional signature for checking candidate rewrites.
+
+    A rewrite may rename inputs and symbolic dimensions. Anything we cannot
+    establish is equivalent (including opaque guard code) must prevent export.
+    """
+    symbols: dict[Any, Any] = {}
+
+    def expression_key(expr: Any) -> Any:
+        expr = sympy.sympify(expr)
+        for symbol in sorted(expr.free_symbols, key=str):
+            if symbol not in symbols:
+                symbols[symbol] = sympy.Symbol(f"dim_{len(symbols)}")
+        return expr.xreplace(symbols)
+
+    def value_key(value: Any) -> Any:
+        if isinstance(value, torch.SymInt):
+            return expression_key(value.node.expr)
+        if isinstance(value, torch.Tensor):
+            return (
+                type(value),
+                value.dtype,
+                value.device,
+                tuple(map(value_key, value.shape)),
+                tuple(map(value_key, value.stride())),
+                value_key(value.storage_offset()),
+                value.requires_grad,
+            )
+        if value is None or type(value) in (bool, int, float, str):
+            return type(value), repr(value)
+        raise ValueError(f"Cannot compare deployment constraints for {type(value)}")
+
+    placeholders = _contract_placeholders(program)
+    metadata = tuple(value_key(node.meta["val"]) for node in placeholders)
+    ranges = {
+        expression_key(expr): (bounds.lower, bounds.upper)
+        for expr, bounds in program.range_constraints.items()
+    }
+    graph = torch.fx.Graph()
+    # Placeholder metadata already captures dtype, device, shape, stride, and
+    # storage offset; omit pre-.to() _assert_tensor_metadata nodes so removing
+    # a redundant cast or autocast wrapper does not look like a contract change.
+    _copy_input_checks(
+        program,
+        graph,
+        {n: graph.placeholder(f"arg_{i}") for i, n in enumerate(placeholders)},
+        include_tensor_metadata=False,
+    )
+    positions = {node: i for i, node in enumerate(graph.nodes)}
+
+    def arg_key(arg: torch.fx.node.Argument) -> torch.fx.node.Argument:
+        # Tag both kinds of leaves so a node at position 1 cannot compare equal
+        # to the literal 1 (or to a literal tuple matching a node's encoding).
+        if isinstance(arg, torch.fx.Node):
+            return ("node", positions[arg])
+        return ("literal", type(arg).__qualname__, arg)
+
+    checks = tuple(
+        (
+            node.target,
+            torch.fx.node.map_aggregate(node.args, arg_key),
+            torch.fx.node.map_aggregate(node.kwargs, arg_key),
+        )
+        for node in graph.nodes
+        if node.op == "call_function"
+    )
+    names = {node.name: i for i, node in enumerate(placeholders)}
+
+    class PositionalGuards(ast.NodeTransformer):
+        def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
+            if (
+                isinstance(node.value, ast.Name)
+                and node.value.id == "L"
+                and isinstance(node.slice, ast.Constant)
+                and node.slice.value in names
+            ):
+                node.slice = ast.Constant(names[node.slice.value])
+            return self.generic_visit(node)
+
+    guards = tuple(
+        ast.dump(PositionalGuards().visit(ast.parse(guard, mode="eval")))
+        for guard in getattr(program, "_guards_code", ())
+    )
+    return (
+        program.call_spec.in_spec,
+        program.call_spec.out_spec,
+        metadata,
+        ranges,
+        guards,
+        checks,
+    )
+
+
+def export_for_deployment(
+    module: torch.nn.Module,
+    source: ExportedProgram,
+    *,
+    graph_contract: Optional[ExportedProgram] = None,
+) -> ExportedProgram:
+    """Prepare a serializable, guarded program without rebuilding its engines.
+
+    ``source`` supplies the public interface. For a re-exported hybrid graph,
+    ``graph_contract`` is the equivalent pre-lowering program whose FakeTensor
+    and symbol metadata belong to the graph being inlined.
+    """
+    # A bare engine has no FX body with metadata to reconcile. Its wrapper can
+    # be built entirely from the source, including the engine's output values.
+    hybrid = isinstance(module, torch.fx.GraphModule)
+    if not hybrid and not isinstance(module, TorchTensorRTModule):
+        raise ValueError(f"Cannot prepare {type(module).__name__} for deployment")
+    graph_contract = graph_contract if hybrid and graph_contract is not None else source
+    if any(
+        spec.kind != OutputKind.USER_OUTPUT
+        for contract in (source, graph_contract)
+        for spec in contract.graph_signature.output_specs
+    ):
+        raise ValueError("Cannot preserve a mutating input contract for deployment")
+    if getattr(source, "_guards_code", None) and source.example_inputs is None:
+        raise ValueError(
+            "Cannot preserve the source export's guards without its input examples"
+        )
+    public_inputs = _contract_placeholders(source)
+    graph_inputs = _contract_placeholders(graph_contract)
+    if len(public_inputs) != len(graph_inputs):
+        raise ValueError("Cannot align the deployment graph with the source signature")
+    graph = torch.fx.Graph()
+    mapping: dict[torch.fx.Node, torch.fx.Node] = {}
+    for public_input, graph_input in zip(public_inputs, graph_inputs, strict=True):
+        node = graph.node_copy(public_input)
+        # FX may uniquify builtins such as `input`. The contract's original
+        # placeholder names must stay available to PyTorch's guard machinery.
+        node.name = public_input.name
+        node.meta = graph_input.meta.copy()
+        mapping[graph_input] = node
+    # Both the lowered graph's flat inputs and the bare engine bindings are
+    # positional. Preserve the source's names and pytree on the outer graph.
+    inputs = tuple(mapping.values())
+    _copy_input_checks(graph_contract, graph, mapping)
+
+    if hybrid:
+        if module.meta.get("torch_tensorrt_regions"):
+            raise ValueError(
+                "Saving a model compiled with regions is not supported yet"
+            )
+        from torch_tensorrt.dynamo.lowering._buffer_lifting import erase_export_guards
+
+        wrapped = erase_export_guards(transform(module, share_tensors=True))
+        compiled_inputs = [n for n in wrapped.graph.nodes if n.op == "placeholder"]
+        if len(compiled_inputs) != len(inputs):
+            raise ValueError(
+                "Cannot align the compiled graph with the source input signature"
+            )
+        graph.output(
+            graph.graph_copy(wrapped.graph, dict(zip(compiled_inputs, inputs)))
+        )
+        wrapped.graph = graph
+        return create_trt_exp_program(
+            wrapped,
+            input_contract=source,
+            input_range_constraints=graph_contract.range_constraints,
+        )
+
+    engine = module
+    output = next(node for node in source.graph.nodes if node.op == "output")
+    outputs = output.args[0]
+    output_count = engine.num_user_outputs
+    if output_count is None:
+        output_count = len(engine.output_binding_names)
+    if len(outputs) != output_count or not all(
+        isinstance(node, torch.fx.Node) for node in outputs
+    ):
+        raise ValueError(
+            "Cannot align the source export's outputs with the engine bindings"
+        )
+    if len(inputs) != len(engine.input_binding_names):
+        raise ValueError(
+            "Cannot align the source export's inputs with the engine bindings"
+        )
+    call = graph.call_module("_run_on_acc_0", inputs)
+    # Inlining looks up the child by the FX node's name, which FX may uniquify.
+    call.target = call.name
+    call.meta["val"] = [node.meta["val"] for node in outputs]
+    graph.output(
+        (call,)
+        if len(outputs) == 1
+        else tuple(
+            graph.call_function(operator.getitem, (call, i))
+            for i in range(len(outputs))
+        )
+    )
+    # Inline into our new graph without copying the benchmarked engine.
+    wrapped = torch.fx.GraphModule({call.name: engine}, graph)
+    inline_trt_modules(wrapped)
+    wrapped.delete_all_unused_submodules()
+    return create_trt_exp_program(wrapped, input_contract=source)
 
 
 def _user_input_arg(node: torch.fx.Node) -> Union[TensorArgument, ConstantArgument]:

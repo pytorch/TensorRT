@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=c42a3a7b"></script>
+    <script src="../../_static/documentation_options.js?v=5c090df2"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -986,6 +986,15 @@ is asymmetric too. Use
 <code class="docutils literal notranslate"><span class="pre">quantize_linear_int4_symmetric</span></code> (or <code class="docutils literal notranslate"><span class="pre">convert_hub_int4_to_symmetric_trt</span></code>
 for Hub checkpoints) as in <span class="xref std std-ref">quantize_linear_int4_woq</span>.</p>
 </dd>
+<dt><strong>INT4 dequantize into FP32 runs in PyTorch on TensorRT-RTX</strong></dt><dd><p>TensorRT-RTX fuses a group-wise INT4 dequantize with a constant scale and an
+FP32 output into the matmul that reads it, and then cannot create the execution
+context of the engine. So on TensorRT-RTX, the TorchAO dequantize or the
+ModelOpt quantize of such a weight runs in PyTorch, and the engine does not keep
+that weight in 4 bits. PyTorch then makes the FP32 weight on every call, and the
+engine reads it as an input. With <code class="docutils literal notranslate"><span class="pre">require_full_compilation=True</span></code>, the
+compilation fails instead. To keep INT4 weights in the engine, use a BF16 or
+FP16 model. On Turing, TensorRT-RTX runs every INT4 weight in PyTorch.</p>
+</dd>
 <dt><strong>TorchAO NVFP4 weights folded to BF16, or engine has no FP4E2M1 constant</strong></dt><dd><p>The graph must keep <code class="docutils literal notranslate"><span class="pre">torchao_trt.dequantize_nvfp4</span></code>. Promote weights with
 <code class="docutils literal notranslate"><span class="pre">pre_process_model_for_export</span></code> as in <span class="xref std std-ref">quantize_linear_nvfp4_woq</span>.
 Last two Linear dims must be divisible by 16. This path is weight-only DQ
@@ -1119,6 +1128,8 @@ MXFP4xMXFP4 MMA.</p>
     
   </p>
 </div>
+      
+        <div class="footer-item"><p class="legal-notice">The Linux Foundation has registered trademarks and uses trademarks. For more information, including terms of use, privacy policy, and trademark usage, please see our <a href="https://www.linuxfoundation.org/legal/policies">Policies</a> page. <a href="https://www.linuxfoundation.org/trademark-usage">Trademark Usage</a>. <a href="http://www.linuxfoundation.org/privacy">Privacy Policy</a>. <a href="https://www.linuxfoundation.org/legal/terms">Terms of Use</a>.</p></div>
       
     </div>
   

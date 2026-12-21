@@ -116,6 +116,17 @@ class TestFloorDivConverter(DispatchTestCase):
             floor_div_operator(), input_specs, output_dtypes=[output_type]
         )
 
+    def test_floor_div_of_bool_by_argmax(self):
+        # The engine holds the int64 argmax in int32, and the quotient is still int64,
+        # so the product past 2**31 does not wrap.
+        class FloorDiv(nn.Module):
+            def forward(self, x, y):
+                quotient = torch.ops.aten.floor_divide.default(x, y.argmax(-1))
+                return quotient * 2**30 * 3 // 2
+
+        inputs = [torch.tensor([True, False]), torch.tensor([[0.0, 1.0], [0.0, 1.0]])]
+        self.run_test(FloorDiv(), inputs, rtol=0, atol=0, use_dynamo_tracer=True)
+
 
 if __name__ == "__main__":
     run_tests()
