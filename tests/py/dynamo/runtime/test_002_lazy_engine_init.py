@@ -3,6 +3,7 @@
 
 # type: ignore
 import importlib
+import io
 import os
 import tempfile
 import unittest
@@ -318,7 +319,11 @@ class TestLazyEngineInit(TestCase):
             torch_tensorrt.save(
                 trt_mod, os.path.join(tmpdir, "tmp_trt_mod.ep"), arg_inputs=(input,)
             )
-            new_trt_mod = torch.export.load(os.path.join(tmpdir, "tmp_trt_mod.ep"))
+            # Load from memory so archive readers cannot keep the temporary
+            # file open and prevent its deletion on Windows.
+            with open(os.path.join(tmpdir, "tmp_trt_mod.ep"), "rb") as f:
+                buffer = io.BytesIO(f.read())
+            new_trt_mod = torch.export.load(buffer)
 
         loaded_trt_mod = new_trt_mod.module()
         cos_sim = cosine_similarity(model(input), trt_mod(input))
