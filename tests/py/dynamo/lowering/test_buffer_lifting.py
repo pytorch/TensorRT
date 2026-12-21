@@ -28,6 +28,7 @@ These tests verify:
 """
 
 import inspect
+import io
 import sys
 import unittest
 from unittest import mock
@@ -1479,7 +1480,11 @@ class TestCompileSeam(TestCase):
                     retrace=retrace,
                     arg_inputs=(x,) if retrace else None,
                 )
-                loaded = torch.export.load(path)
+                # Load from memory so archive readers cannot keep the temporary
+                # file open and prevent its deletion on Windows.
+                with open(path, "rb") as f:
+                    buffer = io.BytesIO(f.read())
+                loaded = torch.export.load(buffer)
                 # The user output has to survive alongside the declaration. An
                 # exporter that never saw the hidden value declares the buffer
                 # mutation out of the user output instead, which passes a check for
@@ -1733,7 +1738,11 @@ class TestCompileSeam(TestCase):
             torch_tensorrt.save(
                 trt_gm, path, output_format="exported_program", arg_inputs=args
             )
-            loaded = torch.export.load(path)
+            # Load from memory so archive readers cannot keep the temporary
+            # file open and prevent its deletion on Windows.
+            with open(path, "rb") as f:
+                buffer = io.BytesIO(f.read())
+            loaded = torch.export.load(buffer)
         self.assertIn(
             ("BUFFER_MUTATION", "cache"),
             [
