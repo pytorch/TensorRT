@@ -27,7 +27,7 @@ def reject(message: str) -> NoReturn:
 
 
 _LINKED_DISTRIBUTIONS = ("executorch", "tensorrt-cu13", "nvidia-cuda-runtime")
-# Required but not linked: ExecuTorch's Python imports it and declares it nowhere.
+# Required but not linked: ExecuTorch's Python imports it and decides its version.
 _UNPINNED_DISTRIBUTIONS = ("torch",)
 
 # The pin each remaining requirement has to agree with. These name a release series rather than an
@@ -223,15 +223,15 @@ def main() -> None:
         pins = yaml.safe_load((root / "dev_dep_versions.yml").read_text())
         pinned = pins["__executorch_version__"]
         # Present and unbounded. A bound here would have this wheel decide which PyTorch is
-        # acceptable, which ExecuTorch deliberately leaves to whoever installs it.
+        # acceptable, and that is ExecuTorch's decision: 1.7.0 requires an exact version.
         for name in _UNPINNED_DISTRIBUTIONS:
             matched = [r for r in requirements if canonicalize_name(r.name) == name]
             if len(matched) != 1:
                 reject(f"the wheel must require {name} exactly once, found {matched}")
             elif str(matched[0].specifier):
                 reject(
-                    f"the wheel pins {matched[0]}, but {name} is required unbounded so the user "
-                    "chooses it"
+                    f"the wheel pins {matched[0]}, but {name} is required unbounded because "
+                    "ExecuTorch decides its version"
                 )
         for forbidden_distribution in ("torch-tensorrt", "torch-tensorrt-rtx"):
             present = [
@@ -246,7 +246,7 @@ def main() -> None:
 
         # Only the three the delegate links. Neither PyTorch nor Torch-TensorRT belongs here: the
         # library links neither, requiring Torch-TensorRT would make this wheel depend on the project
-        # that builds it, and ExecuTorch leaves the choice of PyTorch build to the user.
+        # that builds it, and ExecuTorch decides the PyTorch version.
         for distribution in linked_distributions:
             if distribution == "executorch":
                 # The delegate links one specific ExecuTorch build, so its requirement carries the

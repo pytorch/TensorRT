@@ -56,6 +56,7 @@ jobs:
   filter-matrix:
     outputs:
       matrix: ${{ steps.generate.outputs.matrix }}
+      executorch-matrix: ${{ steps.generate.outputs.executorch-matrix }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-python@v6
@@ -75,6 +76,9 @@ jobs:
           MATRIX_BLOB="$(python3 .github/scripts/filter-matrix.py --use-rtx ${{ inputs.use-rtx }} --limit-pr-builds "${LIMIT_PR}" --matrix "${MATRIX_BLOB}")"
           echo "${MATRIX_BLOB}"
           echo "matrix=${MATRIX_BLOB}" >> "${GITHUB_OUTPUT}"
+          # ExecuTorch suites run only on the rows the pinned ExecuTorch has builds for.
+          EXECUTORCH_MATRIX="$(python3 .github/scripts/filter-matrix.py --executorch-runtime --use-rtx ${{ inputs.use-rtx }} --matrix "${MATRIX_BLOB}")"
+          echo "executorch-matrix=${EXECUTORCH_MATRIX}" >> "${GITHUB_OUTPUT}"
 
   build:
     needs: filter-matrix
@@ -152,7 +156,7 @@ jobs:
       ref: ""
       test-infra-repository: pytorch/test-infra
       test-infra-ref: main
-      build-matrix: ${{ needs.filter-matrix.outputs.matrix }}
+      build-matrix: ${{ contains(matrix.suite, 'executorch') && needs.filter-matrix.outputs.executorch-matrix || needs.filter-matrix.outputs.matrix }}
       pre-script: packaging/pre_build_script.sh
       python-only: ${{ inputs.python-only }}
       use-rtx: ${{ inputs.use-rtx }}

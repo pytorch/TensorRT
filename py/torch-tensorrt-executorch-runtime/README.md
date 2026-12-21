@@ -46,9 +46,7 @@ ExecuTorch's CUDA wheels ship, so a CPU build of ExecuTorch would install and th
 The exact pin rules that out. PyPI allows no label, so there it pins the version alone. On Linux,
 PyPI's ExecuTorch is the CUDA build.
 
-It names PyTorch with no version, because ExecuTorch leaves that choice open too. Installed on its
-own, it can get a PyTorch older than the ExecuTorch it pins, and that fails at the first run with a
-confusing error about a tensor. Installing it as the deployment guide shows avoids that.
+It names PyTorch with no version: the ExecuTorch release it pins requires an exact one.
 
 ## Use it from Python
 
@@ -222,7 +220,7 @@ python -m pip install pyyaml patchelf tensorrt-cu13 \
   --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" \
   --extra-index-url "https://download.pytorch.org/whl/test/${CU_VERSION}" \
   --extra-index-url https://pypi.nvidia.com/ \
-  "executorch==1.7.0.dev20261212"
+  "executorch==1.7.0"
 export TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION="0.3.0.dev0+${CU_VERSION}"
 python -m pip wheel --no-build-isolation --no-deps \
   --wheel-dir dist py/torch-tensorrt-executorch-runtime

@@ -305,7 +305,7 @@ def test_tensorrt_markers_select_one_package_per_machine(environment, expected):
 
 
 @pytest.mark.parametrize("arch", ["x86_64", "aarch64"])
-@pytest.mark.parametrize("cuda", ["cu130", "cu132"])
+@pytest.mark.parametrize("cuda", ["cu132", "cu134"])
 @pytest.mark.parametrize("release", [True, False])
 def test_shared_build_provisions_tensorrt_metadata(tmp_path, arch, cuda, release):
     """Start with no TensorRT metadata; run the actual build step up to native build."""
@@ -334,7 +334,7 @@ def test_shared_build_provisions_tensorrt_metadata(tmp_path, arch, cuda, release
         "IS_DLFW_CI": False,
         "USE_TRT_RTX": False,
         "torch": types.SimpleNamespace(
-            version=types.SimpleNamespace(cuda={"cu130": "13.0", "cu132": "13.2"}[cuda])
+            version=types.SimpleNamespace(cuda={"cu132": "13.2", "cu134": "13.4"}[cuda])
         ),
     }
     exec(
@@ -890,7 +890,7 @@ def test_disabled_device_job_is_detected(tmp_path):
 
 
 @pytest.mark.unit
-def test_the_delegate_lane_narrows_the_matrix_to_cuda_13_rows() -> None:
+def test_the_delegate_lane_keeps_only_rows_with_an_executorch_build() -> None:
     """The lane passes --executorch-runtime, and the filter must act on it.
 
     Nothing else asserted this, so deleting the flag from the workflow, or the branch it gates
@@ -943,10 +943,8 @@ def test_the_delegate_lane_narrows_the_matrix_to_cuda_13_rows() -> None:
         {"desired_cuda": cuda, "python_version": "3.11", "gpu_arch_type": "cuda"}
         for cuda in ("cu126", "cu132", "cu134", "cu135")
     ]
-    assert kept(rows, "--executorch-runtime") == {"cu132", "cu134", "cu135"}
-    # A row the other rules keep, so only the flag can drop it. Every row those rules keep on x86
-    # and on Arm is already CUDA 13, so the assertion above held with the flag's branch deleted and
-    # could not see it.
+    assert kept(rows, "--executorch-runtime") == {"cu132", "cu134"}
+    # A row the other rules keep under --jetpack, so here too only the flag can drop it.
     jetpack = [
         {"desired_cuda": "cu126", "python_version": "3.10", "gpu_arch_type": "cuda"}
     ]

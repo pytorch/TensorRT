@@ -443,6 +443,7 @@ jobs:
           source "${BUILD_ENV_FILE}"
           version="$(${CONDA_RUN} python packaging/executorch_runtime_version.py ${{ inputs.is-release-wheel }})"
           echo "TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION=${version}" >> "${GITHUB_ENV}"
+          [[ -n "${version}" ]] || echo "::warning::${CU_VERSION} gets no ExecuTorch delegate: it is not in EXECUTORCH_CUDA_VERSIONS"
           # Release companions are built against ExecuTorch's PyTorch CUDA channel below.
           # PyPI's Windows ExecuTorch is the CPU build, so the main release wheel records no
           # channel and its extra leaves the companion out. Other builds use this run's channel.
@@ -506,7 +507,6 @@ jobs:
         run: |
           set -euxo pipefail
           source "${BUILD_ENV_FILE}"
-          case "${CU_VERSION}" in cu132|cu134|cu135) ;; *) echo "Unsupported ExecuTorch CUDA row: ${CU_VERSION}" >&2; exit 1 ;; esac
           ${CONDA_RUN} python -m pip install --no-deps dist/torch_tensorrt-*.whl
           # A development ExecuTorch pin is on the nightly channel, a release pin on the test channel.
           # Windows uses torchao's Python-only nightly wheel from the CPU index.

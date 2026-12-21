@@ -827,8 +827,8 @@ wheels = [
 
 [[package]]
 name = "executorch"
-version = "1.7.0.dev20261212+cu132"
-source = { registry = "https://download.pytorch.org/whl/nightly/cu132" }
+version = "1.7.0+cu134"
+source = { registry = "https://download.pytorch.org/whl/test/cu134" }
 dependencies = [
     { name = "coremltools", marker = "(python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform != 'win32') or (python_full_version >= '3.14' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext') or (platform_machine != 'x86_64' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext') or (sys_platform == 'win32' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
     { name = "flatbuffers" },
@@ -848,23 +848,24 @@ dependencies = [
     { name = "scikit-learn", marker = "(python_full_version < '3.14' and platform_machine == 'x86_64' and sys_platform != 'win32') or (python_full_version >= '3.14' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext') or (platform_machine != 'x86_64' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext') or (sys_platform == 'win32' and extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
     { name = "sympy" },
     { name = "tabulate" },
+    { name = "torch" },
     { name = "torchao", version = "0.19.0.dev20261203+cpu", source = { registry = "https://download.pytorch.org/whl/nightly/cpu" }, marker = "sys_platform == 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
     { name = "torchao", version = "0.19.0.dev20261203+cu132", source = { registry = "https://download.pytorch.org/whl/nightly/cu132" }, marker = "sys_platform != 'win32' or (extra == 'group-14-torch-tensorrt-modelopt-quantization' and extra == 'group-14-torch-tensorrt-test-ext')" },
     { name = "typing-extensions" },
 ]
 wheels = [
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp311-cp311-manylinux_2_28_aarch64.whl", upload-time = "2026-12-12T12:11:05Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp311-cp311-manylinux_2_28_x86_64.whl", upload-time = "2026-12-12T12:25:24Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp311-cp311-win_amd64.whl", upload-time = "2026-12-12T12:58:43Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp312-cp312-manylinux_2_28_aarch64.whl", upload-time = "2026-12-12T12:11:19Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp312-cp312-manylinux_2_28_x86_64.whl", upload-time = "2026-12-12T12:25:23Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp312-cp312-win_amd64.whl", upload-time = "2026-12-12T12:58:39Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp313-cp313-manylinux_2_28_aarch64.whl", upload-time = "2026-12-12T12:11:08Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp313-cp313-manylinux_2_28_x86_64.whl", upload-time = "2026-12-12T12:25:24Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp313-cp313-win_amd64.whl", upload-time = "2026-12-12T12:58:38Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp314-cp314-manylinux_2_28_aarch64.whl", upload-time = "2026-12-12T12:11:00Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp314-cp314-manylinux_2_28_x86_64.whl", upload-time = "2026-12-12T12:25:27Z" },
-    { url = "https://download-r2.pytorch.org/whl/nightly/cu132/executorch-1.7.0.dev20261212%2Bcu132-cp314-cp314-win_amd64.whl", upload-time = "2026-12-12T12:58:38Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp311-cp311-manylinux_2_28_aarch64.whl", hash = "sha256:cd5b1812ecb96916d83cb48691c10266883e77391907f88386195046e6c98d23", upload-time = "2026-12-21T09:56:52Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp311-cp311-manylinux_2_28_x86_64.whl", hash = "sha256:148a7908277c6080b1ab4da59ebf44461de8d087205adee019886cc7b5e65cc6", upload-time = "2026-12-21T10:10:56Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp311-cp311-win_amd64.whl", hash = "sha256:f09c2516bf4f319c2aefa1fc031262ad85f634a105fab534003b8c2e6d85702a", upload-time = "2026-12-21T10:48:10Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp312-cp312-manylinux_2_28_aarch64.whl", hash = "sha256:1f0256c2df8dc03c08ff58ce5ac3740a366adff55a998f8baf4fbb1fbe453b78", upload-time = "2026-12-21T09:56:52Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp312-cp312-manylinux_2_28_x86_64.whl", hash = "sha256:64f9a5591c2533de5ede15137c43010a946cb2b13ab0cd71714a881098d7c77a", upload-time = "2026-12-21T10:10:56Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp312-cp312-win_amd64.whl", hash = "sha256:341b46395125112333fb0abf68e790ba585f07f51cbd1d5b7c92e56d877b11a6", upload-time = "2026-12-21T10:48:13Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:5df82bd71e9f5fdec7a0e8cbf18e926311e5bbb3694a72916e7c64b780cced41", upload-time = "2026-12-21T09:56:57Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:fc462a68da9c6ebf685243ea725f0148292e727e666217c6321446f561c7b51b", upload-time = "2026-12-21T10:10:54Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp313-cp313-win_amd64.whl", hash = "sha256:0ceada23e72dd847ba92a5b3bfc98336edeb348b7ae01338ad2fd4a1c8f676ad", upload-time = "2026-12-21T10:48:10Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp314-cp314-manylinux_2_28_aarch64.whl", hash = "sha256:8114f36db9c63c74d3392b7512755f781546dd660fdaf8bb29f99d3a022fc49e", upload-time = "2026-12-21T09:56:54Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp314-cp314-manylinux_2_28_x86_64.whl", hash = "sha256:198fedd739de9c114880769e28a5bfe12e12bb5340de64ee5ee5959f14870a16", upload-time = "2026-12-21T10:10:58Z" },
+    { url = "https://download.pytorch.org/whl/test/cu134/executorch-1.7.0%2Bcu134-cp314-cp314-win_amd64.whl", hash = "sha256:b089f174b5010c9d5dedea01a5973894e4b288975c0c3c158056279172dc9c8d", upload-time = "2026-12-21T10:48:23Z" },
 ]
 
 [[package]]
@@ -3887,8 +3888,8 @@ torchao-quantization = [
 [package.metadata]
 requires-dist = [
     { name = "dllist" },
-    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'all') or (sys_platform == 'linux' and extra == 'all')", specifier = ">=1.7.0.dev20261212,<1.8" },
-    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'executorch') or (sys_platform == 'linux' and extra == 'executorch')", specifier = ">=1.7.0.dev20261212,<1.8" },
+    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'all') or (sys_platform == 'linux' and extra == 'all')", specifier = ">=1.7.0,<1.8" },
+    { name = "executorch", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'executorch') or (sys_platform == 'linux' and extra == 'executorch')", specifier = ">=1.7.0,<1.8" },
     { name = "filelock", specifier = ">=4.3.0" },
     { name = "numpy" },
     { name = "packaging", specifier = ">=23" },
