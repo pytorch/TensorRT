@@ -3062,11 +3062,10 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
   }
 #ifdef TRT_MAJOR_RTX
   else {
-    // Updating the shapes can replace RTX's specialized runner. Recompute its
-    // activation layout before installing memory, as the pooled path does;
-    // setDeviceMemoryV2 alone does not initialize the new runner, even when it
-    // needs zero bytes. Capture can only reach shapes already run uncaptured,
-    // so keep their initialized layout while recording the caller's graph.
+    // Follow RTX's user-managed memory sequence after binding shapes, including
+    // zero-byte requirements: update the activation layout, then install memory.
+    // Capture can only reach shapes already run uncaptured, so keep their
+    // initialized layout while recording the caller's graph.
     const int64_t capacity = engine->engine->getDeviceMemorySizeV2();
     if (!capturing) {
       const size_t need = pooled_scratch_bytes_for_shapes(*ctx, engine->device_id);

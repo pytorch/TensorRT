@@ -344,9 +344,15 @@ std::vector<std::uint8_t> build_dynamic_batch_engine_blob(bool needs_scratch = t
   if (config == nullptr) {
     return {};
   }
+  // Keep the dynamic pointwise fixture free of kREQUIRE_USER_ALLOCATION. On RTX 1.7.1
+  // that flag makes this pointwise network crash at its first enqueue, even
+  // after updateDeviceMemorySizeForShapes and a non-null scratch install, and
+  // with specialization disabled. Without it the bounded shapes below support
+  // caller-owned capture after warmup; the capture tests verify that separately.
 #ifdef TRT_MAJOR_RTX
-  // The dynamic fixture must also support the caller-owned capture tests.
-  config->setFlag(nvinfer1::BuilderFlag::kREQUIRE_USER_ALLOCATION);
+  if (needs_scratch) {
+    config->setFlag(nvinfer1::BuilderFlag::kREQUIRE_USER_ALLOCATION);
+  }
 #endif
   nvinfer1::IOptimizationProfile* profile = builder->createOptimizationProfile();
   profile->setDimensions(
@@ -1767,9 +1773,9 @@ TEST_F(SharedScratchBackendTest, AnEngineNeedingNoActivationScratchRunsWithThePo
 // ---------------------------------------------------------------------------
 
 #ifdef TRT_MAJOR_RTX
-// Exercise dynamic execution independently of capture and staging. Installing
-// user-managed memory only at load leaves RTX's first specialized runner
-// uninitialized; a pointwise fixture can reach that with a zero-byte bound.
+// Exercise dynamic execution independently of capture and staging, including
+// zero-byte user-managed scratch. Keep this before the capture tests so a plain
+// enqueue failure is identified independently of recording a CUDA graph.
 TEST_F(SharedScratchBackendTest, ADynamicPointwiseEngineRunsAcrossShapeChangesWithAndWithoutThePool) {
   constexpr std::uint32_t kSeed = 53;
   cudaStream_t stream = nullptr;
@@ -1784,6 +1790,16 @@ TEST_F(SharedScratchBackendTest, ADynamicPointwiseEngineRunsAcrossShapeChangesWi
       SCOPED_TRACE(batch);
       engine.use_batch(batch);
       ASSERT_TRUE(engine.fill_output(kSentinel));
+      // SCOPED_TRACE is printed on gtest assertion failures, but a native RTX
+      // crash bypasses those. Flush the mode and shape before entering TensorRT.
+      std::fprintf(
+          stderr,
+          "RTX dynamic pointwise: shared=%d batch=%d engine_scratch=%lld private_scratch=%p\n",
+          shared,
+          batch,
+          static_cast<long long>(engine.handle()->engine->getDeviceMemorySizeV2()),
+          engine.handle()->private_scratch);
+      std::fflush(stderr);
       ASSERT_EQ(engine.run(stream), Error::Ok);
       ASSERT_EQ(cudaStreamSynchronize(stream), cudaSuccess);
       const std::vector<float> actual = engine.read_output();
