@@ -5,11 +5,10 @@ import io
 import platform
 import unittest
 
+import tensorrt as trt
 import torch
 import torch_tensorrt
 from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
-
-import tensorrt as trt
 
 
 @torch.library.custom_op("torchtrt_mutation::add_one", mutates_args=("x",))
@@ -167,6 +166,21 @@ class TestPluginMutation(unittest.TestCase):
             expected = x + 2
             torch.testing.assert_close(compiled(x), expected * 2)
             torch.testing.assert_close(x, expected)
+
+    def test_unused_chain_of_mutations_still_writes_back(self):
+        class Model(torch.nn.Module):
+            def forward(self, x, n):
+                add_one(n)
+                add_one(n)
+                return x * 2
+
+        x = torch.randn(8, 32, device="cuda")
+        n = torch.zeros_like(x)
+        compiled = torch_tensorrt.compile(
+            Model(), ir="dynamo", inputs=[x, n.clone()], min_block_size=1
+        )
+        torch.testing.assert_close(compiled(x, n), x * 2)
+        torch.testing.assert_close(n, torch.full_like(n, 2))
 
     def test_multiple_mutated_buffers(self):
         class Model(torch.nn.Module):
