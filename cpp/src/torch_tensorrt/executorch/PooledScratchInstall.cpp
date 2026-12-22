@@ -133,7 +133,7 @@ bool install_pooled_scratch(nvinfer1::IExecutionContext& ctx, void* buffer, std:
   }
   ET_LOG(
       Error,
-      "TensorRTBackend::execute: TensorRT refused the %zu-byte shared activation scratch buffer for device %d: %s",
+      "TensorRTBackend::execute: TensorRT refused the %zu-byte activation scratch buffer for device %d: %s",
       bytes,
       device_id,
       recorder.getNbErrors() > 0 ? recorder.getErrorDesc(0) : "the refusal could not be recorded");
