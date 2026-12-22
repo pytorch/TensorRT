@@ -4,5 +4,5 @@ breathe==4.36.0
 exhale==0.3.7
 pytorch_sphinx_theme2==0.4.4
 nbsphinx==0.9.3
-docutils==0.20
+docutils==0.23.1
 pillow
