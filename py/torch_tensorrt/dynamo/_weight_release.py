@@ -16,7 +16,7 @@ import contextlib
 import logging
 import weakref
 from collections import Counter
-from typing import Dict, Iterable, Iterator, List, Optional
+from typing import Callable, Dict, Iterable, Iterator, List, Optional
 
 import torch
 from torch._subclasses.fake_tensor import FakeTensor
@@ -175,7 +175,7 @@ class WeightReleaser:
     def release_storages_after_build(self, read: Iterable[int], name: str) -> int:
         """Record that the TensorRT partition ``name``, which read the storages keyed by ``read``, has been
         built; release the ones no other graph reads."""
-        released = 0
+        released_before = self.released
         for key in read:
             if key not in self.uses:
                 continue  # not counted at partition time (e.g. rebound since): another reader may hold it
@@ -183,27 +183,46 @@ class WeightReleaser:
             if self.uses[key] == 0:
                 # A later allocation at this address is a different storage.
                 del self.uses[key]
-                released += self._release(key)
+                # Counted per storage, so a failure partway through still reports what was lost.
+                self.released += self._release(key)
+        released = self.released - released_before
         if released:
             logger.info(
                 f"Released {released / 2**20:.0f} MiB of weights after building {name}"
             )
-        self.released += released
         return released
+
+    def release_once_built(self, read: Iterable[int], name: str) -> Callable[[], int]:
+        """Return a callback that runs ``release_storages_after_build(read, name)`` on its first call only,
+        and returns the bytes that call released (0 on later calls). Conversion calls it once the engine holds
+        its weights, before serializing it. The caller calls it again after the build, which releases only for
+        a build that never called it (a tuning sweep, or a cache hit with ``strip_engine_weights=True``).
+        """
+        done = False
+
+        def release() -> int:
+            nonlocal done
+            if done:
+                return 0
+            done = True
+            return self.release_storages_after_build(read, name)
+
+        return release
 
 
 @contextlib.contextmanager
 def report_released_weights_on_failure(
     releaser: Optional[WeightReleaser], name: str
 ) -> Iterator[None]:
-    """Build an engine; if that fails after weights were released, say what the source model lost."""
+    """Run a step of compiling ``name``; if it fails or is interrupted after weights were released, say what the
+    source model lost."""
     try:
         yield
-    except Exception:
+    except (Exception, KeyboardInterrupt):
         # Mapped weights stay valid: their pages are read back from the file.
         if releaser is not None and releaser.released and not releaser.mapped_only:
             logger.error(
-                f"Building {name} failed after release_weights_after_build released "
+                f"Compiling {name} stopped after release_weights_after_build released "
                 f"{releaser.released / 2**20:.0f} MiB of the source model's weights; reload the model "
                 "before running it in PyTorch."
             )

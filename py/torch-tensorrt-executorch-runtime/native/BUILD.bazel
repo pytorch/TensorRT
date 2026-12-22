@@ -20,6 +20,7 @@ filegroup(
         exclude = ["BUILD.bazel"],
     ) + [
         "//:torchtrt_cmake_modules",
+        "//core/plugins:compiled_kernel_plugin_sources",
         "//core/runtime:include_files",
         "//cpp:executorch_api_headers",
         "//cpp:executorch_backend_source_files",

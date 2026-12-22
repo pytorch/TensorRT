@@ -8,8 +8,8 @@ import sys
 
 RELEASE_CUDA_VERSION = {
     # Wheels and tarballs follow the CUDA rows in filter-matrix.py.
-    "wheel": ["cu132", "cu134"],
-    "tarball": ["cu132", "cu134"],
+    "wheel": ["cu132", "cu134", "cu135"],
+    "tarball": ["cu132", "cu134", "cu135"],
 }
 RELEASE_PYTHON_VERSION = {
     "wheel": ["3.11", "3.12", "3.13", "3.14"],

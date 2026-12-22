@@ -80,7 +80,7 @@ ttk.triton_op(
     constexprs={"BLOCK_SIZE": BLOCK_SIZE},
     grid=lambda inputs, outputs: (trtp.cdiv(inputs[0].shape_expr.numel(), BLOCK_SIZE),),
     meta_fn=add_one_meta,
-    extra_args_fn=lambda inputs, outputs: [trtp.SymInt32(inputs[0].shape_expr.numel())],
+    extra_args_fn=lambda inputs, outputs: [inputs[0].shape_expr.numel()],
     eager_fn=add_one_eager,
     supports_dynamic_shapes=True,
 )

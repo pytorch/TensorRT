@@ -76,6 +76,15 @@ def cuda_kernel_op(
 
     The kernel must follow the calling convention
     ``(input_ptrs..., scalar_inputs..., extras..., output_ptrs...)``.
+
+    TensorRT launches plugin kernels without CUDA's opt-in for large shared
+    memory (pytorch/TensorRT#5010), so the CUDA driver limits the dynamic
+    ``shared_mem`` of a launch, usually to 48 KiB minus the kernel's static shared
+    memory. A constant ``shared_mem`` from ``aot_fn`` over that limit fails the
+    engine build for the default tactic of an op without an autotune. For a
+    custom tactic or an op with an autotune, it only logs a warning. When the
+    limit cannot be read, a warning says so and the launch is not checked (see
+    :ref:`kernels_shared_memory_limit`).
     """
     _require_qdp_plugin()
 
@@ -164,6 +173,15 @@ def ptx_op(
 
     Use this when the PTX comes from an external compiler (Triton, a cached
     NVRTC output, etc.) and NVRTC compilation should be skipped.
+
+    TensorRT launches plugin kernels without CUDA's opt-in for large shared
+    memory (pytorch/TensorRT#5010), so the CUDA driver limits the dynamic
+    ``shared_mem`` of a launch, usually to 48 KiB minus the kernel's static shared
+    memory. A constant ``shared_mem`` from ``aot_fn`` over that limit fails the
+    engine build for the default tactic of an op without an autotune. For a
+    custom tactic or an op with an autotune, it only logs a warning. When the
+    limit cannot be read, a warning says so and the launch is not checked (see
+    :ref:`kernels_shared_memory_limit`).
     """
     _require_qdp_plugin()
 
@@ -200,6 +218,7 @@ def triton_op(
     priority: ConverterPriority = ConverterPriority.STANDARD,
     capability_validator: Optional[Callable[..., Any]] = None,
     schema: Optional[str] = None,
+    pointer_alignment: Optional[int] = None,
 ) -> None:
     """Register a ``@triton.jit`` kernel as a TensorRT AOT QDP plugin.
 
@@ -218,6 +237,30 @@ def triton_op(
     and ``signature`` must list those same parameters in the same order. This
     matches the order TensorRT passes tensor pointers and AOT extra args, so no
     PTX rewriting is needed.
+
+    TensorRT's AOT plugin launch gives a kernel at most 48 KiB of dynamic shared
+    memory. A kernel that needs more runs through Torch-TensorRT's own
+    ``CompiledKernel`` plugin instead, which its runtime library registers. Its
+    ``grid`` and ``extra_args_fn`` then get stand-ins for ``trtp.TensorDesc``
+    whose ``shape_expr`` supports ``numel()`` and whose dimensions support
+    ``is_fake``, ``is_constant`` and ``constant_value()``, and ``+``, ``-``,
+    ``*``, ``//``, ``trtp.cdiv``, ``trtp.max`` and ``trtp.min`` with the
+    dimension expression first, as in ``x + 1`` and ``trtp.cdiv(x, 64)``.
+    Sizes that are static in the graph are constants there, as on the AOT
+    path, so ``is_constant`` holds for them. A dimension cannot be
+    compared or used as a condition, as in ``x == 1`` or ``if x``.
+    Return ints and these expressions themselves; a ``trtp.SymInt32`` wrapper
+    is not supported there. Its ``meta_fn`` runs on symbolic sizes, and the
+    output shape must not depend on a comparison of sizes: check the inputs with
+    ``torch._check`` rather than ``assert`` or ``if``, and use ``torch.sym_min``
+    and ``torch.sym_max``. A launch outside these rules runs through the
+    ``eager_fn``, and without one conversion fails. A comparison with 0 or 1,
+    such as ``a.shape[0] == 1``, is checked only at the smallest input shapes
+    the engine allows, so one that changes the output shape only when some
+    sizes are 0 or 1 and others are above their minimum is not detected.
+    Which path a kernel takes depends on the shared memory Triton gives it on
+    the current GPU, so callables written to this contract work on every GPU;
+    the AOT path accepts it too.
 
     Args:
         op_name: qualified op name ``"ns::name"``. After registration
@@ -240,9 +283,9 @@ def triton_op(
             descriptors by ``extra_args_fn``.
         extra_args_fn: optional ``callable(inputs, outputs) -> list`` returning
             exactly one runtime argument per scalar signature entry. Every
-            value must be an ``int`` or ``trtp.SymInt32`` and every scalar
-            signature entry must be ``i32``. Omit if the kernel has no scalar
-            args.
+            value must be an ``int`` or a shape expression (on the AOT path
+            also a ``trtp.SymInt32``) and every scalar signature entry must be
+            ``i32``. Omit if the kernel has no scalar args.
         eager_fn: optional CUDA eager implementation registered on the torch
             op. Omit if the op is only used through ``torch_tensorrt.compile``.
         num_warps: warps per block for the compiled kernel, and hence the
@@ -253,12 +296,28 @@ def triton_op(
             must pass for the op to be lowered to the plugin.
         schema: optional explicit Tensor-only Torch schema. Use this when
             ``meta_fn`` cannot carry complete resolvable type annotations.
+        pointer_alignment: byte alignment the kernel may assume for every
+            tensor pointer, a power of two from 1 to 256, or None (the default)
+            for no assumption beyond each pointer's element alignment. Triton
+            specializes pointers only on 16-byte alignment, so 16 or more
+            compiles them as 16-byte aligned, letting Triton vectorize loads
+            and stores as its JIT does for aligned tensors, and smaller values
+            change nothing. TensorRT allocations are aligned, but an engine can
+            pass a plugin a view at an odd offset of a fused buffer, such as
+            one input of an eliminated concatenation; leave this unset unless
+            the graph rules that out.
+
+    ``i32`` extras whose values are constants at engine build time, as static
+    shapes make them, and are multiples of 16 are compiled with that fact, as
+    Triton's JIT specializes such arguments. The PTX carries no source line
+    information, which shortens TensorRT's per-enqueue module load.
 
     Raises:
         ValueError: if ``signature`` does not exactly match the kernel's runtime
             declaration order, does not follow the calling convention, has an
             unsupported type, disagrees with ``meta_fn``'s tensor arity, or has
-            no source for its scalar arguments.
+            no source for its scalar arguments, or if the kernel needs more
+            shared memory than a TensorRT plugin launch provides.
         RuntimeError: if Triton's compiled launch metadata is incomplete or
             requires a feature the TensorRT AOT path cannot reproduce.
 
@@ -274,12 +333,16 @@ def triton_op(
         conversion time, as are ``hardware_compatible=True`` engines, which
         could run on architectures the PTX does not target. Such inputs can
         fall back to PyTorch only when the surrounding partition and
-        ``eager_fn`` permit it. Multi-config
+        ``eager_fn`` permit it. A kernel whose static shared arrays from inline
+        assembly leave it less shared memory than it uses is declined too.
+        Registration does not see such arrays, so give such a kernel an
+        ``eager_fn`` (see :ref:`kernels_shared_memory_limit`). Multi-config
         autotuning and dtype specialization are follow-up work.
     """
     _require_qdp_plugin()
 
-    from torch_tensorrt.kernels import _triton
+    import torch
+    from torch_tensorrt.kernels import _native, _triton
     from torch_tensorrt.kernels._register import (
         analyze_op_schema,
         register_precompiled_qdp_plugin,
@@ -314,29 +377,88 @@ def triton_op(
         extra_args_fn,
     )
 
+    if pointer_alignment is not None:
+        _common.validate_pointer_alignment(
+            op_name, pointer_alignment, frontend="triton_op"
+        )
     artifact = _triton.compile_triton_to_ptx(
-        kernel, signature, constexprs, num_warps=num_warps, num_stages=num_stages
+        kernel,
+        signature,
+        constexprs,
+        num_warps=num_warps,
+        num_stages=num_stages,
+        pointer_alignment=pointer_alignment,
     )
+    # The AOT launch cannot opt a kernel in to more than 48 KiB, and the plugin can.
+    if artifact.shared_mem > _common.AOT_MAX_SHARED_MEM and _native.available():
+        max_shared_mem = torch.cuda.get_device_properties(
+            torch.cuda.current_device()
+        ).shared_memory_per_block_optin
+        if artifact.shared_mem > max_shared_mem:
+            raise ValueError(
+                f"triton_op '{op_name}' kernel '{artifact.kernel_name}' "
+                + _common.shared_mem_limit_message(
+                    artifact.shared_mem, max_shared_mem, opt_in=True
+                )
+                + ". Use smaller tiles or num_stages=1."
+            )
+        _native.register_triton_kernel(
+            _native.TritonKernelLaunch(op_name, artifact, layout, grid, extra_args_fn),
+            meta_fn,
+            eager_fn,
+            schema_info,
+            capability_validator=_triton.make_dtype_capability_validator(
+                op_name, layout, capability_validator, artifact=artifact, aot=False
+            ),
+            priority=priority,
+            supports_dynamic_shapes=supports_dynamic_shapes,
+        )
+        _LOGGER.info(
+            "triton_op '%s' registered for the %s plugin (kernel: %s, %d bytes of "
+            "shared memory)",
+            op_name,
+            _native.PLUGIN_NAME,
+            artifact.kernel_name,
+            artifact.shared_mem,
+        )
+        return
+    _triton.check_plugin_shared_memory(op_name, artifact)
 
     final_validator = _triton.make_dtype_capability_validator(
         op_name, layout, capability_validator, artifact=artifact
     )
+    aot_fn = _common.make_pointer_aot_fn(
+        op_name,
+        layout,
+        grid,
+        # Triton reports occupancy in warps; TRT wants threads per block.
+        (artifact.num_warps * 32, 1, 1),
+        artifact.shared_mem,
+        extra_args_fn,
+        lambda: _triton.validate_target(artifact),
+        frontend="triton_op",
+    )
+    if layout.scalars:
+        aot_fn = _triton.specialize_on_constant_extras(
+            aot_fn,
+            layout,
+            _triton.specialization_compiler(
+                op_name,
+                kernel,
+                signature,
+                constexprs,
+                artifact,
+                num_warps=num_warps,
+                num_stages=num_stages,
+                pointer_alignment=pointer_alignment,
+            ),
+        )
 
     register_precompiled_qdp_plugin(
         op_name=op_name,
         ptx=artifact.ptx,
         kernel_name=artifact.kernel_name,
-        aot_fn=_common.make_pointer_aot_fn(
-            op_name,
-            layout,
-            grid,
-            # Triton reports occupancy in warps; TRT wants threads per block.
-            (artifact.num_warps * 32, 1, 1),
-            artifact.shared_mem,
-            extra_args_fn,
-            lambda: _triton.validate_target(artifact),
-            frontend="triton_op",
-        ),
+        aot_fn=aot_fn,
         eager_fn=eager_fn,
         meta_fn=meta_fn,
         supports_dynamic_shapes=supports_dynamic_shapes,
@@ -368,6 +490,8 @@ def cutile_op(
     eager_fn: Optional[Callable[..., Any]] = None,
     arch_override: Optional[str] = None,
     max_ptx_version: Optional[int] = None,
+    pointer_alignment: Optional[int] = None,
+    static_shapes: Optional[Mapping[str, Sequence[int]]] = None,
     supports_dynamic_shapes: bool = True,
     requires_output_allocator: bool = False,
     priority: ConverterPriority = ConverterPriority.STANDARD,
@@ -437,6 +561,19 @@ def cutile_op(
             ``92``-style int (``.version 9.2``), minimum 92. It does not bypass
             the CUDA 13.2+ driver/toolkit requirements. The compiler's header is left
             unchanged by default. A capped candidate is verified by the driver.
+        pointer_alignment: byte alignment cuTile may assume for every array's
+            base address, a power of two from 1 to 256. The default, None,
+            like 1, assumes nothing beyond each array's element alignment.
+            16 or more lets cuTile emit 128-bit loads and stores, but the
+            caller must guarantee it: TensorRT can bind a plugin to a
+            sub-buffer view at a smaller offset, and a violated assumption
+            faults or reads wrong data. Such a kernel is compiled without TMA,
+            whose descriptors the AOT launch cannot pass.
+        static_shapes: the exact shape of each array's tensor, keyed by
+            ``signature`` name, for an op that only runs at those shapes. It
+            requires ``supports_dynamic_shapes=False`` and the derived ``grid``
+            launch. cuTile then also assumes the divisibility of every extent
+            and stride, and conversion declines tensors of other shapes.
         capability_validator: optional extra predicate gating conversion. It is
             combined with the dtype check derived from ``signature`` — both must
             pass for the op to be lowered to the plugin.
@@ -498,9 +635,27 @@ def cutile_op(
                 f"cutile_op '{op_name}' block_size is only used with the derived "
                 "grid launch and would be ignored by the custom aot_fn."
             )
+    if static_shapes is not None and supports_dynamic_shapes:
+        raise ValueError(
+            f"cutile_op '{op_name}' static_shapes requires "
+            "supports_dynamic_shapes=False, since the kernel assumes those shapes."
+        )
+    array_facts = _cutile.array_layout_facts(
+        op_name,
+        layout,
+        pointer_alignment=pointer_alignment,
+        static_shapes=static_shapes,
+        derived_launch=aot_fn is None,
+    )
 
     ptx, kernel_name, reqntid = _cutile.compile_cutile_to_ptx(
-        op_name, kernel, layout, constants_dict, arch_override, max_ptx_version
+        op_name,
+        kernel,
+        layout,
+        constants_dict,
+        arch_override,
+        max_ptx_version,
+        array_facts,
     )
 
     if aot_fn is None:
@@ -539,7 +694,7 @@ def cutile_op(
         requires_output_allocator=requires_output_allocator,
         priority=priority,
         capability_validator=_cutile.make_dtype_capability_validator(
-            op_name, layout, capability_validator
+            op_name, layout, capability_validator, static_shapes
         ),
         schema=schema_info.schema,
     )
@@ -558,7 +713,7 @@ def cutedsl_op(
     extra_args_fn: Optional[Callable[..., Any]] = None,
     eager_fn: Optional[Callable[..., Any]] = None,
     shared_mem: int = 0,
-    pointer_alignment: Union[int, Mapping[str, int]] = 1,
+    pointer_alignment: Optional[Union[int, Mapping[str, int]]] = None,
     supports_dynamic_shapes: bool = True,
     priority: ConverterPriority = ConverterPriority.STANDARD,
     capability_validator: Optional[Callable[..., Any]] = None,
@@ -576,14 +731,22 @@ def cutedsl_op(
     ``extra_args_fn(inputs, outputs)`` returns one int or ``trtp.SymInt32`` per
     scalar parameter. Use symbolic shapes in both callbacks for dynamic inputs.
     ``block_size`` is a static CUDA thread count or tuple. ``shared_mem`` is the
-    required dynamic shared-memory size in bytes. ``eager_fn`` optionally defines
-    the op's CUDA implementation outside TensorRT.
+    required dynamic shared-memory size in bytes. The CUDA driver limits it,
+    usually to 48 KiB minus the kernel's static ``.shared`` arrays, because
+    TensorRT launches plugin kernels without CUDA's opt-in (pytorch/TensorRT#5010).
+    A larger op is not lowered, and without an ``eager_fn`` registration raises
+    ``RuntimeError`` (see :ref:`kernels_shared_memory_limit`). ``eager_fn``
+    optionally defines the op's CUDA implementation outside TensorRT.
 
     ``pointer_alignment`` is the byte alignment CuTe may assume for every tensor
-    pointer, or a mapping from pointer names to alignments (unlisted pointers
-    use 1). The default of 1 is always safe; declaring 16 lets CuTe emit 128-bit
-    vectorized loads and stores, but the caller must guarantee every bound
-    buffer meets it, since a misaligned pointer faults at runtime.
+    pointer, a power of two from 1 to 256, or a mapping from pointer names to
+    alignments. The default, None, and a mapping's unlisted pointers assume
+    each pointer's element size, which every tensor of that dtype meets
+    (CuTe's vectorized copies need at least that).
+    Declaring 16 lets CuTe emit 128-bit vectorized loads and stores, but the
+    caller must guarantee every bound buffer meets it, since a misaligned
+    pointer faults at runtime; TensorRT can bind sub-buffer views at smaller
+    offsets.
 
     Compilation targets the current CUDA device with fixed pointer dtypes.
     Kernels may construct CuTe tensors from their pointers, but descriptor
@@ -636,6 +799,13 @@ def cutedsl_op(
     )
     artifact = _cutedsl.compile_to_ptx(
         kernel, constants, layout, block, shared_mem, alignments
+    )
+    _common.require_eager_fn_above_shared_mem_limit(
+        op_name,
+        "cutedsl_op",
+        artifact.shared_mem,
+        eager_fn,
+        artifact.max_shared_mem,
     )
 
     ptx_op(

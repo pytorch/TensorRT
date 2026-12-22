@@ -451,10 +451,10 @@ def build_profile_source_bounds(
     inherit the same profiles (by index) via symbolic substitution.
 
     Args:
-        module: Top-level (partitioned) GraphModule whose placeholders carry the
+        module: Top-level GraphModule whose placeholders carry the
             export symbolic shapes.
-        top_level_inputs: Ordered top-level Inputs (arg inputs followed by kwarg
-            inputs), aligned with the module placeholders.
+        top_level_inputs: Top-level inputs in the order of the module
+            placeholders, one per placeholder.
         num_profiles: Number of optimization profiles.
     Returns:
         A list indexed by optimization-profile index:
@@ -566,6 +566,8 @@ def get_graph_converter_support_overview(
     """As get_graph_converter_support, but also returns the operator support object,
     which holds *which* operators are unsupported rather than just how many
     """
+    from torch_tensorrt.dynamo.region_compilation import is_torch_region_node
+
     from ._global_partitioner import TorchTensorRTOperatorSupport
 
     # Instantiate operator support object and module dictionary
@@ -578,9 +580,10 @@ def get_graph_converter_support_overview(
     number_of_supported_nodes = 0
     total_functional_nodes = 0
 
-    # Iterate over all nodes in the graph, enumerating call_function nodes
+    # Opaque region calls count as unsupported computation, even when every
+    # visible call_function has a converter. Full-support shortcuts use this total.
     for node in graph_module.graph.nodes:
-        if node.op == "call_function":
+        if node.op == "call_function" or is_torch_region_node(graph_module, node):
             total_functional_nodes += 1
 
             if op_support.is_node_supported(module_dict, node):

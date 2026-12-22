@@ -115,6 +115,17 @@ def node_subgraphs(node: torch.fx.Node) -> List[torch.fx.GraphModule]:
     return subgraphs
 
 
+def iter_cond_subgraphs(gm: torch.fx.GraphModule) -> List[torch.fx.GraphModule]:
+    """Return only the branches of conditionals in this graph."""
+    cond = getattr(torch.ops.higher_order, "cond", None)
+    return [
+        subgraph
+        for node in gm.graph.nodes
+        if node.op == "call_function" and node.target is cond
+        for subgraph in node_subgraphs(node)
+    ]
+
+
 def iter_control_flow_subgraphs(
     gm: torch.fx.GraphModule,
 ) -> List[torch.fx.GraphModule]:

@@ -506,7 +506,7 @@ jobs:
         run: |
           set -euxo pipefail
           source "${BUILD_ENV_FILE}"
-          case "${CU_VERSION}" in cu132|cu134) ;; *) echo "Unsupported ExecuTorch CUDA row: ${CU_VERSION}" >&2; exit 1 ;; esac
+          case "${CU_VERSION}" in cu132|cu134|cu135) ;; *) echo "Unsupported ExecuTorch CUDA row: ${CU_VERSION}" >&2; exit 1 ;; esac
           ${CONDA_RUN} python -m pip install --no-deps dist/torch_tensorrt-*.whl
           # A development ExecuTorch pin is on the nightly channel, a release pin on the test channel.
           # Windows uses torchao's Python-only nightly wheel from the CPU index.

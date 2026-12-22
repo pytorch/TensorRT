@@ -388,7 +388,7 @@ inference if you can, but the eager bind is non-negotiable for NCCL safety.
 Default ``runtime_cache`` is shared per-user — concurrent processes can lose kernels
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``RuntimeSettings()`` defaults ``runtime_cache`` to
+On TensorRT-RTX, ``RuntimeSettings()`` defaults ``runtime_cache`` to
 ``{tmpdir}/torch_tensorrt_{user}/runtime_cache.bin``. The file is protected
 by a filelock against corruption, but **not** against lost-update races::
 
@@ -438,7 +438,10 @@ Non-TensorRT-RTX builds emit a warning, do nothing
 
 Constructing a non-default ``RuntimeSettings()`` on a non-RTX build emits a
 ``UserWarning`` and the settings have no effect. The dispatch path still
-runs; it is just a no-op on the engine side. If you are shipping
+runs; it is just a no-op on the engine side. The default ``runtime_cache`` is
+``None`` there, and a module does not read or write a cache file, even for a
+path string. The ``runtime_cache(...)`` context manager still loads and saves
+its file, because the caller owns that cache. If you are shipping
 cross-RTX/non-RTX code, you can suppress the warning with
 ``warnings.simplefilter("once", UserWarning)``.
 

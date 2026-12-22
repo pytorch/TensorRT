@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../_static/documentation_options.js?v=2b370b01"></script>
+    <script src="../../_static/documentation_options.js?v=33948698"></script>
     <script src="../../_static/doctools.js?v=888ff710"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -581,7 +581,8 @@ Use <a class="reference internal" href="../../tutorials/compilation_analysis/dry
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">set()</span></code></p></td>
 <td><p>Force specific <code class="docutils literal notranslate"><span class="pre">torch.ops</span></code> targets to run in PyTorch regardless of converter
-support. Example: <code class="docutils literal notranslate"><span class="pre">{torch.ops.aten.add.Tensor}</span></code> to keep all adds in PyTorch.</p></td>
+support. Example: <code class="docutils literal notranslate"><span class="pre">{torch.ops.aten.add.Tensor}</span></code> to keep all adds in PyTorch.
+Listed operators are not decomposed first, so each runs whole in PyTorch.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
@@ -714,6 +715,30 @@ outputs. When combined with <code class="docutils literal notranslate"><span cla
 decomposed FP16 scaled dot product attention calculation runs in FP32 and only
 its final output is cast back to FP16. This option has no effect on FP32 or
 BF16 inputs and may increase memory use or reduce throughput.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">use_fp32_pointwise</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Compute chains of FP16 and BF16 pointwise ops and reductions, such as residual
+adds, an RMSNorm or a GELU, in FP32 inside each TensorRT engine, and round to 16
+bits only where a value leaves the chain. Views such as a reshape, a permute, a
+slice or an expand, concatenations and casts are part of a chain. A split or a
+chunk, a matrix multiply, a softmax, a reduction given its own <code class="docutils literal notranslate"><span class="pre">dtype</span></code> or any
+other op ends it. Values computed only from constants, such as the weights of an
+exported program, are folded before this setting applies, in their 16-bit dtype,
+so there <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">+</span> <span class="pre">weight</span></code> in an RMSNorm is still rounded to 16 bits. Casts between
+FP16 and BF16, and casts from int16, int32 or int64 to FP16 or BF16, keep their
+rounding, also through FP32 or FP64, views, splits, copies, a concatenation of
+one tensor and a multiply or divide by the number 1. Through other ops that do
+nothing, such as a repeat by 1, a roll by 0 or a multiply by a constant tensor of
+ones, that rounding can still be lost. A cast to 16 bits of a value from outside
+the chain keeps its rounding. A chain that casts to 16 bits, and whose 16-bit
+inputs, if it has any, all come from such casts, is left as written, as in fake
+quantization. In other chains, a cast to 16 bits of a value that FP32 math in the
+chain computes is computed in FP32 with the rest of the chain, so its rounding is
+lost. Code that runs in PyTorch is not changed. With <code class="docutils literal notranslate"><span class="pre">use_fp32_acc</span></code>, an FP16
+matrix multiply still rounds its result to FP16. Results are usually closer to an
+FP32 run, but run time and memory can grow (a decomposed attention casts its
+whole score matrix, and a BF16 weight can be stored in FP32), so measure it.</p></td>
 </tr>
 </tbody>
 </table>
@@ -1104,7 +1129,39 @@ form produced by AOT tracing under <code class="docutils literal notranslate"><s
 <code class="docutils literal notranslate"><span class="pre">repeat_kv</span></code> style graphs. In the <code class="docutils literal notranslate"><span class="pre">bmm</span></code> form, broadcasting a single KV
 head with <code class="docutils literal notranslate"><span class="pre">enable_gqa=True</span></code> is not folded.</p></td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">fallback_pytorch_plugin_ops</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">store_repeated_constants_once</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
+<td><p>Store repeated constant data once, not once per copy. To do this, keep
+an <code class="docutils literal notranslate"><span class="pre">expand</span></code> or <code class="docutils literal notranslate"><span class="pre">repeat</span></code> of a constant out of constant folding when
+folding it would store over 1 MiB more. The engine then stores the small
+input once, and TensorRT makes the copies at run time. This shrinks
+engines that broadcast a constant over the batch, such as an attention
+mask or bias built from small tables. The size includes the clones,
+permutes, unsqueezes, expands, repeats and slices after the broadcast,
+since they only hand it on. Some broadcasts still fold. One that a
+matmul or a convolution reads folds, and so does the query, key or value
+of attention, because they run slower on a broadcast. One that a
+quantization op reads folds, because a kept int8 broadcast reaches it as
+int32, which TensorRT does not dequantize. So does one that a PT2E
+quantize or dequantize reads as its scale or zero point, which TensorRT
+needs as constants. One also folds when its reader has no other input
+that stays in the graph after folding (a graph input, for example), as
+with a cast, a reshape or a multiply by a number, because that reader
+would then run on every copy. With <code class="docutils literal notranslate"><span class="pre">decompose_attention=True</span></code> the
+attention mask usually folds for that reason, since the decomposition
+often inverts it or adds zeros to it first. A complex broadcast also
+folds when <code class="docutils literal notranslate"><span class="pre">use_complex_decomposition</span></code> is on, which is its default
+with PyTorch 2.14 or newer. A folded constant whose values repeat along
+a dimension, such as one of these broadcasts, is also stored as one
+slice along that dimension when that saves over 1 MiB, every reader is
+elementwise and gives an output of the same shape and strides from the
+slice, and the other inputs of those readers have static shapes. A
+refittable engine keeps the whole constant, since refitted weights may
+not repeat. Under <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code>, weights and buffers are engine
+inputs, not constants, so this setting does not change their broadcasts.
+It can change speed either way, so measure it.</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">fallback_pytorch_plugin_ops</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
 <td><p>Run operators whose converters insert a TensorRT plugin that runs PyTorch,
 such as an accumulating <code class="docutils literal notranslate"><span class="pre">aten.index_put</span></code> (Torch-TensorRT’s ScatterAdd
@@ -1115,24 +1172,122 @@ With it, an accumulating <code class="docutils literal notranslate"><span class=
 through TensorRT’s ScatterElements plugin, which needs no PyTorch. The data
 type and size limits are in the ExecuTorch guide.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">collapse_high_rank_permutes</span></code></p></td>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">collapse_high_rank_permutes</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
-<td><p>Rewrite a reshape, permute, reshape chain over more than 8 dimensions
-(TensorRT’s limit) as reshapes and permutes of at most 8 dimensions that give
-the same values. Window and patch layouts, such as neighborhood attention and
-the Qwen2-VL image patches, build such chains. Left in PyTorch, each one splits
-the graph, and the partitioner can then hand many large tensors across one
-engine boundary. Only static shapes are rewritten. Fewer, larger engines can
-need much more time and memory to build and to run, so measure it.</p></td>
+<td><p>Rewrite chains over more than 8 dimensions (TensorRT’s limit) as chains of at
+most 8 dimensions that give the same values: a reshape, permute, reshape chain
+as reshapes and permutes, and an unsqueeze, expand, reshape chain as a reshape
+and an expand on 3 dimensions. Window and patch layouts build such chains, such
+as neighborhood attention and the patches made by the Qwen2-VL and Qwen3-VL
+processors in transformers. From 5.8 on, the Qwen2-VL image processor builds the
+expand chain instead of the permute chain. These patches are in the graph only
+when the preprocessing is exported with the model. Left in PyTorch, each chain
+splits the graph, and the partitioner can then hand many large tensors across
+one engine boundary.</p>
+<p>A chain stays in PyTorch when:</p>
+<ul class="simple">
+<li><p>the permuted or repeated tensor does not have a static shape, or has a size
+of 0;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code> lists one of its ops, which keeps every chain of that
+kind there, or a clone or a reshape, which keeps every chain there;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">torch_executed_modules</span></code> keeps the permute, or an op of an expand chain, in
+PyTorch;</p></li>
+<li><p>anything but a reshape or a clone reads the permuted or repeated tensor, a
+graph output included, or anything but a reshape reads such a clone;</p></li>
+<li><p>in a permute chain, the reshape before the permute has another reader;</p></li>
+<li><p>in an expand chain, the data is not float32, float16, bfloat16, int32, int64,
+uint8 or bool, the unsqueeze has another reader, the expand repeats more than
+the new dimension, or a reshape that reads it does not have a static shape or
+still has more than 8 dimensions after any permute rewrite.</p></li>
+</ul>
+<p>Fewer, larger engines can need much more time and memory to build and to run,
+so measure it.</p>
+</td>
 </tr>
-<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p>Which antialiased resizes (<code class="docutils literal notranslate"><span class="pre">F.interpolate</span></code> with <code class="docutils literal notranslate"><span class="pre">antialias=True</span></code>) run in
+TensorRT instead of PyTorch, so they do not split the graph. <code class="docutils literal notranslate"><span class="pre">None</span></code> converts
+float32 bilinear downscales with at most 6 input pixels per output pixel along
+each axis (up to about 3x), except one that depends on another antialiased
+resize that converts with no convolution or <code class="docutils literal notranslate"><span class="pre">torch.matmul</span></code> between them, since
+TensorRT can fuse the two into one kernel that builds and runs slowly. It also
+keeps a resize in PyTorch when its output, directly or through pointwise
+operations, is read by anything other than the graph output, a convolution,
+another resize of the same kind, a Linear over the channels after
+<code class="docutils literal notranslate"><span class="pre">permute(0,</span> <span class="pre">2,</span> <span class="pre">3,</span> <span class="pre">1)</span></code> or a matrix multiply along the height that takes the
+resize after <code class="docutils literal notranslate"><span class="pre">permute(0,</span> <span class="pre">1,</span> <span class="pre">3,</span> <span class="pre">2)</span></code> as its left operand, since TensorRT can
+fuse it into a matrix multiply along the width and round differently. It
+converts no upscales, nothing on TensorRT-RTX, in hardware-compatible,
+version-compatible or Windows cross-compiled engines, or with
+<code class="docutils literal notranslate"><span class="pre">optimization_level</span></code>, <code class="docutils literal notranslate"><span class="pre">tiling_optimization_level</span></code>, <code class="docutils literal notranslate"><span class="pre">l2_limit_for_tiling</span></code>,
+<code class="docutils literal notranslate"><span class="pre">build_route</span></code>, <code class="docutils literal notranslate"><span class="pre">tune_build_routes</span></code> or <code class="docutils literal notranslate"><span class="pre">tune_build_route_file</span></code> changed from
+their defaults, and nothing with TensorRT versions other than 11.5 or on GPUs
+other than those of compute capability 8.6, 8.7 and 9.0 (such as A10G, Jetson
+Orin and H100), where it logs that once. Its output matched PyTorch’s CUDA
+kernel bit for bit on H100, A10G and Jetson AGX Orin. <code class="docutils literal notranslate"><span class="pre">True</span></code> converts every
+bilinear and bicubic resize, float64 ones only with <code class="docutils literal notranslate"><span class="pre">truncate_double=True</span></code>,
+and computes in float32. float32 inputs can then differ from PyTorch by a few
+float32 roundings, enough to change a value that is rounded to an integer
+afterwards, and float16 and bfloat16 inputs can differ at their own precision,
+since PyTorch’s kernel rounds its weights and its first pass to the input dtype.
+<code class="docutils literal notranslate"><span class="pre">False</span></code> keeps them all in PyTorch, as does listing the operator, such as
+<code class="docutils literal notranslate"><span class="pre">torch.ops.aten._upsample_bilinear2d_aa.default</span></code>, in <code class="docutils literal notranslate"><span class="pre">torch_executed_ops</span></code>;
+use either to get PyTorch’s exact output, for example before rounding to uint8.
+Only static input and output heights and widths and floating-point inputs are
+converted. Some sizes run slower than in PyTorch, so measure it.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">grouped_mm_kernel</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
-<td><p>Run antialiased bilinear and bicubic resize (<code class="docutils literal notranslate"><span class="pre">F.interpolate</span></code> with
-<code class="docutils literal notranslate"><span class="pre">antialias=True</span></code>) in TensorRT instead of PyTorch, so it does not split the
-graph. Only static input and output heights and widths and floating-point
-inputs are converted. Some sizes run slower than in PyTorch, so measure it.</p></td>
+<td><p>Run <code class="docutils literal notranslate"><span class="pre">aten._grouped_mm</span></code>, the grouped matrix multiply of mixture-of-experts
+layers, in TensorRT with a grouped GEMM kernel that computes only each row’s own
+group. Large layers then skip the dense lowering’s extra work, and a dynamic row
+count stays in TensorRT instead of splitting the graph, so a mixture-of-experts
+program can build as one engine. The cost: the kernel is a TensorRT plugin
+compiled with Triton when the engine is built, and its PTX is stored in the
+engine, so the engine needs a CUDA driver at least as new as the build machine’s.
+It takes ops with bfloat16 or float16 matrices, int32 offsets, no bias,
+<code class="docutils literal notranslate"><span class="pre">out_dtype</span></code> unset or equal to the input dtype, static K, N and group count,
+and K and N that are multiples of 8, on
+GPUs with compute capability 8.0 or newer, with TensorRT plugins, Triton 3.5 or
+newer (3.7 or newer at compute capability 11.0, Jetson Thor, whose code the ptxas
+of older releases cannot build) and cuda-python installed (cuda-python reads the
+driver’s PTX limit). It is not used for hardware-compatible engines or when
+cross-compiling for Windows. When the GPU, the installed packages or these
+settings rule it out, a warning says why. Refitting such a program converts it
+again, so it needs Triton and cuda-python, as the build does. On GPUs with
+compute capability 9.0 or newer it uses sm_80 instructions, the same code as on
+A100. On any GPU, A100 included, it can be slower than PyTorch’s grouped matrix
+multiply at large row counts, so measure it. Other ops use the dense lowering and
+<code class="docutils literal notranslate"><span class="pre">grouped_mm_dense_max_macs</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">replace_interleave_stack_with_cat</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">grouped_mm_dense_max_macs</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+<td><p>Leave <code class="docutils literal notranslate"><span class="pre">aten._grouped_mm</span></code>, the grouped matrix multiply of mixture-of-experts
+layers, to PyTorch when its TensorRT lowering would do more than this many
+multiply-adds (groups * rows * K * N). That lowering multiplies every row by
+every group’s weight, while PyTorch computes only each row’s own group.
+It applies only to ops the grouped GEMM kernel does not take (see
+<code class="docutils literal notranslate"><span class="pre">grouped_mm_kernel</span></code>).
+<code class="docutils literal notranslate"><span class="pre">None</span></code> turns the limit off. The limit does not apply to an op with one group,
+under <code class="docutils literal notranslate"><span class="pre">require_full_compilation=True</span></code>, or in
+<code class="docutils literal notranslate"><span class="pre">convert_exported_program_to_serialized_trt_engine</span></code>, which cannot leave an
+operator to PyTorch. <code class="docutils literal notranslate"><span class="pre">torch.compile</span></code> turns <code class="docutils literal notranslate"><span class="pre">require_full_compilation</span></code> off, so
+there only <code class="docutils literal notranslate"><span class="pre">None</span></code> keeps such an op in TensorRT. The dense lowering handles
+static shapes only, so it never takes such an op with a dynamic row count,
+whatever this is: the op then runs in PyTorch, or the compile fails where no
+operator can be left to PyTorch. Keep <code class="docutils literal notranslate"><span class="pre">None</span></code>
+where the op cannot run outside TensorRT: an ExecuTorch save without a
+partitioner that takes it (such as the CUDA partitioner) stops with a missing
+out variant, and where PyTorch has no fast kernel for it (such as float32, or
+bfloat16 on an A100) it copies the group offsets to the host,
+so the module cannot be captured whole by CUDA graphs. Above <code class="docutils literal notranslate"><span class="pre">2**38</span></code> the
+dense lowering was slower than PyTorch in every case measured on H100 and A100.
+With <code class="docutils literal notranslate"><span class="pre">assume_dynamic_shape_support=True</span></code>, earlier releases converted an op
+with a dynamic row count by pinning it to the example size. A program saved
+that way cannot be refitted; compile it again.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">replace_interleave_stack_with_cat</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">False</span></code></p></td>
 <td><p>Write a stack whose only user is a reshape that merges the new axis into a
 neighbor axis, as in <code class="docutils literal notranslate"><span class="pre">torch.stack([even,</span> <span class="pre">odd],</span> <span class="pre">dim=3).flatten(2,</span> <span class="pre">3)</span></code> for a
@@ -1275,9 +1430,11 @@ rebuilt from scratch:</p>
 <code class="docutils literal notranslate"><span class="pre">autocast_model_casts</span></code>,
 <code class="docutils literal notranslate"><span class="pre">decompose_attention</span></code>,
 <code class="docutils literal notranslate"><span class="pre">disabled_constant_fold_exclusions</span></code>, <code class="docutils literal notranslate"><span class="pre">attn_bias_is_causal</span></code>,
-<code class="docutils literal notranslate"><span class="pre">fold_shared_kv_attention</span></code>, <code class="docutils literal notranslate"><span class="pre">deduplicate_weights</span></code>, <code class="docutils literal notranslate"><span class="pre">build_route</span></code>,
+<code class="docutils literal notranslate"><span class="pre">fold_shared_kv_attention</span></code>, <code class="docutils literal notranslate"><span class="pre">store_repeated_constants_once</span></code>,
+<code class="docutils literal notranslate"><span class="pre">deduplicate_weights</span></code>, <code class="docutils literal notranslate"><span class="pre">build_route</span></code>,
 <code class="docutils literal notranslate"><span class="pre">fallback_pytorch_plugin_ops</span></code>, <code class="docutils literal notranslate"><span class="pre">collapse_high_rank_permutes</span></code>,
-<code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code>, <code class="docutils literal notranslate"><span class="pre">replace_interleave_stack_with_cat</span></code>.
+<code class="docutils literal notranslate"><span class="pre">convert_antialiased_resize</span></code>, <code class="docutils literal notranslate"><span class="pre">grouped_mm_kernel</span></code>, <code class="docutils literal notranslate"><span class="pre">grouped_mm_dense_max_macs</span></code>,
+<code class="docutils literal notranslate"><span class="pre">replace_interleave_stack_with_cat</span></code>, <code class="docutils literal notranslate"><span class="pre">use_fp32_pointwise</span></code>.
 On TensorRT older than 10.14, <code class="docutils literal notranslate"><span class="pre">strip_engine_weights</span></code> also invalidates cached engines.</p>
 <p>Settings not in this list (e.g., <code class="docutils literal notranslate"><span class="pre">dryrun</span></code> and <code class="docutils literal notranslate"><span class="pre">pass_through_build_failures</span></code>)
 can be changed without invalidating the cache.</p>
@@ -1400,6 +1557,8 @@ can be changed without invalidating the cache.</p>
     
   </p>
 </div>
+      
+        <div class="footer-item"><p class="legal-notice">The Linux Foundation has registered trademarks and uses trademarks. For more information, including terms of use, privacy policy, and trademark usage, please see our <a href="https://www.linuxfoundation.org/legal/policies">Policies</a> page. <a href="https://www.linuxfoundation.org/trademark-usage">Trademark Usage</a>. <a href="http://www.linuxfoundation.org/privacy">Privacy Policy</a>. <a href="https://www.linuxfoundation.org/legal/terms">Terms of Use</a>.</p></div>
       
     </div>
   

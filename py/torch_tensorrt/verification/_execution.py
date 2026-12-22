@@ -54,7 +54,17 @@ def _isolated_module(module: torch.nn.Module) -> torch.nn.Module:
     if not isinstance(module, torch.nn.Module):
         raise VerificationError("Verification requires torch.nn.Module instances")
     try:
-        isolated = copy.deepcopy(module)
+        # Match TorchTensorRTModule.__deepcopy__: reuse C++ TensorRT Engine
+        # ScriptObjects attached to inline ExportedProgram GraphModules rather
+        # than re-serializing/deserializing full engine plans (which duplicates
+        # GPU engine memory and resets per-engine runtime/profiling flags).
+        memo = {
+            id(val): val
+            for sub in module.modules()
+            for val in sub.__dict__.values()
+            if isinstance(val, torch.ScriptObject) and hasattr(val, "disable_profiling")
+        }
+        isolated = copy.deepcopy(module, memo)
         if {id(sub) for sub in isolated.modules()} & {
             id(sub) for sub in module.modules()
         }:
@@ -121,27 +131,105 @@ def _device(sample: InputSample, *modules: torch.nn.Module) -> torch.device:
     return next(iter(cuda_devices)) if cuda_devices else torch.device("cpu")
 
 
-class _MutationGuard:
-    """Snapshot registered tensor state and reject changes after an invocation."""
+_CPU_EXACT_BYTES_LIMIT = 16 * 1024 * 1024
+_BYTES_CHUNK = 16 * 1024 * 1024
+_DIGEST_CHUNK_WORDS = (4 * 1024 * 1024) // 8
 
-    def __init__(self, sample: InputSample, module: torch.nn.Module) -> None:
-        """Capture tensor identities, metadata, and storage bytes."""
+
+def _raw_storage_view(tensor: torch.Tensor) -> torch.Tensor:
+    storage = tensor.untyped_storage()
+    return torch.empty(0, dtype=torch.uint8, device=tensor.device).set_(
+        storage, 0, (storage.nbytes(),), (1,)
+    )
+
+
+def _gpu_bytes_digest(raw: torch.Tensor) -> tuple[int, int]:
+    """Compute a chunked 128-bit GPU digest without cloning full weight storages."""
+    n = raw.numel()
+    if n == 0:
+        return (0, 0)
+    n8 = (n // 8) * 8
+    s1 = torch.zeros((), dtype=torch.int64, device=raw.device)
+    s2 = torch.zeros((), dtype=torch.int64, device=raw.device)
+    words = raw[:n8].view(torch.int64)
+    ramp: torch.Tensor | None = None
+    for offset in range(0, words.numel(), _DIGEST_CHUNK_WORDS):
+        part = words[offset : offset + _DIGEST_CHUNK_WORDS]
+        if ramp is None or ramp.numel() != part.numel():
+            ramp = torch.arange(
+                1, part.numel() + 1, dtype=torch.int64, device=raw.device
+            )
+        s1 = s1 + part.sum()
+        s2 = s2 + ((part ^ (offset + ramp)) * 2862933555777941757).sum()
+    tail = int.from_bytes(bytes(raw[n8:].cpu().tolist()), "little") if n > n8 else 0
+    return (int(s1.item()) ^ tail, int(s2.item()) + tail * 257)
+
+
+def _cpu_bytes_equal(raw: torch.Tensor, expected_cpu: torch.Tensor) -> bool:
+    """Compare a device or host byte view against a CPU snapshot in bounded chunks."""
+    if raw.numel() != expected_cpu.numel():
+        return False
+    if raw.device.type == "cpu":
+        return bool(torch.equal(raw, expected_cpu))
+    for offset in range(0, raw.numel(), _BYTES_CHUNK):
+        if not torch.equal(
+            raw[offset : offset + _BYTES_CHUNK].cpu(),
+            expected_cpu[offset : offset + _BYTES_CHUNK],
+        ):
+            return False
+    return True
+
+
+def _capture_storage_snapshots(
+    tensors: list[torch.Tensor],
+) -> dict[_StorageKey, tuple[torch.Tensor, torch.Tensor, tuple[int, int] | None]]:
+    """Snapshot unique tensor storages on CPU so GPU weight memory is not doubled."""
+    storages: dict[
+        _StorageKey, tuple[torch.Tensor, torch.Tensor, tuple[int, int] | None]
+    ] = {}
+    for tensor in tensors:
+        key = _storage_key(tensor)
+        if key not in storages:
+            raw = _raw_storage_view(tensor)
+            cpu_copy = raw.cpu() if raw.device.type == "cuda" else raw.clone()
+            digest = (
+                _gpu_bytes_digest(raw)
+                if raw.device.type == "cuda"
+                and raw.numel() > _CPU_EXACT_BYTES_LIMIT
+                and raw.data_ptr() % 8 == 0
+                else None
+            )
+            storages[key] = (raw, cpu_copy, digest)
+    return storages
+
+
+def _storages_unchanged(
+    storages: dict[
+        _StorageKey, tuple[torch.Tensor, torch.Tensor, tuple[int, int] | None]
+    ],
+    *,
+    exact: bool = False,
+) -> bool:
+    for raw, cpu_copy, digest in storages.values():
+        if not exact and digest is not None:
+            if raw.numel() != cpu_copy.numel() or _gpu_bytes_digest(raw) != digest:
+                return False
+        elif not _cpu_bytes_equal(raw, cpu_copy):
+            return False
+    return True
+
+
+class _ModuleStateBaseline:
+    """Reusable CPU-backed snapshot of a module's registered parameters and buffers."""
+
+    def __init__(self, module: torch.nn.Module) -> None:
         self.module = module
         self.named_state = self._state()
-        self.tensors = _tensors(sample) + list(self.named_state.values())
+        self.tensors = list(self.named_state.values())
         self.metadata = [self._metadata(tensor) for tensor in self.tensors]
-        self.storages: dict[_StorageKey, tuple[torch.Tensor, torch.Tensor]] = {}
-        for tensor in self.tensors:
-            key = _storage_key(tensor)
-            if key not in self.storages:
-                storage = tensor.untyped_storage()
-                raw = torch.empty(0, dtype=torch.uint8, device=tensor.device).set_(
-                    storage, 0, (storage.nbytes(),), (1,)
-                )
-                self.storages[key] = (raw, raw.clone())
+        self.storages = _capture_storage_snapshots(self.tensors)
 
     def _state(self) -> dict[str, torch.Tensor]:
-        """Return registered parameters and buffers under disjoint names."""
         return {
             **{
                 f"parameter:{name}": value
@@ -152,7 +240,6 @@ class _MutationGuard:
 
     @staticmethod
     def _metadata(tensor: torch.Tensor) -> _TensorMetadata:
-        """Capture tensor metadata and its mutation version when available."""
         try:
             version = tensor._version
         except RuntimeError:  # Inference tensors have no version counter.
@@ -165,8 +252,7 @@ class _MutationGuard:
             version,
         )
 
-    def check(self) -> None:
-        """Raise when registered state, tensor metadata, or bytes changed."""
+    def check(self, *, exact: bool = False) -> None:
         state = self._state()
         if state.keys() != self.named_state.keys() or any(
             state[key] is not value for key, value in self.named_state.items()
@@ -181,19 +267,60 @@ class _MutationGuard:
             raise VerificationError(
                 "Input or module state mutated; verification requires stateless evaluation"
             )
-        if any(not torch.equal(raw, before) for raw, before in self.storages.values()):
+        if not _storages_unchanged(self.storages, exact=exact):
+            raise VerificationError(
+                "Input or module state mutated; verification requires stateless evaluation"
+            )
+
+
+class _MutationGuard:
+    """Snapshot input and registered tensor state and reject changes after a call."""
+
+    def __init__(
+        self,
+        sample: InputSample,
+        module: torch.nn.Module,
+        module_baseline: _ModuleStateBaseline | None = None,
+    ) -> None:
+        """Capture tensor identities, metadata, and CPU-backed storage bytes."""
+        self.module_baseline = (
+            module_baseline
+            if module_baseline is not None
+            else _ModuleStateBaseline(module)
+        )
+        self._owns_baseline = module_baseline is None
+        self.input_tensors = _tensors(sample)
+        self.input_metadata = [
+            _ModuleStateBaseline._metadata(tensor) for tensor in self.input_tensors
+        ]
+        self.input_storages = _capture_storage_snapshots(self.input_tensors)
+
+    def check(self) -> None:
+        """Raise when registered state, tensor metadata, or bytes changed."""
+        self.module_baseline.check(exact=self._owns_baseline)
+        if any(
+            _ModuleStateBaseline._metadata(tensor) != before
+            for tensor, before in zip(self.input_tensors, self.input_metadata)
+        ):
+            raise VerificationError(
+                "Input or module state mutated; verification requires stateless evaluation"
+            )
+        if not _storages_unchanged(self.input_storages, exact=True):
             raise VerificationError(
                 "Input or module state mutated; verification requires stateless evaluation"
             )
 
 
 def _prepare(
-    module: torch.nn.Module, sample: InputSample, seed: int
+    module: torch.nn.Module,
+    sample: InputSample,
+    seed: int,
+    module_baseline: _ModuleStateBaseline | None = None,
 ) -> tuple[InputSample, _MutationGuard]:
     """Reset RNGs, snapshot inputs, and add mutation guards."""
     _seed(seed)
     prepared = _snapshot(sample)
-    return prepared, _MutationGuard(prepared, module)
+    return prepared, _MutationGuard(prepared, module, module_baseline)
 
 
 def _invoke(module: torch.nn.Module, sample: InputSample) -> Any:

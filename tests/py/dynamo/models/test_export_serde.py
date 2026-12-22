@@ -9,6 +9,7 @@ import unittest
 import pytest
 import torch
 import torch_tensorrt as torchtrt
+from torch_tensorrt._utils import is_tensorrt_rtx_version_supported
 from torch_tensorrt.dynamo.utils import (
     COSINE_THRESHOLD,
     cosine_similarity,
@@ -72,6 +73,44 @@ def test_base_full_compile(tmpdir):
         cos_sim > COSINE_THRESHOLD,
         msg=f"test_base_model_full_compile TRT outputs don't match with the original model. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
     )
+
+
+@pytest.mark.unit
+def test_save_defaults_to_pickle_protocol_for_large_engines(tmpdir):
+    """``torchtrt.save`` must default to a pickle protocol that can hold an engine > 4 GiB.
+
+    Protocols 2/3 raise ``OverflowError: serializing a string larger than 4 GiB`` once the
+    serialized engine crosses 4 GiB (e.g. an 8B-parameter LLM), which is far too late and too
+    opaque a failure for a call that only ran after a long engine build. Checking the argument
+    forwarded to ``torch.export.save`` avoids having to materialize a 4 GiB engine in a test.
+    """
+    from unittest import mock
+
+    model = torch.nn.Sequential(torch.nn.Linear(8, 8), torch.nn.ReLU()).eval().cuda()
+    x = torch.randn(2, 8).cuda()
+    compile_spec = {
+        "inputs": [torchtrt.Input(x.shape, dtype=torch.float)],
+        "min_block_size": 1,
+        "cache_built_engines": False,
+        "reuse_cached_engines": False,
+    }
+    trt_module = torchtrt.dynamo.compile(
+        torchtrt.dynamo.trace(model, **compile_spec), **compile_spec
+    )
+    import functools
+
+    real_save = torch.export.save
+    seen = []
+
+    @functools.wraps(real_save)  # torchtrt.save introspects the target's signature
+    def spy(*args, **kwargs):
+        seen.append(kwargs)
+        return real_save(*args, **kwargs)
+
+    with mock.patch.object(torch.export, "save", spy):
+        torchtrt.save(trt_module, os.path.join(tmpdir, "trt.ep"), retrace=False)
+    assert seen, "torch.export.save was not called"
+    assert seen[-1]["pickle_protocol"] >= 4
 
 
 @pytest.mark.unit
@@ -797,4 +836,167 @@ def test_save_load_extra_files(ir, tmpdir):
     assertions.assertTrue(
         cos_sim > COSINE_THRESHOLD,
         msg=f"test_save_load_extra_files TRT outputs don't match with the original model. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
+    )
+
+
+def _assert_user_inputs_match_export(loaded, ep):
+    """The saved program declares its user inputs as torch.export does: the
+    same argument types, names and folded values, and the same in_spec."""
+
+    def user_inputs(program):
+        return [
+            (type(s.arg).__name__, s.arg.name, getattr(s.arg, "value", None))
+            for s in program.graph_signature.input_specs
+            if s.kind == torch.export.graph_signature.InputKind.USER_INPUT
+        ]
+
+    assertions.assertEqual(user_inputs(loaded), user_inputs(ep))
+    assertions.assertEqual(loaded.call_spec.in_spec, ep.call_spec.in_spec)
+
+
+class _FoldedArgsModule(torch.nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.linear = torch.nn.Linear(8, 8)
+        # This fixture tests folded arguments and serialization. Dyadic weights
+        # keep its small matmul exact with either FP32 or TF32 multiplication.
+        with torch.no_grad():
+            self.linear.weight.copy_(torch.eye(8) + torch.eye(8).roll(1, dims=1) / 2)
+            self.linear.bias.copy_(torch.arange(-4, 4) / 8)
+
+    def forward(self, x, scale: float = 1.0, mask=None, use_relu: bool = False):
+        out = self.linear(x)
+        if use_relu:
+            out = torch.relu(out)
+        out = out * scale
+        return out if mask is None else out * mask
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"scale": 2.0, "mask": None},
+        {"mask": None},
+        {"scale": 2.0},
+        {"use_relu": True},
+    ],
+    ids=["float_and_none", "none", "float", "bool"],
+)
+@pytest.mark.parametrize("dynamic", [False, True], ids=["static", "dynamic"])
+def test_save_load_folded_non_tensor_inputs(kwargs, dynamic, tmpdir, request):
+    """
+    Non-tensor user inputs that torch.export folds to constants must be saved
+    as ConstantArgument by save(retrace=False), not TensorArgument (#4941).
+    """
+    if (
+        kwargs == {"use_relu": True}
+        and not dynamic
+        and not is_tensorrt_rtx_version_supported("1.8")
+    ):
+        request.applymarker(
+            pytest.mark.xfail(
+                strict=True,
+                reason="TensorRT-RTX before 1.8 drops the linear bias "
+                "when a multiply follows the ReLU",
+            )
+        )
+    trt_ep_path = os.path.join(tmpdir, "trt.ep")
+    model = _FoldedArgsModule().eval().cuda()
+    x = torch.arange(-16, 16, device="cuda", dtype=torch.float32).reshape(4, 8) / 8
+    dynamic_shapes = None
+    if dynamic:
+        dynamic_shapes = {"x": {0: torch.export.Dim("batch", min=1, max=8)}}
+        dynamic_shapes.update(dict.fromkeys(kwargs))
+    ep = torch.export.export(model, (x,), kwargs, dynamic_shapes=dynamic_shapes)
+    trt_gm = torchtrt.dynamo.compile(
+        ep,
+        arg_inputs=[x],
+        kwarg_inputs={k: v for k, v in kwargs.items() if v is not None},
+        min_block_size=1,
+        cache_built_engines=False,
+        reuse_cached_engines=False,
+    )
+
+    batch = 2 if dynamic else 4
+    test_x = (
+        torch.arange(-4 * batch, 4 * batch, device="cuda", dtype=torch.float32)
+        .reshape(batch, 8)
+        .flip(1)
+        / 8
+    )
+    before_save = trt_gm(test_x, **kwargs)
+    before_save = (
+        before_save[0] if isinstance(before_save, (tuple, list)) else before_save
+    ).clone()
+    torch.testing.assert_close(before_save, model(test_x, **kwargs), rtol=0, atol=0)
+    torchtrt.save(trt_gm, trt_ep_path, retrace=False)
+    loaded = torchtrt.load(trt_ep_path)
+
+    _assert_user_inputs_match_export(loaded, ep)
+
+    out = loaded.module()(test_x, **kwargs)
+    out = out[0] if isinstance(out, (tuple, list)) else out
+    torch.testing.assert_close(out, before_save, rtol=0, atol=0)
+    torch.testing.assert_close(out, model(test_x, **kwargs), rtol=0, atol=0)
+
+    if "scale" in kwargs:
+        with pytest.raises(Exception, match="scale"):
+            loaded.module()(test_x, **{**kwargs, "scale": 3.0})
+    if "use_relu" in kwargs:
+        with pytest.raises(Exception, match="use_relu"):
+            loaded.module()(test_x, **{**kwargs, "use_relu": False})
+
+
+@pytest.mark.unit
+def test_save_load_folded_input_before_tensor_input(tmpdir):
+    """
+    A folded non-tensor input ahead of the tensor input must still be found as
+    the first user input when lift() inserts the lifted parameters (#4941).
+    """
+
+    class MyModule(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.linear = torch.nn.Linear(8, 8)
+
+        def forward(self, scale: float, x):
+            return self.linear(x) * scale
+
+    trt_ep_path = os.path.join(tmpdir, "trt.ep")
+    model = MyModule().eval().cuda()
+    x = torch.randn(4, 8, device="cuda")
+    ep = torch.export.export(model, (2.0, x))
+    trt_gm = torchtrt.dynamo.compile(
+        ep,
+        arg_inputs=[2.0, x],
+        min_block_size=1,
+        cache_built_engines=False,
+        reuse_cached_engines=False,
+    )
+
+    torchtrt.save(trt_gm, trt_ep_path, retrace=False)
+    loaded = torchtrt.load(trt_ep_path)
+
+    _assert_user_inputs_match_export(loaded, ep)
+    placeholders = [n for n in loaded.graph.nodes if n.op == "placeholder"]
+    user_input_names = {
+        s.arg.name
+        for s in loaded.graph_signature.input_specs
+        if s.kind == torch.export.graph_signature.InputKind.USER_INPUT
+    }
+    first_user = next(
+        i for i, n in enumerate(placeholders) if n.name in user_input_names
+    )
+    assertions.assertTrue(
+        all(n.name in user_input_names for n in placeholders[first_user:]),
+        msg="Lifted placeholders were inserted after a user input",
+    )
+
+    out = loaded.module()(2.0, x)
+    out = out[0] if isinstance(out, (tuple, list)) else out
+    cos_sim = cosine_similarity(model(2.0, x), out)
+    assertions.assertTrue(
+        cos_sim > COSINE_THRESHOLD,
+        msg=f"test_save_load_folded_input_before_tensor_input outputs don't match. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
     )

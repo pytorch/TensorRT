@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../_static/documentation_options.js?v=2b370b01"></script>
+    <script src="../../../_static/documentation_options.js?v=33948698"></script>
     <script src="../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -572,12 +572,15 @@ document.write(`
 <span class="sd">            via :func:`torch_tensorrt.load`), only ``None`` or a</span>
 <span class="sd">            :class:`RuntimeCache` is accepted; a path string raises</span>
 <span class="sd">            ``TypeError`` at the :func:`apply_runtime_settings` call site.</span>
+<span class="sd">            TRT-RTX-only. The default is ``None`` on standard TensorRT, and</span>
+<span class="sd">            :class:`TorchTensorRTModule` ignores a path string there.</span>
 
 <span class="sd">    Equality compares all fields; for ``runtime_cache``, handle equality is</span>
 <span class="sd">    by identity (same handle ⇒ same cache).</span>
 
-<span class="sd">    Note on the default disk path: the default ``runtime_cache`` points at a</span>
-<span class="sd">    per-user temp file (see ``torch_tensorrt.dynamo._defaults.RUNTIME_CACHE_PATH``).</span>
+<span class="sd">    Note on the default disk path: on TRT-RTX, the default ``runtime_cache``</span>
+<span class="sd">    points at a per-user temp file (see</span>
+<span class="sd">    ``torch_tensorrt.dynamo._defaults.RUNTIME_CACHE_PATH``).</span>
 <span class="sd">    Concurrent processes for the same user share that file via filelock --</span>
 <span class="sd">    that prevents corruption, but **not** lost-update races (process A's</span>
 <span class="sd">    save can clobber kernels process B just generated). For</span>
@@ -591,7 +594,9 @@ document.write(`
     <span class="p">)</span>
     <span class="n">cuda_graph_strategy</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">CUDA_GRAPH_STRATEGY</span>
     <span class="n">runtime_cache</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Union</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="s2">"RuntimeCache"</span><span class="p">]]</span> <span class="o">=</span> <span class="n">field</span><span class="p">(</span>  <span class="c1"># noqa: F821</span>
-        <span class="n">default_factory</span><span class="o">=</span><span class="k">lambda</span><span class="p">:</span> <span class="n">RUNTIME_CACHE_PATH</span>
+        <span class="n">default_factory</span><span class="o">=</span><span class="k">lambda</span><span class="p">:</span> <span class="p">(</span>
+            <span class="n">RUNTIME_CACHE_PATH</span> <span class="k">if</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">tensorrt_rtx</span> <span class="k">else</span> <span class="kc">None</span>
+        <span class="p">)</span>
     <span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">__post_init__</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
@@ -609,17 +614,34 @@ document.write(`
                 <span class="sa">f</span><span class="s2">"Invalid cuda_graph_strategy: </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">cuda_graph_strategy</span><span class="si">!r}</span><span class="s2">. "</span>
                 <span class="sa">f</span><span class="s2">"Expected one of </span><span class="si">{</span><span class="nb">list</span><span class="p">(</span><span class="n">_CUDA_GRAPH_STRATEGY_MAP</span><span class="p">)</span><span class="si">}</span><span class="s2">."</span>
             <span class="p">)</span>
-        <span class="c1"># RuntimeSettings only takes effect on TRT-RTX builds. Warn on every</span>
-        <span class="c1"># construction on regular TRT so users don't silently expect cache /</span>
-        <span class="c1"># strategy plumbing to do anything. Callers that want once-per-process</span>
-        <span class="c1"># behavior can filter via ``warnings.simplefilter("once", UserWarning)``.</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">tensorrt_rtx</span><span class="p">:</span>
+        <span class="c1"># RuntimeSettings only takes effect on TRT-RTX builds. On standard</span>
+        <span class="c1"># TensorRT, warn only for a non-default value: every module builds</span>
+        <span class="c1"># the default settings, and the user did not ask for them. Callers</span>
+        <span class="c1"># that want once-per-process behavior can filter via</span>
+        <span class="c1"># ``warnings.simplefilter("once", UserWarning)``.</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">tensorrt_rtx</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_has_non_default_value</span><span class="p">():</span>
             <span class="n">warnings</span><span class="o">.</span><span class="n">warn</span><span class="p">(</span>
                 <span class="s2">"RuntimeSettings is only honored on TRT-RTX builds; "</span>
-                <span class="s2">"constructing it on regular TensorRT has no effect."</span><span class="p">,</span>
+                <span class="s2">"a non-default setting has no effect on standard TensorRT."</span><span class="p">,</span>
                 <span class="ne">UserWarning</span><span class="p">,</span>
                 <span class="n">stacklevel</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
             <span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_has_non_default_value</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Return True if a field differs from its default on standard TensorRT.</span>
+
+<span class="sd">        There, the ``runtime_cache`` default is ``None``. An empty string also</span>
+<span class="sd">        means no cache.</span>
+<span class="sd">        """</span>
+        <span class="n">no_cache</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">runtime_cache</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="p">(</span>
+            <span class="nb">isinstance</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">runtime_cache</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">and</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">runtime_cache</span>
+        <span class="p">)</span>
+        <span class="k">return</span> <span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">dynamic_shapes_kernel_specialization_strategy</span>
+            <span class="o">!=</span> <span class="n">DYNAMIC_SHAPES_KERNEL_SPECIALIZATION_STRATEGY</span>
+            <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">cuda_graph_strategy</span> <span class="o">!=</span> <span class="n">CUDA_GRAPH_STRATEGY</span>
+            <span class="ow">or</span> <span class="ow">not</span> <span class="n">no_cache</span>
+        <span class="p">)</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">merge</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">**</span><span class="n">overrides</span><span class="p">:</span> <span class="n">Any</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">"RuntimeSettings"</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""Return a new ``RuntimeSettings`` with ``overrides`` applied on top of self."""</span>
@@ -1055,12 +1077,12 @@ document.write(`
 <span class="sd">    ``settings.runtime_cache`` must be ``None`` or a :class:`RuntimeCache` you</span>
 <span class="sd">    own.  A path string is accepted only where a :class:`TorchTensorRTModule`</span>
 <span class="sd">    can own the result and save it on ``__del__``.  If you pass</span>
-<span class="sd">    ``RuntimeSettings()`` (whose default ``runtime_cache`` is a path string),</span>
-<span class="sd">    you will get a :exc:`TypeError`.  Pass</span>
+<span class="sd">    ``RuntimeSettings()`` on TRT-RTX (whose default ``runtime_cache`` is a</span>
+<span class="sd">    path string there), you will get a :exc:`TypeError`.  Pass</span>
 <span class="sd">    ``RuntimeSettings(runtime_cache=None)`` or supply a</span>
 <span class="sd">    :class:`RuntimeCache` explicitly.</span>
 
-<span class="sd">    **Warm-load is also the caller's responsibility.**  When a</span>
+<span class="sd">    **Warm-load is also the caller's responsibility.**  On TRT-RTX, when a</span>
 <span class="sd">    :class:`TorchTensorRTModule` is present it calls :meth:`RuntimeCache.load`</span>
 <span class="sd">    automatically (via ``_resolve_runtime_cache``), so cached kernels are</span>
 <span class="sd">    available from the first execute without any caller action.  For module-less</span>
@@ -1156,6 +1178,8 @@ document.write(`
     
   </p>
 </div>
+      
+        <div class="footer-item"><p class="legal-notice">The Linux Foundation has registered trademarks and uses trademarks. For more information, including terms of use, privacy policy, and trademark usage, please see our <a href="https://www.linuxfoundation.org/legal/policies">Policies</a> page. <a href="https://www.linuxfoundation.org/trademark-usage">Trademark Usage</a>. <a href="http://www.linuxfoundation.org/privacy">Privacy Policy</a>. <a href="https://www.linuxfoundation.org/legal/terms">Terms of Use</a>.</p></div>
       
     </div>
   

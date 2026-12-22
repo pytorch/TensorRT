@@ -42,7 +42,7 @@
 <link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../../../../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../../../../_static/documentation_options.js?v=2b370b01"></script>
+    <script src="../../../../_static/documentation_options.js?v=33948698"></script>
     <script src="../../../../_static/doctools.js?v=888ff710"></script>
     <script src="../../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -682,9 +682,9 @@ document.write(`
 
         <span class="c1"># Per-engine runtime mode controls.</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_runtime_settings</span><span class="p">:</span> <span class="n">RuntimeSettings</span> <span class="o">=</span> <span class="n">RuntimeSettings</span><span class="p">()</span>
-        <span class="c1"># Engine-implicit ``RuntimeCache``: built lazily when the user</span>
-        <span class="c1"># passes a path string via ``runtime_settings`` (the module owns the</span>
-        <span class="c1"># wrapper; the engine just holds a reference).</span>
+        <span class="c1"># Engine-implicit ``RuntimeCache`` (TRT-RTX only): built lazily when</span>
+        <span class="c1"># the user passes a path string via ``runtime_settings`` (the module</span>
+        <span class="c1"># owns the wrapper; the engine just holds a reference).</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_implicit_cache_handle</span><span class="p">:</span> <span class="n">Any</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">symbolic_shape_expressions</span> <span class="o">=</span> <span class="n">symbolic_shape_expressions</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">requires_native_multidevice</span> <span class="o">=</span> <span class="n">requires_native_multidevice</span>
@@ -894,20 +894,23 @@ document.write(`
 
 <span class="sd">        Manages the ``_implicit_cache_handle`` slot as a side effect: builds a</span>
 <span class="sd">        fresh wrapper for a new path, reuses the existing one for the same</span>
-<span class="sd">        path, releases it (with save-on-swap) for non-path inputs.</span>
+<span class="sd">        path, releases it (with save-on-swap) for non-path inputs. On standard</span>
+<span class="sd">        TensorRT, a path string means no cache.</span>
 <span class="sd">        """</span>
         <span class="kn">from</span><span class="w"> </span><span class="nn">torch_tensorrt.runtime._runtime_cache</span><span class="w"> </span><span class="kn">import</span> <span class="n">RuntimeCache</span>
 
         <span class="n">rc</span> <span class="o">=</span> <span class="n">rs</span><span class="o">.</span><span class="n">runtime_cache</span>
 
-        <span class="c1"># Branch 1: not a non-empty path string (None / empty / handle / torchbind).</span>
+        <span class="c1"># Branch 1: not a non-empty path string (None / empty / handle / torchbind),</span>
+        <span class="c1"># or a standard TensorRT build. Standard TensorRT has no runtime cache and</span>
+        <span class="c1"># ignores its bytes, so a wrapper would only read and rewrite the file.</span>
         <span class="c1"># Caller owns the handle's lifecycle -- release ours, pass rs through.</span>
         <span class="c1"># Guard: if ``rc`` IS our managed wrapper (e.g. setup_engine re-applying</span>
         <span class="c1"># a resolved rs), this is a no-op self-passback, not a release.</span>
-        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">rc</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rc</span><span class="p">):</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">rc</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="ow">and</span> <span class="n">rc</span> <span class="ow">and</span> <span class="n">ENABLED_FEATURES</span><span class="o">.</span><span class="n">tensorrt_rtx</span><span class="p">):</span>
             <span class="k">if</span> <span class="n">rc</span> <span class="ow">is</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_implicit_cache_handle</span><span class="p">:</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">_set_managed_handle</span><span class="p">(</span><span class="kc">None</span><span class="p">)</span>
-            <span class="c1"># An empty string means "no cache", but engines take only None or a</span>
+            <span class="c1"># A string here means "no cache", but engines take only None or a</span>
             <span class="c1"># RuntimeCache -- normalize so no str ever reaches one.</span>
             <span class="k">return</span> <span class="n">rs</span><span class="o">.</span><span class="n">merge</span><span class="p">(</span><span class="n">runtime_cache</span><span class="o">=</span><span class="kc">None</span><span class="p">)</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">rc</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="k">else</span> <span class="n">rs</span>
 
@@ -1332,7 +1335,12 @@ document.write(`
         <span class="n">profiling_results_dir</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">profile_format</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"perfetto"</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">"""Enable engine profiling (optional path prefix and format for tracing output)."""</span>
+<span class="w">        </span><span class="sd">"""Enable engine profiling (optional path prefix and format for tracing output).</span>
+
+<span class="sd">        Profiling attaches a TensorRT layer profiler and records per-layer</span>
+<span class="sd">        timings on every call, which adds overhead; do not measure latency</span>
+<span class="sd">        while it is enabled.</span>
+<span class="sd">        """</span>
         <span class="n">engine</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_engine</span><span class="p">()</span>
 
         <span class="k">if</span> <span class="n">profiling_results_dir</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
@@ -1353,7 +1361,14 @@ document.write(`
 <div class="viewcode-block" id="TorchTensorRTModule.disable_profiling">
 <a class="viewcode-back" href="../../../../py_api/runtime.html#torch_tensorrt.runtime.TorchTensorRTModule.disable_profiling">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">disable_profiling</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">"""Disable engine profiling and clear the profiling flag on this module."""</span>
+<span class="w">        </span><span class="sd">"""Disable engine profiling and clear the profiling flag on this module.</span>
+
+<span class="sd">        Debug builds of the C++ runtime enable profiling on every engine they</span>
+<span class="sd">        construct, including deserialized engines, even though</span>
+<span class="sd">        ``profiling_enabled`` stays False; the overhead can dominate latency.</span>
+<span class="sd">        Call this on every ``TorchTensorRTModule`` before benchmarking with</span>
+<span class="sd">        such a build. The next call recreates the execution context.</span>
+<span class="sd">        """</span>
         <span class="n">engine</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_engine</span><span class="p">()</span>
         <span class="n">engine</span><span class="o">.</span><span class="n">disable_profiling</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">profiling_enabled</span> <span class="o">=</span> <span class="kc">False</span></div>
@@ -1425,6 +1440,8 @@ document.write(`
     
   </p>
 </div>
+      
+        <div class="footer-item"><p class="legal-notice">The Linux Foundation has registered trademarks and uses trademarks. For more information, including terms of use, privacy policy, and trademark usage, please see our <a href="https://www.linuxfoundation.org/legal/policies">Policies</a> page. <a href="https://www.linuxfoundation.org/trademark-usage">Trademark Usage</a>. <a href="http://www.linuxfoundation.org/privacy">Privacy Policy</a>. <a href="https://www.linuxfoundation.org/legal/terms">Terms of Use</a>.</p></div>
       
     </div>
   

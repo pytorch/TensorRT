@@ -17,6 +17,9 @@ from torch_tensorrt.dynamo import utils
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
 from torch_tensorrt.logging import TRT_LOGGER
+from torch_tensorrt.runtime import RuntimeSettings
+
+from ..testing_utilities import builder_config_for_current_gpu
 
 import tensorrt as trt  # isort: skip  # imported after torch_tensorrt for RTX alias
 
@@ -67,7 +70,9 @@ def _build_plan(width: int = 2048, layers: int = 8) -> Tuple[bytes, List[torch.T
         ).get_output(0)
     t.name = "y"
     net.mark_output(t)
-    plan = builder.build_serialized_network(net, builder.create_builder_config())
+    plan = builder.build_serialized_network(
+        net, builder_config_for_current_gpu(builder)
+    )
     return bytes(plan), weights
 
 
@@ -164,13 +169,19 @@ class TestEngineSetupMemory(unittest.TestCase):
         cls.plan, cls.weights = _build_plan(width=4096, layers=2)
 
     def _module(self) -> TorchTensorRTModule:
-        return TorchTensorRTModule(
+        # On TRT-RTX, setup loads the default runtime cache file if the file exists.
+        # TRT-RTX runs of the user save kernels to that file, so other tests make it larger. Lazy
+        # init lets the test turn the cache off before setup, to measure only the plan.
+        module = TorchTensorRTModule(
             serialized_engine=self.plan,
             input_binding_names=["x"],
             output_binding_names=["y"],
             name="memory_probe",
-            settings=CompilationSettings(),
+            settings=CompilationSettings(lazy_engine_init=True),
         )
+        module.runtime_settings = RuntimeSettings(runtime_cache=None)
+        module.setup_engine()
+        return module
 
     def test_setup_does_not_copy_the_plan(self):
         self._module()  # warm up: load runtime libraries and kernels once

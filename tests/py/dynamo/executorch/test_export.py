@@ -1158,6 +1158,46 @@ def test_program_without_inputs_exports_a_pte(tmp_path):
 
 
 @pytest.mark.unit
+def test_a_single_engine_module_saves_and_runs_like_the_eager_model(tmp_path):
+    """compile(require_full_compilation=True) returns a fully supported graph as one
+    engine module, not a GraphModule, and save() has to take that too."""
+    from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
+
+    class AddMul(torch.nn.Module):
+        def forward(self, x, y):
+            return x * y + x
+
+    model = AddMul().eval().cuda()
+    inputs = (torch.randn(2, 8, device="cuda"), torch.randn(2, 8, device="cuda"))
+    compiled = torch_tensorrt.dynamo.compile(
+        torch.export.export(model, inputs),
+        arg_inputs=inputs,
+        min_block_size=1,
+        require_full_compilation=True,
+    )
+    assert isinstance(compiled, TorchTensorRTModule)
+    pte = tmp_path / "model.pte"
+    with pytest.raises(ValueError, match="no graph to save without retracing"):
+        torch_tensorrt.save(
+            compiled, str(pte), output_format="executorch", retrace=False
+        )
+
+    with pytest.raises(ValueError, match="so it needs example inputs"):
+        torch_tensorrt.save(compiled, str(pte), output_format="executorch")
+
+    torch_tensorrt.save(
+        compiled, str(pte), output_format="executorch", arg_inputs=inputs
+    )
+
+    pytest.importorskip("torch_tensorrt_executorch_runtime")
+    from executorch.runtime import Runtime
+
+    method = Runtime.get().load_program(pte).load_method("forward")
+    (actual,) = method.execute([tensor.cpu() for tensor in inputs])
+    torch.testing.assert_close(actual.cpu(), model(*inputs).cpu())
+
+
+@pytest.mark.unit
 def test_save_refuses_a_float64_engine_compiled_without_truncate_double(tmp_path):
     """TensorRT binds a float64 input as float32, which the PyTorch runtime refuses
     when called, so the save refuses it too and truncate_double=True still saves."""

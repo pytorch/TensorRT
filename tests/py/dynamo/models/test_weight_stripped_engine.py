@@ -11,10 +11,11 @@ import pytest
 import torch
 import torch_tensorrt as torch_trt
 from torch.testing._internal.common_utils import TestCase
-from torch_tensorrt._utils import trt_rtx_targets_turing
 from torch_tensorrt.dynamo import convert_exported_program_to_serialized_trt_engine
 from torch_tensorrt.dynamo._refit import refit_module_weights
 from torch_tensorrt.dynamo.utils import COSINE_THRESHOLD, cosine_similarity
+
+from ..testing_utilities import convertible_gemm_dtype
 
 import tensorrt as trt  # isort: skip  # must import after torch_tensorrt to resolve tensorrt_rtx alias
 
@@ -24,21 +25,6 @@ assertions = unittest.TestCase()
 
 if importlib.util.find_spec("torchvision"):
     import torchvision.models as models
-
-
-def _turing_safe_gemm_dtype() -> torch.dtype:
-    """Model dtype for the resnet18 tests in this file.
-
-    On Turing ``gemm_capability_validator`` rejects resnet18's trailing ``fc``, which
-    breaks these tests two ways: the single-engine entry point has no partitioner to fall
-    back to and raises, while ``compile`` puts ``fc`` in a PyTorch block whose real bias
-    is then applied to the stripped engine's zeros, so the output is not the all-zeros
-    these tests assert. None of them is about FP32 -- they are about engine sizes,
-    stripping, refit and runtimes, all just as real in FP16 -- so follow the capability
-    rather than switching them off. Keyed off the same predicate the validator uses so
-    the two cannot drift.
-    """
-    return torch.float16 if trt_rtx_targets_turing() else torch.float32
 
 
 class TestWeightStrippedEngine(TestCase):
@@ -100,10 +86,10 @@ class TestWeightStrippedEngine(TestCase):
         "torchvision is not installed",
     )
     def test_compile_weight_stripped_engine(self):
-        # See _turing_safe_gemm_dtype: in FP32 on Turing the fc GEMM falls back to a
+        # See convertible_gemm_dtype: in FP32 on Turing the fc GEMM falls back to a
         # PyTorch block whose real weights survive engine weight-stripping, so the
         # all-zeros assertion below cannot hold.
-        dtype = _turing_safe_gemm_dtype()
+        dtype = convertible_gemm_dtype()
         pyt_model = models.resnet18(weights=None).eval().to("cuda").to(dtype)
         example_inputs = (torch.randn((100, 3, 224, 224), dtype=dtype).to("cuda"),)
 
@@ -135,10 +121,10 @@ class TestWeightStrippedEngine(TestCase):
         "torchvision is not installed",
     )
     def test_weight_stripped_engine_sizes(self):
-        # See _turing_safe_gemm_dtype: on Turing the FP32 fc GEMM is rejected and this
+        # See convertible_gemm_dtype: on Turing the FP32 fc GEMM is rejected and this
         # entry point has no partitioner to fall back to. The stripped-vs-included size
         # comparison below is just as meaningful in FP16.
-        dtype = _turing_safe_gemm_dtype()
+        dtype = convertible_gemm_dtype()
         pyt_model = models.resnet18(pretrained=True).eval().to("cuda").to(dtype)
         example_inputs = (torch.randn((2, 3, 224, 224), dtype=dtype).to("cuda"),)
         exp_program = torch.export.export(pyt_model, example_inputs)
@@ -184,10 +170,10 @@ class TestWeightStrippedEngine(TestCase):
         "torchvision is not installed",
     )
     def test_weight_stripped_engine_results(self):
-        # See _turing_safe_gemm_dtype: in FP32 on Turing the fc GEMM falls back to a
+        # See convertible_gemm_dtype: in FP32 on Turing the fc GEMM falls back to a
         # PyTorch block whose real weights survive engine weight-stripping, so the
         # all-zeros assertion below cannot hold.
-        dtype = _turing_safe_gemm_dtype()
+        dtype = convertible_gemm_dtype()
         pyt_model = models.resnet18(pretrained=True).eval().to("cuda").to(dtype)
         example_inputs = (torch.randn((2, 3, 224, 224), dtype=dtype).to("cuda"),)
         # Mark the dim0 of inputs as dynamic
@@ -563,10 +549,10 @@ class TestWeightStrippedEngine(TestCase):
         "torchvision is not installed",
     )
     def test_two_TRTRuntime_in_refitting(self):
-        # See _turing_safe_gemm_dtype: in FP32 on Turing the fc GEMM falls back to a
+        # See convertible_gemm_dtype: in FP32 on Turing the fc GEMM falls back to a
         # PyTorch block whose real weights survive engine weight-stripping, so the
         # all-zeros assertion below cannot hold.
-        dtype = _turing_safe_gemm_dtype()
+        dtype = convertible_gemm_dtype()
         pyt_model = models.resnet18(pretrained=True).eval().to("cuda").to(dtype)
         example_inputs = (torch.randn((2, 3, 224, 224), dtype=dtype).to("cuda"),)
         batch = torch.export.Dim("batch", min=1, max=200)
@@ -657,10 +643,10 @@ class TestWeightStrippedEngine(TestCase):
         "Multiple refit requires TensorRT >= 10.14 with INCLUDE_REFIT serialization flag",
     )
     def test_refit_weight_stripped_engine_multiple_times(self):
-        # See _turing_safe_gemm_dtype: in FP32 on Turing the fc GEMM falls back to a
+        # See convertible_gemm_dtype: in FP32 on Turing the fc GEMM falls back to a
         # PyTorch block whose real weights survive engine weight-stripping, so the
         # all-zeros assertion below cannot hold.
-        dtype = _turing_safe_gemm_dtype()
+        dtype = convertible_gemm_dtype()
         pyt_model = models.resnet18(pretrained=True).eval().to("cuda").to(dtype)
         example_inputs = (torch.randn((100, 3, 224, 224), dtype=dtype).to("cuda"),)
         # Mark the dim0 of inputs as dynamic

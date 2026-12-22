@@ -490,6 +490,7 @@ cc_library(
         ":tensorrt_executorch_weight_streaming_budget",
     ] + select({
         ":linux_x86_64": [
+            "//core/plugins:compiled_kernel_plugin",
             "@cuda//:cudart",
             "@executorch//:executorch_headers",
             "@executorch//:extension_cuda",
@@ -509,6 +510,7 @@ cc_library(
             "@tensorrt_rtx//:nvinfer",
         ],
         ":sbsa": [
+            "//core/plugins:compiled_kernel_plugin",
             "@cuda//:cudart",
             "@executorch//:executorch_headers",
             "@executorch//:extension_cuda",

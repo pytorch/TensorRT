@@ -15,11 +15,14 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple, Union
 import numpy as np
 import torch
 import torch_tensorrt
-from torch.export._trace import _export
 from torch_tensorrt._Device import Device
 from torch_tensorrt.dynamo import _defaults
 from torch_tensorrt.dynamo._compiler import compile as dynamo_compile
 from torch_tensorrt.dynamo._refit import refit_module_weights
+from torch_tensorrt.dynamo.lowering._export_with_decomps import (
+    export_with_tensorrt_decomps,
+    settings_from_kwargs,
+)
 from torch_tensorrt.dynamo.utils import (
     deallocate_module,
     is_quantized_by_modelopt,
@@ -108,7 +111,7 @@ def _digest_state_dict(state_dict: Dict[str, torch.Tensor]) -> Dict[str, bytes]:
 
 def _is_modelopt_quantized(model: torch.nn.Module) -> bool:
     """Return True if the model has been quantized with the modelopt library."""
-    return is_quantized_by_modelopt(model)
+    return bool(is_quantized_by_modelopt(model))
 
 
 def _offload_original_model(module: "MutableTorchTensorRTModule") -> None:
@@ -180,7 +183,7 @@ class MutableTorchTensorRTModule(object):
 
                 device=torch_tensorrt.Device("dla:1", allow_gpu_fallback=True)
 
-            disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas
+            disable_tf32 (bool): Force FP32 layers to use traditional as FP32 format vs the default behavior of rounding the inputs to 10-bit mantissas before multiplying, but accumulates the sum using 23-bit mantissas. TF32 rounding can grow in FP32 computations that feed results back into themselves, such as recurrences or triangular solves; set this when such a model fails validation. Eager PyTorch results with ``torch.backends.cuda.matmul.allow_tf32`` do not predict the TF32 kernels TensorRT selects. Default is False (TF32 enabled).
             assume_dynamic_shape_support (bool): Setting this to true enables the converters work for both dynamic and static shapes. Default: False
             sparse_weights (bool): Enable sparsity for convolution and fully connected layers.
             immutable_weights (bool): Build non-refittable engines. This is useful for some layers that are not refittable.
@@ -193,7 +196,7 @@ class MutableTorchTensorRTModule(object):
             truncate_double (bool): Truncate weights provided in double (float64) to float32
             require_full_compilation (bool): Require modules to be compiled end to end or return an error as opposed to returning a hybrid graph where operations that cannot be run in TensorRT are run in PyTorch
             min_block_size (int): The minimum number of contiguous TensorRT convertible operations in order to run a set of operations in TensorRT
-            torch_executed_ops (Collection[Target]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True
+            torch_executed_ops (Collection[Target]): Set of aten operators that must be run in PyTorch. An error will be thrown if this set is not empty but ``require_full_compilation`` is True. Listed operators are not decomposed first, so each runs whole in PyTorch. Entries must be ``OpOverload`` objects (``torch.ops.aten.relu.default``) or their fully qualified names (``"torch.ops.aten.relu.default"``) naming operators as they appear after lowering. Short names (``"aten.relu.default"``), overload packets (``torch.ops.aten.relu``) and operators removed by decompositions match nothing and are ignored without a warning.
             torch_executed_modules (List[str]): List of modules that must be run in PyTorch. An error will be thrown if this list is not empty but ``require_full_compilation`` is True
             pass_through_build_failures (bool): Error out if there are issues during compilation (only applicable to torch.compile workflows)
             max_aux_stream (Optional[int]): Maximum streams in the engine
@@ -417,25 +420,16 @@ class MutableTorchTensorRTModule(object):
             _offload_original_model(self)
 
     def get_exported_program(self) -> torch.export.ExportedProgram:
-
         def export_fn() -> torch.export.ExportedProgram:
-            if self.prefer_deferred_runtime_asserts_over_guards:
-                return _export(
-                    self.original_model,
-                    self.arg_inputs,
-                    kwargs=self.kwarg_inputs,
-                    dynamic_shapes=self._get_total_dynamic_shapes(),
-                    strict=self.strict,
-                    prefer_deferred_runtime_asserts_over_guards=self.prefer_deferred_runtime_asserts_over_guards,
-                )
-            else:
-                return torch.export.export(
-                    self.original_model,
-                    self.arg_inputs,
-                    kwargs=self.kwarg_inputs,
-                    dynamic_shapes=self._get_total_dynamic_shapes(),
-                    strict=self.strict,
-                )
+            return export_with_tensorrt_decomps(
+                self.original_model,
+                args=tuple(self.arg_inputs),
+                kwargs=self.kwarg_inputs,
+                dynamic_shapes=self._get_total_dynamic_shapes(),
+                strict=self.strict,
+                prefer_deferred_runtime_asserts_over_guards=self.prefer_deferred_runtime_asserts_over_guards,
+                settings=settings_from_kwargs(self.additional_settings),
+            )
 
         # Check if the model has been quantized with modelopt
         if _is_modelopt_quantized(self.original_model):

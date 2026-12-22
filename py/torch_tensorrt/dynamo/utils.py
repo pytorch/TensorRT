@@ -829,16 +829,29 @@ def parse_dynamo_kwargs(
     settings = CompilationSettings()
 
     # If the user specifies keyword args, overwrite those fields in settings
-    # Validate all specified kwargs to ensure they are true fields of the dataclass
+    # Validate all specified kwargs: each must be a field of the dataclass or an engine cache option
     #
     # Note: kwargs provided by torch.compile are wrapped in the "options" key
     if kwargs:
         if "options" in kwargs and len(kwargs) == 1:
             kwargs = kwargs["options"]
 
+        # ``regions`` holds rules with classes and kernels, which the settings,
+        # saved with every engine, cannot carry: the backend reads it itself.
+        kwargs = {key: value for key, value in kwargs.items() if key != "regions"}
         valid_attrs = {attr.name for attr in fields(settings)}
-        validate_compiler_options(kwargs, valid_attrs, "torch.compile")
-        settings = replace(settings, **kwargs)
+        # These choose the engine cache below and are not CompilationSettings fields.
+        engine_cache_options = {
+            "custom_engine_cache",
+            "engine_cache_dir",
+            "engine_cache_size",
+        }
+        validate_compiler_options(
+            kwargs, valid_attrs | engine_cache_options, "torch.compile"
+        )
+        settings = replace(
+            settings, **{k: v for k, v in kwargs.items() if k in valid_attrs}
+        )
 
     # Ensure device is a torch_tensorrt Device
     settings.device = to_torch_tensorrt_device(settings.device)

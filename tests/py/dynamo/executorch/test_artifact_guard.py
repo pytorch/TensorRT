@@ -582,19 +582,20 @@ def _native_project(
         # it, so a stub standing in for a well-formed delegate has to carry it too.
         'extern "C" bool torch_tensorrt_owns_executorch_registration() { return true; }\n'
     )
-    # Every source the real add_library names, less the one written above with a body.
+    # Every source the real CMake names, less the one written above with a body.
     # Read from the CMake rather than listed here, so adding a backend source does not
     # silently leave this fixture configuring against a file that does not exist.
     for name in sorted(
         set(
             re.findall(
-                r"cpp/src/torch_tensorrt/executorch/(\w+\.cpp)",
+                r"\$\{TORCH_TENSORRT_SOURCE_DIR\}/([\w/]+\.cpp)",
                 (_NATIVE / "CMakeLists.txt").read_text(),
             )
         )
-        - {"TensorRTBackend.cpp"}
+        - {"cpp/src/torch_tensorrt/executorch/TensorRTBackend.cpp"}
     ):
-        (sources / name).write_text("\n")
+        (source / name).parent.mkdir(parents=True, exist_ok=True)
+        (source / name).write_text("\n")
     runtime_dir = tmp_path / "executorch/lib"
     runtime_dir.mkdir(parents=True)
     library_sources = {
@@ -1117,8 +1118,11 @@ def _assert_wrong_device_buffers_are_refused(source: str) -> None:
     # The aliased branch returns before reaching the ordinary output check, so it needs its own. It
     # went without one, and a buffer on a card the engine cannot reach was copied into.
     assert (
-        "const int foreign_alias_device = placement_of(dst, engine->device_id, engine->context).foreign_device;"
+        "const BufferPlacement alias_placement = placement_of(dst, engine->device_id, engine->context);"
         in execute
+    ), "an aliased output's device is no longer queried, and its branch skips the ordinary check"
+    assert (
+        "const int foreign_alias_device = alias_placement.foreign_device;" in execute
     ), "an aliased output is no longer checked, and its branch skips the ordinary check"
     # Each answer has to end the call. A device read into a variable that nothing acts on refuses
     # nothing, and the buffer is then bound and written to.
@@ -1183,6 +1187,7 @@ def _assert_one_shared_runtime(source: str, header: str) -> None:
         "drop-output-check",
         "drop-output-query",
         "drop-alias-check",
+        "drop-alias-query",
         "drop-helper",
         "drop-managed-exemption",
         "drop-managed-access",
@@ -1270,7 +1275,8 @@ def test_the_backend_refuses_a_buffer_on_another_device(mutation) -> None:
             "drop-input-query": "input_placements[i] = placement_of(",
             "drop-output-query": "const BufferPlacement output_placement = placement_of(",
             "drop-output-check": "const int output_device = output_placement.foreign_device;",
-            "drop-alias-check": "const int foreign_alias_device = placement_of(dst, engine->device_id, engine->context).foreign_device;",
+            "drop-alias-query": "const BufferPlacement alias_placement = placement_of(",
+            "drop-alias-check": "const int foreign_alias_device = alias_placement.foreign_device;",
             "drop-helper": "BufferPlacement placement_of(",
             "drop-managed-exemption": "managed == 0 && ",
             "drop-managed-access": " || managed != 0",

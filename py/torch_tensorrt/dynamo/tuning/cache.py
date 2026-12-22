@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import torch
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass
@@ -97,31 +100,59 @@ def append_iteration(
             else None
         ),
     }
-    with open(path, "a", encoding="utf-8") as cache_file:
-        cache_file.write(json.dumps(row, allow_nan=False) + "\n")
+    record = json.dumps(row, allow_nan=False).encode("utf-8") + b"\n"
+    with open(path, "a+b") as cache_file:
+        # A valid last record need not end in a newline (e.g. a copied cache).
+        if cache_file.tell():
+            cache_file.seek(-1, os.SEEK_END)
+            if cache_file.read(1) != b"\n":
+                record = b"\n" + record
+        cache_file.write(record)
+
+
+def _read_cache_file(
+    path: str, *, recover_tail: bool = False
+) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    # Read bytes so truncation uses a byte offset, even for non-ASCII records.
+    partial_offset = None
+    rows: List[Dict[str, Any]] = []
+    with open(path, "rb") as cache_file:
+        for line in iter(cache_file.readline, b""):
+            if line.strip():
+                header = json.loads(line)
+                break
+        else:
+            raise ValueError(f"Empty tuning cache file: {path}")
+
+        for line in iter(cache_file.readline, b""):
+            if not line.strip():
+                continue
+            try:
+                rows.append(json.loads(line))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                # A newline-terminated or interior bad row is not an interrupted append.
+                if not recover_tail or line.endswith(b"\n"):
+                    raise
+                partial_offset = cache_file.tell() - len(line)
+                break
+
+    if partial_offset is not None:
+        with open(path, "r+b") as cache_file:
+            cache_file.truncate(partial_offset)
+        _LOGGER.warning("Discarded an incomplete tuning cache record in %s", path)
+    return header, rows
 
 
 def read_iterations(path: str) -> List[Dict[str, Any]]:
     """Read the per-trial records after the header line."""
-    with open(path, "r", encoding="utf-8") as cache_file:
-        lines = [line.strip() for line in cache_file if line.strip()]
-    return [json.loads(line) for line in lines[1:]]
+    return _read_cache_file(path)[1]
 
 
-def read_cache(path: str) -> TuningCacheHeader:
-    """Read a trtexec-style tuning cache header and completed row count."""
-    if not os.path.isfile(path):
-        raise FileNotFoundError(f"tuning_cache_file not found: {path}")
-    with open(path, "r", encoding="utf-8") as cache_file:
-        lines = [line.strip() for line in cache_file if line.strip()]
-    if not lines:
-        raise ValueError(f"Empty tuning cache file: {path}")
-
-    header = json.loads(lines[0])
+def _parse_header(header: Dict[str, Any], completed: int) -> TuningCacheHeader:
     accuracy = header.get("accuracy_parameter") or {}
     return TuningCacheHeader(
         tuning_expr=header.get("tuning_expr", ""),
-        completed_iterations=max(0, len(lines) - 1),
+        completed_iterations=completed,
         tuner_version=header.get("tuner_version", "unknown"),
         searching_algorithm=header.get("searching_algorithm", "fast"),
         accuracy_algorithm=header.get("accuracy_algorithm", "l0"),
@@ -129,6 +160,28 @@ def read_cache(path: str) -> TuningCacheHeader:
         accuracy_atol=accuracy.get("atol", 1e-5),
         accuracy_rtol=accuracy.get("rtol", 1e-5),
     )
+
+
+def read_cache(path: str) -> TuningCacheHeader:
+    """Read a trtexec-style tuning cache header and completed row count."""
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"tuning_cache_file not found: {path}")
+    with open(path, "rb") as cache_file:
+        lines = (line for line in cache_file if line.strip())
+        first = next(lines, None)
+        if first is None:
+            raise ValueError(f"Empty tuning cache file: {path}")
+        return _parse_header(json.loads(first), sum(1 for _ in lines))
+
+
+def read_cache_for_resume(
+    path: str,
+) -> Tuple[TuningCacheHeader, List[Dict[str, Any]]]:
+    """Read the header and rows, trimming an interrupted final append before resuming."""
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"tuning_cache_file not found: {path}")
+    header, rows = _read_cache_file(path, recover_tail=True)
+    return _parse_header(header, len(rows)), rows
 
 
 def read_iteration_gpu_times(path: str, max_iters: int) -> List[Optional[float]]:

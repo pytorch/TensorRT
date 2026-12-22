@@ -7,7 +7,7 @@ from parameterized import parameterized
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt import Input
 
-from .harness import DispatchTestCase
+from .harness import DispatchTestCase, skip_if_trt_rtx_turing
 
 
 class TestTruncConverter(DispatchTestCase):
@@ -51,6 +51,27 @@ class TestTruncConverter(DispatchTestCase):
             inputs,
             enable_passes=True,
         )
+
+    def test_trunc_keeps_sign_of_zero(self):
+        # The reciprocal shows the sign of the zero.
+        class Trunc(nn.Module):
+            def forward(self, input):
+                return torch.ops.aten.reciprocal.default(
+                    torch.ops.aten.trunc.default(input)
+                )
+
+        inputs = [torch.tensor([-0.0, 0.0, -0.5, 0.5])]
+        self.run_test(Trunc(), inputs, enable_passes=True)
+
+    def test_trunc_bfloat16(self):
+        skip_if_trt_rtx_turing(self, "bfloat16")
+
+        class Trunc(nn.Module):
+            def forward(self, input):
+                return torch.ops.aten.trunc.default(input)
+
+        inputs = [torch.tensor([1.5, -1.5, 2.75, -0.25], dtype=torch.bfloat16)]
+        self.run_test(Trunc(), inputs, rtol=0, atol=0, enable_passes=True)
 
 
 class TestTruncConverterDynamic(DispatchTestCase):

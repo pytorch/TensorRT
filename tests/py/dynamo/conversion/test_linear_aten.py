@@ -10,6 +10,7 @@ from torch_tensorrt import Input
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.conversion import TRTInterpreter
 
+from ..testing_utilities import convertible_gemm_dtype
 from .harness import DispatchTestCase, skip_if_trt_rtx_turing
 
 
@@ -84,9 +85,10 @@ class TestLinearConverter(DispatchTestCase):
             def forward(self, a, b, c):
                 return self.shared(a) + self.shared(b) * self.shared(c), self.single(a)
 
-        inputs = [torch.randn(2, 3, 4).cuda() for _ in range(3)]
+        dtype = convertible_gemm_dtype()
+        inputs = [torch.randn(2, 3, 4, dtype=dtype).cuda() for _ in range(3)]
         graph = self.generate_graph(
-            LinearModel().eval().cuda(),
+            LinearModel().eval().to("cuda", dtype),
             inputs,
             use_dynamo_tracer=True,
             enable_passes=True,

@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
+import operator
 import unittest
 from copy import deepcopy
 from unittest import mock
@@ -447,6 +448,42 @@ class TestHierarchicalAdjacencyPartitioning(TestCase):
             blocks[qd.quantize_per_tensor.default],
             blocks[qd.dequantize_per_tensor.default],
         )
+
+    def test_getitem_keeps_the_backend_of_the_nodes_after_it(self):
+        from torch_tensorrt.dynamo._settings import CompilationSettings
+        from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
+            DYNAMO_CONVERTERS as CONVERTERS,
+        )
+
+        class SplitAndRelu(torch.nn.Module):
+            def forward(self, x):
+                parts = torch.ops.aten.split.Tensor(x, 2)
+                y = torch.ops.aten.view(torch.ops.aten.relu.default(x), [-1])
+                return parts[0], torch.ops.aten.mul.Tensor(y, 2)
+
+        fx_graph = torch.fx.symbolic_trace(SplitAndRelu())
+        nodes = {node.target: node for node in fx_graph.graph.nodes}
+        # The getitem of the split in PyTorch comes between the relu and its view.
+        nodes[torch.ops.aten.relu.default].append(nodes[operator.getitem])
+        CONVERTERS.set_compilation_settings(CompilationSettings())
+        partitioned_graph, _ = partitioning.hierarchical_adjacency_partition(
+            fx_graph,
+            min_block_size=1,
+            torch_executed_ops={torch.ops.aten.split.Tensor},
+        )
+        blocks = {
+            node.target: name
+            for name, block in partitioned_graph.named_children()
+            for node in block.graph.nodes
+        }
+        self.assertNotIn("_run_on_acc_tensorrt", blocks[operator.getitem])
+        self.assertEqual(blocks[torch.ops.aten.split.Tensor], blocks[operator.getitem])
+        trt_blocks = [
+            name
+            for name, _ in partitioned_graph.named_children()
+            if "_run_on_acc_tensorrt" in name
+        ]
+        self.assertEqual(len(trt_blocks), 1)
 
 
 if __name__ == "__main__":
