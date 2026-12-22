@@ -592,7 +592,12 @@ def lift_mutated_buffers(
         # last reader of the buffer placeholder in the ordinary write-only shape, and
         # whether it is still there decides whether a clone of the cache survives
         # into conversion.
+        # copy_ returns dst, so a forward that also returns the mutated buffer
+        # leaves the graph output reading this node. Point those readers at the
+        # written value before erasing, or erase_node refuses.
         new_value = copy_node.args[1] if len(copy_node.args) > 1 else None
+        if isinstance(new_value, torch.fx.Node):
+            copy_node.replace_all_uses_with(new_value)
         gm.graph.erase_node(copy_node)
         if isinstance(new_value, torch.fx.Node):
             will_alias = _kv_write_will_alias(
