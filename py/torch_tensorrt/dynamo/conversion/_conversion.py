@@ -171,15 +171,33 @@ def pull_cached_engine(
             f"Found the cached engine with hash {hash_val} that corresponds to this graph. It is directly loaded."
         )
 
+        if settings.strip_engine_weights:
+            # The runtime module deserializes this plan later. Check now that this
+            # system can load it, so that a bad entry is rebuilt and overwritten.
+            runtime = trt.Runtime(TRT_LOGGER)
+            if ENABLED_FEATURES.tensorrt_rtx:
+                # TensorRT-RTX reads only the header, so the plan is still
+                # deserialized only once.
+                loads = len(serialized_engine) >= runtime.engine_header_size and (
+                    runtime.get_engine_validity(serialized_engine)[0]
+                    != trt.EngineValidity.INVALID
+                )
+            else:
+                # Standard TensorRT has no header check, so deserialize the plan.
+                loads = runtime.deserialize_cuda_engine(serialized_engine) is not None
+            if not loads:
+                logger.warning(
+                    f"The cached engine with hash {hash_val} cannot be loaded on this system. It will be rebuilt."
+                )
+                return None
+
         # refit the cached engine with the new graph module
         if not settings.strip_engine_weights:
             runtime = trt.Runtime(TRT_LOGGER)
             # weight-stripped engine
             engine = runtime.deserialize_cuda_engine(serialized_engine)
-            # A corrupt entry, or one from a custom get_hash that does not cover
-            # the TensorRT version and GPU. Rebuild so insert_engine_to_cache
-            # overwrites it. With strip_engine_weights the plan is only loaded
-            # once, by the runtime module, to avoid a second deserialization.
+            # A corrupt entry, or a plan that this system cannot load. Rebuild, so
+            # that insert_engine_to_cache overwrites the entry.
             if engine is None:
                 logger.warning(
                     f"The cached engine with hash {hash_val} could not be deserialized by this TensorRT runtime. It will be rebuilt."

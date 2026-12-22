@@ -1640,6 +1640,9 @@ class TestUndeserializableEntry(TestCase):
     def test_is_a_miss(self):
         self.assertIsNone(self._pull(strip_engine_weights=False))
 
+    def test_is_a_miss_with_stripped_weights(self):
+        self.assertIsNone(self._pull(strip_engine_weights=True))
+
 
 class _TextCache(ArtifactCache[str]):
     namespace = "text"
