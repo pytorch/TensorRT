@@ -3,7 +3,9 @@
 
 # type: ignore
 import importlib
+import multiprocessing
 import os
+import platform
 import shutil
 import tempfile
 import time
@@ -15,6 +17,7 @@ from unittest import mock
 import pytest
 import torch
 import torch_tensorrt as torch_trt
+from filelock import FileLock
 from torch.testing._internal.common_utils import TestCase
 from torch_tensorrt._cache import (
     ArtifactCache,
@@ -1244,6 +1247,23 @@ class TestAliasedIOCacheRoundTrip(TestCase):
         self.assertEqual(n_cached, n_fresh)
 
 
+def _save_and_measure(directory, max_size, worker, saves, barrier, results):
+    """A process of test_saves_from_several_processes_stay_within_the_size."""
+    store = DiskBlobStore(directory, max_size)
+    barrier.wait()
+    peak = 0
+    for index in range(saves):
+        store.save(f"w{worker}_{index}", b"x" * 40)
+        peak = max(peak, store.used_size)
+    results.put(peak)
+
+
+def _hold_the_lock(path, locked, release):
+    with FileLock(path):
+        locked.set()
+        release.wait(timeout=60)
+
+
 class TestDiskBlobStore(TestCase):
     """Storage and LRU eviction of DiskBlobStore, without building engines."""
 
@@ -1255,7 +1275,8 @@ class TestDiskBlobStore(TestCase):
         self._tmp.cleanup()
 
     def _names(self):
-        return sorted(path.name for path in self.dir.iterdir())
+        # Not the lock file, which every save makes.
+        return sorted(path.name for path in self.dir.iterdir() if path.name != ".lock")
 
     def _set_mtime(self, key, seconds_ago):
         stamp = time.time() - seconds_ago
@@ -1286,6 +1307,17 @@ class TestDiskBlobStore(TestCase):
         cache.save("b", b"y" * 40)
         self.assertEqual(self._names(), ["a.blob", "b.blob"])
         self.assertEqual(cache.load("b"), b"y" * 40)
+
+    def test_a_larger_overwrite_evicts_others_not_the_entry_itself(self):
+        cache = DiskBlobStore(self.dir, 100)
+        cache.save("a", b"x" * 40)
+        cache.save("b", b"x" * 40)
+        # "b" is the least recently used, but it is the one being replaced.
+        self._set_mtime("b", 200)
+        self._set_mtime("a", 100)
+        cache.save("b", b"y" * 80)
+        self.assertEqual(self._names(), ["b.blob"])
+        self.assertEqual(cache.load("b"), b"y" * 80)
 
     def test_new_instance_accounts_for_existing_entries(self):
         first = DiskBlobStore(self.dir, 100)
@@ -1341,6 +1373,53 @@ class TestDiskBlobStore(TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 cache.save("a", b"x" * 10)
         self.assertEqual(self._names(), [])
+
+    @unittest.skipIf(platform.system() == "Windows", "the workers are forked")
+    def test_saves_from_several_processes_stay_within_the_size(self):
+        # Every save needs an eviction once the directory is full, so without the
+        # lock two processes pass the size check together and both add an entry.
+        max_size, workers, saves = 100, 4, 40
+        context = multiprocessing.get_context("fork")
+        barrier, results = context.Barrier(workers), context.Queue()
+        processes = [
+            context.Process(
+                target=_save_and_measure,
+                args=(self.dir, max_size, worker, saves, barrier, results),
+            )
+            for worker in range(workers)
+        ]
+        for process in processes:
+            process.start()
+        peaks = [results.get(timeout=120) for _ in processes]
+        for process in processes:
+            process.join(timeout=60)
+            self.assertEqual(process.exitcode, 0)
+
+        self.assertLessEqual(max(peaks), max_size)
+        store = DiskBlobStore(self.dir, max_size)
+        self.assertLessEqual(store.used_size, max_size)
+        self.assertFalse(list(self.dir.glob("*.tmp")))
+
+    @unittest.skipIf(platform.system() == "Windows", "the holder is forked")
+    def test_a_save_gives_up_when_another_process_holds_the_lock(self):
+        cache = DiskBlobStore(self.dir, 100)
+        cache._LOCK_TIMEOUT = 0.1
+        context = multiprocessing.get_context("fork")
+        locked, release = context.Event(), context.Event()
+        holder = context.Process(
+            target=_hold_the_lock, args=(self.dir / cache._LOCK_NAME, locked, release)
+        )
+        holder.start()
+        try:
+            self.assertTrue(locked.wait(timeout=60))
+            cache.save("a", b"x" * 10)
+            self.assertEqual(self._names(), [])
+            self.assertIsNone(cache.load("a"))
+        finally:
+            release.set()
+            holder.join(timeout=60)
+        cache.save("a", b"x" * 10)
+        self.assertEqual(cache.load("a"), b"x" * 10)
 
 
 class TestTorchTrtHome(TestCase):

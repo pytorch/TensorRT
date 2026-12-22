@@ -13,8 +13,8 @@ Two layers:
   and prefixes its keys with a namespace and format version, so several caches
   can share one store and a format change simply misses.
 
-This module imports only the standard library, so any part of the package can
-use it.
+This module imports only the standard library and ``filelock``, so any part of
+the package can use it.
 """
 
 import logging
@@ -24,6 +24,8 @@ import tempfile
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import ClassVar, Dict, Generic, List, Optional, Tuple, TypeVar, Union
+
+from filelock import FileLock, Timeout
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 
@@ -40,7 +42,12 @@ def torchtrt_home() -> Path:
         return Path(home).expanduser()
     if xdg_cache_home := os.environ.get("XDG_CACHE_HOME"):
         return Path(xdg_cache_home).expanduser() / "torch_tensorrt"
-    return Path.home() / ".cache" / "torch_tensorrt"
+    try:
+        path = Path.home() / ".cache" / "torch_tensorrt"
+        path.mkdir(exist_ok=True, parents=True)
+    except OSError:
+        path = Path(tempfile.gettempdir()) / "torch_tensorrt"
+    return path
 
 
 class BlobStore(ABC):
@@ -89,6 +96,10 @@ class DiskBlobStore(BlobStore):
     # never counted or evicted.
     _SUFFIX = ".blob"
     _TMP_SUFFIX = ".tmp"
+    # Not a ".blob", so it is never counted or evicted.
+    _LOCK_NAME = ".lock"
+    # Seconds a save waits for another process's save before it gives up.
+    _LOCK_TIMEOUT = 60
 
     def __init__(self, directory: Union[str, Path], max_size: int) -> None:
         self.directory = Path(directory)
@@ -126,8 +137,13 @@ class DiskBlobStore(BlobStore):
         """Whether ``needed_size`` more bytes fit without evicting anything."""
         return needed_size <= self.available_size
 
-    def clear_cache(self, needed_min_size: int) -> None:
-        """Evict least recently used entries until ``needed_min_size`` bytes are available, if possible."""
+    def clear_cache(
+        self, needed_min_size: int, do_not_remove: set[Path] | None = None
+    ) -> None:
+        """
+        Evict least recently used entries until ``needed_min_size`` bytes are available, if possible.
+        do_not_remove excludes files from this LRU removal process
+        """
         if needed_min_size > self.max_size:
             _LOGGER.warning(
                 f"The needed minimum size {needed_min_size} is larger than the total cache size {self.max_size}. Nothing will be cleared."
@@ -135,7 +151,10 @@ class DiskBlobStore(BlobStore):
             return
 
         entries = self._entries()
+        # Everything on disk counts as used, including the protected entries.
         available = self.max_size - sum(size for _, size, _ in entries)
+        if do_not_remove is not None:
+            entries = [e for e in entries if e[-1] not in do_not_remove]
         for _, size, path in entries:
             if available >= needed_min_size:
                 break
@@ -159,35 +178,42 @@ class DiskBlobStore(BlobStore):
             return
 
         blob_path = self._path(key)
-        # Overwriting an entry frees its space, so only the growth needs room.
-        # Without this an equal-size rebuild at capacity evicts an unrelated entry.
-        try:
-            replaced_size = blob_path.stat().st_size
-        except OSError:
-            replaced_size = 0
-        needed_size = max(blob_size - replaced_size, 0)
-
-        if not self.has_available_cache_size(needed_size):
-            self.clear_cache(needed_size)
-
-        if not self.has_available_cache_size(needed_size):
-            _LOGGER.warning(
-                f"Cache entry {key} is not saved: its size {blob_size} is larger than the available cache size {self.available_size}."
-            )
-            return
-
-        # Write to a temporary file and rename it so a concurrent load never
-        # reads a partly written entry.
         tmp_path: Optional[Path] = None
         try:
             # The directory may have been removed since the store was made.
             self.directory.mkdir(parents=True, exist_ok=True)
+            # Write to a temporary file and rename it so a concurrent load never
+            # reads a partly written entry. This happens outside the lock, so
+            # saves only wait for each other during the check, eviction and rename.
             with tempfile.NamedTemporaryFile(
                 dir=self.directory, prefix=key, suffix=self._TMP_SUFFIX, delete=False
             ) as tmp:
                 tmp_path = Path(tmp.name)
                 tmp.write(blob)
-            tmp_path.replace(blob_path)
+            # Under the lock, one save at a time checks the free space, evicts and
+            # adds its entry, so processes sharing a directory cannot both pass
+            # the check and then together go over the size limit.
+            with FileLock(self.directory / self._LOCK_NAME, timeout=self._LOCK_TIMEOUT):
+                # Overwriting an entry frees its space, so only the growth needs room.
+                # Without this an equal-size rebuild at capacity evicts an unrelated entry.
+                try:
+                    replaced_size = blob_path.stat().st_size
+                except OSError:
+                    replaced_size = 0
+                needed_size = max(blob_size - replaced_size, 0)
+
+                if not self.has_available_cache_size(needed_size):
+                    # The entry being replaced is already counted in needed_size,
+                    # so evict other entries, never that one.
+                    self.clear_cache(needed_size, do_not_remove={blob_path})
+
+                if not self.has_available_cache_size(needed_size):
+                    _LOGGER.warning(
+                        f"Cache entry {key} is not saved: its size {blob_size} is larger than the available cache size {self.available_size}."
+                    )
+                    tmp_path.unlink(missing_ok=True)
+                    return
+                tmp_path.replace(blob_path)
             _LOGGER.debug(f"Saved cache entry {blob_path}")
         except BaseException as e:
             # Also on an interrupt, so no partly written temporary file is left behind.
@@ -195,7 +221,12 @@ class DiskBlobStore(BlobStore):
                 tmp_path.unlink(missing_ok=True)
             if not isinstance(e, Exception):
                 raise
-            _LOGGER.warning(f"Failed to save cache entry {blob_path}: {e}")
+            if isinstance(e, Timeout):
+                _LOGGER.warning(
+                    f"Cache entry {key} is not saved: another process held the lock on {self.directory} for over {self._LOCK_TIMEOUT} s."
+                )
+            else:
+                _LOGGER.warning(f"Failed to save cache entry {blob_path}: {e}")
 
     def load(self, key: str, /) -> Optional[bytes]:
         blob_path = self._path(key)
