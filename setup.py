@@ -583,6 +583,7 @@ dynamo_packages = [
     "torch_tensorrt.dynamo.conversion.impl.activation",
     "torch_tensorrt.dynamo.conversion.impl.condition",
     "torch_tensorrt.dynamo.conversion.impl.elementwise",
+    "torch_tensorrt.dynamo.conversion.impl.loop",
     "torch_tensorrt.dynamo.conversion.impl.normalization",
     "torch_tensorrt.dynamo.conversion.impl.slice",
     "torch_tensorrt.dynamo.conversion.impl.unary",
@@ -617,6 +618,7 @@ dynamo_package_dir = {
     "torch_tensorrt.dynamo.conversion.impl.activation": "py/torch_tensorrt/dynamo/conversion/impl/activation",
     "torch_tensorrt.dynamo.conversion.impl.condition": "py/torch_tensorrt/dynamo/conversion/impl/condition",
     "torch_tensorrt.dynamo.conversion.impl.elementwise": "py/torch_tensorrt/dynamo/conversion/impl/elementwise",
+    "torch_tensorrt.dynamo.conversion.impl.loop": "py/torch_tensorrt/dynamo/conversion/impl/loop",
     "torch_tensorrt.dynamo.conversion.impl.normalization": "py/torch_tensorrt/dynamo/conversion/impl/normalization",
     "torch_tensorrt.dynamo.conversion.impl.slice": "py/torch_tensorrt/dynamo/conversion/impl/slice",
     "torch_tensorrt.dynamo.conversion.impl.unary": "py/torch_tensorrt/dynamo/conversion/impl/unary",
@@ -709,7 +711,7 @@ def get_sbsa_requirements(base_requirements):
         return requirements
     else:
         requirements = requirements + [
-            "torch>=2.16.0.dev,<2.17.0",
+            "torch>=2.17.0.dev,<2.18.0",
         ]
         if USE_TRT_RTX:
             # TensorRT-RTX ships an aarch64 (SBSA) wheel; mirror get_x86_64_requirements.
@@ -721,7 +723,7 @@ def get_sbsa_requirements(base_requirements):
         return (
             requirements
             + [
-                "torch>=2.16.0.dev,<2.17.0",
+                "torch>=2.17.0.dev,<2.18.0",
             ]
             + get_tensorrt_requirements()
         )
@@ -734,7 +736,7 @@ def get_x86_64_requirements(base_requirements):
         return requirements
     else:
         requirements = requirements + [
-            "torch>=2.16.0.dev,<2.17.0",
+            "torch>=2.17.0.dev,<2.18.0",
         ]
         if USE_TRT_RTX:
             return requirements + [
