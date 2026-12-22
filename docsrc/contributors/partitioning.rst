@@ -309,6 +309,10 @@ What is recomputed:
   is copied into each engine that recomputes from it, whatever its size: a buffer (rotary's
   ``inv_freq``), a tensor constant, or a value constant folding built without reading a
   parameter (the causal part of a mask, marked ``folded_without_parameters``).
+* A chain made only of views (a squeeze of a slice of a graph input) is not copied. It removes
+  no engine input, since the value it reshapes has to reach the engine anyway, and it would turn
+  what the first engine returns into raw slices that TensorRT runs as separate layers, one per
+  engine that reads one. A chain of views over a constant or a computed value is still copied.
 
 The design follows the rematerialization that AOTAutograd's min-cut partitioner does between the
 forward and backward graphs, recomputing values from a few saved ones instead of saving all of
