@@ -595,6 +595,15 @@ def get_graph_converter_support_overview(
     return number_of_supported_nodes, total_functional_nodes, op_support
 
 
+def _is_view(node: torch.fx.Node) -> bool:
+    """Whether the node's result shares its input's storage: a squeeze, a permute, a slice."""
+    target = node.target
+    return isinstance(target, torch._ops.OpOverload) and any(
+        result.alias_info is not None and not result.alias_info.is_write
+        for result in target._schema.returns
+    )
+
+
 def recompute_input_only_nodes(
     module: torch.fx.GraphModule, subgraphs: List[Subgraph]
 ) -> List[Subgraph]:
@@ -708,14 +717,33 @@ def recompute_input_only_nodes(
             subgraph is copied into each submodule that reads it by the split itself."""
             return where.get(node, j) != j and not reads_graph_input(node)
 
-        def copy_chain(node: torch.fx.Node, before: torch.fx.Node) -> torch.fx.Node:
-            """Copy the chain that computes `node` into subgraph j, ahead of `before`."""
+        def chain_of(node: torch.fx.Node) -> Set[torch.fx.Node]:
+            """The nodes that compute `node` and aren't in subgraph j yet."""
             chain, stack = set(), [node]
             while stack:  # not recursive, for the same reason as `input_only`
                 n = stack.pop()
                 if n not in chain and n not in copies and needs_copy(n):
                     chain.add(n)
                     stack.extend(n._input_nodes)
+            return chain
+
+        def only_reshapes_a_passed_value(chain: Set[torch.fx.Node]) -> bool:
+            """Whether copying the chain would only reshape values that reach subgraph j as inputs anyway.
+            A chain of views (a squeeze of a slice of a graph input) removes no engine input, and it
+            turns the value passed on into a raw slice that TensorRT runs as a layer of its own in the
+            first engine, once per engine that reads one."""
+            return bool(chain) and all(
+                _is_view(n)
+                and all(
+                    i in chain or (i.op != "get_attr" and i not in copies)
+                    for i in n._input_nodes
+                )
+                for n in chain
+            )
+
+        def copy_chain(node: torch.fx.Node, before: torch.fx.Node) -> torch.fx.Node:
+            """Copy the chain that computes `node` into subgraph j, ahead of `before`."""
+            chain = chain_of(node)
             chain_in_order = sorted(chain, key=order.__getitem__)
             for n in chain_in_order:
                 with graph.inserting_before(before):
@@ -729,7 +757,11 @@ def recompute_input_only_nodes(
 
         for user in sorted(subgraph.nodes, key=order.__getitem__):
             for node in list(user._input_nodes):
-                if input_only[node] and needs_copy(node):
+                if (
+                    input_only[node]
+                    and needs_copy(node)
+                    and not only_reshapes_a_passed_value(chain_of(node))
+                ):
                     user.replace_input_with(node, copy_chain(node, user))
                     values.append(node)
     for subgraph in subgraphs:  # the originals and copies nothing reads any more

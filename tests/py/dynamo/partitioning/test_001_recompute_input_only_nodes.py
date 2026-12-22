@@ -153,15 +153,16 @@ def test_engines_after_a_pytorch_op_recompute_the_mask(partition, causal):
     assert received == []
 
 
-def _recompute(module, inputs, cuts, fold=False, in_pytorch=()):
+def _recompute(module, inputs, cuts, fold=False, in_pytorch=(), export=False):
     """Trace `module`, give its nodes fake values, and recompute across subgraphs that start at the call
     nodes with the indices in `cuts`; those at the positions in `in_pytorch` run in PyTorch. With `fold`,
     the module is exported and constant-folded first, as compilation does, so that its constructors
-    become constants."""
-    if fold:
-        gm = constant_fold(
-            torch.export.export(module, inputs).module(), CompilationSettings()
-        )
+    become constants; with `export`, it is only exported, so its nodes are ATen operators.
+    """
+    if fold or export:
+        gm = torch.export.export(module, inputs).module()
+        if fold:
+            gm = constant_fold(gm, CompilationSettings())
     else:
         gm = torch.fx.symbolic_trace(module)
     FakeTensorProp(gm, FakeTensorMode(allow_non_fake_inputs=True)).propagate(*inputs)
@@ -307,6 +308,55 @@ def test_a_value_is_recomputed_whatever_its_size(length):
     _, nodes, subgraphs = _recompute(_TwoReadersOfTheMask(), (x, pad), cuts=[-1])
     mask = next(n for n in nodes if n.target is torch.where)
     assert mask not in _inputs_of(subgraphs[1])
+
+
+class _SqueezedSliceOfInput(torch.nn.Module):
+    """A layer's slice of a stacked cache input, squeezed: the slice reads the input and the squeeze
+    doesn't."""
+
+    def forward(self, x, cache):
+        past = cache[:1].squeeze(0)
+        return torch.relu(x + past) * past  # the multiply is in subgraph 1
+
+
+def test_a_chain_of_views_of_a_passed_value_is_passed():
+    """A squeeze of a slice of a graph input removes no engine input when copied: the slice still has to
+    reach the engine. It would only leave the first engine returning the raw slice, which TensorRT
+    runs as a layer of its own."""
+    module = _SqueezedSliceOfInput()
+    x, cache = torch.randn(256, 256), torch.randn(4, 256, 256)
+    gm, nodes, subgraphs = _recompute(module, (x, cache), cuts=[-1], export=True)
+    squeeze = next(n for n in nodes if n.target is torch.ops.aten.squeeze.dim)
+    assert squeeze in _inputs_of(subgraphs[1])
+    assert all(n.target is not torch.ops.aten.squeeze.dim for n in subgraphs[1].nodes)
+    torch.testing.assert_close(gm(x, cache), module(x, cache))
+
+
+class _ViewsOfInputOnlyValues(torch.nn.Module):
+    """A squeeze of a value computed from the padding input, or of an unfolded constant."""
+
+    def __init__(self, of_constant):
+        super().__init__()
+        self.of_constant = of_constant
+        self.register_buffer("constant", torch.randn(1, 256, 256))
+
+    def forward(self, x, pad):
+        value = self.constant if self.of_constant else _mask(pad)
+        past = value.squeeze(0)
+        return torch.relu(x + past) * past  # the multiply is in subgraph 1
+
+
+@pytest.mark.parametrize("of_constant", [False, True], ids=["computed", "constant"])
+def test_a_chain_of_views_is_recomputed_when_it_reads_more_than_a_passed_value(
+    of_constant,
+):
+    """Views are copied along with what they read when that is computed or constant, as the mask is."""
+    module = _ViewsOfInputOnlyValues(of_constant)
+    x, pad = torch.randn(256, 256), torch.rand(1, 256) > 0.2
+    gm, nodes, subgraphs = _recompute(module, (x, pad), cuts=[-1], export=True)
+    squeeze = next(n for n in nodes if n.target is torch.ops.aten.squeeze.dim)
+    assert squeeze not in _inputs_of(subgraphs[1])
+    torch.testing.assert_close(gm(x, pad), module(x, pad))
 
 
 class _MaskPlusFolded(torch.nn.Module):
