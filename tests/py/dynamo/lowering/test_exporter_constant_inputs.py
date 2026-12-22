@@ -5,6 +5,7 @@ import io
 
 import pytest
 import torch
+from torch.utils._sympy.value_ranges import ValueRanges
 from torch_tensorrt.dynamo._exporter import create_trt_exp_program, export
 
 
@@ -38,6 +39,64 @@ def test_rebuilt_program_preserves_generated_input_guards():
             original.module()(inputs, scale)
         with pytest.raises((RuntimeError, ValueError, AssertionError)):
             loaded(inputs, scale)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "source, expected_max",
+    [("graph", 6), ("contract", 9), ("explicit", 7), ("empty", None)],
+)
+def test_export_range_constraint_priority(source, expected_max):
+    class Model(torch.nn.Module):
+        def forward(self, x):
+            return x + 1
+
+    original = torch.export.export(
+        Model(),
+        (torch.randn(3, 4),),
+        dynamic_shapes={"x": {0: torch.export.Dim("batch", min=1, max=9)}},
+    )
+    (batch,) = original.range_constraints
+    gm = original.module()
+    gm.range_constraints = {batch: ValueRanges(1, 6)}
+    explicit = None
+    if source == "explicit":
+        explicit = {batch: ValueRanges(1, 7)}
+    elif source == "empty":
+        explicit = {}
+
+    rebuilt = create_trt_exp_program(
+        gm,
+        input_contract=None if source == "graph" else original,
+        input_range_constraints=explicit,
+    )
+    expected = {} if expected_max is None else {batch: ValueRanges(1, expected_max)}
+    assert rebuilt.range_constraints == expected
+
+
+@pytest.mark.unit
+def test_erase_export_guards_removes_all_calls_and_shared_targets():
+    from torch.export import _unlift
+    from torch_tensorrt.dynamo.lowering._buffer_lifting import erase_export_guards
+
+    if not hasattr(_unlift, "GuardsFn"):
+        pytest.skip("This PyTorch version does not define GuardsFn")
+
+    graph = torch.fx.Graph()
+    x = graph.placeholder("x")
+    graph.call_module("first_guard", (x,))
+    graph.call_module("second_guard", (x,))
+    graph.call_module("first_guard", (x,))
+    graph.output(x)
+    gm = torch.fx.GraphModule(
+        {"first_guard": _unlift.GuardsFn(), "second_guard": _unlift.GuardsFn()}, graph
+    )
+
+    erase_export_guards(gm)
+    assert not any(node.op == "call_module" for node in gm.graph.nodes)
+    assert not dict(gm.named_children())
+    value = torch.ones(2)
+    torch.testing.assert_close(gm(value), value)
 
 
 @pytest.mark.unit

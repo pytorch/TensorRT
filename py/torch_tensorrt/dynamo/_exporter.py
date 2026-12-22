@@ -17,7 +17,6 @@ from torch._export.utils import _detect_fake_mode_from_gm
 from torch._guards import detect_fake_mode
 from torch._library.fake_class_registry import FakeScriptObject
 from torch.export import ExportedProgram, ExportGraphSignature
-from torch.export import _unlift as export_unlift
 from torch.export._trace import _combine_args
 from torch.export.exported_program import (
     CustomObjArgument,
@@ -489,30 +488,6 @@ def _order_placeholders_first(gm: torch.fx.GraphModule) -> None:
     gm.graph.lint()
 
 
-def _remove_unlifted_guards(gm: torch.fx.GraphModule) -> None:
-    """Remove PyTorch execution guards before rebuilding the exported program."""
-    guard_type = getattr(export_unlift, "GuardsFn", None)
-    if not isinstance(guard_type, type):
-        return
-
-    targets: Set[str] = set()
-    for node in list(gm.graph.nodes):
-        if node.op != "call_module" or not isinstance(node.target, str):
-            continue
-        if type(gm.get_submodule(node.target)) is guard_type:
-            if node.users:
-                raise ValueError(
-                    "An export-generated guard has an unexpected data user"
-                )
-            targets.add(node.target)
-            gm.graph.erase_node(node)
-
-    for target in targets:
-        gm.delete_submodule(target)
-    if targets:
-        gm.recompile()
-
-
 def create_trt_exp_program(
     gm: torch.fx.GraphModule,
     *,
@@ -526,8 +501,10 @@ def create_trt_exp_program(
     and constructs an Exported Program object with the new IO node names and state_dict
     """
 
+    from torch_tensorrt.dynamo.lowering._buffer_lifting import erase_export_guards
+
     # The rebuilt program recreates input checks from its signature and ranges.
-    _remove_unlifted_guards(gm)
+    gm = erase_export_guards(gm)
     input_nodes = [node for node in gm.graph.nodes if node.op == "placeholder"]
     output_nodes = [node for node in gm.graph.nodes if node.op == "output"]
     assert output_nodes

@@ -62,6 +62,7 @@ import logging
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 import torch
+from torch.export import _unlift
 from torch_tensorrt.dynamo._settings import CompilationSettings
 
 logger = logging.getLogger(__name__)
@@ -401,25 +402,34 @@ def assert_no_kv_alias_markers_survived(
 
 
 def erase_export_guards(gm: torch.fx.GraphModule) -> torch.fx.GraphModule:
-    """Remove ``torch.export`` ``_guards_fn`` call_module nodes.
+    """Remove all calls to ``torch.export`` guard modules by exact type.
 
     The partitioner does not delete these nodes: AccNodesFinder marks them
     unsupported, ``split()`` parks them on ``_run_on_gpu_*``, and
     ``compile_module`` skips convert for non-``_run_on_acc`` children. Direct
     ``convert_module(gm)`` would otherwise try to compile ``GuardsFn``.
     """
-    for node in list(gm.graph.nodes):
-        if (
-            node.op == "call_module"
-            and isinstance(node.target, str)
-            and node.target == "_guards_fn"
-        ):
-            name = node.target
-            gm.graph.erase_node(node)
-            if name in dict(gm.named_children()):
-                gm.delete_submodule(name)
-            break
+    # A user module can share the name or subclass GuardsFn. Only PyTorch's
+    # own guard instances may be discarded.
+    guard_type = getattr(_unlift, "GuardsFn", None)
+    guards = [
+        node
+        for node in gm.graph.nodes
+        if node.op == "call_module"
+        and isinstance(node.target, str)
+        and type(gm.get_submodule(node.target)) is guard_type
+    ]
+    if any(node.users for node in guards):
+        raise ValueError("An export-generated guard has an unexpected data user")
+
+    # Multiple calls may refer to the same submodule.
+    for node in guards:
+        gm.graph.erase_node(node)
+    for target in {node.target for node in guards}:
+        gm.delete_submodule(target)
     gm.graph.lint()
+    if guards:
+        gm.recompile()
     return gm
 
 
