@@ -11,7 +11,9 @@ Two layers:
 * ``ArtifactCache`` is a typed cache on top of a store. Each subclass owns the
   encoding of one kind of artifact (such as TensorRT engines or kernels)
   and prefixes its keys with a namespace and format version, so several caches
-  can share one store and a format change simply misses.
+  can share one store, and with it one size budget, and a format change simply
+  misses. A ``DiskBlobStore`` counts and evicts every entry in its directory,
+  so a cache that needs its own budget needs its own directory.
 
 This module imports only the standard library and ``filelock``, so any part of
 the package can use it.
@@ -24,7 +26,17 @@ import tempfile
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import ClassVar, Dict, Generic, List, Optional, Tuple, TypeVar, Union
+from typing import (
+    AbstractSet,
+    ClassVar,
+    Dict,
+    Generic,
+    List,
+    Optional,
+    Tuple,
+    TypeVar,
+    Union,
+)
 
 from filelock import FileLock, Timeout
 
@@ -150,13 +162,17 @@ class DiskBlobStore(BlobStore):
         """Whether ``needed_size`` more bytes fit without evicting anything."""
         return needed_size <= self.available_size
 
-    def clear_cache(
-        self, needed_min_size: int, do_not_remove: set[Path] | None = None
-    ) -> None:
+    def clear_cache(self, needed_min_size: int) -> None:
+        """Evict least recently used entries until ``needed_min_size`` bytes are available, if possible.
+
+        ``save`` calls this when the store is full, so a subclass can override it
+        to change what is evicted.
         """
-        Evict least recently used entries until ``needed_min_size`` bytes are available, if possible.
-        do_not_remove excludes files from this LRU removal process
-        """
+        self._evict(needed_min_size, keep=frozenset())
+
+    def _evict(self, needed_min_size: int, keep: AbstractSet[Path]) -> None:
+        """Evict least recently used entries other than ``keep`` until
+        ``needed_min_size`` bytes are available, if possible."""
         if needed_min_size > self.max_size:
             _LOGGER.warning(
                 f"The needed minimum size {needed_min_size} is larger than the total cache size {self.max_size}. Nothing will be cleared."
@@ -166,8 +182,7 @@ class DiskBlobStore(BlobStore):
         entries = self._entries()
         # Everything on disk counts as used, including the protected entries.
         available = self.max_size - sum(size for _, size, _ in entries)
-        if do_not_remove is not None:
-            entries = [e for e in entries if e[-1] not in do_not_remove]
+        entries = [e for e in entries if e[-1] not in keep]
         for _, size, path in entries:
             if available >= needed_min_size:
                 break
@@ -216,9 +231,17 @@ class DiskBlobStore(BlobStore):
                 needed_size = max(blob_size - replaced_size, 0)
 
                 if not self.has_available_cache_size(needed_size):
-                    # The entry being replaced is already counted in needed_size,
-                    # so evict other entries, never that one.
-                    self.clear_cache(needed_size, do_not_remove={blob_path})
+                    if (
+                        getattr(self.clear_cache, "__func__", None)
+                        is DiskBlobStore.clear_cache
+                    ):
+                        # The entry being replaced is already counted in
+                        # needed_size, so evict other entries, never that one.
+                        self._evict(needed_size, keep={blob_path})
+                    else:
+                        # An override of clear_cache, also one set on the
+                        # instance, still decides what a save evicts.
+                        self.clear_cache(needed_size)
 
                 if not self.has_available_cache_size(needed_size):
                     _LOGGER.warning(

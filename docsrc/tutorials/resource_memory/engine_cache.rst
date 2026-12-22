@@ -125,9 +125,14 @@ available. Each cache hit sets the entry's modification time to the current time
 eviction follows use rather than creation and does not depend on the filesystem
 recording access times (``relatime`` and ``noatime`` mounts do not). Used space is
 measured from the directory on every save, so several processes can share one cache
-directory. Only ``*.blob`` entries are counted or evicted; other files in the
-directory are left alone. An engine larger than
-the total cache size is silently not cached (a warning is logged).
+directory. Only ``*.blob`` entries directly in the directory are counted or evicted;
+other files and subdirectories are left alone. The CuTe DSL PTX cache
+(``TORCH_TENSORRT_CUTEDSL_CACHE_DIR``) keeps its entries in a ``cutedsl-ptx/``
+subdirectory with its own limit, so it can point at the engine cache directory. An
+engine larger than the total cache size is not cached, and a warning is logged.
+
+To change what is evicted, subclass ``DiskBlobStore`` and override
+``clear_cache(needed_min_size)``, which a save calls when the cache is full.
 
 Cache entries are read back with ``pickle``, so anyone who can write to the cache directory can run
 code in every process that uses it. Use a directory that only you, or users you trust, can write to.
@@ -233,7 +238,7 @@ The two methods you must implement:
     Returning ``None`` causes a normal engine build and subsequent ``save`` call.
 
 The store only sees bytes. Keys start with the kind of artifact and its format
-version (``engine-v1-...``), so different kinds of artifact can share one store,
+version (``engine-v1-...``), so different kinds of artifact can share one store and its size limit,
 and entries in an older format are simply never read again. The
 engine key, format and checks live in ``torch_tensorrt.dynamo._engine_cache.EngineCache``,
 which wraps the store you pass.

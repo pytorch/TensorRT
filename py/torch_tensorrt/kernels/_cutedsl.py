@@ -39,7 +39,9 @@ _TESTED_SERIES = "4.8"
 # Opt-in on-disk PTX cache. The key covers the kernel's defining module, so edits
 # to helpers imported from other modules require clearing the directory.
 CACHE_DIR_ENV = "TORCH_TENSORRT_CUTEDSL_CACHE_DIR"
-# Size limit of that directory; the least recently used PTX is evicted first.
+# Size limit of the PTX in that directory; the least recently used PTX is evicted
+# first. PTX is kept in its own subdirectory, so the directory can be shared with
+# the engine cache without either cache counting or evicting the other's entries.
 CACHE_SIZE = 1 << 30
 
 # Highest PTX ISA each CUDA driver release loads, from the PTX ISA release notes.
@@ -382,7 +384,7 @@ def _ptx_cache() -> Optional[_PtxCache]:
     directory = os.environ.get(CACHE_DIR_ENV)
     if not directory:
         return None
-    return _PtxCache(DiskBlobStore(directory, CACHE_SIZE))
+    return _PtxCache(DiskBlobStore(Path(directory) / _PtxCache.namespace, CACHE_SIZE))
 
 
 def _cache_key(

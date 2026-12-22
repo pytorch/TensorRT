@@ -111,13 +111,15 @@ Caching has two layers, in ``torch_tensorrt/_cache.py``:
   ``load(key)``). Users implement it for remote storage.
 
   * ``DiskBlobStore`` — ``<directory>/<key>.blob`` files with LRU eviction. This is
-    the default.
+    the default. Its size limit covers every ``*.blob`` directly in its directory,
+    whichever cache wrote it, and nothing in subdirectories.
   * ``MemoryBlobStore`` — a ``dict``; useful for testing.
 
 * ``ArtifactCache[T]`` — a typed cache of one kind of artifact on top of a store. A
   subclass sets ``namespace`` and ``version`` and implements ``encode`` and
   ``decode``. Keys are stored as ``<namespace>-v<version>-<key>``, so several caches
-  share one store, and raising ``version`` makes old entries miss and age out.
+  share one store, and its size budget, and raising ``version`` makes old entries
+  miss and age out. A cache that needs its own budget uses its own directory.
   Failures to decode or save are logged and treated as misses.
 
   * ``EngineCache`` (``dynamo/_engine_cache.py``) — weight-stripped engines and
@@ -125,7 +127,9 @@ Caching has two layers, in ``torch_tensorrt/_cache.py``:
     settings, TensorRT product and version, Torch-TensorRT version, and GPU name and
     compute capability.
   * ``_PtxCache`` (``kernels/_cutedsl.py``) — CuTe DSL PTX, when
-    ``TORCH_TENSORRT_CUTEDSL_CACHE_DIR`` is set.
+    ``TORCH_TENSORRT_CUTEDSL_CACHE_DIR`` is set. It keeps its entries in a
+    ``cutedsl-ptx/`` subdirectory with its own 1 GiB limit, so that directory can
+    also be the engine cache directory without either cache evicting the other.
 
 ``BaseEngineCache`` and ``DiskEngineCache`` remain as compatibility names: the first
 is a ``BlobStore`` with the old ``get_hash``/``pack``/``insert``/``check`` helpers,
@@ -138,6 +142,12 @@ The ``DiskEngineCache`` uses a **Least Recently Used (LRU)** eviction strategy w
 a configurable maximum cache directory size. When the limit is reached the least
 recently used entry is removed first. ``load`` sets the entry's mtime on every hit, and
 eviction orders entries by mtime, so recency does not depend on filesystem atime.
+
+``save`` evicts through the private ``_evict(needed_min_size, keep)``, which never
+removes the entry being overwritten, as its size is already credited to the save.
+``clear_cache(needed_min_size)`` stays the public hook: if a subclass or an instance
+overrides it, ``save`` calls the override instead, so custom eviction written against
+the old ``DiskEngineCache`` still runs.
 
 Weight Refit on Cache Hit
 ^^^^^^^^^^^^^^^^^^^^^^^^^^

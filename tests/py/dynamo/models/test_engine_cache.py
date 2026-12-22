@@ -1471,6 +1471,41 @@ class TestDiskBlobStore(TestCase):
         cache.save("a", b"x" * 90)
         self.assertEqual(self._names(), ["a.blob", "writingXYZ.tmp"])
 
+    def test_clear_cache_evicts_least_recently_used(self):
+        cache = DiskBlobStore(self.dir, 100)
+        cache.save("a", b"x" * 40)
+        cache.save("b", b"x" * 40)
+        self._set_mtime("a", 200)
+        self._set_mtime("b", 100)
+        cache.clear_cache(50)
+        self.assertEqual(self._names(), ["b.blob"])
+
+    def test_an_override_of_clear_cache_decides_what_a_save_evicts(self):
+        # The signature that DiskEngineCache documented before 2.16.
+        class KeepEverything(DiskBlobStore):
+            def __init__(self, *args):
+                super().__init__(*args)
+                self.calls = []
+
+            def clear_cache(self, needed_min_size):
+                self.calls.append(needed_min_size)
+
+        cache = KeepEverything(self.dir, 100)
+        cache.save("a", b"x" * 60)
+        cache.save("b", b"x" * 60)
+        self.assertEqual(cache.calls, [60])
+        # Nothing was evicted, so "b" did not fit.
+        self.assertEqual(self._names(), ["a.blob"])
+
+    def test_a_store_ignores_entries_in_subdirectories(self):
+        # A cache with its own budget keeps its entries in a subdirectory.
+        cache = DiskBlobStore(self.dir, 100)
+        nested = DiskBlobStore(self.dir / "nested", 100)
+        nested.save("n", b"x" * 90)
+        cache.save("a", b"x" * 90)
+        self.assertEqual(self._names(), ["a.blob", "nested"])
+        self.assertEqual(nested.load("n"), b"x" * 90)
+
 
 class TestTorchTrtHome(TestCase):
     """Where the default caches live, following TORCH_HOME and HF_HOME."""

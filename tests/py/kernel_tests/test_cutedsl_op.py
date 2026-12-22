@@ -230,9 +230,12 @@ def test_ptx_cache_is_opt_in_and_keyed_by_kernel_source(tmp_path, monkeypatch):
     assert cache.load(key) is None
     assert cache.save(key, PTX)
     assert cache.load(key) == PTX
-    # Not the lock file that every save makes.
-    assert [path for path in tmp_path.iterdir() if path.name != ".lock"] == [
-        tmp_path / f"{cache.store_key(key)}.blob"
+    # PTX has its own subdirectory, so it neither counts against nor evicts
+    # engine cache entries in the same directory. Not the lock file that every
+    # save makes.
+    ptx_dir = tmp_path / _cutedsl._PtxCache.namespace
+    assert [path for path in ptx_dir.iterdir() if path.name != ".lock"] == [
+        ptx_dir / f"{cache.store_key(key)}.blob"
     ]
 
 
