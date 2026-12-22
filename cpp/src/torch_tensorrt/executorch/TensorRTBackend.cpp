@@ -3062,13 +3062,26 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
   }
 #ifdef TRT_MAJOR_RTX
   else {
-    // Dynamic shape binding can replace RTX's specialized runner. Install the
-    // load-time allocation on that runner, after shapes and I/O are bound, just
-    // as the pooled path does. A zero-byte requirement still needs an explicit
-    // install: skipping the call leaves a dynamic user-managed runner without
-    // its memory initialized, even when its pointwise network needs no scratch.
-    // This also covers a scratch-free engine that bypasses the shared pool.
-    ctx->setDeviceMemoryV2(engine->private_scratch, engine->engine->getDeviceMemorySizeV2());
+    // Updating the shapes can replace RTX's specialized runner. Recompute its
+    // activation layout before installing memory, as the pooled path does;
+    // setDeviceMemoryV2 alone does not initialize the new runner, even when it
+    // needs zero bytes. Capture can only reach shapes already run uncaptured,
+    // so keep their initialized layout while recording the caller's graph.
+    const int64_t capacity = engine->engine->getDeviceMemorySizeV2();
+    if (!capturing) {
+      const size_t need = pooled_scratch_bytes_for_shapes(*ctx, engine->device_id);
+      if (capacity < 0 || need > static_cast<size_t>(capacity)) {
+        ET_LOG(
+            Error,
+            "TensorRTBackend::execute: the bound shapes need %zu bytes of activation scratch, exceeding the %lld-byte private allocation",
+            need,
+            static_cast<long long>(capacity));
+        return Error::InvalidState;
+      }
+    }
+    if (!install_pooled_scratch(*ctx, engine->private_scratch, capacity, engine->device_id)) {
+      return Error::InvalidState;
+    }
   }
 #endif
 
