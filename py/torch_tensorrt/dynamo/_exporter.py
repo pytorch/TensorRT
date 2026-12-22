@@ -6,6 +6,7 @@ import base64
 import copy
 import logging
 import operator
+from collections.abc import Mapping
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
 import sympy
@@ -164,11 +165,13 @@ def transform(
 
     Returns an inlined torch.fx.GraphModule
     """
-    # Make a copy the graph since this function transforms the input graph and changes it's attributes.
-    # This transformed graph is meant to be consumed by `create_trt_exp_program`
+    # GraphModule.__deepcopy__ drops the unlifted program's input range constraints.
+    range_constraints = getattr(gm, "range_constraints", None)
     gm = copy.deepcopy(
         gm, memo=deepcopy_memo_sharing_tensors(gm) if share_tensors else None
     )
+    if isinstance(range_constraints, Mapping):
+        gm.range_constraints = dict(range_constraints)
 
     # Inline TensorRT submodules
     inline_trt_modules(gm, cross_compile_module, expose_aliased_mutations)
@@ -498,6 +501,10 @@ def create_trt_exp_program(
     and constructs an Exported Program object with the new IO node names and state_dict
     """
 
+    from torch_tensorrt.dynamo.lowering._buffer_lifting import erase_export_guards
+
+    # The rebuilt program recreates input checks from its signature and ranges.
+    gm = erase_export_guards(gm)
     input_nodes = [node for node in gm.graph.nodes if node.op == "placeholder"]
     output_nodes = [node for node in gm.graph.nodes if node.op == "output"]
     assert output_nodes
@@ -666,7 +673,10 @@ def create_trt_exp_program(
     # Falls back to the other nodes, so a program whose inputs are all ints keeps
     # their ranges.
     fake_mode = _detect_fake_mode_from_gm(gm)
-    range_constraints: Dict[Any, Any] = {}
+    incoming_constraints = getattr(gm, "range_constraints", None)
+    range_constraints: Dict[Any, Any] = (
+        dict(incoming_constraints) if isinstance(incoming_constraints, Mapping) else {}
+    )
     if input_range_constraints is not None:
         range_constraints = dict(input_range_constraints)
     elif input_contract is not None:
