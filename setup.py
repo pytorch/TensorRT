@@ -12,6 +12,7 @@ import subprocess
 import sys
 from distutils.cmd import Command
 from pathlib import Path
+from runpy import run_path
 from shutil import copyfile, rmtree, which
 
 import torch
@@ -243,6 +244,10 @@ if not USE_TRT_RTX and (
                 else EXECUTORCH_REQUIREMENT.partition(";")[2].strip()
             )
         )
+if RELEASE and gpu_arch_version not in (
+    run_path("packaging/executorch_runtime_version.py")["EXECUTORCH_CUDA_VERSIONS"]
+):  # pip would take an ExecuTorch that is not for this CUDA version
+    EXTRAS_REQUIRE.clear()
 
 if "--ci" in sys.argv:
     sys.argv.remove("--ci")

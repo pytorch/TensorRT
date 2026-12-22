@@ -195,7 +195,8 @@ What you need:
 
 First render `MODULE.bazel` for your machine. The checked-in copy names one CUDA path, and on a
 machine with another CUDA the fetch fails, saying that path does not exist. The command below
-overwrites the checked-in file, so do not commit the result. Substitute your own CUDA version:
+overwrites the checked-in file, so do not commit the result. Set `CUDA_HOME` and `CU_VERSION` for
+your CUDA version, 13.2 or 13.4:
 
 ```bash
 export CUDA_HOME=/usr/local/cuda-13.2
@@ -251,8 +252,8 @@ python -m pip wheel --no-build-isolation --no-deps \
   build. The Windows release workflow still builds and uploads the companion as a GitHub artifact,
   using ExecuTorch from the PyTorch CUDA indexes. Install that companion with the CUDA indexes
   shown below.
-- The RTX main wheel's `executorch` and `all` extras install ExecuTorch without the
-  companion for now. Automatic RTX companion dependencies must stay disabled until
+- The `executorch` and `all` extras of the CUDA 13.2 and 13.4 RTX main wheels install ExecuTorch
+  without the companion for now. Automatic RTX companion dependencies must stay disabled until
   the release team owns `torch-tensorrt-executorch-rtx-runtime` on PyPI and has
   uploaded its first trusted wheel. Build and install the RTX companion from source
   using the instructions below in the meantime.

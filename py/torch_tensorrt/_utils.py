@@ -25,8 +25,9 @@ _TENSORRT_LLM_VERSION_ = "1.2.0"
 # "libnvinfer.so.<N>: cannot open shared object file" error at dlopen time.
 _TENSORRT_LLM_REQUIRED_TENSORRT_MAJOR_MINOR_ = "10.14"
 
-# The delegate links CUDA 13 libraries, so the major is what decides support.
+# The delegate links CUDA 13 libraries. The pinned ExecuTorch has only these CUDA 13 builds.
 EXECUTORCH_CUDA_MAJOR = "13"
+EXECUTORCH_CUDA_VERSIONS = ("13.2", "13.4")
 
 
 def sanitized_torch_version() -> Any:
@@ -77,7 +78,7 @@ def _executorch_index_options(cuda: str) -> str:
     if _build_record("__executorch_runtime_version__"):
         # A PyPI wheel records pypi, or no channel on Windows or before that record existed. PyPI has
         # one delegate per platform at most, while the stable index keeps the release's delegate, and
-        # the ExecuTorch release it pins, for every CUDA version.
+        # the ExecuTorch release it pins, for every CUDA version ExecuTorch has a build for.
         delegate = _build_record("__executorch_runtime_channel__")
         if delegate in ("", "pypi"):
             delegate = ""
@@ -108,6 +109,18 @@ def _executorch_companion_distribution() -> str:
     )
 
 
+def _cuda_without_executorch() -> str:
+    """Return this wheel's or PyTorch's CUDA 13 version if it has no ExecuTorch build."""
+    for v in (_build_record("__cuda_version__"), torch.version.cuda or ""):
+        if (
+            v[:3] == f"{EXECUTORCH_CUDA_MAJOR}."
+            and v[3:].isdigit()
+            and v not in EXECUTORCH_CUDA_VERSIONS
+        ):
+            return v
+    return ""
+
+
 def executorch_install_command() -> str:
     """Return an install command, or guidance for an unsupported CUDA build.
 
@@ -116,13 +129,13 @@ def executorch_install_command() -> str:
     Naming the recorded delegate keeps the ExecuTorch build it pins where the extra leaves the
     delegate out. --pre permits prerelease candidates.
     """
-    if _executorch_uses_rtx():
+    if _executorch_uses_rtx() or _cuda_without_executorch():
         return executorch_runtime_install_command()
     channel = executorch_install_channel()
     if channel is None or not is_platform_supported_for_executorch():
         return (
             f"This ExecuTorch integration requires Linux or Windows x86-64 with a PyTorch CUDA "
-            f"{EXECUTORCH_CUDA_MAJOR} build. Use matching PyTorch, ExecuTorch and "
+            f"{' or '.join(EXECUTORCH_CUDA_VERSIONS)} build. Use matching PyTorch, ExecuTorch and "
             "Torch-TensorRT wheels in a fresh environment."
         )
     delegate = _build_record("__executorch_runtime_version__")
@@ -148,14 +161,22 @@ def executorch_runtime_install_command() -> str:
         # PyPI, remove this fallback so the install command below names that distribution.
         return (
             "torch-tensorrt-executorch-rtx-runtime is not published for installation. "
-            "Build it from source with TORCH_TENSORRT_EXECUTORCH_USE_RTX=1; see "
-            "py/torch-tensorrt-executorch-runtime/README.md in the Torch-TensorRT repository."
+            "Build it from source with TORCH_TENSORRT_EXECUTORCH_USE_RTX=1 and the CUDA "
+            f"{' or '.join(EXECUTORCH_CUDA_VERSIONS)} wheels of PyTorch, ExecuTorch and "
+            "Torch-TensorRT-RTX; see py/torch-tensorrt-executorch-runtime/README.md in the "
+            "Torch-TensorRT repository."
+        )
+    if missing := _cuda_without_executorch():
+        return (
+            f"The pinned ExecuTorch has no CUDA {missing} build. Use the CUDA "
+            f"{' or '.join(EXECUTORCH_CUDA_VERSIONS)} wheels of PyTorch, ExecuTorch and "
+            "Torch-TensorRT in a fresh environment."
         )
     version = _build_record("__executorch_runtime_version__")
     if not version:
         return (
             "This Torch-TensorRT build has no matching delegate. The standard CUDA "
-            f"{EXECUTORCH_CUDA_MAJOR} wheels for Linux (x86-64 and aarch64) and Windows x86-64 "
+            f"{' and '.join(EXECUTORCH_CUDA_VERSIONS)} wheels for Linux (x86-64 and aarch64) and Windows x86-64 "
             "have one; other builds require a source-built delegate. For TensorRT-RTX, set "
             "TORCH_TENSORRT_EXECUTORCH_USE_RTX=1 when building the companion. To build it from "
             "source, see py/torch-tensorrt-executorch-runtime/README.md in the Torch-TensorRT "
