@@ -605,14 +605,15 @@ class TestLargeBroadcastConstantFoldExclusion(TestCase):
     @unittest.skipIf(not torch.cuda.is_available(), "CUDA required")
     def test_setting_shrinks_the_compiled_engine(self, broadcast, reader):
         model = AttentionBias(8, broadcast=broadcast, reader=reader).cuda().eval()
-        inputs = _inputs(device="cuda")
+        query, key, value = _inputs(device="cuda")
+        # Scale the dot product as in SDPA. Unscaled logits amplify TF32
+        # differences, especially when cast_scores_bias then rounds to FP16.
+        inputs = (query / query.shape[-1] ** 0.5, key, value)
         program = torch.export.export(model, inputs)
         engine_bytes = {}
-        # TensorRT-RTX ignores disable_tf32, and its TF32 matmuls differ from eager by
-        # up to about 6e-3 here.
+        # TensorRT-RTX can use TF32 despite disable_tf32=True.
         tol = 1e-2 if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx else 1e-3
         for keep in (False, True):
-            # TF32 matmuls would differ from eager by more than the tolerance.
             trt_model = torch_tensorrt.dynamo.compile(
                 program,
                 inputs,

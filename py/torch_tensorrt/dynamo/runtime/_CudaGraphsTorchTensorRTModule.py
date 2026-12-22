@@ -191,12 +191,36 @@ class CudaGraphsTorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
         return False
 
     def _reset_captured_graph(self) -> None:
-        if self.cudagraph:
-            self.cudagraph.reset()
+        cudagraph = getattr(self, "cudagraph", None)
+        if cudagraph is not None:
+            cudagraph.reset()
             self.cudagraph = None
 
     def __del__(self) -> None:
         self._reset_captured_graph()
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> CudaGraphsTorchTensorRTModule:
+        import copy
+
+        cls = self.__class__
+        result = cls.__new__(cls)
+        memo[id(self)] = result
+        torch.nn.Module.__init__(result)
+        result.compiled_module = copy.deepcopy(self.compiled_module, memo)
+        result.inputs = copy.deepcopy(self.inputs, memo)
+        result.is_weight_streaming_set = self.is_weight_streaming_set
+        result._input_buffers = []
+        result._output_buffers = []
+        result.cudagraph = None
+        result.use_output_allocator_outputs = self.use_output_allocator_outputs
+        result.shape_key = None
+        result._caller_stream = None
+        result._engine_stream = None
+        result._owned_pool_stream = None
+        result._target_device = self._target_device
+        result._default_stream = torch.cuda.default_stream(self._target_device)
+        result.warm_up()
+        return result
 
     def set_use_output_allocator(self, enable: bool) -> None:
         self.use_output_allocator_outputs = enable

@@ -709,19 +709,19 @@ def get_sbsa_requirements(base_requirements):
         return requirements
     else:
         requirements = requirements + [
-            "torch>=2.16.0.dev,<2.17.0",
+            "torch>=2.17.0.dev,<2.18.0",
         ]
         if USE_TRT_RTX:
             # TensorRT-RTX ships an aarch64 (SBSA) wheel; mirror get_x86_64_requirements.
             return requirements + [
-                "tensorrt_rtx>=1.7.1.116,<1.8.0.0",
+                "tensorrt_rtx>=1.8.2.18,<1.9.0.0",
             ]
         # The sbsa torch_tensorrt wheel is the one thor uses, so the sbsa build takes the
         # plain tensorrt dependency; get_tensorrt_requirements carries that split.
         return (
             requirements
             + [
-                "torch>=2.16.0.dev,<2.17.0",
+                "torch>=2.17.0.dev,<2.18.0",
             ]
             + get_tensorrt_requirements()
         )
@@ -734,11 +734,11 @@ def get_x86_64_requirements(base_requirements):
         return requirements
     else:
         requirements = requirements + [
-            "torch>=2.16.0.dev,<2.17.0",
+            "torch>=2.17.0.dev,<2.18.0",
         ]
         if USE_TRT_RTX:
             return requirements + [
-                "tensorrt_rtx>=1.7.1.116,<1.8.0.0",
+                "tensorrt_rtx>=1.8.2.18,<1.9.0.0",
             ]
         else:
             cuda_version = torch.version.cuda

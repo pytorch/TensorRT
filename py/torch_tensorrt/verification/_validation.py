@@ -24,6 +24,7 @@ from ._execution import (
     _device,
     _invoke,
     _isolated_module,
+    _ModuleStateBaseline,
     _prepare,
     _preserve_rng,
     _reject_module_input_aliases,
@@ -303,37 +304,72 @@ def validate(
         for sample in samples:
             _reject_module_input_aliases(reference, sample)
             _reject_module_input_aliases(compiled, sample)
-        reference_copy = _isolated_module(reference)
-        compiled_copy = _isolated_module(compiled)
+        devices = [_device(sample, reference, compiled) for sample in samples]
         for index, sample in enumerate(samples):
-            sample_id = ids[index]
             evidence.append(
                 ValidationSample(
-                    sample_id=sample_id,
+                    sample_id=ids[index],
                     label=sample.label,
                     profile=sample.profile,
                     input_fingerprint=_fingerprint(sample),
                 )
             )
-            device = _device(sample, reference_copy, compiled_copy)
-            prepared, guard = _prepare(reference_copy, sample, (seed + index) % 2**64)
+        reference_copy = _isolated_module(reference)
+        reference_baseline = _ModuleStateBaseline(reference_copy)
+        expected_outputs: list[Any] = []
+        for index, (sample, device) in enumerate(zip(samples, devices)):
+            prepared, guard = _prepare(
+                reference_copy, sample, (seed + index) % 2**64, reference_baseline
+            )
             expected = _invoke(reference_copy, prepared)
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             guard.check()
-            prepared, guard = _prepare(compiled_copy, sample, (seed + index) % 2**64)
+            del prepared, guard
+            expected_outputs.append(
+                _pytree.tree_map_only(
+                    torch.Tensor,
+                    lambda t: (
+                        t.detach().resolve_conj().resolve_neg().cpu()
+                        if t.device.type == "cuda"
+                        and t.layout == torch.strided
+                        and not t.is_quantized
+                        else t
+                    ),
+                    expected,
+                )
+            )
+            del expected
+        reference_baseline.check(exact=True)
+        del reference_copy, reference_baseline
+        if any(device.type == "cuda" for device in devices):
+            torch.cuda.empty_cache()
+
+        compiled_copy = _isolated_module(compiled)
+        compiled_baseline = _ModuleStateBaseline(compiled_copy)
+        for index, (sample, device, expected) in enumerate(
+            zip(samples, devices, expected_outputs)
+        ):
+            sample_id = ids[index]
+            prepared, guard = _prepare(
+                compiled_copy, sample, (seed + index) % 2**64, compiled_baseline
+            )
             actual = _invoke(compiled_copy, prepared)
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             guard.check()
+            del prepared, guard
             comparisons = _compare_outputs(
                 expected, actual, sample_id, atol, rtol, relative_floor
             )
+            del actual
             outputs.extend(comparisons)
             if all(comparison.passed for comparison in comparisons):
                 passed_samples += 1
             if sample.profile is not None and sample.profile not in profile_points:
                 profile_points.append(sample.profile)
+        compiled_baseline.check(exact=True)
+        del compiled_copy, compiled_baseline
     passed = passed_samples == len(samples)
     failure = (
         None

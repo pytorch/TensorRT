@@ -284,6 +284,11 @@ EngineHandle::~EngineHandle() {
     }
   }
   exec_ctx.reset();
+#ifdef TRT_MAJOR_RTX
+  if (private_scratch != nullptr) {
+    cudaFree(private_scratch);
+  }
+#endif
   engine.reset();
   // The runtime is shared and outlives this handle, so there is nothing to release for it.
   if (retained_primary != nullptr) {
@@ -730,12 +735,9 @@ Error initialize_engine_io(EngineHandle& handle) {
     }
   }
 
-  // kSTATIC gives the context its own activation scratch; kUSER_MANAGED makes it
-  // allocate none and take a buffer from execute() instead. The strategy is fixed
-  // at creation, so it is captured on the handle here rather than read per call.
+  // Capture the pooling option at load, independently of the context allocation
+  // strategy: RTX capture-ready engines require kUSER_MANAGED in both modes.
   handle.shared_scratch = scratch_enabled.load(std::memory_order_relaxed);
-  const auto strategy = handle.shared_scratch ? nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED
-                                              : nvinfer1::ExecutionContextAllocationStrategy::kSTATIC;
   last_load_error = {};
 #ifdef TRT_MAJOR_RTX
   // Own capture in the delegate. RTX specialization can change kernels after a
@@ -746,9 +748,11 @@ Error initialize_engine_io(EngineHandle& handle) {
     return Error::InvalidState;
   }
   config->setDynamicShapesKernelSpecializationStrategy(nvinfer1::DynamicShapesKernelSpecializationStrategy::kEAGER);
-  config->setExecutionContextAllocationStrategy(strategy);
+  config->setExecutionContextAllocationStrategy(nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED);
   handle.exec_ctx.reset(handle.engine->createExecutionContext(config));
 #else
+  const auto strategy = handle.shared_scratch ? nvinfer1::ExecutionContextAllocationStrategy::kUSER_MANAGED
+                                              : nvinfer1::ExecutionContextAllocationStrategy::kSTATIC;
   handle.exec_ctx.reset(handle.engine->createExecutionContext(strategy));
 #endif
   if (handle.exec_ctx == nullptr) {
@@ -771,6 +775,27 @@ Error initialize_engine_io(EngineHandle& handle) {
     // thing that moves this figure.
     handle.claims_pooled_scratch = handle.engine->getDeviceMemorySizeV2() > 0;
   }
+#ifdef TRT_MAJOR_RTX
+  else {
+    // Match kSTATIC's maximum across all profiles, after the weight streaming
+    // budget is applied. Allocate once at load so later caller stream captures
+    // neither allocate nor replace memory that a recorded graph still uses.
+    const int64_t bytes = handle.engine->getDeviceMemorySizeV2();
+    if (bytes < 0) {
+      return Error::InvalidProgram;
+    }
+    if (bytes > 0) {
+      const cudaError_t error = cudaMalloc(&handle.private_scratch, static_cast<size_t>(bytes));
+      if (error != cudaSuccess) {
+        ET_LOG(
+            Error,
+            "TensorRTBackend::init: private activation scratch allocation failed: %s",
+            cudaGetErrorString(error));
+        return Error::MemoryAllocationFailed;
+      }
+    }
+  }
+#endif
 
   return Error::Ok;
 }
@@ -2378,8 +2403,6 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
   }
   StreamDrainOnEarlyReturn drain_on_early_return(stream, capturing);
 
-  bool input_staged_from_host = false;
-
   if (engine->cached_input_ptrs.empty()) {
     engine->cached_input_ptrs.resize(num_inputs, nullptr);
     engine->cached_input_sizes.resize(num_inputs, 0);
@@ -3037,6 +3060,17 @@ Error TensorRTBackend::execute(BackendExecutionContext& context, DelegateHandle*
       return Error::InvalidState;
     }
   }
+#ifdef TRT_MAJOR_RTX
+  else {
+    // Dynamic shape binding can replace RTX's specialized runner. Install the
+    // load-time allocation on that runner, after shapes and I/O are bound, just
+    // as the pooled path does. A zero-byte requirement still needs an explicit
+    // install: skipping the call leaves a dynamic user-managed runner without
+    // its memory initialized, even when its pointwise network needs no scratch.
+    // This also covers a scratch-free engine that bypasses the shared pool.
+    ctx->setDeviceMemoryV2(engine->private_scratch, engine->engine->getDeviceMemorySizeV2());
+  }
+#endif
 
   // ------------------------------------------------------------------
   // 6. Enqueue inference on the current CUDA stream

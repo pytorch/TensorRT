@@ -43,7 +43,7 @@
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=dfe6caa3a7d634c4db9b" />
   <script src="../_static/vendor/fontawesome/6.5.2/js/all.min.js?digest=dfe6caa3a7d634c4db9b"></script>
 
-    <script src="../_static/documentation_options.js?v=270699c9"></script>
+    <script src="../_static/documentation_options.js?v=33948698"></script>
     <script src="../_static/doctools.js?v=888ff710"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/collapsible-lists/js/CollapsibleLists.compressed.js?v=73120307"></script>
@@ -657,6 +657,19 @@ the warning about running unsafely in a multi-device context.</p>
 <dt class="sig sig-object py" id="torch_tensorrt.runtime.enable_cudagraphs">
 <span class="sig-prename descclassname"><span class="pre">torch_tensorrt.runtime.</span></span><span class="sig-name descname"><span class="pre">enable_cudagraphs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">compiled_module</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">GraphModule</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">Module</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">cuda_graph_strategy</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">_CudagraphsContextManager</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/runtime/_cudagraphs.html#enable_cudagraphs"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.runtime.enable_cudagraphs" title="Link to this definition">#</a></dt>
 <dd><p>Wrap <code class="docutils literal notranslate"><span class="pre">compiled_module</span></code> for outer torch.cuda.CUDAGraph capture/replay.</p>
+<p>Call the module returned by <code class="docutils literal notranslate"><span class="pre">with</span> <span class="pre">enable_cudagraphs(m)</span> <span class="pre">as</span> <span class="pre">cg:</span></code>. When the
+graph has no PyTorch-executed partitions, each TensorRT engine captures its
+own graph and <code class="docutils literal notranslate"><span class="pre">cg</span></code> is <code class="docutils literal notranslate"><span class="pre">m</span></code>; otherwise <code class="docutils literal notranslate"><span class="pre">cg</span></code> wraps the whole module in
+<code class="docutils literal notranslate"><span class="pre">CudaGraphsTorchTensorRTModule</span></code>. Modules that need a dynamic output
+allocator (data-dependent output shapes) raise <code class="docutils literal notranslate"><span class="pre">RuntimeError</span></code>.</p>
+<p>The first call records a graph; later calls copy inputs into the
+persistent buffers created by that recording and replay it, re-recording
+only after an input-shape, stream or execution-context change. Outputs are
+copied out of the graph’s buffers, so callers may keep them. Make every
+call in the same autograd mode as the recording call: buffers recorded
+under <code class="docutils literal notranslate"><span class="pre">torch.inference_mode()</span></code> are inference tensors, and a later call
+outside inference mode fails with “Inplace update to inference tensor”.
+Exiting the context restores the previous CUDA Graphs mode.</p>
 <p><code class="docutils literal notranslate"><span class="pre">cuda_graph_strategy</span></code> (TRT-RTX-only) collapses the formerly-nested
 <code class="docutils literal notranslate"><span class="pre">runtime_config(...,</span> <span class="pre">cuda_graph_strategy=...)</span></code> + <code class="docutils literal notranslate"><span class="pre">enable_cudagraphs</span></code>
 pair into a single context manager. The strategy is applied state-only
@@ -716,11 +729,11 @@ the resulting handle.</p>
 <code class="docutils literal notranslate"><span class="pre">settings.runtime_cache</span></code> must be <code class="docutils literal notranslate"><span class="pre">None</span></code> or a <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">RuntimeCache</span></code> you
 own.  A path string is accepted only where a <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">TorchTensorRTModule</span></code>
 can own the result and save it on <code class="docutils literal notranslate"><span class="pre">__del__</span></code>.  If you pass
-<code class="docutils literal notranslate"><span class="pre">RuntimeSettings()</span></code> (whose default <code class="docutils literal notranslate"><span class="pre">runtime_cache</span></code> is a path string),
-you will get a <a href="#id5"><span class="problematic" id="id6">:exc:`TypeError`</span></a>.  Pass
+<code class="docutils literal notranslate"><span class="pre">RuntimeSettings()</span></code> on TRT-RTX (whose default <code class="docutils literal notranslate"><span class="pre">runtime_cache</span></code> is a
+path string there), you will get a <a href="#id5"><span class="problematic" id="id6">:exc:`TypeError`</span></a>.  Pass
 <code class="docutils literal notranslate"><span class="pre">RuntimeSettings(runtime_cache=None)</span></code> or supply a
 <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">RuntimeCache</span></code> explicitly.</p>
-<p><strong>Warm-load is also the caller’s responsibility.</strong>  When a
+<p><strong>Warm-load is also the caller’s responsibility.</strong>  On TRT-RTX, when a
 <code class="xref cpp cpp-class docutils literal notranslate"><span class="pre">TorchTensorRTModule</span></code> is present it calls <a href="#id7"><span class="problematic" id="id8">:meth:`RuntimeCache.load`</span></a>
 automatically (via <code class="docutils literal notranslate"><span class="pre">_resolve_runtime_cache</span></code>), so cached kernels are
 available from the first execute without any caller action.  For module-less
@@ -823,6 +836,11 @@ a PyTorch <code class="docutils literal notranslate"><span class="pre">torch.nn.
 <dt class="sig sig-object py" id="torch_tensorrt.runtime.TorchTensorRTModule.disable_profiling">
 <span class="sig-name descname"><span class="pre">disable_profiling</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/dynamo/runtime/_TorchTensorRTModule.html#TorchTensorRTModule.disable_profiling"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.runtime.TorchTensorRTModule.disable_profiling" title="Link to this definition">#</a></dt>
 <dd><p>Disable engine profiling and clear the profiling flag on this module.</p>
+<p>Debug builds of the C++ runtime enable profiling on every engine they
+construct, including deserialized engines, even though
+<code class="docutils literal notranslate"><span class="pre">profiling_enabled</span></code> stays False; the overhead can dominate latency.
+Call this on every <code class="docutils literal notranslate"><span class="pre">TorchTensorRTModule</span></code> before benchmarking with
+such a build. The next call recreates the execution context.</p>
 </dd></dl>
 
 <dl class="py method">
@@ -835,6 +853,9 @@ a PyTorch <code class="docutils literal notranslate"><span class="pre">torch.nn.
 <dt class="sig sig-object py" id="torch_tensorrt.runtime.TorchTensorRTModule.enable_profiling">
 <span class="sig-name descname"><span class="pre">enable_profiling</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">profiling_results_dir</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><span class="pre">None</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">profile_format</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">'perfetto'</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/dynamo/runtime/_TorchTensorRTModule.html#TorchTensorRTModule.enable_profiling"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.runtime.TorchTensorRTModule.enable_profiling" title="Link to this definition">#</a></dt>
 <dd><p>Enable engine profiling (optional path prefix and format for tracing output).</p>
+<p>Profiling attaches a TensorRT layer profiler and records per-layer
+timings on every call, which adds overhead; do not measure latency
+while it is enabled.</p>
 </dd></dl>
 
 <dl class="py method">
@@ -848,7 +869,7 @@ that a properly-bound module avoids the per-call attribute check.</p>
 
 <dl class="py method">
 <dt class="sig sig-object py" id="torch_tensorrt.runtime.TorchTensorRTModule.get_engine">
-<span class="sig-name descname"><span class="pre">get_engine</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">&lt;torch.ScriptClass</span> <span class="pre">object</span> <span class="pre">at</span> <span class="pre">0x7f75ee731230&gt;</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/dynamo/runtime/_TorchTensorRTModule.html#TorchTensorRTModule.get_engine"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.runtime.TorchTensorRTModule.get_engine" title="Link to this definition">#</a></dt>
+<span class="sig-name descname"><span class="pre">get_engine</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">&lt;torch.ScriptClass</span> <span class="pre">object</span> <span class="pre">at</span> <span class="pre">0x7fdb87f42fb0&gt;</span></span></span><a class="reference internal" href="../_modules/torch_tensorrt/dynamo/runtime/_TorchTensorRTModule.html#TorchTensorRTModule.get_engine"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torch_tensorrt.runtime.TorchTensorRTModule.get_engine" title="Link to this definition">#</a></dt>
 <dd><p>Return the underlying engine, raising if it has not been set up.</p>
 <p>Used by every engine-accessing method except the hot <code class="docutils literal notranslate"><span class="pre">forward</span></code> path,
 which intentionally skips the check to avoid per-call overhead.</p>

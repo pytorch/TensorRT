@@ -1131,7 +1131,7 @@ def quantize_op_validator(
     if (node.args[2], node.args[3]) != (4, 0):
         _LOGGER.debug("%s runs in PyTorch: unsupported precision", node.name)
         return False
-    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    # TensorRT-RTX cannot build INT4 for Turing (SM 7.5).
     if trt_rtx_targets_turing(settings):
         _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
         return False
@@ -1275,7 +1275,7 @@ def torchao_dequantize_affine_validator(
     qdata = _get_attr_value(node.args[0])
     block_size = cast(Sequence[object], node.args[1])
     groupwise_int4 = impl.quantize.is_groupwise_int4(qdata, block_size)
-    # TensorRT-RTX cannot dequantize INT4 into a matmul on Turing (SM 7.5).
+    # TensorRT-RTX cannot build INT4 for Turing (SM 7.5).
     if groupwise_int4 and trt_rtx_targets_turing(settings):
         _LOGGER.debug("%s runs in PyTorch: INT4 on TensorRT-RTX for Turing", node.name)
         return False
@@ -4619,8 +4619,7 @@ def turing_rejects_convolution(
 ) -> bool:
     """Reject FP32 3D convolution and deconvolution on Turing.
 
-    Also reject grouped FP16 forward 3D convolution,
-    and account for FP64 truncation after partitioning.
+    Also reject grouped FP16 forward 3D convolution before TRT-RTX 1.8.
     """
     if spatial_rank != 3 or not trt_rtx_targets_turing(settings):
         return False
@@ -4628,7 +4627,11 @@ def turing_rejects_convolution(
     if dtype == torch.float64 and truncate_double:
         dtype = torch.float32
     is_grouped_fp16_forward = dtype == torch.float16 and groups > 1 and not transposed
-    if dtype == torch.float32 or is_grouped_fp16_forward:
+    # TensorRT-RTX 1.8 adds an engine for grouped FP16 forward 3D convolution on Turing.
+    trt_rtx_runs_grouped_fp16 = is_tensorrt_rtx_version_supported("1.8")
+    if dtype == torch.float32 or (
+        is_grouped_fp16_forward and not trt_rtx_runs_grouped_fp16
+    ):
         _LOGGER.debug(
             "TensorRT-RTX cannot execute 3D convolution '%s' on Turing (SM 7.5) "
             "with dtype=%s, groups=%s, and transposed=%s. Use PyTorch.",
@@ -4647,7 +4650,7 @@ def convolution_capability_validator(
     """Reject convolutions that TRT-RTX cannot execute.
 
     TRT-RTX does not support transposed convolution with stride > 1 and dilation > 1.
-    On Turing, reject FP32 3D convolution, FP32 3D deconvolution, and grouped FP16 3D convolution.
+    On Turing, there are more restrictions: see :func:`turing_rejects_convolution`.
     """
     if not ENABLED_FEATURES.tensorrt_rtx:
         return True
@@ -6290,6 +6293,17 @@ def aten_ops_grouped_mm_kernel(
 
 
 def grouped_mm_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    # The dense lowering emits a GEMM inside the converter, and that GEMM also needs
+    # the gemm_capability_validator check. The GEMM check runs last, because the dense
+    # checks need no device and emit useful warnings.
+    return _grouped_mm_dense_validator(node, settings) and gemm_capability_validator(
+        node, settings
+    )
+
+
+def _grouped_mm_dense_validator(
     node: Node, settings: Optional[CompilationSettings] = None
 ) -> bool:
     # Per-group bias would need a gather this lowering does not implement.

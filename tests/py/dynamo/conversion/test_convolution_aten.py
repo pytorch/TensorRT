@@ -6,6 +6,9 @@ from parameterized import param, parameterized
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt import ENABLED_FEATURES, Input
 from torch_tensorrt._utils import is_tensorrt_version_supported
+from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
+    turing_rejects_convolution,
+)
 
 from .harness import DispatchTestCase, skip_if_trt_rtx_turing
 
@@ -240,8 +243,12 @@ class TestConvolutionConverter(DispatchTestCase):
         bias=True,
         dtype=torch.float32,
     ):
-        if dtype == torch.float32 or (dtype == torch.float16 and groups > 1):
-            skip_if_trt_rtx_turing(self, "FP32 or grouped FP16 3D convolution")
+        if turing_rejects_convolution(
+            dtype, 3, node_name="conv3d", transposed=False, groups=groups
+        ):
+            skip_if_trt_rtx_turing(
+                self, f"3D convolution with dtype={dtype} and groups={groups}"
+            )
         if (
             dtype == torch.float16
             and groups > 1
@@ -280,8 +287,8 @@ class TestConvolutionConverter(DispatchTestCase):
 
     @parameterized.expand([("fp32", torch.float32), ("fp16", torch.float16)])
     def test_conv3d_with_dynamic_shape(self, _, dtype):
-        if dtype == torch.float32:
-            skip_if_trt_rtx_turing(self, "FP32 3D convolution")
+        if turing_rejects_convolution(dtype, 3, node_name="conv3d", transposed=False):
+            skip_if_trt_rtx_turing(self, f"3D convolution with dtype={dtype}")
 
         class TestModule(torch.nn.Module):
             def __init__(self):

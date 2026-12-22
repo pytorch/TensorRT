@@ -337,7 +337,7 @@ def compile(
         raise RuntimeError("Module is an unknown format or the ir requested is unknown")
 
 
-@needs_cross_compile
+@needs_cross_compile  # type: ignore[misc, unused-ignore]
 def cross_compile_for_windows(
     module: torch.nn.Module,
     file_path: str,
@@ -767,7 +767,7 @@ def save(
     kwarg_inputs: Optional[Dict[str, Any]] = None,
     retrace: Optional[bool] = None,
     use_legacy_exporter: Optional[bool] = None,
-    pickle_protocol: int = 2,
+    pickle_protocol: int = 4,
     dynamic_shapes: Optional[Dict[str, Any]] = None,
     use_cuda_graphs: bool | None = None,
     **kwargs: Any,
@@ -786,7 +786,8 @@ def save(
                 Defaults to True, except for ``output_format="executorch"``, where it defaults to False:
                 the compiled graph is lowered as it is, so no example inputs are needed.
                 A single TensorRT engine module, as ``compile(require_full_compilation=True)``
-                returns for a fully supported graph, is always retraced, so it needs example inputs.
+                returns for a fully supported graph, is always retraced, so it needs example inputs
+                unless the engine has no input bindings.
                 Give ``torch_tensorrt.Input`` ranges or ``dynamic_shapes`` to keep its shape range.
 
                 For TRT-compiled modules with dynamic shapes, both retrace=True and retrace=False are supported:
@@ -811,7 +812,7 @@ def save(
                 Set to ``False`` to force ``torch.export.export`` on the inlined graph; this requires
                 example inputs and a live CUDA device.
 
-        pickle_protocol (int): The pickle protocol to use to save the model. Default is 2. Increase this to 4 or higher for large models
+        pickle_protocol (int): The pickle protocol to use to save the model. Default is 4, the lowest protocol that can serialize an engine larger than 4 GiB (protocols 2 and 3 fail with ``OverflowError: serializing a string larger than 4 GiB``).
         dynamic_shapes (Optional[Union[dict[str, Any], tuple[Any, ...]]]): Dynamic shape specifications for re-exporting the model.
 
                 **Method 1: Explicit dynamic_shapes (torch.export style)**
@@ -942,6 +943,7 @@ def save(
     if isinstance(module, CudaGraphsTorchTensorRTModule):
         module = module.compiled_module
     engine_dynamic_dims: Dict[int, List[int]] = {}
+    zero_input_engine = False
     if isinstance(module, TorchTensorRTModule):
         # compile(require_full_compilation=True) returns a fully supported graph as one
         # engine module. It keeps no graph to save as it is, so it is retraced.
@@ -951,7 +953,13 @@ def save(
                 "returns. It has no graph to save without retracing, so leave retrace unset or "
                 "pass retrace=True, and give arg_inputs."
             )
-        if inputs is None and not arg_inputs and not kwarg_inputs:
+        zero_input_engine = not module.input_binding_names
+        if (
+            not zero_input_engine
+            and inputs is None
+            and not arg_inputs
+            and not kwarg_inputs
+        ):
             raise ValueError(
                 "This module is a single TensorRT engine, as compile(require_full_compilation=True) "
                 "returns. save() retraces it, so it needs example inputs: pass arg_inputs as "
@@ -1503,8 +1511,10 @@ def save(
                         "This may lead to incorrect tracing and overly restrictive shape guards when the exported program is loaded. Please specify the dynamic shapes either explicitly or derived from arg/kwarg inputs"
                     )
 
-                if (arg_inputs is None or arg_inputs == ()) and (
-                    kwarg_tensors is None or kwarg_tensors == {}
+                if (
+                    not zero_input_engine
+                    and (arg_inputs is None or arg_inputs == ())
+                    and (kwarg_tensors is None or kwarg_tensors == {})
                 ):
                     raise ValueError(
                         "Provided model is a torch.fx.GraphModule without existing shape metadata and retrace is True, however no inputs specs were provided. "

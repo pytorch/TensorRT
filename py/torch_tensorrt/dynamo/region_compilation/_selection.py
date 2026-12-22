@@ -280,7 +280,9 @@ def _traced_frame_module() -> Optional[torch.nn.Module]:
 
 
 def _reject_split_modules(
-    model: Optional[torch.nn.Module], rules: Mapping[Any, RegionRule]
+    gm: torch.fx.GraphModule,
+    model: Optional[torch.nn.Module],
+    rules: Mapping[Any, RegionRule],
 ) -> None:
     """Reject a rule whose module torch.compile traced in pieces.
 
@@ -290,28 +292,50 @@ def _reject_split_modules(
     the rule would silently select nothing. ``model`` is None when a function
     that calls the model was compiled.
     """
+    # PyTorch 2.17 keeps nested forwards inline across a graph break. The
+    # root frame can be the caller's lambda, with no local ``self``. Its
+    # active module stack identifies every call interrupted by this break.
+    stack = {}
+    reason = getattr(gm, "compile_subgraph_reason", None)
+    if reason is not None and reason.graph_break:
+        try:
+            from torch._dynamo.symbolic_convert import InstructionTranslator
+
+            tx = InstructionTranslator.current_tx()
+            stack = tx.output.current_tx.nn_module_stack
+        except Exception:
+            pass
     traced = _traced_frame_module()
-    if traced is None or traced is model:
+    if (traced is None or traced is model) and not stack:
         return
     modules = {} if model is None else {id(part): part for part in model.modules()}
     for selector in rules:
-        if isinstance(selector, ModuleSet):
-            split = next(
-                (
-                    name or type(traced).__name__
-                    for key, name in selector.names.items()
-                    if key == id(traced)
-                    or (
-                        key in modules
-                        and any(part is traced for part in modules[key].modules())
-                    )
-                ),
-                None,
-            )
-        elif isinstance(selector, type) and isinstance(traced, selector):
-            split = type(traced).__name__
-        else:
-            continue
+        split = None
+        for key, (path, kind) in stack.items():
+            if _selects(selector, key, module_path(path), kind):
+                split = _class_name(kind).split(".")[-1]
+                module_id = _module_id(key)
+                if isinstance(selector, ModuleSet) and module_id is not None:
+                    split = selector.names.get(module_id) or split
+                break
+        if split is None:
+            if traced is None or traced is model:
+                continue
+            if isinstance(selector, ModuleSet):
+                split = next(
+                    (
+                        name or type(traced).__name__
+                        for key, name in selector.names.items()
+                        if key == id(traced)
+                        or (
+                            key in modules
+                            and any(part is traced for part in modules[key].modules())
+                        )
+                    ),
+                    None,
+                )
+            elif isinstance(selector, type) and isinstance(traced, selector):
+                split = type(traced).__name__
         if split is not None:
             raise RegionCaptureError(
                 f"Region rule {_label(selector)}: torch.compile traced part of "
@@ -739,7 +763,7 @@ def select_traced_regions(
             if model is not None
             else _rules_without_a_model(unbound)
         )
-    _reject_split_modules(model, bound)
+    _reject_split_modules(gm, model, bound)
     if any(isinstance(key, ModuleSet) for key in bound) and any(
         _module_id(key) is None
         for node in gm.graph.nodes

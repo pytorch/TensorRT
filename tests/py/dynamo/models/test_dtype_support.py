@@ -14,7 +14,11 @@ from torch.nn.parameter import Parameter, UninitializedParameter
 from torch.testing._internal.common_utils import TestCase, run_tests
 from torch_tensorrt.dynamo.runtime import TorchTensorRTModule
 
-from ..testing_utilities import DECIMALS_OF_AGREEMENT, lower_graph_testing
+from ..testing_utilities import (
+    DECIMALS_OF_AGREEMENT,
+    builder_config_for_current_gpu,
+    lower_graph_testing,
+)
 
 import tensorrt as trt  # isort: skip  # imported after torch_tensorrt for RTX alias
 
@@ -200,7 +204,9 @@ def _build_engine(input_dtype, add_layer):
     y = add_layer(network, x).get_output(0)
     y.name = "y"
     network.mark_output(y)
-    engine = builder.build_serialized_network(network, builder.create_builder_config())
+    engine = builder.build_serialized_network(
+        network, builder_config_for_current_gpu(builder)
+    )
     assert engine is not None
     return TorchTensorRTModule(bytes(engine), ["x"], ["y"])
 
