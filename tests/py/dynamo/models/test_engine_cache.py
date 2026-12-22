@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import time
 import unittest
+import warnings
 from pathlib import Path
 from typing import Optional
 from unittest import mock
@@ -1717,6 +1718,133 @@ class TestEngineCacheCompatibility(TestCase):
         self.assertEqual(cache.check("h")[0], b"engine")
         # The library wraps the same store in an EngineCache.
         self.assertEqual(EngineCache(cache).load("h")[0], b"engine")
+
+    def test_insert_and_check_forward_their_extra_arguments(self):
+        calls = []
+
+        class Legacy(BaseEngineCache):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.blobs = {}
+
+            def save(self, hash, blob, *args, **kwargs):
+                calls.append(("save", args, kwargs))
+                self.blobs[hash] = blob
+
+            def load(self, hash, *args, **kwargs):
+                calls.append(("load", args, kwargs))
+                return self.blobs.get(hash)
+
+        with self.assertWarns(DeprecationWarning):
+            cache = Legacy("positional", option=1)
+        cache.insert("h", self._ENTRY, "a", flag=True)
+        self.assertEqual(cache.check("h", "b", mode="m")[0], b"engine")
+        self.assertEqual(
+            calls,
+            [("save", ("a",), {"flag": True}), ("load", ("b",), {"mode": "m"})],
+        )
+        # Stored under the key the library uses.
+        self.assertEqual(list(cache.blobs), [EngineCache(cache).store_key("h")])
+
+    @staticmethod
+    def _recording_cache():
+        calls = []
+
+        class Recording(BaseEngineCache):
+            def __init__(self):
+                self.blobs = {}
+
+            def save(self, hash, blob, *args, **kwargs):
+                calls.append(("save", args, kwargs))
+                self.blobs[hash] = blob
+
+            def load(self, hash, *args, **kwargs):
+                calls.append(("load", args, kwargs))
+                return self.blobs.get(hash)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return Recording(), calls
+
+    def test_no_extra_arguments_are_passed_when_none_are_given(self):
+        cache, calls = self._recording_cache()
+        cache.insert("h", self._ENTRY)
+        cache.check("h")
+        self.assertEqual(calls, [("save", (), {}), ("load", (), {})])
+
+    def test_extra_arguments_are_forwarded_on_a_miss(self):
+        cache, calls = self._recording_cache()
+        self.assertIsNone(cache.check("missing", "a", "b", key="v"))
+        self.assertEqual(calls, [("load", ("a", "b"), {"key": "v"})])
+
+    def test_extra_arguments_are_not_kept_between_calls(self):
+        cache, calls = self._recording_cache()
+        cache.insert("h", self._ENTRY, "once", flag=True)
+        cache.insert("h", self._ENTRY)
+        cache.check("h", mode="m")
+        cache.check("h")
+        self.assertEqual(
+            calls,
+            [
+                ("save", ("once",), {"flag": True}),
+                ("save", (), {}),
+                ("load", (), {"mode": "m"}),
+                ("load", (), {}),
+            ],
+        )
+
+    def test_a_failing_save_with_extra_arguments_does_not_raise(self):
+        class Failing(BaseEngineCache):
+            def save(self, hash, blob, *args, **kwargs):
+                raise OSError("disk full")
+
+            def load(self, hash, *args, **kwargs):
+                raise OSError("disk gone")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            cache = Failing()
+        cache.insert("h", self._ENTRY, "a", flag=True)
+        self.assertIsNone(cache.check("h", "a", flag=True))
+
+    def test_the_library_calls_save_and_load_without_extra_arguments(self):
+        cache, calls = self._recording_cache()
+        engine_cache = EngineCache(cache)
+        engine_cache.save("h", self._ENTRY)
+        self.assertEqual(engine_cache.load("h")[0], b"engine")
+        self.assertEqual(calls, [("save", (), {}), ("load", (), {})])
+
+    def test_a_subclass_overriding_methods_that_are_no_longer_called_warns(self):
+        class Overriding(BaseEngineCache):
+            def get_hash(*args, **kwargs):
+                return "mine"
+
+            def insert(self, hash, entry, *args, **kwargs):
+                pass
+
+            def save(self, hash, blob, *args, **kwargs):
+                pass
+
+            def load(self, hash, *args, **kwargs):
+                return None
+
+        with self.assertWarnsRegex(
+            UserWarning, r"Overriding overrides get_hash, insert, which"
+        ):
+            Overriding()
+
+    def test_a_subclass_that_only_implements_save_and_load_does_not_warn(self):
+        class Plain(BaseEngineCache):
+            def save(self, hash, blob, *args, **kwargs):
+                pass
+
+            def load(self, hash, *args, **kwargs):
+                return None
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            Plain()
+        self.assertEqual([w.category for w in caught], [DeprecationWarning])
 
     def test_disk_engine_cache_keeps_its_attribute_names(self):
         with tempfile.TemporaryDirectory() as directory:

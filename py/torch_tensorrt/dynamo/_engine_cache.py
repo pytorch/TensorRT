@@ -320,6 +320,25 @@ class EngineCache(ArtifactCache[UnpackedCacheHit]):
         return EngineCache._fields_from(unpacked)
 
 
+# The methods of BaseEngineCache that Torch-TensorRT no longer calls on a custom cache.
+_IGNORED_OVERRIDES = ("get_hash", "pack", "unpack", "insert", "check")
+
+
+class _WithArguments(BlobStore):
+    """A ``BaseEngineCache`` that passes fixed extra arguments to its ``save`` and ``load``."""
+
+    def __init__(
+        self, cache: "BaseEngineCache", args: Tuple[Any, ...], kwargs: Dict[str, Any]
+    ) -> None:
+        self._cache, self._args, self._kwargs = cache, args, kwargs
+
+    def save(self, key: str, blob: bytes, /) -> None:
+        self._cache.save(key, blob, *self._args, **self._kwargs)
+
+    def load(self, key: str, /) -> Optional[bytes]:
+        return self._cache.load(key, *self._args, **self._kwargs)
+
+
 class BaseEngineCache(BlobStore):
     """Storage for the engine cache: implement ``save`` and ``load``.
 
@@ -340,21 +359,44 @@ class BaseEngineCache(BlobStore):
             DeprecationWarning,
             stacklevel=2,
         )
+        # Torch-TensorRT wraps the cache in an EngineCache and calls only its
+        # save and load, so these overrides no longer run. A DeprecationWarning
+        # is hidden by default, so say it where it changes behavior.
+        ignored = [
+            name
+            for name in _IGNORED_OVERRIDES
+            if getattr(cls, name) is not getattr(BaseEngineCache, name)
+        ]
+        if ignored:
+            warnings.warn(
+                f"{cls.__name__} overrides {', '.join(ignored)}, which Torch-TensorRT "
+                "no longer calls: it keeps engines with EngineCache, which uses only the "
+                "save and load of the cache. The key and the engine format are defined "
+                "by EngineCache and cannot be changed through a custom cache; keep "
+                "only the storage logic in save and load.",
+                UserWarning,
+                stacklevel=2,
+            )
         return super().__new__(cls)
 
     get_hash = staticmethod(EngineCache.get_hash)
     pack = staticmethod(EngineCache.pack)
     unpack = staticmethod(EngineCache.unpack)
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        """Accepts and ignores any arguments, as subclasses of the old class could be given any."""
+
     def insert(
         self, hash: str, entry: UnpackedCacheHit, *args: Any, **kwargs: Any
     ) -> None:
-        """Cache an engine. Same as ``EngineCache(self).save(hash, entry)``."""
-        EngineCache(self).save(hash, entry)
+        """Cache an engine. Same as ``EngineCache(self).save(hash, entry)``, and
+        ``args`` and ``kwargs`` go on to ``save``."""
+        EngineCache(_WithArguments(self, args, kwargs)).save(hash, entry)
 
     def check(self, hash: str, *args: Any, **kwargs: Any) -> Optional[UnpackedCacheHit]:
-        """Look up an engine. Same as ``EngineCache(self).load(hash)``."""
-        return EngineCache(self).load(hash)
+        """Look up an engine. Same as ``EngineCache(self).load(hash)``, and
+        ``args`` and ``kwargs`` go on to ``load``."""
+        return EngineCache(_WithArguments(self, args, kwargs)).load(hash)
 
     @abstractmethod
     def save(self, hash: str, blob: bytes, *args: Any, **kwargs: Any) -> None:
