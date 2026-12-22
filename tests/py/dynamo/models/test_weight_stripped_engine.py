@@ -492,10 +492,14 @@ class TestWeightStrippedEngine(TestCase):
             )
             compiled_model(*inputs)
 
+        # The entries, not the lock file that every save makes.
+        cached_engines = [
+            name for name in os.listdir(engine_cache_dir) if name.endswith(".blob")
+        ]
         assertions.assertEqual(
-            len(os.listdir(engine_cache_dir)),
+            len(cached_engines),
             1,
-            msg=f"It has {len(os.listdir(engine_cache_dir))} cached engine(s) but should have 1 engine",
+            msg=f"It has {len(cached_engines)} cached engine(s) but should have 1 engine",
         )
 
     @unittest.skipIf(

@@ -530,9 +530,7 @@ class TestUpsampleConverter(DispatchTestCase):
                 )
                 torch.testing.assert_close(compiled(x), module(x), rtol=0, atol=1e-4)
             engines = [
-                entry
-                for entry in os.listdir(cache_dir)
-                if os.path.isdir(os.path.join(cache_dir, entry))
+                entry for entry in os.listdir(cache_dir) if entry.endswith(".blob")
             ]
             self.assertEqual(len(engines), 2)
 
