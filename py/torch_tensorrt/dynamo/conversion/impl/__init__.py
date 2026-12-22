@@ -19,6 +19,7 @@ from torch_tensorrt.dynamo.conversion.impl import (
     index_copy,
     linalg,
     linear,
+    loop,
     matmul,
     moe,
     nccl_ops,

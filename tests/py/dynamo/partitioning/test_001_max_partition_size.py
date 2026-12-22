@@ -6,6 +6,7 @@ import unittest.mock as mock
 import torch
 import torch.nn as nn
 import torch_tensorrt as torchtrt
+from torch._higher_order_ops.scan import scan
 from torch.testing._internal.common_utils import TestCase, run_tests
 from torch_tensorrt.dynamo import partitioning
 from torch_tensorrt.dynamo.conversion import CompilationSettings
@@ -29,9 +30,27 @@ class _Chain(nn.Module):
         return x
 
 
-def _capability_partitioned() -> torch.fx.GraphModule:
+class _LinearThenLoop(nn.Module):
+    """A linear layer, then a loop that reads its output."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.before, self.step = nn.Linear(8, 8), nn.Linear(8, 8)
+
+    def forward(self, x: torch.Tensor, xs: torch.Tensor) -> torch.Tensor:
+        context = self.before(x)
+
+        def step(carry, t):
+            return carry + self.step(carry + context) * t, ()
+
+        return scan(step, x, xs)[0]
+
+
+def _capability_partitioned(
+    model: nn.Module, inputs: tuple[torch.Tensor, ...]
+) -> torch.fx.GraphModule:
     settings = CompilationSettings(min_block_size=1, enable_resource_partitioning=True)
-    ep = torch.export.export(_Chain().eval().cuda(), (torch.randn(4, 512).cuda(),))
+    ep = torch.export.export(model.eval().cuda(), inputs)
     ep = pre_export_lowering(ep, settings).run_decompositions(get_decompositions(False))
     gm = post_lowering(ep.module(), settings)
     partitioned, _ = partitioning.fast_partition(gm, min_block_size=1, skip_fusion=True)
@@ -43,7 +62,9 @@ def _engines(rss: int, **kwargs: int) -> int:
     memory_info.rss = rss
     with mock.patch("psutil.Process") as process:
         process.return_value.memory_info.return_value = memory_info
-        gm = resource_partition(_capability_partitioned(), **kwargs)
+        gm = resource_partition(
+            _capability_partitioned(_Chain(), (torch.randn(4, 512).cuda(),)), **kwargs
+        )
     return sum("_run_on_acc" in name for name, _ in gm.named_children())
 
 
@@ -82,6 +103,18 @@ class TestMaxPartitionSize(TestCase):
         self.assertEqual(
             _engines(rss=0, cpu_memory_budget=None, max_partition_size=64 * _MiB), 1
         )
+
+    def test_loop_starts_an_engine(self) -> None:
+        inputs = (torch.randn(2, 8).cuda(), torch.rand(3, 1).cuda())
+        gm = resource_partition(
+            _capability_partitioned(_LinearThenLoop(), inputs),
+            cpu_memory_budget=None,
+            max_partition_size=64 * _MiB,
+        )
+        engines = [m for n, m in gm.named_children() if "_run_on_acc" in n]
+        self.assertEqual(len(engines), 2)
+        first = next(n for n in engines[1].graph.nodes if n.op == "call_function")
+        self.assertIs(first.target, torch.ops.higher_order.scan)
 
     def test_non_positive_size_is_rejected(self) -> None:
         for size in (0, -1):

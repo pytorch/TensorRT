@@ -41,7 +41,7 @@ class TRTSubgraphInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
         try:
             if _LOGGER.isEnabledFor(logging.DEBUG):
                 _LOGGER.debug(
-                    "Converting cond-subgraph node %s (kind: %s)",
+                    "Converting control-flow subgraph node %s (kind: %s)",
                     self._cur_node_name,
                     n.target,
                 )
@@ -66,7 +66,7 @@ class TRTSubgraphInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
     def call_module(self, target: str, args: Any, kwargs: Any) -> Any:
         del args, kwargs
         raise UnsupportedOperatorException(
-            f"call_module '{target}' is not supported inside torch.cond subgraphs"
+            f"call_module '{target}' is not supported inside control-flow subgraphs"
         )
 
 
@@ -78,8 +78,7 @@ def convert_subgraph(
 ) -> Tuple[Any, ...]:
     """Convert ``gm`` with ``operands`` bound to its placeholders.
 
-    Returns the subgraph outputs as a tuple, matching torch.cond's convention
-    that branch graphs return a tuple even for a single tensor.
+    Returns the outputs as a tuple, including single-tensor loop predicates.
     """
     interp = TRTSubgraphInterpreter(gm, ctx, name_prefix)
     outputs = interp.run(*operands)
