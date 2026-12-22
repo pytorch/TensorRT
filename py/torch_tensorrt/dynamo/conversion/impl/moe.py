@@ -138,14 +138,15 @@ def grouped_mm(
         target,
         source_ir,
         f"{name}_selected_3d",
-        cast_trt_tensor(
-            ctx, selected, compute_dtype, f"{name}_selected_cast", target, source_ir
-        ),
+        selected,
         (num_experts, num_rows, 1),
     )
 
-    masked = impl.elementwise.mul(
-        ctx, target, source_ir, f"{name}_masked", per_expert, selected
+    # A select, not a multiply by 0, because another group's product can be inf
+    # or nan, and inf * 0 is nan.
+    zero = get_trt_tensor(ctx, np.zeros((1, 1, 1)), f"{name}_zero", dtype=compute_dtype)
+    masked = impl.condition.where(
+        ctx, target, source_ir, f"{name}_masked", per_expert, zero, selected
     )
     out = impl.reduce.sum(
         ctx, target, source_ir, f"{name}_reduce", masked, dim=0, keepdim=False

@@ -338,6 +338,34 @@ class TestGroupedMMConverter(DispatchTestCase):
         self.assertFalse(grouped_mm_kernel_validator(node, CompilationSettings()))
         self.assertFalse(grouped_mm_kernel_validator(node))
 
+    @parameterized.expand([("dynamo_compile",), ("torch_compile",)])
+    def test_grouped_mm_dense_ignores_overflow_in_other_groups(self, entry):
+        # The dense lowering computes every row with every group's weights. Group 2
+        # has no rows, and its products overflow float16 to inf, which times 0 is nan.
+        class GroupedMM(nn.Module):
+            def forward(self, x, w, offs):
+                return torch.ops.aten._grouped_mm.default(x, w, offs)
+
+        x = torch.rand(8, 16, dtype=torch.float16, device="cuda") + 0.5
+        w = torch.rand(4, 16, 24, dtype=torch.float16, device="cuda")
+        w[2] = 1e4
+        offs = torch.tensor([2, 4, 4, 8], dtype=torch.int32, device="cuda")
+        model, args = GroupedMM(), (x, w, offs)
+        settings = {"min_block_size": 1, "pass_through_build_failures": True}
+        with patch.object(impl.moe, "grouped_mm", wraps=impl.moe.grouped_mm) as dense:
+            if entry == "torch_compile":
+                # The converters run in fake tensor mode here, where a constant made
+                # with torch has no data.
+                compiled = torch.compile(model, backend="tensorrt", options=settings)
+            else:
+                compiled = torch_tensorrt.dynamo.compile(
+                    torch.export.export(model, args), arg_inputs=list(args), **settings
+                )
+            out = compiled(*args)
+        torch._dynamo.reset()
+        dense.assert_called_once()
+        torch.testing.assert_close(out, model(*args), rtol=1e-2, atol=1e-2)
+
     def _require_kernel(self):
         reason = grouped_mm_kernel_requirements_missing()
         if reason is not None:
