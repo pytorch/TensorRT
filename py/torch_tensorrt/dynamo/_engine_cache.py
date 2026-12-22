@@ -16,6 +16,7 @@ import tensorrt as trt
 import torch
 from torch._inductor.codecache import sha256_hash
 from torch_tensorrt._cache import ArtifactCache, BlobStore, DiskBlobStore
+from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt._Input import Input
 from torch_tensorrt._version import __version__ as torch_tensorrt_version
 from torch_tensorrt.dynamo._settings import (
@@ -51,16 +52,20 @@ def _canonicalize_setting_value(value: Any) -> str:
     return str(value)
 
 
-def _device_capability(settings: CompilationSettings) -> Optional[Tuple[int, int]]:
-    """Compute capability of the GPU the engine is built for, if there is one."""
+def _device_capability(settings: CompilationSettings) -> Optional[Tuple[int, int, str]]:
+    """Compute capability and name of the GPU the engine is built for, if there is one.
+
+    The name is part of it because GPUs of one compute capability can differ in
+    L2 size, clocks and SM count, which TensorRT tunes tactics for, and a plan
+    built on one is only accepted on another with a warning.
+    """
     if not torch.cuda.is_available():
         return None
     gpu_id = getattr(settings.device, "gpu_id", -1)
     try:
-        major, minor = torch.cuda.get_device_capability(
-            gpu_id if gpu_id >= 0 else torch.cuda.current_device()
-        )
-        return major, minor
+        index = gpu_id if gpu_id >= 0 else torch.cuda.current_device()
+        major, minor = torch.cuda.get_device_capability(index)
+        return major, minor, torch.cuda.get_device_name(index)
     except (RuntimeError, AssertionError):
         return None
 
@@ -68,20 +73,24 @@ def _device_capability(settings: CompilationSettings) -> Optional[Tuple[int, int
 def _build_environment(settings: CompilationSettings) -> Tuple[Any, ...]:
     """What a serialized engine depends on beyond the graph and the settings.
 
-    A plan only deserializes on the TensorRT version and GPU architecture that
-    built it, unless it was built version- or hardware-compatible, in which case
-    TensorRT accepts it across versions or GPUs (and still rejects one outside
-    those bounds). An engine built for explicit ``target_compute_capabilities``
-    (TensorRT-RTX) runs on each of them; the list is part of the key already.
+    A plan is built for the TensorRT version and the GPU that built it. The
+    version is always in the key: TensorRT-RTX has no version compatibility,
+    and Torch-TensorRT builds standard TensorRT plans without the lean runtime
+    that loading a plan of another version needs. The product is in the key
+    because their plans do not load on each other. The GPU is left out only
+    where the plan is built to run on others: standard TensorRT with
+    ``hardware_compatible``, or explicit ``target_compute_capabilities``
+    (the list is part of the key already). ``hardware_compatible`` has no effect
+    on TensorRT-RTX, which builds for the current GPU unless it is given targets.
     """
+    runs_on_other_gpus = bool(settings.target_compute_capabilities) or (
+        settings.hardware_compatible and not ENABLED_FEATURES.tensorrt_rtx
+    )
     return (
         torch_tensorrt_version,
-        None if settings.version_compatible else trt.__version__,
-        (
-            None
-            if settings.hardware_compatible or settings.target_compute_capabilities
-            else _device_capability(settings)
-        ),
+        "tensorrt_rtx" if ENABLED_FEATURES.tensorrt_rtx else "tensorrt",
+        trt.__version__,
+        None if runs_on_other_gpus else _device_capability(settings),
     )
 
 

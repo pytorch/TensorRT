@@ -1572,19 +1572,43 @@ class TestEngineCacheKey(TestCase):
                     hits += 1
         self.assertEqual((builds, hits), (2, 2))
 
-    def test_version_compatible_key_ignores_the_tensorrt_version(self):
+    def _as_product(self, tensorrt_rtx: bool):
+        features = _engine_cache.ENABLED_FEATURES._replace(tensorrt_rtx=tensorrt_rtx)
+        return mock.patch.object(_engine_cache, "ENABLED_FEATURES", features)
+
+    def test_version_compatible_key_keeps_the_tensorrt_version(self):
         base = self._hash(version_compatible=True)
         with mock.patch.object(_engine_cache.trt, "__version__", "0.0.0"):
-            self.assertEqual(self._hash(version_compatible=True), base)
-        with mock.patch.object(_engine_cache, "torch_tensorrt_version", "0.0.0"):
             self.assertNotEqual(self._hash(version_compatible=True), base)
 
-    def test_hardware_compatible_key_ignores_the_gpu(self):
-        base = self._hash(hardware_compatible=True)
-        with mock.patch.object(
-            _engine_cache, "_device_capability", return_value=(1, 0)
-        ):
-            self.assertEqual(self._hash(hardware_compatible=True), base)
+    def test_key_changes_with_the_tensorrt_product(self):
+        with self._as_product(tensorrt_rtx=False):
+            standard = self._hash()
+        with self._as_product(tensorrt_rtx=True):
+            self.assertNotEqual(self._hash(), standard)
+
+    def test_key_changes_with_the_gpu_name(self):
+        # Same compute capability, but another GPU model (L2 size, clocks, SMs).
+        with mock.patch("torch.cuda.get_device_name", return_value="GPU A"):
+            base = self._hash()
+        with mock.patch("torch.cuda.get_device_name", return_value="GPU B"):
+            self.assertNotEqual(self._hash(), base)
+
+    def test_hardware_compatible_key_ignores_the_gpu_on_standard_tensorrt(self):
+        with self._as_product(tensorrt_rtx=False):
+            base = self._hash(hardware_compatible=True)
+            with mock.patch.object(
+                _engine_cache, "_device_capability", return_value=(1, 0, "other")
+            ):
+                self.assertEqual(self._hash(hardware_compatible=True), base)
+
+    def test_hardware_compatible_key_keeps_the_gpu_on_tensorrt_rtx(self):
+        with self._as_product(tensorrt_rtx=True):
+            base = self._hash(hardware_compatible=True)
+            with mock.patch.object(
+                _engine_cache, "_device_capability", return_value=(1, 0, "other")
+            ):
+                self.assertNotEqual(self._hash(hardware_compatible=True), base)
 
     def test_explicit_targets_key_ignores_the_current_gpu(self):
         # Setting targets raises on standard TensorRT, so build the settings

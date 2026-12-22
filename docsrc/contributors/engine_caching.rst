@@ -122,7 +122,8 @@ Caching has two layers, in ``torch_tensorrt/_cache.py``:
 
   * ``EngineCache`` (``dynamo/_engine_cache.py``) — weight-stripped engines and
     their metadata. ``get_hash`` covers the graph, input specs, engine-invariant
-    settings, TensorRT and Torch-TensorRT versions, and GPU architecture.
+    settings, TensorRT product and version, Torch-TensorRT version, and GPU name and
+    compute capability.
   * ``_PtxCache`` (``kernels/_cutedsl.py``) — CuTe DSL PTX, when
     ``TORCH_TENSORRT_CUTEDSL_CACHE_DIR`` is set.
 

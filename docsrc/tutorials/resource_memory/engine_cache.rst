@@ -99,12 +99,15 @@ The following changes always require a cache miss (engine rebuild):
 * All ``autocast_*`` settings except ``autocast_calibration_dataloader``
 
 The key also covers the build environment: the Torch-TensorRT version, the TensorRT
-version and the compute capability of the GPU. An engine built for another environment
-is a miss and is rebuilt under its own key, so a cache shared across a TensorRT upgrade
-or between different GPUs stays correct. With ``version_compatible=True`` the TensorRT
-version is not part of the key, with ``hardware_compatible=True`` the GPU is not, and
-with ``target_compute_capabilities`` the listed targets replace the current GPU, since
-those engines are built to be reused across them. With
+product (TensorRT or TensorRT-RTX) and version, and the GPU (its compute capability and
+name, since GPUs of one compute capability can differ in L2 size, clocks and SM count).
+An engine built for another environment is a miss and is rebuilt under its own key, so a
+cache shared across a TensorRT upgrade or between different GPUs, such as a shared home
+directory on a cluster, stays correct. With ``hardware_compatible=True`` on TensorRT the
+GPU is not part of the key, and with ``target_compute_capabilities`` the listed targets
+replace the current GPU, since those engines are built to be reused across them.
+``version_compatible`` does not remove the TensorRT version from the key, and
+``hardware_compatible`` has no effect on TensorRT-RTX. With
 ``strip_engine_weights=False``, a cached engine that the current TensorRT runtime cannot
 deserialize is also rebuilt and overwritten.
 
