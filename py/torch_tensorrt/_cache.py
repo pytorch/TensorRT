@@ -21,6 +21,7 @@ import logging
 import os
 import stat
 import tempfile
+import time
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import ClassVar, Dict, Generic, List, Optional, Tuple, TypeVar, Union
@@ -43,11 +44,10 @@ def torchtrt_home() -> Path:
     if xdg_cache_home := os.environ.get("XDG_CACHE_HOME"):
         return Path(xdg_cache_home).expanduser() / "torch_tensorrt"
     try:
-        path = Path.home() / ".cache" / "torch_tensorrt"
-        path.mkdir(exist_ok=True, parents=True)
-    except OSError:
-        path = Path(tempfile.gettempdir()) / "torch_tensorrt"
-    return path
+        return Path.home() / ".cache" / "torch_tensorrt"
+    except (OSError, RuntimeError, KeyError):
+        # A container can run under a uid with no passwd entry and no $HOME.
+        return Path(tempfile.gettempdir()) / "torch_tensorrt"
 
 
 class BlobStore(ABC):
@@ -96,14 +96,18 @@ class DiskBlobStore(BlobStore):
     # never counted or evicted.
     _SUFFIX = ".blob"
     _TMP_SUFFIX = ".tmp"
+    # A temporary file this old is left over from a save that was killed. A
+    # younger one may be a save in progress, so it is neither counted nor evicted.
+    _STALE_TMP_SECONDS = 3600
     # Not a ".blob", so it is never counted or evicted.
     _LOCK_NAME = ".lock"
     # Seconds a save waits for another process's save before it gives up.
     _LOCK_TIMEOUT = 60
 
     def __init__(self, directory: Union[str, Path], max_size: int) -> None:
+        # The directory is made on the first save, so a store that cannot make it
+        # disables the cache with a warning instead of failing the compilation.
         self.directory = Path(directory)
-        self.directory.mkdir(parents=True, exist_ok=True)
         self.max_size = max_size
         _LOGGER.debug(
             f"Disk cache initialized (directory: {self.directory}, max size: {self.max_size})"
@@ -113,14 +117,23 @@ class DiskBlobStore(BlobStore):
         return self.directory / f"{key}{self._SUFFIX}"
 
     def _entries(self) -> List[Tuple[int, int, Path]]:
-        """Return ``(mtime_ns, size, path)`` for every entry, oldest use first."""
+        """Return ``(mtime_ns, size, path)`` for every entry, oldest use first.
+
+        Entries are the ``*.blob`` files and the stale ``*.tmp`` files that a
+        killed save left behind, which can be as large as an entry.
+        """
         entries = []
-        for path in self.directory.glob(f"*{self._SUFFIX}"):
-            try:
-                st = path.lstat()
-            except FileNotFoundError:
-                continue
-            if stat.S_ISREG(st.st_mode):
+        stale_before = time.time_ns() - self._STALE_TMP_SECONDS * 1_000_000_000
+        for pattern in (self._SUFFIX, self._TMP_SUFFIX):
+            for path in self.directory.glob(f"*{pattern}"):
+                try:
+                    st = path.lstat()
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                if pattern is self._TMP_SUFFIX and st.st_mtime_ns > stale_before:
+                    continue
                 entries.append((st.st_mtime_ns, st.st_size, path))
         entries.sort()
         return entries
@@ -241,7 +254,7 @@ class DiskBlobStore(BlobStore):
             return None
         try:
             # Mark the entry as recently used for LRU eviction.
-            blob_path.touch()
+            os.utime(blob_path)
         except OSError as e:
             _LOGGER.debug(f"Could not update the access time of {blob_path}: {e}")
         _LOGGER.debug(f"Loaded cache entry {blob_path}")
@@ -277,7 +290,11 @@ class ArtifactCache(ABC, Generic[T]):
 
     def load(self, key: str) -> Optional[T]:
         """Return the artifact cached under ``key``, or ``None`` on a miss."""
-        blob = self.store.load(self.store_key(key))
+        try:
+            blob = self.store.load(self.store_key(key))
+        except Exception as e:
+            _LOGGER.warning(f"Failed to read the {self.namespace} cache for {key}: {e}")
+            return None
         if blob is None:
             _LOGGER.debug(f"{self.namespace} cache miss for key {key}")
             return None

@@ -1279,8 +1279,11 @@ class TestDiskBlobStore(TestCase):
         return sorted(path.name for path in self.dir.iterdir() if path.name != ".lock")
 
     def _set_mtime(self, key, seconds_ago):
+        self._set_mtime_of(self.dir / f"{key}.blob", seconds_ago)
+
+    def _set_mtime_of(self, path, seconds_ago):
         stamp = time.time() - seconds_ago
-        os.utime(self.dir / f"{key}.blob", (stamp, stamp))
+        os.utime(path, (stamp, stamp))
 
     def test_entries_are_flat_files(self):
         cache = DiskBlobStore(self.dir, 1000)
@@ -1358,9 +1361,10 @@ class TestDiskBlobStore(TestCase):
 
     def test_a_save_after_the_directory_was_removed_makes_it_again(self):
         cache = DiskBlobStore(self.dir / "cache", 100)
-        shutil.rmtree(self.dir / "cache")
         cache.save("a", b"x" * 10)
-        self.assertEqual(cache.load("a"), b"x" * 10)
+        shutil.rmtree(self.dir / "cache")
+        cache.save("b", b"x" * 10)
+        self.assertEqual(cache.load("b"), b"x" * 10)
 
     def test_a_lookup_of_an_unreadable_entry_is_a_miss(self):
         cache = DiskBlobStore(self.dir, 100)
@@ -1421,6 +1425,51 @@ class TestDiskBlobStore(TestCase):
         cache.save("a", b"x" * 10)
         self.assertEqual(cache.load("a"), b"x" * 10)
 
+    def test_a_store_does_not_make_its_directory_until_the_first_save(self):
+        directory = self.dir / "a" / "b"
+        cache = DiskBlobStore(directory, 100)
+        self.assertFalse(directory.exists())
+        self.assertIsNone(cache.load("a"))
+        self.assertEqual(cache.available_size, 100)
+        cache.save("a", b"x" * 10)
+        self.assertTrue((directory / "a.blob").exists())
+
+    def test_a_store_that_cannot_make_its_directory_skips_the_save(self):
+        (self.dir / "file").write_bytes(b"")
+        cache = DiskBlobStore(self.dir / "file" / "cache", 100)
+        cache.save("a", b"x" * 10)
+        self.assertIsNone(cache.load("a"))
+
+    def test_a_load_does_not_recreate_an_entry_evicted_after_the_read(self):
+        cache = DiskBlobStore(self.dir, 100)
+        cache.save("a", b"x" * 10)
+
+        def evicted_by_another_process(path, *args, **kwargs):
+            Path(path).unlink()
+            raise FileNotFoundError(path)
+
+        with mock.patch("os.utime", side_effect=evicted_by_another_process):
+            self.assertEqual(cache.load("a"), b"x" * 10)
+        self.assertEqual(self._names(), [])
+
+    def test_a_stale_temporary_file_counts_and_is_evicted(self):
+        cache = DiskBlobStore(self.dir, 100)
+        stale = self.dir / "killedXYZ.tmp"
+        stale.write_bytes(b"t" * 70)
+        self._set_mtime_of(stale, 2 * cache._STALE_TMP_SECONDS)
+        self.assertEqual(cache.available_size, 30)
+        cache.save("a", b"x" * 50)
+        self.assertEqual(self._names(), ["a.blob"])
+
+    def test_a_recent_temporary_file_is_not_counted_or_evicted(self):
+        # It may be a save in progress in another process.
+        cache = DiskBlobStore(self.dir, 100)
+        recent = self.dir / "writingXYZ.tmp"
+        recent.write_bytes(b"t" * 70)
+        self.assertEqual(cache.available_size, 100)
+        cache.save("a", b"x" * 90)
+        self.assertEqual(self._names(), ["a.blob", "writingXYZ.tmp"])
+
 
 class TestTorchTrtHome(TestCase):
     """Where the default caches live, following TORCH_HOME and HF_HOME."""
@@ -1452,6 +1501,19 @@ class TestTorchTrtHome(TestCase):
         self.assertEqual(Path(_defaults.ENGINE_CACHE_DIR), home / "engine_cache")
         self.assertEqual(Path(_defaults.TIMING_CACHE_PATH).parent, home)
         self.assertEqual(Path(_defaults.RUNTIME_CACHE_PATH).parent, home)
+
+    def test_a_home_that_cannot_be_found_falls_back_to_the_temp_dir(self):
+        for error in (RuntimeError, KeyError, OSError):
+            with mock.patch.object(Path, "home", side_effect=error("no home")):
+                self.assertEqual(
+                    self._home({}), Path(tempfile.gettempdir()) / "torch_tensorrt"
+                )
+
+    def test_the_home_is_not_made_when_it_is_looked_up(self):
+        with tempfile.TemporaryDirectory() as parent:
+            home = Path(parent) / "unmade"
+            self.assertEqual(self._home({"TORCHTRT_HOME": str(home)}), home)
+            self.assertFalse(home.exists())
 
 
 class _Doubler(torch.nn.Module):
@@ -1586,6 +1648,12 @@ class TestArtifactCache(TestCase):
         cache = _TextCache(store)
         store.save(cache.store_key("k"), b"\xff")
         self.assertIsNone(cache.load("k"))
+
+    def test_a_store_failure_on_load_is_a_miss(self):
+        store = MemoryBlobStore()
+        cache = _TextCache(store)
+        with mock.patch.object(store, "load", side_effect=OSError("disk gone")):
+            self.assertIsNone(cache.load("k"))
 
     def test_unencodable_value_is_not_saved(self):
         store = MemoryBlobStore()
