@@ -540,7 +540,9 @@ def compile_to_ptx(
         )
     if fresh and ptx_cache is not None and cache_key is not None:
         ptx_cache.save(cache_key, ptx)
-    return CompiledCuteDSLArtifact(ptx.encode(), name, block, shared_mem, arch)
+    return CompiledCuteDSLArtifact(
+        ptx.encode(), name, block, shared_mem, arch, max_shared_mem
+    )
 
 
 def validate_target(artifact: CompiledCuteDSLArtifact, device: Any = None) -> None:

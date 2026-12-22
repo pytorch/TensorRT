@@ -126,6 +126,9 @@ directory. Only ``*.blob`` entries are counted or evicted; other files in the
 directory are left alone. An engine larger than
 the total cache size is silently not cached (a warning is logged).
 
+Cache entries are read back with ``pickle``, so anyone who can write to the cache directory can run
+code in every process that uses it. Use a directory that only you, or users you trust, can write to.
+
 ----
 
 Timing Cache

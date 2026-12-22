@@ -180,6 +180,8 @@ class DiskBlobStore(BlobStore):
         # reads a partly written entry.
         tmp_path: Optional[Path] = None
         try:
+            # The directory may have been removed since the store was made.
+            self.directory.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
                 dir=self.directory, prefix=key, suffix=self._TMP_SUFFIX, delete=False
             ) as tmp:
@@ -187,16 +189,24 @@ class DiskBlobStore(BlobStore):
                 tmp.write(blob)
             tmp_path.replace(blob_path)
             _LOGGER.debug(f"Saved cache entry {blob_path}")
-        except Exception as e:
+        except BaseException as e:
+            # Also on an interrupt, so no partly written temporary file is left behind.
             if tmp_path is not None:
                 tmp_path.unlink(missing_ok=True)
+            if not isinstance(e, Exception):
+                raise
             _LOGGER.warning(f"Failed to save cache entry {blob_path}: {e}")
 
     def load(self, key: str, /) -> Optional[bytes]:
         blob_path = self._path(key)
         try:
             blob = blob_path.read_bytes()
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError as e:
+            _LOGGER.warning(
+                f"Ignoring cache entry {blob_path}, which could not be read ({e}); it will be rebuilt."
+            )
             return None
         try:
             # Mark the entry as recently used for LRU eviction.

@@ -839,8 +839,10 @@ def parse_dynamo_kwargs(
         if "options" in kwargs and len(kwargs) == 1:
             kwargs = kwargs["options"]
 
-        # custom_engine_cache is a backend argument, not a CompilationSettings field
-        kwargs = dict(kwargs)
+        # ``regions`` holds rules with classes and kernels, which the settings,
+        # saved with every engine, cannot carry: the backend reads it itself.
+        # custom_engine_cache is likewise a backend argument, not a CompilationSettings field.
+        kwargs = {key: value for key, value in kwargs.items() if key != "regions"}
         custom_engine_cache = kwargs.pop("custom_engine_cache", None)
 
         valid_attrs = {attr.name for attr in fields(settings)}

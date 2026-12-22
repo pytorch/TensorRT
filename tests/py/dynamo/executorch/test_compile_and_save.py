@@ -20,9 +20,21 @@ pytest.importorskip("executorch.exir")
 import torch_tensorrt  # noqa: E402
 from executorch.exir._serialize._cord import FileBackedData  # noqa: E402
 from executorch.exir._serialize._named_data_store import NamedDataStore  # noqa: E402
-from torch_tensorrt.dynamo.runtime import TorchTensorRTModule  # noqa: E402
+from torch_tensorrt import _compile  # noqa: E402
+from torch_tensorrt.dynamo.runtime import TorchTensorRTModule, _TRTEngine  # noqa: E402
 from torch_tensorrt.dynamo.runtime._offloaded_engines import (  # noqa: E402
-    _offload_dir,
+    engines_go_to_files,
+    offload_engines_for_save,
+    prepare_engine_offload_dir,
+)
+from torch_tensorrt.dynamo.runtime._TorchTensorRTModule import (  # noqa: E402
+    REQUIRES_OUTPUT_ALLOCATOR_IDX,
+)
+from torch_tensorrt.executorch import _export_utils  # noqa: E402
+
+pytestmark = pytest.mark.skipif(
+    platform.system() == "Windows",
+    reason="save() and compile_and_save keep engines in files only on Linux",
 )
 
 
@@ -129,14 +141,10 @@ def test_engines_stream_from_their_files_into_the_program(
         **settings,
     )
 
-    # No engine was ever set up, and each one reached the program as its own file, from the cache directory.
-    assert setups == []
-    assert len(streamed) == 2
-    offloaded = str(_offload_dir())
-    assert all(
-        path.endswith(".engine") and os.path.dirname(path) == offloaded
-        for path in streamed
-    )
+    # No engine was ever set up or loaded, and each one reached the program as its own file.
+    assert setups == [] and loads == []
+    assert len(streamed) == 2 and not copied
+    _assert_in_one_private_directory(streamed, root, modes)
     pte = pte_path.read_bytes()
     assert all(pte.find(engine) >= 0 for engine in streamed.values())
     assert not _engine_files(tmp_path)

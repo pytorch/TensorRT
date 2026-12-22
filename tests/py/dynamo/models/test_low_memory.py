@@ -16,7 +16,7 @@ import torch
 import torch_tensorrt
 from safetensors.torch import save_file
 from torch.multiprocessing.reductions import StorageWeakRef
-from torch_tensorrt._utils import _cache_root
+from torch_tensorrt._cache import torchtrt_home
 from torch_tensorrt.dynamo import _low_memory, low_memory
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.conversion import _conversion
@@ -449,7 +449,7 @@ def test_mapping_a_loaded_model_moves_weights_into_a_file_and_frees_the_loaded_c
         with low_memory() as low_mem:
             low_mem.map_weights(model)
             assert low_mem.model is model
-            assert low_mem.weights_file.parent == _cache_root() / "offloaded_weights"
+            assert low_mem.weights_file.parent == torchtrt_home() / "offloaded_weights"
             assert low_mem.weights_file.is_file()
             gc.collect()
             assert all(ref.expired() for ref in loaded)
@@ -481,7 +481,7 @@ def test_the_file_is_deleted_once_the_model_is():
 @pytest.mark.parametrize("reuse_file", [False, True])
 def test_a_model_without_weights_maps_nothing(tmp_path, reuse_file):
     """Such as the last part of a chain, which only rescales its input."""
-    files = set((_cache_root() / "offloaded_weights").glob("*"))
+    files = set((torchtrt_home() / "offloaded_weights").glob("*"))
     model = torch.nn.ReLU()
     path = tmp_path / "empty.safetensors"
     if reuse_file:
@@ -492,7 +492,7 @@ def test_a_model_without_weights_maps_nothing(tmp_path, reuse_file):
         )
     assert report.mapped_bytes == 0
     assert low_mem.weights_file is None
-    assert set((_cache_root() / "offloaded_weights").glob("*")) == files
+    assert set((torchtrt_home() / "offloaded_weights").glob("*")) == files
     assert path.exists() == reuse_file
 
 
@@ -547,7 +547,7 @@ def test_a_model_on_meta_reads_its_weights_from_the_checkpoint(tmp_path):
         low_mem.map_weights(model, checkpoint=tmp_path)
         assert not any(t.is_meta for t in _tensors(model))
         assert model.proj.weight.dtype == torch.bfloat16
-        assert low_mem.weights_file.parent == _cache_root() / "offloaded_weights"
+        assert low_mem.weights_file.parent == torchtrt_home() / "offloaded_weights"
         with torch.no_grad():
             torch.testing.assert_close(
                 model(x.bfloat16()).float(), reference(x), rtol=2e-2, atol=2e-2
@@ -674,7 +674,7 @@ def test_a_failed_mapping_deletes_the_file(monkeypatch):
 @needs_file_deletion
 def test_files_of_processes_that_no_longer_run_are_deleted():
     model = _loaded()
-    directory = _cache_root() / "offloaded_weights"
+    directory = torchtrt_home() / "offloaded_weights"
     directory.mkdir(parents=True, exist_ok=True)
     # No process can have an id above the kernel's limit.
     gone = int(open("/proc/sys/kernel/pid_max").read()) + 1
