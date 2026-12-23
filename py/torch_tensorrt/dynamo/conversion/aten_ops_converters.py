@@ -6267,6 +6267,18 @@ def _warn_grouped_mm_kernel_unused(node: Node, reason: str) -> None:
     )
 
 
+def _grouped_mm_static_sizes(
+    ctx: ConversionContext, target: Target, name: str, input: TRTTensor, axes: slice
+) -> TRTTensor:
+    # TensorRT can see -1 for these sizes, as after w[mask]. The graph's mat2 has them.
+    sizes = tuple(map(int, ctx.current_node.args[1].meta["val"].shape))[axes]
+    static = impl.shuffle.check_static_size_and_reshape(
+        ctx, target, SourceIR.ATEN, name, input, sizes
+    )
+    # Without a copy, the kernel can read wrong data when the engine also returns input.
+    return static if static is input else ctx.net.add_identity(static).get_output(0)
+
+
 @dynamo_tensorrt_converter(
     torch.ops.aten._grouped_mm.default,
     capability_validator=grouped_mm_kernel_validator,
@@ -6281,14 +6293,15 @@ def aten_ops_grouped_mm_kernel(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    offs = _arg_or_kwarg(args, kwargs, 2, "offs")
     return impl.moe.grouped_mm_kernel(
         ctx,
         target,
         SourceIR.ATEN,
         name,
-        args[0],
-        args[1],
-        _arg_or_kwarg(args, kwargs, 2, "offs"),
+        _grouped_mm_static_sizes(ctx, target, f"{name}_mat1", args[0], slice(1, 2)),
+        _grouped_mm_static_sizes(ctx, target, f"{name}_mat2", args[1], slice(3)),
+        _grouped_mm_static_sizes(ctx, target, f"{name}_offs", offs, slice(1)),
     )
 
 
@@ -6411,13 +6424,16 @@ def aten_ops_grouped_mm(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    mat2 = args[1]
+    if mat2.shape[0] == DYNAMIC_DIM:  # this lowering takes a K of -1 as it is
+        mat2 = _grouped_mm_static_sizes(ctx, target, f"{name}_mat2", mat2, slice(3))
     return impl.moe.grouped_mm(
         ctx,
         target,
         SourceIR.ATEN,
         name,
         args[0],
-        args[1],
+        mat2,
         _arg_or_kwarg(args, kwargs, 2, "offs"),
         _arg_or_kwarg(args, kwargs, 4, "out_dtype"),
     )

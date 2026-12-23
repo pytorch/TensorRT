@@ -627,7 +627,11 @@ Graph Partitioning
        compute capability 9.0 or newer it uses sm_80 instructions, the same code as on
        A100. On any GPU, A100 included, it can be slower than PyTorch's grouped matrix
        multiply at large row counts, so measure it. Other ops use the dense lowering and
-       ``grouped_mm_dense_max_macs``.
+       ``grouped_mm_dense_max_macs``. The engine can fail to build when the offsets join
+       several outputs of data-dependent ops that run in PyTorch, such as ``nonzero`` with
+       ``fallback_data_dependent_ops=True``. Leave ``grouped_mm_kernel`` off for such a
+       program. The dense lowering does not check the number of offsets, so a wrong number
+       can give wrong rows without an error.
    * - ``grouped_mm_dense_max_macs``
      - ``None``
      - Leave ``aten._grouped_mm``, the grouped matrix multiply of mixture-of-experts

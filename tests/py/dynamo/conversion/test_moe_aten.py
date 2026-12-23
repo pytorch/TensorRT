@@ -94,6 +94,22 @@ def _kernel_spy():
     return patch.object(impl.moe, "grouped_mm_kernel", wraps=impl.moe.grouped_mm_kernel)
 
 
+class _OffsFromNonzero(nn.Module):
+    def forward(self, x, w, a, b):
+        offs = torch.cat([a.nonzero(), b.nonzero()]).flatten()
+        return torch.ops.aten._grouped_mm.default(x, w, offs.to(torch.int32))
+
+
+def _grouped_mm_in_pytorch(compiled):
+    return [
+        node
+        for module in compiled.modules()
+        if isinstance(module, torch.fx.GraphModule)
+        for node in module.graph.nodes
+        if node.target == torch.ops.aten._grouped_mm.default
+    ]
+
+
 class TestGroupedMMConverter(DispatchTestCase):
     # Each case checks which converter took the op.
     @parameterized.expand(
@@ -302,6 +318,164 @@ class TestGroupedMMConverter(DispatchTestCase):
 
     @parameterized.expand(
         [
+            ("masked_dense", "masked", False),
+            ("masked_kernel", "masked", True),
+            ("masked_returned_kernel", "masked_returned", True),
+            ("masked_k_dense", "masked_k", False),
+            ("masked_k_kernel", "masked_k", True),
+            ("masked_x_kernel", "masked_x", True),
+            ("runtime_kernel", "runtime", True),
+            ("sliced_kernel", "sliced", True),
+        ]
+    )
+    def test_grouped_mm_size_from_another_op(self, _, how, kernel):
+        # TensorRT sees -1 for a size of the weights or of x picked by a mask, and for
+        # the length of offs built at run time or sliced to half an input. In
+        # masked_returned, the engine also returns the tensor that the kernel reads.
+        skip_if_trt_rtx_turing(self, "bfloat16")
+        if how.startswith("masked") and torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx:
+            self.skipTest("TensorRT-RTX runs w[mask] in PyTorch, so it sees the size")
+        if kernel:
+            self._require_kernel()
+
+        class Sliced(nn.Module):
+            def forward(self, x, w, y):
+                return torch.ops.aten._grouped_mm.default(x, w, y[: y.shape[0] // 2])
+
+        class Masked(nn.Module):
+            def forward(self, x, w, offs, mask):
+                return torch.ops.aten._grouped_mm.default(x, w[mask], offs)
+
+        class MaskedReturned(nn.Module):
+            def forward(self, x, w, offs, mask):
+                w = w[mask]
+                return torch.ops.aten._grouped_mm.default(x, w, offs), w
+
+        class MaskedK(nn.Module):
+            def forward(self, x, w, offs, mask):
+                return torch.ops.aten._grouped_mm.default(x, w[:, mask], offs)
+
+        class MaskedX(nn.Module):
+            def forward(self, x, w, offs, mask):
+                return torch.ops.aten._grouped_mm.default(x[:, mask], w, offs)
+
+        x = torch.randn(8, 16, dtype=torch.bfloat16, device="cuda")
+        w = torch.randn(6, 16, 24, dtype=torch.bfloat16, device="cuda")
+        y = torch.tensor([2, 4, 6, 8, 0, 0, 0, 0], dtype=torch.int32, device="cuda")
+        a = torch.tensor([0, 0, 1, 0, 1], device="cuda")
+        b = torch.tensor([0, 0, 0, 0, 0, 0, 1, 0, 1], device="cuda")
+        mask = torch.tensor([True, False, True, True, False, True], device="cuda")
+        more_b = torch.tensor([0, 0, 0, 0, 0, 1, 1, 0, 1], device="cuda")
+        more_mask = torch.tensor([True, True, True, True, False, True], device="cuda")
+        wide, k = w[:4].repeat(1, 2, 1), torch.arange(32, device="cuda")
+        wide_x = x.repeat(1, 2)
+        # Each forbidden input gives a smaller, then a larger, size than the one the
+        # engine was built for.
+        model, args, forbidden, dynamic_shapes = {
+            "runtime": (
+                _OffsFromNonzero(),
+                (x, w[:4], a, b),
+                [(x, w[:4], a, torch.zeros_like(b)), (x, w[:4], a, more_b)],
+                None,
+            ),
+            "sliced": (
+                Sliced(),
+                (x, w[:4], y),
+                [(x, w[:4], y[:6]), (x, w[:4], torch.cat([y, y[:2]]))],
+                (None, None, {0: torch.export.Dim.AUTO}),
+            ),
+            "masked": (
+                Masked(),
+                (x, w, y[:4], mask),
+                [(x, w, y[:4], ~mask), (x, w, y[:4], more_mask)],
+                None,
+            ),
+            "masked_returned": (
+                MaskedReturned(),
+                (x, w, y[:4], mask),
+                [(x, w, y[:4], ~mask), (x, w, y[:4], more_mask)],
+                None,
+            ),
+            "masked_k": (
+                MaskedK(),
+                (x, wide, y[:4], k < 16),
+                [(x, wide, y[:4], k < 8), (x, wide, y[:4], k < 24)],
+                None,
+            ),
+            "masked_x": (
+                MaskedX(),
+                (wide_x, w[:4], y[:4], k < 16),
+                [(wide_x, w[:4], y[:4], k < 8), (wide_x, w[:4], y[:4], k < 24)],
+                None,
+            ),
+        }[how]
+        ep = torch.export.export(model, args, dynamic_shapes=dynamic_shapes)
+        with _kernel_spy() as spy:
+            compiled = torch_tensorrt.dynamo.compile(
+                ep,
+                arg_inputs=list(args),
+                min_block_size=1,
+                pass_through_build_failures=True,
+                grouped_mm_kernel=kernel,
+            )
+        self.assertEqual(spy.called, kernel)
+        self.assertEqual(_grouped_mm_in_pytorch(compiled), [])
+        torch.testing.assert_close(compiled(*args), model(*args), rtol=1e-2, atol=1e-2)
+        for inputs in forbidden:
+            with self.assertRaises(RuntimeError):
+                compiled(*inputs)
+
+    def _compile_with_nonzero_in_pytorch(self, **settings):
+        # The nonzero outputs are then engine inputs. Their opt shapes give offs another
+        # length than the 4 groups.
+        skip_if_trt_rtx_turing(self, "bfloat16")
+        args = (
+            torch.randn(8, 16, dtype=torch.bfloat16, device="cuda"),
+            torch.randn(4, 16, 24, dtype=torch.bfloat16, device="cuda"),
+            torch.tensor([0, 1], device="cuda"),
+            torch.tensor([0, 0, 0, 1, 0, 1, 0, 0, 1], device="cuda"),
+        )
+        model = _OffsFromNonzero()
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, args),
+            arg_inputs=list(args),
+            min_block_size=1,
+            pass_through_build_failures=True,
+            torch_executed_ops={torch.ops.aten.nonzero.default},
+            **settings,
+        )
+        return compiled, model, args
+
+    def test_grouped_mm_dense_takes_offs_of_any_length(self):
+        # Unlike the kernel, the dense lowering does not check the length of offs.
+        from torch_tensorrt.dynamo import partitioning
+
+        lengths = []
+        real = partitioning.construct_submodule_inputs
+
+        def recorded(*args, **kwargs):
+            inputs = real(*args, **kwargs)
+            dynamic = torch_tensorrt.Input._ShapeMode.DYNAMIC
+            lengths.append(
+                sum(i.shape["opt_shape"][0] for i in inputs if i.shape_mode == dynamic)
+            )
+            return inputs
+
+        with patch.object(partitioning, "construct_submodule_inputs", recorded):
+            compiled, model, args = self._compile_with_nonzero_in_pytorch()
+        self.assertTrue(any(lengths))
+        self.assertNotIn(4, lengths)
+        self.assertEqual(_grouped_mm_in_pytorch(compiled), [])
+        torch.testing.assert_close(compiled(*args), model(*args), rtol=1e-2, atol=1e-2)
+
+    def test_grouped_mm_kernel_fails_on_offs_of_another_length(self):
+        # The kernel lowering checks the length of offs, so this engine does not build.
+        self._require_kernel()
+        with self.assertRaisesRegex(RuntimeError, "_grouped_mm_offs"):
+            self._compile_with_nonzero_in_pytorch(grouped_mm_kernel=True)
+
+    @parameterized.expand(
+        [
             ("true", True),
             ("zero", 0),
             ("negative", -1),
@@ -337,6 +511,34 @@ class TestGroupedMMConverter(DispatchTestCase):
         # The kernel is opt-in.
         self.assertFalse(grouped_mm_kernel_validator(node, CompilationSettings()))
         self.assertFalse(grouped_mm_kernel_validator(node))
+
+    @parameterized.expand([("dynamo_compile",), ("torch_compile",)])
+    def test_grouped_mm_dense_ignores_overflow_in_other_groups(self, entry):
+        # The dense lowering computes every row with every group's weights. Group 2
+        # has no rows, and its products overflow float16 to inf, which times 0 is nan.
+        class GroupedMM(nn.Module):
+            def forward(self, x, w, offs):
+                return torch.ops.aten._grouped_mm.default(x, w, offs)
+
+        x = torch.rand(8, 16, dtype=torch.float16, device="cuda") + 0.5
+        w = torch.rand(4, 16, 24, dtype=torch.float16, device="cuda")
+        w[2] = 1e4
+        offs = torch.tensor([2, 4, 4, 8], dtype=torch.int32, device="cuda")
+        model, args = GroupedMM(), (x, w, offs)
+        settings = {"min_block_size": 1, "pass_through_build_failures": True}
+        with patch.object(impl.moe, "grouped_mm", wraps=impl.moe.grouped_mm) as dense:
+            if entry == "torch_compile":
+                # The converters run in fake tensor mode here, where a constant made
+                # with torch has no data.
+                compiled = torch.compile(model, backend="tensorrt", options=settings)
+            else:
+                compiled = torch_tensorrt.dynamo.compile(
+                    torch.export.export(model, args), arg_inputs=list(args), **settings
+                )
+            out = compiled(*args)
+        torch._dynamo.reset()
+        dense.assert_called_once()
+        torch.testing.assert_close(out, model(*args), rtol=1e-2, atol=1e-2)
 
     def _require_kernel(self):
         reason = grouped_mm_kernel_requirements_missing()
