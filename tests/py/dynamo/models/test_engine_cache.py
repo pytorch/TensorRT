@@ -1710,6 +1710,13 @@ class TestArtifactCache(TestCase):
                 ["engine", "text"],
             )
 
+    def test_an_empty_namespace_is_the_store_itself(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for store in (DiskBlobStore(directory, 100), MemoryBlobStore()):
+                self.assertIs(store.partition(""), store)
+            DiskBlobStore(directory, 100).partition("").save("k", b"x")
+            self.assertTrue((Path(directory) / "k.blob").is_file())
+
     def test_a_partition_reports_and_clears_only_its_namespace(self):
         with tempfile.TemporaryDirectory() as directory:
             store = DiskBlobStore(directory, 100)

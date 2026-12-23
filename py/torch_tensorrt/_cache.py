@@ -88,8 +88,11 @@ class BlobStore(ABC):
         """The store that holds the entries of the artifact kind ``name``.
 
         It calls this store's ``save`` and ``load`` with the name and
-        ``namespace_separator`` in front of every key.
+        ``namespace_separator`` in front of every key. An empty name is no
+        namespace, so it gives this store itself.
         """
+        if not name:
+            return self
         return _PrefixedStore(self, f"{name}{self.namespace_separator}")
 
 
@@ -169,7 +172,11 @@ class DiskBlobStore(BlobStore):
             f"Disk cache initialized (directory: {self.directory}, max size: {self.max_size})"
         )
 
-    def partition(self, name: str) -> "_DiskPartition":
+    def partition(self, name: str) -> Union["DiskBlobStore", "_DiskPartition"]:
+        # Without this, an empty name would give keys that start with "/", which
+        # are paths from the filesystem root.
+        if not name:
+            return self
         return _DiskPartition(self, name)
 
     def _path(self, key: str) -> Path:

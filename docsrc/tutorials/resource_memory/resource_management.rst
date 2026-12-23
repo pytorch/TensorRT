@@ -213,7 +213,7 @@ zero-copy views of a safetensors file:
 ``stream_weights_from_disk=True``, parameters of a model built inside the block are created on ``meta`` device,
 so building it allocates no memory for its weights. Buffers are created as usual.
 When ``existing_weights_file_for_mapping`` is omitted, ``low_mem.map_weights(model)`` saves the weights
-to a temporary file in Torch-TensorRT's cache directory and maps that file. Checkpoint weights are
+to a file in the system temporary directory and maps that file. Checkpoint weights are
 read 64 MiB at a time and cast to the model's dtypes as they are written.
 
 For a Hugging Face model built with ``from_config``, ``map_weights`` finds the checkpoint from
@@ -307,8 +307,9 @@ the memory spent loading the model, so ``map_weights`` logs a warning if the mod
 autograd graph, a ``state_dict`` copy or an optimizer, they stay in memory, and ``map_weights`` warns
 when that adds up to 1 MiB or more.
 
-When ``existing_weights_file_for_mapping`` is omitted, the temporary file is written to the per-user cache,
-``$TORCHTRT_HOME/offloaded_weights`` (``~/.cache/torch_tensorrt/offloaded_weights`` by default). That directory needs to be on disk: on a RAM-backed
+When ``existing_weights_file_for_mapping`` is omitted, the temporary file is written to
+``torch_tensorrt_<user>/offloaded_weights`` in the system temporary directory (usually ``/tmp``;
+set ``TMPDIR`` to move it). That directory needs to be on disk: on a RAM-backed
 tmpfs, the file uses up the memory it was meant to save. The file is deleted once no tensors use it or
 Python exits, and files left behind by killed processes are deleted the next time ``map_weights``
 creates a temporary file. On Windows, pass ``existing_weights_file_for_mapping``; the temporary-file path
