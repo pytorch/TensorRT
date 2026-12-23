@@ -21,10 +21,7 @@ The two halves are inseparable and run at different times:
 * :func:`rewire_aliased_mutations_to_buffers`, on the exported program before
   partitioning, drops the copy-back by declaring that the buffer *is* the
   mutation's result. The aliased output then has no user and disappears from the
-  partition. :func:`order_copyback_mutations_first` then repairs, on the Edge
-  program, the mutation-spec pairing that declaration disturbs downstream --
-  a crossing this is one cause of and not the only one, which is why
-  ``export()`` runs that repair over every method rather than the rewired ones.
+  partition.
 * :func:`unstage_aliased_buffers_pass`, as a ``to_out_var_pass``, drops the
   staging so the engine writes the caller's buffer rather than a copy.
 
@@ -308,137 +305,6 @@ def rewire_aliased_mutations_to_buffers(exported_program: Any) -> List[str]:
         elided_output_names,
     )
     return elided_output_names
-
-
-def _mutation_targets_a_lifted_input(signature: Any) -> Set[str]:
-    """The mutation targets ``insert_write_back_for_buffers_pass`` can resolve.
-
-    Mirrors the ``lifted_inputs`` map that pass builds: a buffer, constant,
-    parameter or custom object contributes its ``target``, a user input its
-    argument name. A mutation whose target is not in here gets no copy either,
-    so it belongs with the copy-free ones.
-    """
-    from torch.export.graph_signature import InputKind, TensorArgument
-
-    lifted: Set[str] = set()
-    for spec in signature.input_specs:
-        if spec.kind in (
-            InputKind.BUFFER,
-            InputKind.CONSTANT_TENSOR,
-            InputKind.PARAMETER,
-            InputKind.CUSTOM_OBJ,
-        ):
-            if spec.target is not None:
-                lifted.add(spec.target)
-        elif spec.kind is InputKind.USER_INPUT and isinstance(spec.arg, TensorArgument):
-            lifted.add(spec.arg.name)
-    return lifted
-
-
-def order_copyback_mutations_first(exported_program: Any) -> int:
-    """Reorder one Edge method's mutations so ExecuTorch pairs them up correctly.
-
-    ExecuTorch finalizes a mutation by inserting a ``copy_`` for it, but only
-    when its target is one of the lifted inputs and its value is not already
-    reached, through in-place ops, from a placeholder of the mutation's own kind
-    -- any buffer placeholder for a buffer mutation, not necessarily the one it
-    targets. It moves those copies to the front of the output tuple, leaves
-    everything else behind them in order, and then walks the mutation specs
-    reassigning each one's argument *by position* over the result
-    (``insert_write_back_for_buffers_pass``).
-    :func:`rewire_aliased_mutations_to_buffers` makes a mutation's value its own
-    placeholder, so a rewired cache gets no copy and drops out of that leading
-    run -- and in a method that also has a copy-back buffer, every mutation spec
-    from the first copy-free one on then comes out of finalization naming a
-    different buffer's value. The specs ahead of it are unaffected, since the
-    copies keep their order among themselves. The ``.pte`` is written correctly
-    either way, because the emitter and the memory planner read only which
-    buffers are mutated and not what by. What the pairing decides is the
-    finalized signature, which anyone inspecting the program reads, and
-    ExecuTorch's eager call path, which walks ``buffers_to_mutate`` writing the
-    graph's leading results into the state dict in that order and so updates
-    each buffer from another one's value.
-
-    Zero-copy is not the only way in, which is why ``export()`` runs this over
-    every method rather than only the rewired ones. A plain ``nn.Module`` that
-    writes one buffer from another buffer -- whose mutation value is then that
-    other buffer's placeholder -- and a second buffer from a user input comes out
-    of stock ``to_edge().to_executorch()``, with no TensorRT anywhere, with the
-    first buffer's mutation spec naming the copy that writes the second.
-
-    Putting the mutations that still get a copy first restores the
-    correspondence. Which ones those are is decided by asking upstream's own
-    predicate (``_inplace_lineage``, imported rather than reimplemented) rather
-    than by asking which mutations this module rewired, so the answer cannot
-    drift from the one the write-back pass will give, and any mutation the graph
-    already presents as in-place is covered whatever put it there.
-
-    Only what the graph presents *here* is covered, though. ``run_reinplace_pass``
-    and ``reinplace_extra_ops`` are supported ``ExecutorchBackendConfig`` fields
-    whose pass runs inside ``to_executorch``, after this and immediately before
-    the write-back: a mutation it rewrites is ordinary when this reads it and
-    in-place when the write-back does, so that pair comes out crossed anyway and
-    this reports nothing moved. Reordering cannot reach it from here. The same
-    crossing reproduces on a model using no zero-copy at all, so it is a pass
-    ordering upstream owns rather than one this creates.
-
-    This runs on the *Edge* program rather than beside the rewiring, because
-    ``to_edge_transform_and_lower`` re-derives the whole graph signature -- the
-    order it hands back is the buffers' own order, whatever order it was given.
-    Nothing between here and the write-back pass re-derives it again.
-
-    Returns the number of mutation slots whose value changed, which is zero when
-    the order already holds.
-    """
-    from executorch.exir.passes.insert_write_back_for_buffers_pass import (
-        _inplace_lineage,
-    )
-    from torch.export.graph_signature import ExportGraphSignature, OutputKind
-
-    signature = exported_program.graph_signature
-    specs = list(signature.output_specs)
-    output_node = exported_program.graph_module.graph.output_node()
-    args = list(output_node.args[0])
-    slots = [
-        index
-        for index, spec in enumerate(specs)
-        if spec.kind in (OutputKind.BUFFER_MUTATION, OutputKind.USER_INPUT_MUTATION)
-        and index < len(args)
-    ]
-    if not slots:
-        return 0
-    lifted = _mutation_targets_a_lifted_input(signature)
-
-    def gets_a_copy(index: int) -> bool:
-        value = args[index]
-        if not isinstance(value, Node):
-            # Upstream reads a non-Node value as needing a copy, and then raises
-            # walking it. Grouping it with the copies keeps this reorder from
-            # being what raises first.
-            return True
-        if specs[index].target not in lifted:
-            return False
-        return not _inplace_lineage(value, signature, specs[index].kind)
-
-    copied = {index for index in slots if gets_a_copy(index)}
-    source = [index for index in slots if index in copied] + [
-        index for index in slots if index not in copied
-    ]
-    if source == slots:
-        return 0
-
-    new_args, new_specs = list(args), list(specs)
-    for slot, index in zip(slots, source):
-        new_args[slot] = args[index]
-        new_specs[slot] = specs[index]
-    output_node.args = (tuple(new_args),)
-    exported_program.graph_module.recompile()
-    exported_program._graph_signature = ExportGraphSignature(
-        input_specs=list(signature.input_specs), output_specs=new_specs
-    )
-    moved = sum(1 for slot, index in zip(slots, source) if slot != index)
-    logger.debug("moved %d mutation(s) so the copy-back ones come first", moved)
-    return moved
 
 
 def _is_tensorrt_delegate(graph_module: torch.fx.GraphModule, node: Node) -> bool:

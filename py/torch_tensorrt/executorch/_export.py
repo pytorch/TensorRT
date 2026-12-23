@@ -663,7 +663,6 @@ def export(
         stage_exported_program,
         validate_engine_program,
     )
-    from torch_tensorrt.executorch._zero_copy import order_copyback_mutations_first
     from torch_tensorrt.executorch.backend import (
         ZERO_COPY_KV_COMPILE_SPEC_KEY,
         _serialize_elided_output_names,
@@ -842,7 +841,7 @@ def export(
         edge_programs = rewritten["forward"]
         partitioner_pipeline = method_partitioners["forward"]
 
-    edge_manager = to_edge_transform_and_lower(
+    return to_edge_transform_and_lower(
         edge_programs,
         transform_passes=transform_passes,
         partitioner=partitioner_pipeline,
@@ -852,18 +851,3 @@ def export(
         ),
         generate_etrecord=generate_etrecord,
     )
-    # After lowering, not beside the rewiring: to_edge re-derives the graph
-    # signature, so an order set earlier does not reach the finalizer. See
-    # order_copyback_mutations_first.
-    #
-    # Every method, not only the ones zero-copy rewired, because the crossing
-    # this repairs is not zero-copy's. A plain nn.Module writing one buffer from
-    # another buffer and a second buffer from a user input -- no TensorRT, no
-    # zero_copy_kv -- comes out of stock to_edge().to_executorch() with the first
-    # buffer's mutation spec naming the copy that writes the second. Gating this
-    # on zero_copy_methods would make a general repair depend on an unrelated
-    # opt-in, and would leave a sibling method repaired or not according to
-    # whether some other method asked for zero-copy.
-    for name in edge_manager.methods:
-        order_copyback_mutations_first(edge_manager.exported_program(name))
-    return edge_manager

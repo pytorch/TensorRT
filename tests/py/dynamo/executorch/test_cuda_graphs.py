@@ -38,7 +38,7 @@ def lowering(monkeypatch):
 
     export_module = importlib.import_module("torch_tensorrt.executorch._export")
     monkeypatch.setattr(export_module.platform, "system", lambda: "Linux")
-    lower = MagicMock(return_value=SimpleNamespace(methods=()))
+    lower = MagicMock(return_value=object())
     monkeypatch.setattr(executorch.exir, "to_edge_transform_and_lower", lower)
     monkeypatch.setattr(
         export_utils, "validate_engine_program", lambda program, resolved: 1
