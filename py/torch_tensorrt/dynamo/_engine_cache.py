@@ -270,16 +270,11 @@ class EngineCache(ArtifactCache[UnpackedCacheHit]):
         Returns:
             Tuple[bytes, List[str], List[str], Sequence[Input], CompilationSettings, bool, bool, Dict[str, Tuple[str, str]], List[str]]: serialized engine, input names, output names, input specs, CompilationSettings, requires_output_allocator, requires_native_multidevice, aliased_io, pytorch_plugin_ops
         """
-        return EngineCache._fields_from(pickle.loads(packed_obj))
-
-    @staticmethod
-    def _fields_from(unpacked: Dict[str, Any]) -> UnpackedCacheHit:
-        """Project an already-deserialized blob onto the cache-hit tuple.
-
-        Split out so ``check`` can inspect the blob and build the tuple from a single
-        deserialization. The blob carries the serialized engine, so unpickling it
-        twice would double the peak memory of a cache hit.
-        """
+        unpacked = pickle.loads(packed_obj)
+        # Every field is required. Reading a missing aliased_io as "none" would return
+        # the engine's internal outputs to the caller, and a missing pytorch_plugin_ops
+        # would let the engine through the ExecuTorch export check. ``load`` turns the
+        # KeyError into a miss, so the engine is rebuilt.
         return (
             unpacked["serialized_engine"],
             unpacked["input_names"],
@@ -287,37 +282,16 @@ class EngineCache(ArtifactCache[UnpackedCacheHit]):
             unpacked["input_specs"],
             unpacked["compilation_settings"],
             unpacked["requires_output_allocator"],
-            unpacked.get("requires_native_multidevice", False),
-            unpacked.get("aliased_io", {}),
-            unpacked.get("pytorch_plugin_ops", []),
+            unpacked["requires_native_multidevice"],
+            unpacked["aliased_io"],
+            unpacked["pytorch_plugin_ops"],
         )
 
     def encode(self, value: UnpackedCacheHit) -> bytes:
         return EngineCache.pack(*value)
 
     def decode(self, blob: bytes) -> Optional[UnpackedCacheHit]:
-        unpacked = pickle.loads(blob)
-        # A blob written before aliased_io was cached is indistinguishable from one
-        # for a model that genuinely has no aliased IO, and guessing "none" is not
-        # safe: for a model that does have it, the engine's internal plumbing tensor
-        # is then returned to the caller and output arity changes on a cache hit.
-        # Treat such a blob as a miss so the engine is rebuilt and re-cached once,
-        # rather than serving a silently wrong result.
-        if "aliased_io" not in unpacked:
-            _LOGGER.info(
-                "Ignoring an engine cache entry written before aliased_io was "
-                "cached, so it cannot be reused safely. It will be rebuilt."
-            )
-            return None
-        # Likewise, reading an older blob as "no PyTorch plugins" would let such an
-        # engine through the ExecuTorch export check.
-        if "pytorch_plugin_ops" not in unpacked:
-            _LOGGER.info(
-                "Ignoring an engine cache entry written before pytorch_plugin_ops "
-                "was cached. It will be rebuilt."
-            )
-            return None
-        return EngineCache._fields_from(unpacked)
+        return EngineCache.unpack(blob)
 
 
 # The methods of BaseEngineCache that Torch-TensorRT no longer calls on a custom cache.

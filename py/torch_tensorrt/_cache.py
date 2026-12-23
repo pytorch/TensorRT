@@ -22,6 +22,7 @@ This module imports only the standard library and ``filelock``, so any part of
 the package can use it.
 """
 
+import functools
 import logging
 import os
 import stat
@@ -48,11 +49,46 @@ _LOGGER: logging.Logger = logging.getLogger(__name__)
 T = TypeVar("T")
 
 
+@functools.lru_cache(maxsize=None)
+def _private_temp_dir(temp_dir: str) -> Path:
+    """A directory in ``temp_dir`` that only this user can access, the same one for
+    every process of the user if possible.
+
+    It is for files that another user must not replace or read: cached engines, which
+    are unpickled, plugin libraries, which are loaded, and offloaded weights. Everyone
+    can write to the temporary directory, so the directory is made here, and one that
+    is already there is used only if it is this user's and closed to everyone else.
+    """
+    if not hasattr(os, "getuid"):
+        # Windows, where the temporary directory is already per user.
+        return Path(temp_dir) / "torch_tensorrt"
+    private = Path(temp_dir) / f"torch_tensorrt_private_{os.getuid()}"
+    try:
+        private.mkdir(mode=0o700, exist_ok=True)
+        st = private.lstat()  # not stat, which would follow another user's symlink
+        if (
+            stat.S_ISDIR(st.st_mode)
+            and st.st_uid == os.getuid()
+            and not st.st_mode & 0o077
+        ):
+            return private
+    except OSError:
+        pass
+    fresh = Path(tempfile.mkdtemp(prefix="torch_tensorrt_private_", dir=temp_dir))
+    _LOGGER.warning(
+        f"{private} is not a directory that only this user can access, so this process "
+        f"keeps its files in {fresh} instead. Later processes will not reuse them or "
+        "clean them up. Remove the first directory, or set TMPDIR to another one."
+    )
+    return fresh
+
+
 def torchtrt_home() -> Path:
     """Root directory of Torch-TensorRT's persistent caches.
 
     Follows ``TORCH_HOME`` and ``HF_HOME``: ``$TORCHTRT_HOME`` if set, otherwise
-    ``$XDG_CACHE_HOME/torch_tensorrt``, otherwise ``~/.cache/torch_tensorrt``.
+    ``$XDG_CACHE_HOME/torch_tensorrt``, otherwise ``~/.cache/torch_tensorrt``. Without
+    a home directory, it is a private directory in the system temporary directory.
     """
     if home := os.environ.get("TORCHTRT_HOME"):
         return Path(home).expanduser()
@@ -62,7 +98,7 @@ def torchtrt_home() -> Path:
         return Path.home() / ".cache" / "torch_tensorrt"
     except (OSError, RuntimeError, KeyError):
         # A container can run under a uid with no passwd entry and no $HOME.
-        return Path(tempfile.gettempdir()) / "torch_tensorrt"
+        return _private_temp_dir(tempfile.gettempdir())
 
 
 class BlobStore(ABC):
@@ -205,8 +241,11 @@ class DiskBlobStore(BlobStore):
         entries.sort()
         return entries
 
-    def _used_size(self, directory: Path) -> int:
-        return sum(size for _, size, _ in self._entries(directory))
+    def _used_size(self, directory: Path, keep: AbstractSet[Path] = frozenset()) -> int:
+        """Size of the entries of ``directory``, other than ``keep``."""
+        return sum(
+            size for _, size, path in self._entries(directory) if path not in keep
+        )
 
     @property
     def used_size(self) -> int:
@@ -217,11 +256,15 @@ class DiskBlobStore(BlobStore):
         return self.max_size - self.used_size
 
     def has_available_cache_size(
-        self, needed_size: int, directory: Optional[Path] = None
+        self,
+        needed_size: int,
+        directory: Optional[Path] = None,
+        keep: AbstractSet[Path] = frozenset(),
     ) -> bool:
-        """Whether ``needed_size`` more bytes fit without evicting anything."""
+        """Whether ``needed_size`` bytes fit next to the entries other than ``keep``
+        without evicting anything."""
         return needed_size <= self.max_size - self._used_size(
-            directory or self.directory
+            directory or self.directory, keep
         )
 
     def clear_cache(
@@ -230,8 +273,11 @@ class DiskBlobStore(BlobStore):
         directory: Optional[Path] = None,
         keep: AbstractSet[Path] = frozenset(),
     ) -> None:
-        """Evict least recently used entries of ``directory``, other than ``keep``,
-        until ``needed_min_size`` bytes are available, if possible.
+        """Evict least recently used entries of ``directory`` until ``needed_min_size``
+        bytes are available, if possible.
+
+        ``keep`` holds the entry that a save is about to replace. It is not evicted,
+        and its size does not count as used.
 
         ``save`` calls this when a directory is full, so a subclass can override it
         to change what is evicted.
@@ -243,10 +289,8 @@ class DiskBlobStore(BlobStore):
             )
             return
 
-        entries = self._entries(directory)
-        # Everything on disk counts as used, including the protected entries.
+        entries = [e for e in self._entries(directory) if e[-1] not in keep]
         available = self.max_size - sum(size for _, size, _ in entries)
-        entries = [e for e in entries if e[-1] not in keep]
         for _, size, path in entries:
             if available >= needed_min_size:
                 break
@@ -290,22 +334,15 @@ class DiskBlobStore(BlobStore):
             # adds its entry, so processes sharing a directory cannot both pass
             # the check and then together go over the size limit.
             with FileLock(directory / self._LOCK_NAME, timeout=self._LOCK_TIMEOUT):
-                # Overwriting an entry frees its space, so only the growth needs room.
-                # Without this an equal-size rebuild at capacity evicts an unrelated entry.
-                try:
-                    replaced_size = blob_path.stat().st_size
-                except OSError:
-                    replaced_size = 0
-                needed_size = max(blob_size - replaced_size, 0)
+                # The new blob takes the place of this entry, so the entry neither
+                # counts as used nor is evicted to make room.
+                keep = {blob_path}
+                if not self.has_available_cache_size(blob_size, directory, keep):
+                    self.clear_cache(blob_size, directory, keep=keep)
 
-                if not self.has_available_cache_size(needed_size, directory):
-                    # The entry being replaced is already counted in
-                    # needed_size, so evict other entries, never that one.
-                    self.clear_cache(needed_size, directory, keep={blob_path})
-
-                if not self.has_available_cache_size(needed_size, directory):
+                if not self.has_available_cache_size(blob_size, directory, keep):
                     _LOGGER.warning(
-                        f"Cache entry {key} is not saved: its size {blob_size} is larger than the available cache size {self.max_size - self._used_size(directory)}."
+                        f"Cache entry {key} is not saved: its size {blob_size} is larger than the available cache size {self.max_size - self._used_size(directory, keep)}."
                     )
                     tmp_path.unlink(missing_ok=True)
                     return

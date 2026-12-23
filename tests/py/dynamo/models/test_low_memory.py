@@ -18,8 +18,8 @@ import torch
 import torch_tensorrt
 from safetensors.torch import save_file
 from torch.multiprocessing.reductions import StorageWeakRef
+from torch_tensorrt._cache import _private_temp_dir
 from torch_tensorrt.dynamo import _low_memory, low_memory
-from torch_tensorrt.dynamo._defaults import current_user
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo.conversion import _conversion
 from torch_tensorrt.dynamo.tools import (
@@ -34,9 +34,7 @@ needs_file_deletion = pytest.mark.skipif(
     reason="low_memory raises NotImplementedError on Windows",
 )
 
-OFFLOAD_DIR = (
-    Path(gettempdir()) / f"torch_tensorrt_{current_user}" / "offloaded_weights"
-)
+OFFLOAD_DIR = _private_temp_dir(gettempdir()) / "offloaded_weights"
 
 
 class _Model(torch.nn.Module):
@@ -653,6 +651,22 @@ def test_a_failed_write_names_tmpdir_and_leaves_the_model_loaded(monkeypatch):
         with low_memory() as low_mem:
             low_mem.map_weights(model)
     assert model.proj.weight.untyped_storage().data_ptr() == weight
+
+
+@needs_file_deletion
+def test_weights_files_go_in_a_directory_only_this_user_can_access(
+    tmp_path, monkeypatch
+):
+    # Another user could have made the usual directory first, open to everyone.
+    planted = tmp_path / f"torch_tensorrt_private_{os.getuid()}"
+    planted.mkdir()
+    planted.chmod(0o777)
+    monkeypatch.setattr(_low_memory, "gettempdir", lambda: str(tmp_path))
+    directory = _low_memory._new_weights_file_path().parent
+    assert planted not in directory.parents
+    assert tmp_path in directory.parents
+    for private in (directory, directory.parent):
+        assert private.stat().st_mode & 0o777 == 0o700
 
 
 @needs_file_deletion

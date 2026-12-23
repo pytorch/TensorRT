@@ -308,8 +308,9 @@ autograd graph, a ``state_dict`` copy or an optimizer, they stay in memory, and 
 when that adds up to 1 MiB or more.
 
 When ``existing_weights_file_for_mapping`` is omitted, the temporary file is written to
-``torch_tensorrt_<user>/offloaded_weights`` in the system temporary directory (usually ``/tmp``;
-set ``TMPDIR`` to move it). That directory needs to be on disk: on a RAM-backed
+``torch_tensorrt_private_<uid>/offloaded_weights`` in the system temporary directory (usually ``/tmp``;
+set ``TMPDIR`` to move it), which only you can access. If others can access a directory already at that
+path, a new private one is used instead, and a warning names it. That directory needs to be on disk: on a RAM-backed
 tmpfs, the file uses up the memory it was meant to save. The file is deleted once no tensors use it or
 Python exits, and files left behind by killed processes are deleted the next time ``map_weights``
 creates a temporary file. On Windows, pass ``existing_weights_file_for_mapping``; the temporary-file path

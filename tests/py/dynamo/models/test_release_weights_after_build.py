@@ -10,7 +10,7 @@ import pytest
 import torch
 import torch_tensorrt
 from torch_tensorrt.dynamo import _compiler, _weight_release, tuning
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
+from torch_tensorrt.dynamo._engine_cache import EngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo._weight_release import (
     WeightReleaser,
@@ -466,7 +466,7 @@ def test_failure_after_the_release_says_to_reload_the_model(
             cache_built_engines=True,
             engine_cache_dir=str(tmp_path),
         )
-        monkeypatch.setattr(BaseEngineCache, "insert", fail)
+        monkeypatch.setattr(EngineCache, "save", fail)
     elif step == "serialize":
         monkeypatch.setattr(_conversion.trt.ICudaEngine, "serialize", fail)
     elif step == "deferred engine setup":

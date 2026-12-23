@@ -25,6 +25,7 @@ from torch_tensorrt._cache import (
     BlobStore,
     DiskBlobStore,
     MemoryBlobStore,
+    _private_temp_dir,
     torchtrt_home,
 )
 from torch_tensorrt.dynamo import _defaults, _engine_cache
@@ -36,6 +37,7 @@ from torch_tensorrt.dynamo._engine_cache import (
     _canonicalize_setting_value,
 )
 from torch_tensorrt.dynamo._settings import CompilationSettings
+from torch_tensorrt.dynamo.conversion import _TRTInterpreter
 from torch_tensorrt.dynamo.utils import (
     COSINE_THRESHOLD,
     cosine_similarity,
@@ -1327,6 +1329,12 @@ class TestDiskBlobStore(TestCase):
         self.assertEqual(self._names(), ["b.blob"])
         self.assertEqual(cache.load("b"), b"y" * 80)
 
+    def test_an_entry_larger_than_a_lowered_limit_can_be_replaced(self):
+        DiskBlobStore(self.dir, 1000).save("a", b"x" * 200)
+        cache = DiskBlobStore(self.dir, 100)
+        cache.save("a", b"y" * 50)
+        self.assertEqual(cache.load("a"), b"y" * 50)
+
     def test_new_instance_accounts_for_existing_entries(self):
         first = DiskBlobStore(self.dir, 100)
         first.save("a", b"x" * 40)
@@ -1543,16 +1551,102 @@ class TestTorchTrtHome(TestCase):
 
     def test_a_home_that_cannot_be_found_falls_back_to_the_temp_dir(self):
         for error in (RuntimeError, KeyError, OSError):
-            with mock.patch.object(Path, "home", side_effect=error("no home")):
-                self.assertEqual(
-                    self._home({}), Path(tempfile.gettempdir()) / "torch_tensorrt"
-                )
+            with tempfile.TemporaryDirectory() as temp_dir:
+                with mock.patch.object(tempfile, "gettempdir", return_value=temp_dir):
+                    with mock.patch.object(Path, "home", side_effect=error("no home")):
+                        self.assertEqual(self._home({}).parent, Path(temp_dir))
+
+    @unittest.skipIf(os.name != "posix", "Windows has a temp directory per user")
+    def test_the_temp_dir_fallback_is_private_and_reused(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            private = _private_temp_dir.__wrapped__(temp_dir)
+            self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(_private_temp_dir.__wrapped__(temp_dir), private)
+
+    @unittest.skipIf(os.name != "posix", "Windows has a temp directory per user")
+    def test_the_temp_dir_fallback_avoids_a_directory_others_control(self):
+        uid = os.getuid()
+
+        def open_to_others(path):
+            path.mkdir()
+            path.chmod(0o777)
+
+        def symlink(path):
+            target = path.parent / "target"
+            target.mkdir(mode=0o700)
+            path.symlink_to(target)
+
+        def owned_by_another_user(path):
+            path.mkdir(mode=0o700)
+
+        for plant, current_uid in (
+            (open_to_others, uid),
+            (symlink, uid),
+            (owned_by_another_user, uid + 1),
+        ):
+            with self.subTest(plant.__name__):
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    planted = Path(temp_dir) / f"torch_tensorrt_private_{current_uid}"
+                    plant(planted)
+                    with mock.patch.object(os, "getuid", return_value=current_uid):
+                        private = _private_temp_dir.__wrapped__(temp_dir)
+                    self.assertNotEqual(private, planted)
+                    self.assertFalse(private.is_symlink())
+                    self.assertEqual(private.stat().st_mode & 0o777, 0o700)
 
     def test_the_home_is_not_made_when_it_is_looked_up(self):
         with tempfile.TemporaryDirectory() as parent:
             home = Path(parent) / "unmade"
             self.assertEqual(self._home({"TORCHTRT_HOME": str(home)}), home)
             self.assertFalse(home.exists())
+
+
+class TestTimingCacheFile(TestCase):
+    """The timing cache is optional, so its file never fails a build."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.interpreter = object.__new__(_TRTInterpreter.TRTInterpreter)
+        self.config = mock.Mock()
+        self.config.get_timing_cache.return_value.serialize.return_value = b"timings"
+        # TensorRT-RTX has no timing cache.
+        features = _TRTInterpreter.ENABLED_FEATURES._replace(tensorrt_rtx=False)
+        patch = mock.patch.object(_TRTInterpreter, "ENABLED_FEATURES", features)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _names(self):
+        return [path.name for path in self.dir.iterdir()]
+
+    def test_round_trip_leaves_only_the_cache_file(self):
+        path = self.dir / "new" / "timing_cache.bin"
+        self.interpreter._save_timing_cache(self.config, str(path))
+        self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
+        self.interpreter._create_timing_cache(self.config, str(path))
+        self.config.create_timing_cache.assert_called_once_with(b"timings")
+
+    def test_a_directory_that_cannot_be_made_skips_the_save(self):
+        # A file in place of the directory fails for root too.
+        (self.dir / "file").write_bytes(b"")
+        self.interpreter._save_timing_cache(self.config, str(self.dir / "file" / "t"))
+        self.assertEqual(self._names(), ["file"])
+
+    def test_a_failed_save_keeps_the_old_cache(self):
+        path = self.dir / "timing_cache.bin"
+        path.write_bytes(b"old")
+        with mock.patch("os.replace", side_effect=OSError("disk full")):
+            self.interpreter._save_timing_cache(self.config, str(path))
+        self.assertEqual(path.read_bytes(), b"old")
+        self.assertEqual(self._names(), [path.name])
+
+    def test_an_unreadable_file_is_ignored(self):
+        path = self.dir / "timing_cache.bin"
+        path.write_bytes(b"old")
+        with mock.patch("builtins.open", side_effect=PermissionError("denied")):
+            self.interpreter._create_timing_cache(self.config, str(path))
+        self.config.create_timing_cache.assert_called_once_with(b"")
 
 
 class _Doubler(torch.nn.Module):

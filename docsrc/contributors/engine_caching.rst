@@ -146,7 +146,7 @@ eviction orders entries by mtime, so recency does not depend on filesystem atime
 
 Eviction is per directory. ``save`` calls ``clear_cache(needed_min_size, directory,
 keep)`` when the directory it writes to is full. ``keep`` holds the entry being
-overwritten, whose size is already credited to the save. A subclass or an instance can
+overwritten, which is not evicted and does not count as used. A subclass or an instance can
 override it to change what is evicted.
 
 Weight Refit on Cache Hit

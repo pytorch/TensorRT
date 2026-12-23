@@ -94,13 +94,6 @@ class TestAliasedIOCacheRoundTrip(unittest.TestCase):
         cache.store.save(cache.store_key("legacy"), pickle.dumps(blob))
         self.assertIsNone(cache.load("legacy"))
 
-    def test_unpack_tolerates_a_blob_without_aliased_io(self):
-        """unpack stays lenient: it is a deserializer, not the reuse decision.
-
-        The reuse decision lives in EngineCache.decode, which rejects such a blob.
-        """
-        self.assertEqual(EngineCache.unpack(self._legacy_blob())[7], {})
-
 
 if __name__ == "__main__":
     unittest.main()

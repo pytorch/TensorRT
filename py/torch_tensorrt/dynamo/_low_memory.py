@@ -35,7 +35,7 @@ from torch.multiprocessing.reductions import StorageWeakRef
 from torch.nn.modules.module import register_module_parameter_registration_hook
 from torch.utils._python_dispatch import is_traceable_wrapper_subclass
 from torch.utils.weak import WeakIdKeyDictionary
-from torch_tensorrt.dynamo._defaults import current_user
+from torch_tensorrt._cache import _private_temp_dir
 from torch_tensorrt.dynamo._weight_release import parameter_storages
 from torch_tensorrt.dynamo.tools.weight_mapping import (
     MappedWeights,
@@ -418,11 +418,9 @@ def _weak_refs_to_storages(
 
 def _new_weights_file_path() -> Path:
     """A new path in the temporary directory for a weights file, named after this process."""
-    # Per user: in a directory shared by all, only its creator could write.
-    directory = (
-        Path(gettempdir()) / f"torch_tensorrt_{current_user}" / "offloaded_weights"
-    )
-    directory.mkdir(parents=True, exist_ok=True)
+    # Private, so that no other user can read the weights or replace them before they are mapped.
+    directory = _private_temp_dir(gettempdir()) / "offloaded_weights"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     _remove_files_of_dead_processes(directory)
     return directory / f"weights_{os.getpid()}_{os.urandom(8).hex()}.safetensors"
 

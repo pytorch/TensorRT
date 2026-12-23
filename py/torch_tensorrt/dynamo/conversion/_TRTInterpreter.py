@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
+import contextlib
 import itertools
 import logging
 import os
+import uuid
 import warnings
 from datetime import datetime
 from typing import (
@@ -524,7 +526,7 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
     ) -> None:
         """
         Create a timing cache to enable faster build time for TRT engines.
-        By default the timing_cache_path="/tmp/timing_cache.bin"
+        A file that cannot be read is ignored with a warning.
         Skipped for TensorRT-RTX since it does not use autotuning.
         """
         if ENABLED_FEATURES.tensorrt_rtx:
@@ -536,8 +538,13 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
         buffer = b""
         if os.path.isfile(timing_cache_path):
             # Load from existing cache
-            with open(timing_cache_path, mode="rb") as timing_cache_file:
-                buffer = timing_cache_file.read()
+            try:
+                with open(timing_cache_path, mode="rb") as timing_cache_file:
+                    buffer = timing_cache_file.read()
+            except OSError as e:
+                _LOGGER.warning(
+                    f"Could not read the timing cache {timing_cache_path} ({e}); building without it."
+                )
         cache = builder_config.create_timing_cache(buffer)
         builder_config.set_timing_cache(cache, False)
 
@@ -548,15 +555,30 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
     ) -> None:
         """
         This is called after a TensorRT engine is built. Save the timing cache.
+        The cache is optional, so failing to write it only logs a warning.
         Skipped for TensorRT-RTX since it does not use autotuning.
         """
         if ENABLED_FEATURES.tensorrt_rtx:
             return
 
         timing_cache = builder_config.get_timing_cache()
-        os.makedirs(os.path.dirname(timing_cache_path), exist_ok=True)
-        with open(timing_cache_path, "wb") as timing_cache_file:
-            timing_cache_file.write(memoryview(timing_cache.serialize()))
+        # Follow a symlink, so that the rename replaces its target and not the link.
+        target = os.path.realpath(timing_cache_path)
+        temporary = f"{target}.{uuid.uuid4().hex}.tmp"
+        try:
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            # Write and rename, so another process never reads a partly written cache.
+            with open(temporary, "xb") as timing_cache_file:
+                timing_cache_file.write(memoryview(timing_cache.serialize()))
+            os.replace(temporary, target)
+        except OSError as e:
+            _LOGGER.warning(
+                f"Could not save the timing cache to {timing_cache_path} ({e}); later builds will not reuse its timings."
+            )
+        finally:
+            # Only still there if the save failed or was interrupted.
+            with contextlib.suppress(OSError):
+                os.remove(temporary)
 
     def _construct_trt_network_def(self) -> None:
         """
