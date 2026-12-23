@@ -384,7 +384,7 @@ def _ptx_cache() -> Optional[_PtxCache]:
     directory = os.environ.get(CACHE_DIR_ENV)
     if not directory:
         return None
-    return _PtxCache(DiskBlobStore(Path(directory) / _PtxCache.namespace, CACHE_SIZE))
+    return _PtxCache(DiskBlobStore(directory, CACHE_SIZE))
 
 
 def _cache_key(

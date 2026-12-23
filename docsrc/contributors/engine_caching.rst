@@ -112,14 +112,17 @@ Caching has two layers, in ``torch_tensorrt/_cache.py``:
 
   * ``DiskBlobStore`` — ``<directory>/<key>.blob`` files with LRU eviction. This is
     the default. Its size limit covers every ``*.blob`` directly in its directory,
-    whichever cache wrote it, and nothing in subdirectories.
+    and nothing in subdirectories.
   * ``MemoryBlobStore`` — a ``dict``; useful for testing.
 
 * ``ArtifactCache[T]`` — a typed cache of one kind of artifact on top of a store. A
   subclass sets ``namespace`` and ``version`` and implements ``encode`` and
-  ``decode``. Keys are stored as ``<namespace>-v<version>-<key>``, so several caches
-  share one store, and its size budget, and raising ``version`` makes old entries
-  miss and age out. A cache that needs its own budget uses its own directory.
+  ``decode``. Entries go to ``store.partition(namespace)`` under
+  ``v<version>-<key>``, and raising ``version`` makes old entries miss and age out.
+  For ``DiskBlobStore`` the partition is the ``<directory>/<namespace>/``
+  subdirectory with its own size limit, so one kind of artifact cannot evict
+  another. Other stores see ``<namespace>-v<version>-<key>`` unless they override
+  ``partition``.
   Failures to decode or save are logged and treated as misses.
 
   * ``EngineCache`` (``dynamo/_engine_cache.py``) — weight-stripped engines and
@@ -127,9 +130,7 @@ Caching has two layers, in ``torch_tensorrt/_cache.py``:
     settings, TensorRT product and version, Torch-TensorRT version, and GPU name and
     compute capability.
   * ``_PtxCache`` (``kernels/_cutedsl.py``) — CuTe DSL PTX, when
-    ``TORCH_TENSORRT_CUTEDSL_CACHE_DIR`` is set. It keeps its entries in a
-    ``cutedsl-ptx/`` subdirectory with its own 1 GiB limit, so that directory can
-    also be the engine cache directory without either cache evicting the other.
+    ``TORCH_TENSORRT_CUTEDSL_CACHE_DIR`` is set, with a 1 GiB limit.
 
 ``BaseEngineCache`` and ``DiskEngineCache`` remain as compatibility names: the first
 is a ``BlobStore`` with the old ``get_hash``/``pack``/``insert``/``check`` helpers,
@@ -143,11 +144,10 @@ a configurable maximum cache directory size. When the limit is reached the least
 recently used entry is removed first. ``load`` sets the entry's mtime on every hit, and
 eviction orders entries by mtime, so recency does not depend on filesystem atime.
 
-``save`` evicts through the private ``_evict(needed_min_size, keep)``, which never
-removes the entry being overwritten, as its size is already credited to the save.
-``clear_cache(needed_min_size)`` stays the public hook: if a subclass or an instance
-overrides it, ``save`` calls the override instead, so custom eviction written against
-the old ``DiskEngineCache`` still runs.
+Eviction is per directory. ``save`` calls ``clear_cache(needed_min_size, directory,
+keep)`` when the directory it writes to is full. ``keep`` holds the entry being
+overwritten, whose size is already credited to the save. A subclass or an instance can
+override it to change what is evicted.
 
 Weight Refit on Cache Hit
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -164,8 +164,8 @@ Cache Structure on Disk
 .. code-block:: text
 
     $TORCHTRT_HOME/                     (default ~/.cache/torch_tensorrt)
-    ├── engine_cache/                   (engine_cache_dir)
-    │   └── engine-v1-<hash>.blob       (packed TRT engine and metadata)
+    ├── engine/                         (engines; engine_cache_dir is the root)
+    │   └── v1-<hash>.blob              (packed TRT engine and metadata)
     ├── trtllm/                         (downloaded TensorRT-LLM plugin)
     ├── timing_cache.bin                (timing_cache_path)
     └── runtime_cache.bin               (runtime_cache_path, TensorRT-RTX)

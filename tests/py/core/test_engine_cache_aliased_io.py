@@ -61,12 +61,12 @@ class TestAliasedIOCacheRoundTrip(unittest.TestCase):
             aliased_io=ALIASED_IO,
             pytorch_plugin_ops=[],
         )
-        store.save(cache.store_key("fresh"), fresh)
+        cache.store.save(cache.store_key("fresh"), fresh)
         hit = cache.load("fresh")
         self.assertIsNotNone(hit, "a blob carrying aliased_io must still be reusable")
         self.assertEqual(hit[7], ALIASED_IO)
 
-        store.save(cache.store_key("legacy"), self._legacy_blob())
+        cache.store.save(cache.store_key("legacy"), self._legacy_blob())
         self.assertIsNone(cache.load("legacy"))
 
     @staticmethod
@@ -91,7 +91,7 @@ class TestAliasedIOCacheRoundTrip(unittest.TestCase):
         cache = EngineCache(store)
         blob = pickle.loads(self._legacy_blob())
         blob["aliased_io"] = {}
-        store.save(cache.store_key("legacy"), pickle.dumps(blob))
+        cache.store.save(cache.store_key("legacy"), pickle.dumps(blob))
         self.assertIsNone(cache.load("legacy"))
 
     def test_unpack_tolerates_a_blob_without_aliased_io(self):

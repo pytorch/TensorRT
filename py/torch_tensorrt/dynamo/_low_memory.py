@@ -14,6 +14,7 @@ import sys
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import gettempdir
 from types import FrameType, MappingProxyType, TracebackType
 from typing import (
     Any,
@@ -34,7 +35,6 @@ from torch.multiprocessing.reductions import StorageWeakRef
 from torch.nn.modules.module import register_module_parameter_registration_hook
 from torch.utils._python_dispatch import is_traceable_wrapper_subclass
 from torch.utils.weak import WeakIdKeyDictionary
-from torch_tensorrt._cache import torchtrt_home
 from torch_tensorrt.dynamo._weight_release import parameter_storages
 from torch_tensorrt.dynamo.tools.weight_mapping import (
     MappedWeights,
@@ -417,8 +417,7 @@ def _weak_refs_to_storages(
 
 def _new_weights_file_path() -> Path:
     """A new path in the cache directory for a weights file, named after this process."""
-    # Not the engine cache's directory: its eviction removes whatever it finds there.
-    directory: Path = torchtrt_home() / "offloaded_weights"
+    directory = Path(gettempdir()) / "offloaded_weights"
     directory.mkdir(parents=True, exist_ok=True)
     _remove_files_of_dead_processes(directory)
     return directory / f"weights_{os.getpid()}_{os.urandom(8).hex()}.safetensors"

@@ -251,7 +251,7 @@ def cross_compile_for_windows(
         lazy_engine_init (bool): Defer setting up engines until the compilation of all engines is complete. Can allow larger models with multiple graph breaks to compile but can lead to oversubscription of GPU memory at runtime.
         cache_built_engines (bool): Whether to save the compiled TRT engines to storage
         reuse_cached_engines (bool): Whether to load the compiled TRT engines from storage
-        engine_cache_dir (Optional[str]): Directory to store the cached TRT engines
+        engine_cache_dir (Optional[str]): Directory to store the cached TRT engines, in its ``engine/`` subdirectory
         engine_cache_size (Optional[int]): Maximum hard-disk space (bytes) to use for the engine cache, default is 5GB. If the cache exceeds this size, the least recently used entries are removed
         custom_engine_cache (Optional[BlobStore]): Storage for cached engines. Users can provide their own by implementing ``torch_tensorrt._cache.BlobStore`` (or the older ``BaseEngineCache``). If used, engine_cache_dir and engine_cache_size will be ignored.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
@@ -636,7 +636,7 @@ def compile(
         lazy_engine_init (bool): Defer setting up engines until the compilation of all engines is complete. Can allow larger models with multiple graph breaks to compile but can lead to oversubscription of GPU memory at runtime.
         cache_built_engines (bool): Whether to save the compiled TRT engines to storage
         reuse_cached_engines (bool): Whether to load the compiled TRT engines from storage
-        engine_cache_dir (str): Directory to store the cached TRT engines
+        engine_cache_dir (str): Directory to store the cached TRT engines, in its ``engine/`` subdirectory
         engine_cache_size (int): Maximum hard-disk space (bytes) to use for the engine cache, default is 5GB. If the cache exceeds this size, the least recently used entries are removed
         custom_engine_cache (Optional[BlobStore]): Storage for cached engines. Users can provide their own by implementing ``torch_tensorrt._cache.BlobStore`` (or the older ``BaseEngineCache``). If used, engine_cache_dir and engine_cache_size will be ignored. Keys are prefixed with ``engine-``.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
@@ -791,11 +791,7 @@ def compile(
             if custom_engine_cache is not None
             else DiskBlobStore(engine_cache_dir, engine_cache_size)
         )
-    engine_cache = (
-        EngineCache(cache_store)
-        if cache_store is not None
-        else None
-    )
+    engine_cache = EngineCache(cache_store) if cache_store is not None else None
 
     compilation_options = {
         "device": device,
@@ -2509,7 +2505,7 @@ def convert_exported_program_to_serialized_trt_engine(
         lazy_engine_init (bool): Defer setting up engines until the compilation of all engines is complete. Can allow larger models with multiple graph breaks to compile but can lead to oversubscription of GPU memory at runtime.
         cache_built_engines (bool): Whether to save the compiled TRT engines to storage
         reuse_cached_engines (bool): Whether to load the compiled TRT engines from storage
-        engine_cache_dir (str): Directory to store the cached TRT engines
+        engine_cache_dir (str): Directory to store the cached TRT engines, in its ``engine/`` subdirectory
         engine_cache_size (int): Maximum hard-disk space (bytes) to use for the engine cache, default is 5GB. If the cache exceeds this size, the least recently used entries are removed
         custom_engine_cache (Optional[BlobStore]): Storage for cached engines. Users can provide their own by implementing ``torch_tensorrt._cache.BlobStore`` (or the older ``BaseEngineCache``). If used, engine_cache_dir and engine_cache_size will be ignored.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16

@@ -242,18 +242,22 @@ class TestTorchCompileEngineCacheOptions(TestCase):
                 }
             )
             self.assertIsInstance(engine_cache, EngineCache)
-            self.assertIsInstance(engine_cache.store, DiskBlobStore)
-            self.assertEqual(engine_cache.store.directory, Path(cache_dir))
-            self.assertEqual(engine_cache.store.max_size, 1 << 20)
+            engine_cache.store.save("small", b"x")
+            engine_cache.store.save("large", b"x" * ((1 << 20) + 1))
+            self.assertEqual(
+                [path.name for path in Path(cache_dir, "engine").glob("*.blob")],
+                ["small.blob"],
+            )
             _, custom_cache = parse_dynamo_kwargs(
                 {
                     "options": {
                         "cache_built_engines": True,
-                        "custom_engine_cache": engine_cache.store,
+                        "custom_engine_cache": (store := MemoryBlobStore()),
                     }
                 }
             )
-            self.assertIs(custom_cache.store, engine_cache.store)
+            custom_cache.store.save("k", b"x")
+            self.assertEqual(list(store.blobs), ["engine-k"])
             with self.assertRaisesRegex(TypeError, "Did you mean 'engine_cache_dir'"):
                 parse_dynamo_kwargs({"options": {"engine_cache_dirr": cache_dir}})
 
@@ -1481,19 +1485,18 @@ class TestDiskBlobStore(TestCase):
         self.assertEqual(self._names(), ["b.blob"])
 
     def test_an_override_of_clear_cache_decides_what_a_save_evicts(self):
-        # The signature that DiskEngineCache documented before 2.16.
         class KeepEverything(DiskBlobStore):
             def __init__(self, *args):
                 super().__init__(*args)
                 self.calls = []
 
-            def clear_cache(self, needed_min_size):
-                self.calls.append(needed_min_size)
+            def clear_cache(self, needed_min_size, directory=None, keep=frozenset()):
+                self.calls.append((needed_min_size, directory))
 
         cache = KeepEverything(self.dir, 100)
         cache.save("a", b"x" * 60)
         cache.save("b", b"x" * 60)
-        self.assertEqual(cache.calls, [60])
+        self.assertEqual(cache.calls, [(60, self.dir)])
         # Nothing was evicted, so "b" did not fit.
         self.assertEqual(self._names(), ["a.blob"])
 
@@ -1534,7 +1537,7 @@ class TestTorchTrtHome(TestCase):
 
     def test_default_caches_live_under_home(self):
         home = Path(_defaults.TORCHTRT_HOME)
-        self.assertEqual(Path(_defaults.ENGINE_CACHE_DIR), home / "engine_cache")
+        self.assertEqual(Path(_defaults.ENGINE_CACHE_DIR), home)
         self.assertEqual(Path(_defaults.TIMING_CACHE_PATH).parent, home)
         self.assertEqual(Path(_defaults.RUNTIME_CACHE_PATH).parent, home)
 
@@ -1691,14 +1694,54 @@ class _TextCache(ArtifactCache[str]):
 
 
 class TestArtifactCache(TestCase):
+    def test_each_kind_of_artifact_has_its_own_directory_and_size_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            text = _TextCache(DiskBlobStore(directory, 100))
+            self.assertTrue(text.save("k", "x" * 80))
+            # A smaller limit on the same directory, filled by another kind.
+            engines = EngineCache(DiskBlobStore(directory, 10)).store
+            engines.save("a", b"x" * 8)
+            engines.save("b", b"x" * 8)
+
+            self.assertEqual(text.load("k"), "x" * 80)
+            self.assertIsNone(engines.load("a"))
+            self.assertEqual(
+                sorted(path.name for path in Path(directory).iterdir()),
+                ["engine", "text"],
+            )
+
+    def test_a_partition_reports_and_clears_only_its_namespace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = DiskBlobStore(directory, 100)
+            text, other = store.partition("text"), store.partition("other")
+            text.save("a", b"x" * 60)
+            other.save("b", b"x" * 30)
+
+            self.assertEqual((text.used_size, text.available_size), (60, 40))
+            self.assertEqual((other.used_size, other.available_size), (30, 70))
+            text.clear_cache(100)
+            self.assertIsNone(text.load("a"))
+            self.assertEqual(other.load("b"), b"x" * 30)
+
+    def test_a_partition_goes_through_the_save_and_load_of_the_store(self):
+        class Counting(DiskBlobStore):
+            saves = 0
+
+            def save(self, key, blob):
+                self.saves += 1
+                super().save(key, blob)
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = Counting(directory, 100)
+            _TextCache(store).save("k", "value")
+            self.assertEqual(store.saves, 1)
+            self.assertTrue((Path(directory) / "text" / "v2-k.blob").is_file())
+
     def test_keys_are_namespaced_and_versioned(self):
         store = MemoryBlobStore()
         _TextCache(store).save("k", "value")
         EngineCache(store)
         self.assertEqual(list(store.blobs), ["text-v2-k"])
-        self.assertNotEqual(
-            _TextCache(store).store_key("k"), EngineCache(store).store_key("k")
-        )
 
     def test_round_trip(self):
         cache = _TextCache(MemoryBlobStore())
@@ -1709,7 +1752,7 @@ class TestArtifactCache(TestCase):
     def test_unreadable_entry_is_a_miss(self):
         store = MemoryBlobStore()
         cache = _TextCache(store)
-        store.save(cache.store_key("k"), b"\xff")
+        cache.store.save(cache.store_key("k"), b"\xff")
         self.assertIsNone(cache.load("k"))
 
     def test_a_store_failure_on_load_is_a_miss(self):
@@ -1782,7 +1825,9 @@ class TestEngineCacheCompatibility(TestCase):
             [("save", ("a",), {"flag": True}), ("load", ("b",), {"mode": "m"})],
         )
         # Stored under the key the library uses.
-        self.assertEqual(list(cache.blobs), [EngineCache(cache).store_key("h")])
+        self.assertEqual(
+            list(cache.blobs), ["engine-" + EngineCache(cache).store_key("h")]
+        )
 
     @staticmethod
     def _recording_cache():

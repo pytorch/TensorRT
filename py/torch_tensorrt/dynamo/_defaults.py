@@ -57,7 +57,8 @@ TIMING_CACHE_PATH = str(TORCHTRT_HOME / "timing_cache.bin")
 LAZY_ENGINE_INIT = False
 CACHE_BUILT_ENGINES = False
 REUSE_CACHED_ENGINES = False
-ENGINE_CACHE_DIR = str(TORCHTRT_HOME / "engine_cache")
+# Engines are saved in its "engine" subdirectory, the partition of their namespace.
+ENGINE_CACHE_DIR = str(TORCHTRT_HOME)
 ENGINE_CACHE_SIZE = 5368709120  # 5GB
 CUSTOM_ENGINE_CACHE = None
 USE_FP32_ACC = False
@@ -140,7 +141,7 @@ DEBUG_LOGGING_DIR = os.path.join(
 # ---------------------------------------------------------------------------
 DYNAMIC_SHAPES_KERNEL_SPECIALIZATION_STRATEGY = "lazy"
 CUDA_GRAPH_STRATEGY = "disabled"
-# Per-user, next to ENGINE_CACHE_DIR. Users can override via
+# Per-user, under TORCHTRT_HOME like the other caches. Users can override via
 # ``RuntimeSettings(runtime_cache="/different/path")`` or a runtime CM.
 RUNTIME_CACHE_PATH = str(TORCHTRT_HOME / "runtime_cache.bin")
 

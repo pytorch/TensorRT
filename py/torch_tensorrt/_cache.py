@@ -10,10 +10,13 @@ Two layers:
   else, such as an object store.
 * ``ArtifactCache`` is a typed cache on top of a store. Each subclass owns the
   encoding of one kind of artifact (such as TensorRT engines or kernels)
-  and prefixes its keys with a namespace and format version, so several caches
-  can share one store, and with it one size budget, and a format change simply
-  misses. A ``DiskBlobStore`` counts and evicts every entry in its directory,
-  so a cache that needs its own budget needs its own directory.
+  and a namespace. It keeps its entries in the partition of the store for that
+  namespace, under keys that start with the format version, so a format change
+  simply misses. A partition is the same store with the namespace in front of
+  every key. ``DiskBlobStore`` separates the two with ``/``, so each namespace is a
+  subdirectory with its own size budget, and several caches can share one store
+  without a kind of large artifact, or a smaller size limit, evicting the entries
+  of another.
 
 This module imports only the standard library and ``filelock``, so any part of
 the package can use it.
@@ -70,6 +73,9 @@ class BlobStore(ABC):
     arguments are positional, so implementations may name them as they like.
     """
 
+    # What ``partition`` puts between a namespace and a key.
+    namespace_separator: str = "-"
+
     @abstractmethod
     def save(self, key: str, blob: bytes, /) -> None:
         """Store ``blob`` under ``key``, replacing any existing entry."""
@@ -77,6 +83,27 @@ class BlobStore(ABC):
     @abstractmethod
     def load(self, key: str, /) -> Optional[bytes]:
         """Return the blob stored under ``key``, or ``None`` on a miss."""
+
+    def partition(self, name: str) -> "BlobStore":
+        """The store that holds the entries of the artifact kind ``name``.
+
+        It calls this store's ``save`` and ``load`` with the name and
+        ``namespace_separator`` in front of every key.
+        """
+        return _PrefixedStore(self, f"{name}{self.namespace_separator}")
+
+
+class _PrefixedStore(BlobStore):
+    """A view of a store that puts ``prefix`` in front of every key."""
+
+    def __init__(self, store: BlobStore, prefix: str) -> None:
+        self._store, self._prefix = store, prefix
+
+    def save(self, key: str, blob: bytes, /) -> None:
+        self._store.save(self._prefix + key, blob)
+
+    def load(self, key: str, /) -> Optional[bytes]:
+        return self._store.load(self._prefix + key)
 
 
 class MemoryBlobStore(BlobStore):
@@ -94,6 +121,22 @@ class MemoryBlobStore(BlobStore):
 
 class DiskBlobStore(BlobStore):
     """Store entries as ``{directory}/{key}.blob`` with LRU eviction.
+
+    A key may name a subdirectory, as in ``engine/v1-abc``, which is how the
+    partitions are laid out, and ``max_size`` limits each directory on its own.
+    ``used_size``, ``available_size`` and ``clear_cache`` cover ``directory``
+    itself; ask ``partition(name)`` for those of a namespace.
+
+    A partition is a view of this store, not a store of its own, which limits
+    what a subclass can assume:
+
+    * ``save`` and ``load`` are called for every partition, with keys such as
+      ``engine/v1-abc``. An override must accept the ``/``, for example by
+      creating the parent directory or by passing the key on unchanged.
+    * An override of ``clear_cache`` must take ``directory`` and ``keep``, and
+      evict from ``directory``, which is not always ``self.directory``. With
+      only ``needed_min_size`` in its signature, saves to a full directory fail
+      with a warning.
 
     A cache hit sets the entry's mtime to now, so eviction removes the least
     recently used entry, not the oldest written one. mtime is used rather than
@@ -115,6 +158,7 @@ class DiskBlobStore(BlobStore):
     _LOCK_NAME = ".lock"
     # Seconds a save waits for another process's save before it gives up.
     _LOCK_TIMEOUT = 60
+    namespace_separator = "/"
 
     def __init__(self, directory: Union[str, Path], max_size: int) -> None:
         # The directory is made on the first save, so a store that cannot make it
@@ -125,11 +169,15 @@ class DiskBlobStore(BlobStore):
             f"Disk cache initialized (directory: {self.directory}, max size: {self.max_size})"
         )
 
+    def partition(self, name: str) -> "_DiskPartition":
+        return _DiskPartition(self, name)
+
     def _path(self, key: str) -> Path:
         return self.directory / f"{key}{self._SUFFIX}"
 
-    def _entries(self) -> List[Tuple[int, int, Path]]:
-        """Return ``(mtime_ns, size, path)`` for every entry, oldest use first.
+    def _entries(self, directory: Path) -> List[Tuple[int, int, Path]]:
+        """Return ``(mtime_ns, size, path)`` for every entry of ``directory``, oldest
+        use first.
 
         Entries are the ``*.blob`` files and the stale ``*.tmp`` files that a
         killed save left behind, which can be as large as an entry.
@@ -137,7 +185,7 @@ class DiskBlobStore(BlobStore):
         entries = []
         stale_before = time.time_ns() - self._STALE_TMP_SECONDS * 1_000_000_000
         for pattern in (self._SUFFIX, self._TMP_SUFFIX):
-            for path in self.directory.glob(f"*{pattern}"):
+            for path in directory.glob(f"*{pattern}"):
                 try:
                     st = path.lstat()
                 except FileNotFoundError:
@@ -150,36 +198,45 @@ class DiskBlobStore(BlobStore):
         entries.sort()
         return entries
 
+    def _used_size(self, directory: Path) -> int:
+        return sum(size for _, size, _ in self._entries(directory))
+
     @property
     def used_size(self) -> int:
-        return sum(size for _, size, _ in self._entries())
+        return self._used_size(self.directory)
 
     @property
     def available_size(self) -> int:
         return self.max_size - self.used_size
 
-    def has_available_cache_size(self, needed_size: int) -> bool:
+    def has_available_cache_size(
+        self, needed_size: int, directory: Optional[Path] = None
+    ) -> bool:
         """Whether ``needed_size`` more bytes fit without evicting anything."""
-        return needed_size <= self.available_size
+        return needed_size <= self.max_size - self._used_size(
+            directory or self.directory
+        )
 
-    def clear_cache(self, needed_min_size: int) -> None:
-        """Evict least recently used entries until ``needed_min_size`` bytes are available, if possible.
+    def clear_cache(
+        self,
+        needed_min_size: int,
+        directory: Optional[Path] = None,
+        keep: AbstractSet[Path] = frozenset(),
+    ) -> None:
+        """Evict least recently used entries of ``directory``, other than ``keep``,
+        until ``needed_min_size`` bytes are available, if possible.
 
-        ``save`` calls this when the store is full, so a subclass can override it
+        ``save`` calls this when a directory is full, so a subclass can override it
         to change what is evicted.
         """
-        self._evict(needed_min_size, keep=frozenset())
-
-    def _evict(self, needed_min_size: int, keep: AbstractSet[Path]) -> None:
-        """Evict least recently used entries other than ``keep`` until
-        ``needed_min_size`` bytes are available, if possible."""
+        directory = directory or self.directory
         if needed_min_size > self.max_size:
             _LOGGER.warning(
                 f"The needed minimum size {needed_min_size} is larger than the total cache size {self.max_size}. Nothing will be cleared."
             )
             return
 
-        entries = self._entries()
+        entries = self._entries(directory)
         # Everything on disk counts as used, including the protected entries.
         available = self.max_size - sum(size for _, size, _ in entries)
         entries = [e for e in entries if e[-1] not in keep]
@@ -206,22 +263,26 @@ class DiskBlobStore(BlobStore):
             return
 
         blob_path = self._path(key)
+        directory = blob_path.parent
         tmp_path: Optional[Path] = None
         try:
             # The directory may have been removed since the store was made.
-            self.directory.mkdir(parents=True, exist_ok=True)
+            directory.mkdir(parents=True, exist_ok=True)
             # Write to a temporary file and rename it so a concurrent load never
             # reads a partly written entry. This happens outside the lock, so
             # saves only wait for each other during the check, eviction and rename.
             with tempfile.NamedTemporaryFile(
-                dir=self.directory, prefix=key, suffix=self._TMP_SUFFIX, delete=False
+                dir=directory,
+                prefix=blob_path.stem,
+                suffix=self._TMP_SUFFIX,
+                delete=False,
             ) as tmp:
                 tmp_path = Path(tmp.name)
                 tmp.write(blob)
             # Under the lock, one save at a time checks the free space, evicts and
             # adds its entry, so processes sharing a directory cannot both pass
             # the check and then together go over the size limit.
-            with FileLock(self.directory / self._LOCK_NAME, timeout=self._LOCK_TIMEOUT):
+            with FileLock(directory / self._LOCK_NAME, timeout=self._LOCK_TIMEOUT):
                 # Overwriting an entry frees its space, so only the growth needs room.
                 # Without this an equal-size rebuild at capacity evicts an unrelated entry.
                 try:
@@ -230,22 +291,14 @@ class DiskBlobStore(BlobStore):
                     replaced_size = 0
                 needed_size = max(blob_size - replaced_size, 0)
 
-                if not self.has_available_cache_size(needed_size):
-                    if (
-                        getattr(self.clear_cache, "__func__", None)
-                        is DiskBlobStore.clear_cache
-                    ):
-                        # The entry being replaced is already counted in
-                        # needed_size, so evict other entries, never that one.
-                        self._evict(needed_size, keep={blob_path})
-                    else:
-                        # An override of clear_cache, also one set on the
-                        # instance, still decides what a save evicts.
-                        self.clear_cache(needed_size)
+                if not self.has_available_cache_size(needed_size, directory):
+                    # The entry being replaced is already counted in
+                    # needed_size, so evict other entries, never that one.
+                    self.clear_cache(needed_size, directory, keep={blob_path})
 
-                if not self.has_available_cache_size(needed_size):
+                if not self.has_available_cache_size(needed_size, directory):
                     _LOGGER.warning(
-                        f"Cache entry {key} is not saved: its size {blob_size} is larger than the available cache size {self.available_size}."
+                        f"Cache entry {key} is not saved: its size {blob_size} is larger than the available cache size {self.max_size - self._used_size(directory)}."
                     )
                     tmp_path.unlink(missing_ok=True)
                     return
@@ -259,7 +312,7 @@ class DiskBlobStore(BlobStore):
                 raise
             if isinstance(e, Timeout):
                 _LOGGER.warning(
-                    f"Cache entry {key} is not saved: another process held the lock on {self.directory} for over {self._LOCK_TIMEOUT} s."
+                    f"Cache entry {key} is not saved: another process held the lock on {directory} for over {self._LOCK_TIMEOUT} s."
                 )
             else:
                 _LOGGER.warning(f"Failed to save cache entry {blob_path}: {e}")
@@ -284,6 +337,27 @@ class DiskBlobStore(BlobStore):
         return blob
 
 
+class _DiskPartition(_PrefixedStore):
+    """The namespace ``name`` of a ``DiskBlobStore``: one of its subdirectories."""
+
+    def __init__(self, store: DiskBlobStore, name: str) -> None:
+        super().__init__(store, f"{name}{store.namespace_separator}")
+        self._disk = store
+        self.directory = store.directory / name
+
+    @property
+    def used_size(self) -> int:
+        return self._disk._used_size(self.directory)
+
+    @property
+    def available_size(self) -> int:
+        return self._disk.max_size - self.used_size
+
+    def clear_cache(self, needed_min_size: int) -> None:
+        """``DiskBlobStore.clear_cache`` on this namespace only."""
+        self._disk.clear_cache(needed_min_size, self.directory)
+
+
 class ArtifactCache(ABC, Generic[T]):
     """A typed cache of one kind of artifact on top of a ``BlobStore``.
 
@@ -297,11 +371,11 @@ class ArtifactCache(ABC, Generic[T]):
     version: ClassVar[int]
 
     def __init__(self, store: BlobStore) -> None:
-        self.store = store
+        self.store = store.partition(self.namespace)
 
     def store_key(self, key: str) -> str:
-        """The key this cache stores ``key`` under in its ``BlobStore``."""
-        return f"{self.namespace}-v{self.version}-{key}"
+        """The key this cache stores ``key`` under in its partition of the store."""
+        return f"v{self.version}-{key}"
 
     @abstractmethod
     def encode(self, value: T) -> bytes:

@@ -331,6 +331,7 @@ class _WithArguments(BlobStore):
         self, cache: "BaseEngineCache", args: Tuple[Any, ...], kwargs: Dict[str, Any]
     ) -> None:
         self._cache, self._args, self._kwargs = cache, args, kwargs
+        self.namespace_separator = cache.namespace_separator
 
     def save(self, key: str, blob: bytes, /) -> None:
         self._cache.save(key, blob, *self._args, **self._kwargs)
@@ -443,7 +444,8 @@ class DiskEngineCache(DiskBlobStore, BaseEngineCache):
 
     @property
     def available_engine_cache_size(self) -> int:
-        return self.available_size
+        # Engines are in their partition, not directly in engine_cache_dir.
+        return self.partition(EngineCache.namespace).available_size
 
     def save(self, hash: str, blob: bytes, *args: Any, **kwargs: Any) -> None:
         DiskBlobStore.save(self, hash, blob)

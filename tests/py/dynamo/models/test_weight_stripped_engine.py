@@ -267,7 +267,7 @@ class TestWeightStrippedEngine(TestCase):
         output = trt_gm(*example_inputs)
         assertions.assertNotEqual(output.sum(), 0, msg="results shouldn't be all zeros")
 
-        (blob_path,) = Path(engine_cache_dir).glob("*.blob")
+        (blob_path,) = Path(engine_cache_dir, "engine").glob("*.blob")
         blob = blob_path.read_bytes()
         unpacked = pickle.loads(blob)
         cached_stripped_engine = unpacked["serialized_engine"]
@@ -493,9 +493,7 @@ class TestWeightStrippedEngine(TestCase):
             compiled_model(*inputs)
 
         # The entries, not the lock file that every save makes.
-        cached_engines = [
-            name for name in os.listdir(engine_cache_dir) if name.endswith(".blob")
-        ]
+        cached_engines = list(Path(engine_cache_dir, "engine").glob("*.blob"))
         assertions.assertEqual(
             len(cached_engines),
             1,
