@@ -396,6 +396,15 @@ def scaled_dot_product_attention(
         sqrt_q_dim = cast_trt_tensor(
             ctx, sqrt_q_dim, query.dtype, f"{name}_cast_sqrt_q_dim", target, source_ir
         )
+        # Give the divisor the query's rank, so that the division broadcasts one value.
+        # At a lower rank (for example, a scalar), the elementwise converter expands the
+        # divisor to the shape of a static query. For some query sizes, TensorRT then stores
+        # the expanded divisor in the engine. This makes the engine larger and the inference
+        # slower. At the query's rank, the divisor stays one value, so TensorRT can fuse the
+        # division into the attention kernel.
+        sqrt_q_dim = prepend_ones(
+            ctx, sqrt_q_dim, f"{name}_sqrt_q_dim_prepend_ones", len(query.shape) - 1
+        )
         scaled_query = impl.elementwise.div(
             ctx, target, source_ir, f"{name}_scaled_query", query, sqrt_q_dim
         )
@@ -531,12 +540,15 @@ def scaled_dot_product_efficient_attention(
         sqrt_q_dim = cast_trt_tensor(
             ctx, sqrt_q_dim, query.dtype, f"{name}_cast_sqrt_q_dim", target, source_ir
         )
+        # The divisor gets the query's rank for the same reason as in scaled_dot_product_attention.
+        sqrt_q_dim = prepend_ones(
+            ctx, sqrt_q_dim, f"{name}_sqrt_q_dim_prepend_ones", len(query.shape) - 1
+        )
         scaled_query = impl.elementwise.div(
             ctx, target, source_ir, f"{name}_scaled_query", query, sqrt_q_dim
         )
     else:
-        # At the query's rank the multiply broadcasts. Expanded to the query's shape, a constant
-        # scale is not folded into the attention by TensorRT-RTX, which then rounds the query.
+        # The scale gets the query's rank for the same reason as in scaled_dot_product_attention.
         scale = prepend_ones(
             ctx,
             get_trt_tensor(ctx, scale, f"{name}_scale", query.dtype),

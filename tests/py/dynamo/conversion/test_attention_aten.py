@@ -469,6 +469,90 @@ class TestScaledDotProductAttention(DispatchTestCase):
             with self.subTest(attention=attention.__name__):
                 self.assertEqual(trt.LayerType.SHAPE in layers, from_shape)
 
+    @parameterized.expand(
+        [
+            (
+                f"{op}_{str(dtype)[6:]}_{'divisor' if scale is None else 'scale'}",
+                op,
+                dtype,
+                scale,
+            )
+            for op in ("sdpa", "efficient")
+            for dtype in (torch.float16, torch.float32)
+            for scale in (None, 0.125)
+        ]
+    )
+    def test_scale_and_divisor_have_the_query_rank(self, _, op, dtype, scale):
+        # At the query's rank the factor broadcasts, so the elementwise converter does not expand it with a slice.
+        shape = (2, 8, 64, 80)
+        attention = {
+            "sdpa": impl.attention.scaled_dot_product_attention,
+            "efficient": impl.attention.scaled_dot_product_efficient_attention,
+        }[op]
+        network = trt.Builder(trt.Logger(trt.Logger.ERROR)).create_network(
+            1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)
+        )
+        trt_dtype = trt.float16 if dtype == torch.float16 else trt.float32
+        query, key, value = (network.add_input(n, trt_dtype, shape) for n in "qkv")
+        attention(
+            ConversionContext(network),
+            torch.ops.aten.scaled_dot_product_attention.default,
+            SourceIR.ATEN,
+            "attention",
+            query,
+            key,
+            value,
+            scale=scale,
+        )
+        layers = [network.get_layer(i) for i in range(network.num_layers)]
+        producers = {
+            layer.get_output(i).name: layer
+            for layer in layers
+            for i in range(layer.num_outputs)
+        }
+        factor = next(
+            layer.get_input(1)
+            for layer in layers
+            if layer.type == trt.LayerType.ELEMENTWISE
+            and layer.get_input(0).name == "q"
+        )
+        self.assertEqual(
+            trt.LayerType.SHAPE in {layer.type for layer in layers}, scale is None
+        )
+        self.assertEqual(tuple(factor.shape), (1, 1, 1, 1))
+        self.assertNotEqual(producers[factor.name].type, trt.LayerType.SLICE)
+        # This test checks only the network. The other tests in this file check the accuracy.
+
+    @parameterized.expand(["sdpa", "efficient"])
+    def test_query_cast_to_fp32_with_the_default_scale_builds(self, op):
+        # With a cast query, an FP32 key and value and the default scale, TensorRT fails to build the attention
+        # layer. The lowering pass decomposes it, so the model builds and matches PyTorch with a dynamic batch.
+        skip_if_trt_rtx_turing(self, "FP32 scaled dot-product attention")
+
+        class Attention(nn.Module):
+            def forward(self, query, key, value):
+                query = torch.ops.aten._to_copy.default(query, dtype=torch.float32)
+                if op == "efficient":
+                    return (
+                        torch.ops.aten._scaled_dot_product_efficient_attention.default(
+                            query, key, value, None, False
+                        )[0]
+                    )
+                return torch.ops.aten.scaled_dot_product_attention.default(
+                    query, key, value
+                )
+
+        input_specs = [
+            Input(
+                min_shape=(1, 2, 16, 32),
+                opt_shape=(2, 2, 16, 32),
+                max_shape=(4, 2, 16, 32),
+                dtype=dtype,
+            )
+            for dtype in (torch.float16, torch.float32, torch.float32)
+        ]
+        self.run_test_with_dynamic_shape(Attention(), input_specs, rtol=1e-2, atol=1e-2)
+
     @parameterized.expand([("query", 0), ("value", 2)])
     def test_sdpa_constant_input(self, _, index):
         shape = (2, 8, 32, 16)
