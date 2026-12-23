@@ -6,6 +6,7 @@ import os
 import pickle
 import shutil
 import unittest
+from pathlib import Path
 
 import pytest
 import torch
@@ -266,11 +267,8 @@ class TestWeightStrippedEngine(TestCase):
         output = trt_gm(*example_inputs)
         assertions.assertNotEqual(output.sum(), 0, msg="results shouldn't be all zeros")
 
-        blob_path = os.path.join(
-            engine_cache_dir, os.listdir(engine_cache_dir)[0], "blob.bin"
-        )
-        with open(blob_path, "rb") as f:
-            blob = f.read()
+        (blob_path,) = Path(engine_cache_dir, "engine").glob("*.blob")
+        blob = blob_path.read_bytes()
         unpacked = pickle.loads(blob)
         cached_stripped_engine = unpacked["serialized_engine"]
 
@@ -494,10 +492,12 @@ class TestWeightStrippedEngine(TestCase):
             )
             compiled_model(*inputs)
 
+        # The entries, not the lock file that every save makes.
+        cached_engines = list(Path(engine_cache_dir, "engine").glob("*.blob"))
         assertions.assertEqual(
-            len(os.listdir(engine_cache_dir)),
+            len(cached_engines),
             1,
-            msg=f"It has {len(os.listdir(engine_cache_dir))} cached engine(s) but should have 1 engine",
+            msg=f"It has {len(cached_engines)} cached engine(s) but should have 1 engine",
         )
 
     @unittest.skipIf(

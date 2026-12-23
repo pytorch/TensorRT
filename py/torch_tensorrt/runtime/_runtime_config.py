@@ -103,7 +103,8 @@ class RuntimeSettings:
     by identity (same handle ⇒ same cache).
 
     Note on the default disk path: on TRT-RTX, the default ``runtime_cache``
-    points at a per-user temp file (see
+    points at ``runtime_cache.bin`` in the Torch-TensorRT cache directory
+    (``$TORCHTRT_HOME``, ``~/.cache/torch_tensorrt`` by default; see
     ``torch_tensorrt.dynamo._defaults.RUNTIME_CACHE_PATH``).
     Concurrent processes for the same user share that file via filelock --
     that prevents corruption, but **not** lost-update races (process A's

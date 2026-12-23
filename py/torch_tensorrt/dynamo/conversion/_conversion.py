@@ -6,12 +6,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-import tensorrt as trt
 import torch
 from torch_tensorrt._enums import dtype
 from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt._Input import Input
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
+from torch_tensorrt.dynamo._engine_cache import EngineCache
 from torch_tensorrt.dynamo._settings import CompilationSettings, settings_are_compatible
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
     with_new_validator_state,
@@ -75,7 +74,7 @@ def infer_module_output_dtypes(
 def insert_engine_to_cache(
     hash_val: Optional[str],
     interpreter_result: TRTInterpreterResult,
-    engine_cache: BaseEngineCache,
+    engine_cache: EngineCache,
     settings: CompilationSettings,
     inputs: Sequence[Input],
 ) -> bool:
@@ -90,11 +89,6 @@ def insert_engine_to_cache(
         return False
 
     # Cache the weight-stripped engine regardless of the `strip_engine_weights` setting
-    if engine_cache.check(hash_val) is not None:
-        logger.info(
-            f"Detected that the engine with hash: {hash_val} exists in cache. It will be refreshed"
-        )
-
     serialization_config = interpreter_result.engine.create_serialization_config()
     # for TensorRT >= 10.14, we save weight-stripped engine in cache
     if hasattr(trt.SerializationFlag, "INCLUDE_REFIT"):
@@ -104,7 +98,7 @@ def insert_engine_to_cache(
     )
 
     # Insert weight-stripped engine to cache
-    engine_cache.insert(
+    engine_cache.save(
         hash_val,
         (
             serialized_engine_in_cache,
@@ -125,7 +119,7 @@ def insert_engine_to_cache(
 def pull_cached_engine(
     hash_val: Optional[str],
     module: torch.fx.GraphModule,
-    engine_cache: BaseEngineCache,
+    engine_cache: EngineCache,
     settings: CompilationSettings,
     inputs: Sequence[Input],
     symbolic_shape_expressions: Dict[str, List[Dict[str, Any]]],
@@ -145,7 +139,7 @@ def pull_cached_engine(
         return None
 
     # query the cached TRT engine
-    cached_data = engine_cache.check(hash_val)
+    cached_data = engine_cache.load(hash_val)
     if cached_data is not None:  # hit the cache
         (
             serialized_engine,  # weight-stripped engine
@@ -159,12 +153,12 @@ def pull_cached_engine(
             pytorch_plugin_ops,
         ) = cached_data
 
-        setting_compatiblity, incompattible_settings = settings_are_compatible(
+        setting_compatibility, incompatible_settings = settings_are_compatible(
             settings, cached_engine_compilation_settings
         )
         assert (
-            setting_compatiblity
-        ), f"Attempted to refit a cached engine with incompatible settings: {incompattible_settings}, (old_settings: {cached_engine_compilation_settings}, new_settings: {settings})"
+            setting_compatibility
+        ), f"Attempted to refit a cached engine with incompatible settings: {incompatible_settings}, (old_settings: {cached_engine_compilation_settings}, new_settings: {settings})"
 
         for i, e in enumerate(
             [Input.equivalent_spec(c, i) for c, i in zip(cached_engine_inputs, inputs)]
@@ -177,12 +171,38 @@ def pull_cached_engine(
             f"Found the cached engine with hash {hash_val} that corresponds to this graph. It is directly loaded."
         )
 
+        if settings.strip_engine_weights:
+            # The runtime module deserializes this plan later. Check now that this
+            # system can load it, so that a bad entry is rebuilt and overwritten.
+            runtime = trt.Runtime(TRT_LOGGER)
+            if ENABLED_FEATURES.tensorrt_rtx:
+                # TensorRT-RTX reads only the header, so the plan is still
+                # deserialized only once.
+                loads = len(serialized_engine) >= runtime.engine_header_size and (
+                    runtime.get_engine_validity(serialized_engine)[0]
+                    != trt.EngineValidity.INVALID
+                )
+            else:
+                # Standard TensorRT has no header check, so deserialize the plan.
+                loads = runtime.deserialize_cuda_engine(serialized_engine) is not None
+            if not loads:
+                logger.warning(
+                    f"The cached engine with hash {hash_val} cannot be loaded on this system. It will be rebuilt."
+                )
+                return None
+
         # refit the cached engine with the new graph module
         if not settings.strip_engine_weights:
             runtime = trt.Runtime(TRT_LOGGER)
-            engine = runtime.deserialize_cuda_engine(
-                serialized_engine
-            )  # weight-stripped engine
+            # weight-stripped engine
+            engine = runtime.deserialize_cuda_engine(serialized_engine)
+            # A corrupt entry, or a plan that this system cannot load. Rebuild, so
+            # that insert_engine_to_cache overwrites the entry.
+            if engine is None:
+                logger.warning(
+                    f"The cached engine with hash {hash_val} could not be deserialized by this TensorRT runtime. It will be rebuilt."
+                )
+                return None
 
             from torch_tensorrt.dynamo._refit import (
                 _refit_single_trt_engine_with_gm,
@@ -244,7 +264,7 @@ def interpret_module_to_result(
     module: torch.fx.GraphModule,
     inputs: Sequence[Input],
     settings: CompilationSettings = CompilationSettings(),
-    engine_cache: Optional[BaseEngineCache] = None,
+    engine_cache: Optional[EngineCache] = None,
     *,
     input_binding_names: Optional[Sequence[str]] = None,
     output_binding_names: Optional[Sequence[str]] = None,
@@ -305,7 +325,7 @@ def _interpret_module_to_result_impl(
     module: torch.fx.GraphModule,
     inputs: Sequence[Input],
     settings: CompilationSettings = CompilationSettings(),
-    engine_cache: Optional[BaseEngineCache] = None,
+    engine_cache: Optional[EngineCache] = None,
     *,
     input_binding_names: Optional[Sequence[str]] = None,
     output_binding_names: Optional[Sequence[str]] = None,
@@ -453,7 +473,7 @@ def convert_module(
     inputs: Sequence[Input],
     settings: CompilationSettings = CompilationSettings(),
     name: str = "",
-    engine_cache: Optional[BaseEngineCache] = None,
+    engine_cache: Optional[EngineCache] = None,
     skip_conversion_validation: bool = False,
     *,
     release_weights: Optional[Callable[[], int]] = None,

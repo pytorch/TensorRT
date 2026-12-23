@@ -34,8 +34,8 @@ import numpy as np
 import torch
 import torch_tensorrt as torch_trt
 import torchvision.models as models
+from torch_tensorrt._cache import BlobStore
 from torch_tensorrt.dynamo._defaults import TIMING_CACHE_PATH
-from torch_tensorrt.dynamo._engine_cache import BaseEngineCache
 
 np.random.seed(0)
 torch.manual_seed(0)
@@ -174,9 +174,9 @@ dynamo_compile()
 # Custom Engine Cache
 # ----------------------
 #
-# By default, the engine cache is stored in the system's temporary directory. Both the cache directory and
+# By default, the engine cache is stored in ``$TORCHTRT_HOME/engine_cache`` (``~/.cache/torch_tensorrt`` unless set). Both the cache directory and
 # size limit can be customized by passing ``engine_cache_dir`` and ``engine_cache_size``.
-# Users can also define their own engine cache implementation by extending the ``BaseEngineCache`` class.
+# Users can also define their own engine cache storage by implementing the ``BlobStore`` class.
 # This allows for remote or shared caching if so desired.
 #
 # The custom engine cache should implement the following methods:
@@ -189,7 +189,7 @@ dynamo_compile()
 # Below is an example of a custom engine cache implementation that implents a ``RAMEngineCache``.
 
 
-class RAMEngineCache(BaseEngineCache):
+class RAMEngineCache(BlobStore):
     def __init__(
         self,
     ) -> None:

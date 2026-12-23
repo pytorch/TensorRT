@@ -105,26 +105,49 @@ Implementation:
 Cache Operations
 ^^^^^^^^^^^^^^^^
 
-The ``BaseEngineCache`` abstract class defines the interface:
+Caching has two layers, in ``torch_tensorrt/_cache.py``:
 
-* ``get_hash(gm)`` — produce a stable hash from the GraphModule structure.
-* ``contains(hash)`` — check whether a serialized engine exists for this hash.
-* ``save(hash, serialized_engine, input_specs, device_info)`` — persist an engine.
-* ``load(hash)`` — retrieve a serialized engine; returns ``None`` on miss.
+* ``BlobStore`` — storage of bytes under string keys (``save(key, blob)``,
+  ``load(key)``). Users implement it for remote storage.
 
-Two concrete implementations are provided:
+  * ``DiskBlobStore`` — ``<directory>/<key>.blob`` files with LRU eviction. This is
+    the default. Its size limit covers every ``*.blob`` directly in its directory,
+    and nothing in subdirectories.
+  * ``MemoryBlobStore`` — a ``dict``; useful for testing.
 
-* ``DiskEngineCache`` — stores engines as ``<cache_dir>/<hash>/engine.bin`` files
-  on the local filesystem.  This is the default.
-* ``MemoryEngineCache`` — stores engines in a Python ``dict`` keyed on hash; useful
-  for testing and short-lived workloads.
+* ``ArtifactCache[T]`` — a typed cache of one kind of artifact on top of a store. A
+  subclass sets ``namespace`` and ``version`` and implements ``encode`` and
+  ``decode``. Entries go to ``store.partition(namespace)`` under
+  ``v<version>-<key>``, and raising ``version`` makes old entries miss and age out.
+  For ``DiskBlobStore`` the partition is the ``<directory>/<namespace>/``
+  subdirectory with its own size limit, so one kind of artifact cannot evict
+  another. Other stores see ``<namespace>-v<version>-<key>`` unless they override
+  ``partition``.
+  Failures to decode or save are logged and treated as misses.
+
+  * ``EngineCache`` (``dynamo/_engine_cache.py``) — weight-stripped engines and
+    their metadata. ``get_hash`` covers the graph, input specs, engine-invariant
+    settings, TensorRT product and version, Torch-TensorRT version, and GPU name and
+    compute capability.
+  * ``_PtxCache`` (``kernels/_cutedsl.py``) — CuTe DSL PTX, when
+    ``TORCH_TENSORRT_CUTEDSL_CACHE_DIR`` is set, with a 1 GiB limit.
+
+``BaseEngineCache`` and ``DiskEngineCache`` remain as compatibility names: the first
+is a ``BlobStore`` with the old ``get_hash``/``pack``/``insert``/``check`` helpers,
+the second is a ``DiskBlobStore``.
 
 Cache Eviction
 ^^^^^^^^^^^^^^
 
 The ``DiskEngineCache`` uses a **Least Recently Used (LRU)** eviction strategy with
 a configurable maximum cache directory size. When the limit is reached the least
-recently accessed engine is removed first.
+recently used entry is removed first. ``load`` sets the entry's mtime on every hit, and
+eviction orders entries by mtime, so recency does not depend on filesystem atime.
+
+Eviction is per directory. ``save`` calls ``clear_cache(needed_min_size, directory,
+keep)`` when the directory it writes to is full. ``keep`` holds the entry being
+overwritten, which is not evicted and does not count as used. A subclass or an instance can
+override it to change what is evicted.
 
 Weight Refit on Cache Hit
 ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -140,9 +163,12 @@ Cache Structure on Disk
 
 .. code-block:: text
 
-    /tmp/torch_tensorrt_engine_cache/   (default, configurable)
-    └── <hash>/
-        └── engine.bin                  (serialized TRT engine bytes)
+    $TORCHTRT_HOME/                     (default ~/.cache/torch_tensorrt)
+    ├── engine/                         (engines; engine_cache_dir is the root)
+    │   └── v1-<hash>.blob              (packed TRT engine and metadata)
+    ├── trtllm/                         (downloaded TensorRT-LLM plugin)
+    ├── timing_cache.bin                (timing_cache_path)
+    └── runtime_cache.bin               (runtime_cache_path, TensorRT-RTX)
 
 Custom Cache Backends
 ^^^^^^^^^^^^^^^^^^^^^^

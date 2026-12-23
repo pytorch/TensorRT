@@ -6,9 +6,13 @@ import platform
 import tempfile
 
 import torch
+from torch_tensorrt._cache import torchtrt_home
 from torch_tensorrt._Device import Device
 from torch_tensorrt._enums import EngineCapability, dtype
 from torch_tensorrt._features import has_complex_decomposition
+
+# Root of the persistent caches below; see torch_tensorrt._cache.torchtrt_home.
+TORCHTRT_HOME = torchtrt_home()
 
 DEVICE = None
 DISABLE_TF32 = False
@@ -49,13 +53,12 @@ SUPPORTED_KERNEL_PRECISIONS = {
     dtype.f8,
     dtype.f4,
 }
-TIMING_CACHE_PATH = os.path.join(
-    tempfile.gettempdir(), "torch_tensorrt_engine_cache", "timing_cache.bin"
-)
+TIMING_CACHE_PATH = str(TORCHTRT_HOME / "timing_cache.bin")
 LAZY_ENGINE_INIT = False
 CACHE_BUILT_ENGINES = False
 REUSE_CACHED_ENGINES = False
-ENGINE_CACHE_DIR = os.path.join(tempfile.gettempdir(), "torch_tensorrt_engine_cache")
+# Engines are saved in its "engine" subdirectory, the partition of their namespace.
+ENGINE_CACHE_DIR = str(TORCHTRT_HOME)
 ENGINE_CACHE_SIZE = 5368709120  # 5GB
 CUSTOM_ENGINE_CACHE = None
 USE_FP32_ACC = False
@@ -138,12 +141,9 @@ DEBUG_LOGGING_DIR = os.path.join(
 # ---------------------------------------------------------------------------
 DYNAMIC_SHAPES_KERNEL_SPECIALIZATION_STRATEGY = "lazy"
 CUDA_GRAPH_STRATEGY = "disabled"
-# Default to a per-user temp file (mirrors ENGINE_CACHE_DIR) on TRT-RTX only.
-# Users can override via ``RuntimeSettings(runtime_cache="/different/path")``
-# or a runtime CM.
-RUNTIME_CACHE_PATH = os.path.join(
-    tempfile.gettempdir(), f"torch_tensorrt_{current_user}/runtime_cache.bin"
-)
+# Per-user, under TORCHTRT_HOME like the other caches. Users can override via
+# ``RuntimeSettings(runtime_cache="/different/path")`` or a runtime CM.
+RUNTIME_CACHE_PATH = str(TORCHTRT_HOME / "runtime_cache.bin")
 
 
 def default_device() -> Device:

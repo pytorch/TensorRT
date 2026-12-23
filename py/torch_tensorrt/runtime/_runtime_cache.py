@@ -392,10 +392,13 @@ class RuntimeCache:
                     ),
                 ):
                     self.save()
-        except Exception:
+        except Exception as e:
             # Logging itself can fail late in interpreter shutdown.
             try:
-                logger.debug("RuntimeCache autosave failed", exc_info=True)
+                logger.warning(
+                    f"RuntimeCache autosave to {self.path} failed ({e}); the "
+                    "kernels compiled in this process are not kept for the next one."
+                )
             except Exception:
                 pass
 

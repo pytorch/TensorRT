@@ -7,8 +7,6 @@ import platform
 import unittest
 from unittest import mock
 
-from torch_tensorrt._utils import _cache_root
-
 
 @unittest.skipUnless(platform.system() == "Linux", "uid lookup is Linux only")
 class TestUidWithoutPasswdEntry(unittest.TestCase):
@@ -21,14 +19,6 @@ class TestUidWithoutPasswdEntry(unittest.TestCase):
             spec.loader.exec_module(defaults)
 
         self.assertEqual(defaults.current_user, str(os.getuid()))
-
-    def test_cache_root_falls_back_to_the_uid(self):
-        for error in (KeyError, OSError):
-            with (
-                self.subTest(error=error),
-                mock.patch("getpass.getuser", side_effect=error("uid not found")),
-            ):
-                self.assertEqual(_cache_root().name, f"torch_tensorrt_{os.getuid()}")
 
 
 if __name__ == "__main__":

@@ -74,7 +74,7 @@ class TestTensorRTLLMVersion(unittest.TestCase):
             plugin_path.touch()
 
             with mock.patch.object(
-                _utils, "_cache_root", return_value=Path(cache_root)
+                _utils, "_trtllm_root", return_value=Path(cache_root) / "trtllm"
             ):
                 with mock.patch.object(torch.version, "cuda", "13.0"):
                     self.assertEqual(

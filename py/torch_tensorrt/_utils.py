@@ -2,18 +2,17 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import ctypes
-import getpass
 import logging
 import os
 import platform
 import sys
-import tempfile
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional, Tuple
 
 import tensorrt as trt
 import torch
+from torch_tensorrt._cache import torchtrt_home
 
 logger = logging.getLogger(__name__)
 
@@ -316,20 +315,14 @@ def is_platform_supported_for_trtllm() -> bool:
         return False
 
 
-def _cache_root() -> Path:
-    try:
-        username = getpass.getuser()
-    except (KeyError, OSError):
-        # A container can run under a uid that has no passwd entry. Python
-        # 3.13 and newer raise OSError here instead of KeyError.
-        username = str(os.getuid())
-    return Path(tempfile.gettempdir()) / f"torch_tensorrt_{username}"
+def _trtllm_root() -> Path:
+    """Where downloaded TensorRT-LLM wheels and their plugin libraries are kept."""
+    return torchtrt_home() / "trtllm"
 
 
 def _extracted_dir_trtllm(platform_system: str, platform_machine: str) -> Path:
     return (
-        _cache_root()
-        / "trtllm"
+        _trtllm_root()
         / f"{_TENSORRT_LLM_VERSION_}_{platform_system}_{platform_machine}"
     )
 
@@ -347,7 +340,7 @@ def download_and_get_plugin_lib_path() -> Optional[str]:
         f"tensorrt_llm-{_TENSORRT_LLM_VERSION_}-{_WHL_CPYTHON_VERSION}-"
         f"{_WHL_CPYTHON_VERSION}-{platform_system}_{platform_machine}.whl"
     )
-    wheel_path = _cache_root() / wheel_filename
+    wheel_path = _trtllm_root() / wheel_filename
     extract_dir = _extracted_dir_trtllm(platform_system, platform_machine)
     # else will never be met though
     lib_filename = (
@@ -355,7 +348,7 @@ def download_and_get_plugin_lib_path() -> Optional[str]:
         if "linux" in platform_system
         else "libnvinfer_plugin_tensorrt_llm.dll"
     )
-    # eg: /tmp/torch_tensorrt_<username>/trtllm/<version>_linux_x86_64/tensorrt_llm/libs/libnvinfer_plugin_tensorrt_llm.so
+    # eg: ~/.cache/torch_tensorrt/trtllm/<version>_linux_x86_64/tensorrt_llm/libs/libnvinfer_plugin_tensorrt_llm.so
     plugin_lib_path = extract_dir / "tensorrt_llm" / "libs" / lib_filename
 
     if plugin_lib_path.exists():

@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
-import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
@@ -526,14 +526,10 @@ class TestUpsampleConverter(DispatchTestCase):
                     cache_built_engines=True,
                     reuse_cached_engines=True,
                     engine_cache_dir=cache_dir,
-                    timing_cache_path=os.path.join(cache_dir, "timing_cache.bin"),
+                    timing_cache_path=Path(cache_dir, "timing_cache.bin"),
                 )
                 torch.testing.assert_close(compiled(x), module(x), rtol=0, atol=1e-4)
-            engines = [
-                entry
-                for entry in os.listdir(cache_dir)
-                if os.path.isdir(os.path.join(cache_dir, entry))
-            ]
+            engines = list(Path(cache_dir, "engine").glob("*.blob"))
             self.assertEqual(len(engines), 2)
 
     @parameterized.expand(

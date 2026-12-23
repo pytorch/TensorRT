@@ -3,25 +3,41 @@
 
 # type: ignore
 import importlib
+import multiprocessing
 import os
-import pickle
+import platform
 import shutil
 import tempfile
+import time
 import unittest
-import unittest.mock
+import warnings
+from pathlib import Path
 from typing import Optional
+from unittest import mock
 
 import pytest
 import torch
 import torch_tensorrt as torch_trt
+from filelock import FileLock
 from torch.testing._internal.common_utils import TestCase
+from torch_tensorrt._cache import (
+    ArtifactCache,
+    BlobStore,
+    DiskBlobStore,
+    MemoryBlobStore,
+    _private_temp_dir,
+    torchtrt_home,
+)
+from torch_tensorrt.dynamo import _defaults, _engine_cache
 from torch_tensorrt.dynamo._defaults import TIMING_CACHE_PATH
 from torch_tensorrt.dynamo._engine_cache import (
     BaseEngineCache,
     DiskEngineCache,
+    EngineCache,
     _canonicalize_setting_value,
 )
 from torch_tensorrt.dynamo._settings import CompilationSettings
+from torch_tensorrt.dynamo.conversion import _TRTInterpreter
 from torch_tensorrt.dynamo.utils import (
     COSINE_THRESHOLD,
     cosine_similarity,
@@ -34,43 +50,39 @@ if importlib.util.find_spec("torchvision"):
     import torchvision.models as models
 
 
-class MyEngineCache(BaseEngineCache):
-    def __init__(
-        self,
-        engine_cache_dir: str,
-    ) -> None:
-        self.engine_cache_dir = engine_cache_dir
-        if not os.path.exists(self.engine_cache_dir):
-            os.makedirs(self.engine_cache_dir, exist_ok=True)
+class MyEngineCache(BlobStore):
+    """A custom BlobStore that is not a DiskBlobStore, and counts the hits on each entry.
 
+    ``hashes`` maps each key that was saved to the number of times it was loaded.
+    """
+
+    def __init__(self) -> None:
+        self.blobs = {}
         self.hashes = {}
 
-    def save(
-        self,
-        hash: str,
-        blob: bytes,
-        prefix: str = "blob",
-    ):
-        if not os.path.exists(self.engine_cache_dir):
-            os.makedirs(self.engine_cache_dir, exist_ok=True)
+    def save(self, key: str, blob: bytes, /) -> None:
+        self.blobs[key] = blob
+        self.hashes.setdefault(key, 0)
 
-        path = os.path.join(
-            self.engine_cache_dir,
-            f"{prefix}_{hash}.bin",
+    def load(self, key: str, /) -> Optional[bytes]:
+        blob = self.blobs.get(key)
+        if blob is not None:
+            self.hashes[key] += 1
+        return blob
+
+
+def assert_hit_counts(cache: MyEngineCache, hits: int, entries: Optional[int] = None):
+    """Every saved entry was loaded exactly ``hits`` times.
+
+    Fails if nothing was saved, so a cache that was never used cannot pass.
+    """
+    assertions.assertGreater(len(cache.hashes), 0, "nothing was saved to the cache")
+    if entries is not None:
+        assertions.assertEqual(len(cache.hashes), entries, cache.hashes)
+    for key, count in cache.hashes.items():
+        assertions.assertEqual(
+            count, hits, f"entry {key} was hit {count} times, expected {hits}"
         )
-        with open(path, "wb") as f:
-            f.write(blob)
-
-        self.hashes[hash] = 0
-
-    def load(self, hash: str, prefix: str = "blob") -> Optional[bytes]:
-        path = os.path.join(self.engine_cache_dir, f"{prefix}_{hash}.bin")
-        if os.path.exists(path):
-            with open(path, "rb") as f:
-                blob = f.read()
-            self.hashes[hash] += 1
-            return blob
-        return None
 
 
 class TestHashFunction(TestCase):
@@ -111,7 +123,7 @@ class TestHashFunction(TestCase):
         settings1 = CompilationSettings(
             immutable_weights=False, cache_built_engines=True, reuse_cached_engines=True
         )
-        hash1 = BaseEngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
+        hash1 = EngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
 
         # The sample's size of a dynamic dimension must not change the key.
         exp_program2 = torch.export.export(
@@ -129,7 +141,7 @@ class TestHashFunction(TestCase):
         settings2 = CompilationSettings(
             immutable_weights=False, cache_built_engines=True, reuse_cached_engines=True
         )
-        hash2 = BaseEngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
+        hash2 = EngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
 
         self.assertEqual(hash1, hash2)
 
@@ -154,7 +166,7 @@ class TestHashFunction(TestCase):
         settings1 = CompilationSettings(
             immutable_weights=False, cache_built_engines=True, reuse_cached_engines=True
         )
-        hash1 = BaseEngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
+        hash1 = EngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
 
         exp_program2 = torch.export.export(
             pyt_model, args=example_inputs, dynamic_shapes={"x": {0: batch}}
@@ -169,7 +181,7 @@ class TestHashFunction(TestCase):
         settings2 = CompilationSettings(
             immutable_weights=False, cache_built_engines=True, reuse_cached_engines=True
         )
-        hash2 = BaseEngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
+        hash2 = EngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
 
         self.assertNotEqual(hash1, hash2)
 
@@ -196,7 +208,7 @@ class TestHashFunction(TestCase):
             cache_built_engines=True,
             reuse_cached_engines=True,
         )
-        hash1 = BaseEngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
+        hash1 = EngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
 
         exp_program2 = torch.export.export(
             pyt_model, args=example_inputs, dynamic_shapes={"x": {0: batch}}
@@ -213,311 +225,9 @@ class TestHashFunction(TestCase):
             cache_built_engines=True,
             reuse_cached_engines=True,
         )
-        hash2 = BaseEngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
+        hash2 = EngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
 
         self.assertNotEqual(hash1, hash2)
-
-
-@pytest.mark.critical
-class TestDiskEngineCacheEviction(TestCase):
-    def test_the_cache_counts_and_evicts_only_cache_entries(self):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            other = os.path.join(cache_dir, "other")
-            os.makedirs(other)
-            with open(os.path.join(other, "notes.txt"), "w") as f:
-                f.write("notes")
-            # Older than every engine, so it would be evicted first.
-            os.utime(other, (1, 1))
-            cache = DiskEngineCache(cache_dir, 1000)
-            cache.save("old", b"o" * 600)
-            cache.save("new", b"n" * 600)
-
-            self.assertIsNone(cache.load("old"))
-            self.assertEqual(cache.load("new"), b"n" * 600)
-            with open(os.path.join(other, "notes.txt")) as f:
-                self.assertEqual(f.read(), "notes")
-            # What eviction cannot delete does not count against the size either.
-            reopened = DiskEngineCache(cache_dir, 1000)
-            self.assertEqual(reopened.available_engine_cache_size, 400)
-
-    def test_eviction_frees_the_entries_an_earlier_process_wrote(self):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            # Written straight to disk, as an earlier process leaves them, so this
-            # process never recorded their sizes.
-            for when, name in enumerate(["first", "second"], start=1):
-                os.makedirs(os.path.join(cache_dir, name))
-                with open(os.path.join(cache_dir, name, "blob.bin"), "wb") as f:
-                    f.write(name[0].encode() * 400)
-                os.utime(os.path.join(cache_dir, name), (when, when))
-            cache = DiskEngineCache(cache_dir, 1000)
-            cache.save("third", b"t" * 400)
-
-            self.assertIsNone(cache.load("first"))
-            self.assertEqual(cache.load("second"), b"s" * 400)
-            self.assertEqual(cache.load("third"), b"t" * 400)
-            self.assertEqual(cache.available_engine_cache_size, 200)
-
-    def test_saving_an_entry_again_keeps_the_entries_that_still_fit(self):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            cache = DiskEngineCache(cache_dir, 1000)
-            cache.save("older", b"o" * 400)
-            os.utime(os.path.join(cache_dir, "older"), (1, 1))
-            cache.save("engine", b"e" * 500)
-            cache.save("engine", b"E" * 500)
-
-            self.assertEqual(cache.load("older"), b"o" * 400)
-            self.assertEqual(cache.load("engine"), b"E" * 500)
-            self.assertEqual(cache.available_engine_cache_size, 100)
-
-    def test_a_save_after_the_cache_folder_was_removed_makes_it_again(self):
-        with tempfile.TemporaryDirectory() as parent:
-            cache_dir = os.path.join(parent, "cache")
-            cache = DiskEngineCache(cache_dir, 1000)
-            listdir = os.listdir
-
-            def removed_while_listed(path):
-                shutil.rmtree(cache_dir, ignore_errors=True)
-                return listdir(path)
-
-            with unittest.mock.patch.object(
-                os, "listdir", side_effect=removed_while_listed
-            ):
-                cache.save("engine", b"e" * 400)
-
-            self.assertEqual(cache.load("engine"), b"e" * 400)
-
-    def test_an_entry_saved_again_is_read_whole_until_the_new_blob_replaces_it(self):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            cache = DiskEngineCache(cache_dir, 1000)
-            cache.save("theirs", b"t" * 600)
-            cache.save("engine", b"o" * 300)
-            rmtree = shutil.rmtree
-
-            def owned_by_another_user(path, *args, **kwargs):
-                if os.path.basename(path) == "theirs":
-                    raise PermissionError(path)
-                return rmtree(path, *args, **kwargs)
-
-            # No room for the new blob, so the old one stays.
-            with unittest.mock.patch.object(
-                shutil, "rmtree", side_effect=owned_by_another_user
-            ):
-                cache.save("engine", b"n" * 500)
-            self.assertEqual(cache.load("engine"), b"o" * 300)
-
-            # A write that fails keeps the old blob too.
-            with unittest.mock.patch.object(os, "replace", side_effect=OSError):
-                cache.save("engine", b"n" * 400)
-            self.assertEqual(cache.load("engine"), b"o" * 300)
-
-            # A lookup in the middle of the write still reads the old blob.
-            seen = []
-            real_open = open
-
-            class _LookedUpHalfway:
-                def __init__(self, file):
-                    self.file = file
-
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *exc):
-                    return self.file.__exit__(*exc)
-
-                def write(self, data):
-                    self.file.write(data[: len(data) // 2])
-                    self.file.flush()
-                    seen.append(cache.load("engine"))
-                    return self.file.write(data[len(data) // 2 :])
-
-            def opening(path, mode="r", *args, **kwargs):
-                file = real_open(path, mode, *args, **kwargs)
-                return _LookedUpHalfway(file) if mode in ("wb", "xb") else file
-
-            with unittest.mock.patch("builtins.open", opening):
-                cache.save("engine", b"n" * 400)
-            self.assertEqual(seen, [b"o" * 300])
-            self.assertEqual(cache.load("engine"), b"n" * 400)
-
-    def test_a_save_into_an_entry_another_process_removed_does_not_raise(self):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            cache = DiskEngineCache(cache_dir, 1000)
-            makedirs = os.makedirs
-
-            def removed_right_after(path, *args, **kwargs):
-                makedirs(path, *args, **kwargs)
-                shutil.rmtree(path)
-
-            with unittest.mock.patch.object(
-                os, "makedirs", side_effect=removed_right_after
-            ):
-                cache.save("engine", b"e" * 400)
-
-            self.assertIsNone(cache.load("engine"))
-            self.assertEqual(cache.available_engine_cache_size, 1000)
-
-    def test_an_interrupted_save_leaves_no_temporary_file(self):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            cache = DiskEngineCache(cache_dir, 1000)
-            with unittest.mock.patch.object(
-                os, "replace", side_effect=KeyboardInterrupt
-            ):
-                with self.assertRaises(KeyboardInterrupt):
-                    cache.save("engine", b"e" * 400)
-
-            self.assertEqual(os.listdir(cache_dir), [])
-            self.assertEqual(cache.available_engine_cache_size, 1000)
-
-    def test_a_lookup_of_an_entry_that_is_gone_or_unreadable_is_a_miss(self):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            cache = DiskEngineCache(cache_dir, 1 << 20)
-            cache.save("evicted", b"e" * 400)
-            real_open = open
-
-            def evicted_just_before(path, *args, **kwargs):
-                shutil.rmtree(os.path.join(cache_dir, "evicted"), ignore_errors=True)
-                return real_open(path, *args, **kwargs)
-
-            with unittest.mock.patch("builtins.open", evicted_just_before):
-                self.assertIsNone(cache.check("evicted"))
-
-            blob = pickle.dumps({"serialized_engine": b"e" * 400})
-            cache.save("cut", blob[: len(blob) // 2])
-            self.assertIsNone(cache.check("cut"))
-
-            os.makedirs(os.path.join(cache_dir, "folder", "blob.bin"))
-            self.assertIsNone(cache.check("folder"))
-            cache.save("not a dict", pickle.dumps(5))
-            self.assertIsNone(cache.check("not a dict"))
-            # For example a blob written by a version with classes this one does not have.
-            cache.save("missing class", b"cno_such_module\nEngine\n.")
-            self.assertIsNone(cache.check("missing class"))
-
-    def test_a_temporary_blob_a_killed_save_left_counts_and_is_evicted(self):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            killed = os.path.join(cache_dir, "killed")
-            os.makedirs(killed)
-            with open(os.path.join(killed, "blob.bin.0123abcd.tmp"), "wb") as f:
-                f.write(b"k" * 600)
-            os.utime(killed, (1, 1))
-            cache = DiskEngineCache(cache_dir, 1000)
-            self.assertEqual(cache.available_engine_cache_size, 400)
-            cache.save("engine", b"e" * 600)
-
-            self.assertFalse(os.path.exists(killed))
-            self.assertEqual(cache.load("engine"), b"e" * 600)
-            self.assertEqual(cache.available_engine_cache_size, 400)
-
-    def test_save_calls_an_overridden_clear_cache(self):
-        class OlderSubclass(DiskEngineCache):
-            def clear_cache(self, needed_min_size):
-                calls.append(needed_min_size)
-                super().clear_cache(needed_min_size)
-
-        calls = []
-        with tempfile.TemporaryDirectory() as cache_dir:
-            cache = OlderSubclass(cache_dir, 1000)
-            cache.save("old", b"o" * 600)
-            os.utime(os.path.join(cache_dir, "old"), (1, 1))
-            cache.save("new", b"n" * 600)
-            self.assertEqual(calls, [600])
-            self.assertIsNone(cache.load("old"))
-            self.assertEqual(cache.load("new"), b"n" * 600)
-
-            cache.clear_cache(1000)
-            self.assertIsNone(cache.load("new"))
-            self.assertEqual(cache.available_engine_cache_size, 1000)
-
-            cache = DiskEngineCache(cache_dir, 1000)
-            cache.save("old", b"o" * 600)
-            with unittest.mock.patch.object(cache, "clear_cache") as clear_cache:
-                cache.save("new", b"n" * 600)
-            clear_cache.assert_called_once_with(600)
-
-    def test_save_evicts_only_when_has_available_cache_size_says_so(self):
-        class Unlimited(DiskEngineCache):
-            def has_available_cache_size(self, needed_size):
-                return True
-
-        with tempfile.TemporaryDirectory() as cache_dir:
-            cache = Unlimited(cache_dir, 1000)
-            cache.save("first", b"f" * 600)
-            cache.save("second", b"s" * 600)
-            self.assertEqual(cache.load("first"), b"f" * 600)
-            self.assertEqual(cache.load("second"), b"s" * 600)
-
-    def test_a_save_that_cannot_list_the_cache_folder_is_skipped(self):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            cache = DiskEngineCache(cache_dir, 1000)
-            listdir = os.listdir
-
-            def unlistable(path):
-                if path == cache_dir:
-                    raise PermissionError(path)
-                return listdir(path)
-
-            with unittest.mock.patch.object(os, "listdir", side_effect=unlistable):
-                with self.assertLogs("torch_tensorrt", level="WARNING"):
-                    cache.save("engine", b"e" * 100)
-            self.assertIsNone(cache.load("engine"))
-
-    def test_a_file_as_the_cache_folder_fails_when_the_cache_is_made(self):
-        with tempfile.NamedTemporaryFile() as file:
-            with self.assertRaises(NotADirectoryError):
-                DiskEngineCache(file.name, 1000)
-
-    def test_a_folder_shared_by_two_processes_stays_within_its_size(self):
-        class Subclass(DiskEngineCache):
-            def clear_cache(self, needed_min_size):
-                super().clear_cache(needed_min_size)
-
-        for cache_class in (DiskEngineCache, Subclass):
-            with self.subTest(cache_class.__name__):
-                self._check_a_shared_folder_stays_within_its_size(cache_class)
-
-    def _check_a_shared_folder_stays_within_its_size(self, cache_class):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            this_process = cache_class(cache_dir, 1000)
-            other_process = cache_class(cache_dir, 1000)
-            saves = [
-                (other_process, "theirs", 600),
-                (this_process, "first", 500),
-                (other_process, "again", 300),
-                (this_process, "second", 400),
-            ]
-            for when, (cache, name, size) in enumerate(saves, start=1):
-                cache.save(name, name[0].encode() * size)
-                os.utime(os.path.join(cache_dir, name), (when, when))
-
-                used = sum(
-                    os.path.getsize(os.path.join(cache_dir, entry, "blob.bin"))
-                    for entry in os.listdir(cache_dir)
-                )
-                self.assertLessEqual(used, 1000, f"after saving {name}")
-                self.assertEqual(cache.available_engine_cache_size, 1000 - used)
-                self.assertEqual(cache.load(name), name[0].encode() * size)
-
-    def test_an_entry_another_process_evicted_first_counts_as_freed(self):
-        with tempfile.TemporaryDirectory() as cache_dir:
-            cache = DiskEngineCache(cache_dir, 1000)
-            cache.save("first", b"f" * 400)
-            os.utime(os.path.join(cache_dir, "first"), (1, 1))
-            cache.save("second", b"s" * 400)
-            os.utime(os.path.join(cache_dir, "second"), (2, 2))
-            rmtree = shutil.rmtree
-
-            def evicted_by_another_process_first(path, *args, **kwargs):
-                rmtree(path)
-                raise FileNotFoundError(path)
-
-            with unittest.mock.patch.object(
-                shutil, "rmtree", side_effect=evicted_by_another_process_first
-            ):
-                cache.save("third", b"t" * 400)
-
-            self.assertIsNone(cache.load("first"))
-            self.assertEqual(cache.load("second"), b"s" * 400)
-            self.assertEqual(cache.load("third"), b"t" * 400)
 
 
 @pytest.mark.critical
@@ -533,18 +243,23 @@ class TestTorchCompileEngineCacheOptions(TestCase):
                     }
                 }
             )
-            self.assertIsInstance(engine_cache, DiskEngineCache)
-            self.assertEqual(engine_cache.engine_cache_dir, cache_dir)
-            self.assertEqual(engine_cache.total_engine_cache_size, 1 << 20)
+            self.assertIsInstance(engine_cache, EngineCache)
+            engine_cache.store.save("small", b"x")
+            engine_cache.store.save("large", b"x" * ((1 << 20) + 1))
+            self.assertEqual(
+                [path.name for path in Path(cache_dir, "engine").glob("*.blob")],
+                ["small.blob"],
+            )
             _, custom_cache = parse_dynamo_kwargs(
                 {
                     "options": {
                         "cache_built_engines": True,
-                        "custom_engine_cache": engine_cache,
+                        "custom_engine_cache": (store := MemoryBlobStore()),
                     }
                 }
             )
-            self.assertIs(custom_cache, engine_cache)
+            custom_cache.store.save("k", b"x")
+            self.assertEqual(list(store.blobs), ["engine-k"])
             with self.assertRaisesRegex(TypeError, "Did you mean 'engine_cache_dir'"):
                 parse_dynamo_kwargs({"options": {"engine_cache_dirr": cache_dir}})
 
@@ -634,11 +349,7 @@ class TestEngineCache(TestCase):
     def test_dynamo_compile_with_custom_engine_cache(self):
         model = models.resnet18(pretrained=True).eval().to("cuda")
 
-        engine_cache_dir = "/tmp/test_torch_dynamo_with_custom_engine_cache"
-        if os.path.exists(engine_cache_dir):
-            shutil.rmtree(engine_cache_dir)
-
-        custom_engine_cache = MyEngineCache(engine_cache_dir)
+        custom_engine_cache = MyEngineCache()
 
         example_inputs = (torch.randn((100, 3, 224, 224)).to("cuda"),)
         # Mark the dim0 of inputs as dynamic
@@ -684,13 +395,7 @@ class TestEngineCache(TestCase):
             msg=f"results[1] doesn't match with results[2]. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
         )
 
-        [
-            assertions.assertTrue(
-                count == 1,
-                f"cache was not hit exactly once for entry ({h}, hit: {count})",
-            )
-            for h, count in custom_engine_cache.hashes.items()
-        ]
+        assert_hit_counts(custom_engine_cache, 1)
 
     @unittest.skipIf(
         not torch_trt.ENABLED_FEATURES.refit,
@@ -705,7 +410,7 @@ class TestEngineCache(TestCase):
             [x], batch_size=None, collate_fn=lambda batch: (batch,)
         )
         with tempfile.TemporaryDirectory() as engine_cache_dir:
-            custom_engine_cache = MyEngineCache(engine_cache_dir)
+            custom_engine_cache = MyEngineCache()
             outputs = []
             for _ in range(2):
                 trt_gm = torch_trt.dynamo.compile(
@@ -721,7 +426,7 @@ class TestEngineCache(TestCase):
                     autocast_calibration_dataloader=loader,
                 )
                 outputs.append(trt_gm(x))
-        assertions.assertEqual(list(custom_engine_cache.hashes.values()), [1])
+        assert_hit_counts(custom_engine_cache, 1, entries=1)
         torch.testing.assert_close(outputs[1], outputs[0])
 
     @unittest.skipIf(
@@ -736,11 +441,7 @@ class TestEngineCache(TestCase):
         model = models.resnet18(pretrained=True).eval().to("cuda")
         # Mark the dim0 of inputs as dynamic
 
-        engine_cache_dir = "/tmp/test_torch_dynamo_with_custom_engine_cache"
-        if os.path.exists(engine_cache_dir):
-            shutil.rmtree(engine_cache_dir)
-
-        custom_engine_cache = MyEngineCache(engine_cache_dir)
+        custom_engine_cache = MyEngineCache()
 
         for i in range(3):
             inputs = (torch.rand((4 * (i + 1), 3, 224, 224)).to("cuda"),)
@@ -751,14 +452,10 @@ class TestEngineCache(TestCase):
                 immutable_weights=False,
                 cache_built_engines=True,
                 reuse_cached_engines=True,
+                custom_engine_cache=custom_engine_cache,
             )
 
-        [
-            assertions.assertTrue(
-                count == 0, f"Unintended cache hit for entry ({h}, hit: {count})"
-            )
-            for h, count in custom_engine_cache.hashes.items()
-        ]
+        assert_hit_counts(custom_engine_cache, 0, entries=3)
 
     @unittest.skipIf(
         not torch_trt.ENABLED_FEATURES.refit,
@@ -841,11 +538,7 @@ class TestEngineCache(TestCase):
         # Custom Engine Cache
         model = models.resnet18(pretrained=True).eval().to("cuda")
 
-        engine_cache_dir = "/tmp/test_torch_compile_with_custom_engine_cache"
-        if os.path.exists(engine_cache_dir):
-            shutil.rmtree(engine_cache_dir)
-
-        custom_engine_cache = MyEngineCache(engine_cache_dir)
+        custom_engine_cache = MyEngineCache()
         # The 1st iteration is to measure the compilation time without engine caching
         # The 2nd and 3rd iterations are to measure the compilation time with engine caching.
         # Since the 2nd iteration needs to compile and save the engine, it will be slower than the 1st iteration.
@@ -893,13 +586,7 @@ class TestEngineCache(TestCase):
             msg=f"results[1] doesn't match with results[2]. Cosine sim score: {cos_sim} Threshold: {COSINE_THRESHOLD}",
         )
 
-        [
-            assertions.assertTrue(
-                count == 1,
-                f"cache was not hit exactly once for entry ({h}, hit: {count})",
-            )
-            for h, count in custom_engine_cache.hashes.items()
-        ]
+        assert_hit_counts(custom_engine_cache, 1)
 
     @unittest.skipIf(
         not torch_trt.ENABLED_FEATURES.refit,
@@ -911,11 +598,7 @@ class TestEngineCache(TestCase):
     def test_torch_trt_compile_change_input_shape(self):
         # Custom Engine Cache
         model = models.resnet18(pretrained=True).eval().to("cuda")
-        engine_cache_dir = "/tmp/test_torch_trt_compile_change_input_shape"
-        if os.path.exists(engine_cache_dir):
-            shutil.rmtree(engine_cache_dir)
-
-        custom_engine_cache = MyEngineCache(engine_cache_dir)
+        custom_engine_cache = MyEngineCache()
         for i in range(3):
             inputs = [torch.rand((4 * (i + 1), 3, 224, 224)).to("cuda")]
             compiled_model = torch_trt.compile(
@@ -930,12 +613,7 @@ class TestEngineCache(TestCase):
                 },
             )
             compiled_model(*inputs)
-        [
-            assertions.assertTrue(
-                count == 0, f"Unintended cache hit for entry ({h}, hit: {count})"
-            )
-            for h, count in custom_engine_cache.hashes.items()
-        ]
+        assert_hit_counts(custom_engine_cache, 0, entries=3)
 
     def test_torch_compile_graph_break(self):
         class MyModel(torch.nn.Module):
@@ -951,11 +629,7 @@ class TestEngineCache(TestCase):
                 return x
 
         model = MyModel().eval().cuda()
-        engine_cache_dir = "/tmp/test_torch_compile_graph_break"
-        if os.path.exists(engine_cache_dir):
-            shutil.rmtree(engine_cache_dir)
-
-        custom_engine_cache = MyEngineCache(engine_cache_dir)
+        custom_engine_cache = MyEngineCache()
         inputs = [torch.rand((3, 3, 224, 224)).to("cuda")]
         for i in range(3):
             compiled_model = torch.compile(
@@ -972,13 +646,7 @@ class TestEngineCache(TestCase):
             )
             compiled_model(*inputs)
 
-        [
-            assertions.assertTrue(
-                count == 2,
-                f"cache was not hit exactly twice for entry ({h}, hit: {count})",
-            )
-            for h, count in custom_engine_cache.hashes.items()
-        ]
+        assert_hit_counts(custom_engine_cache, 2)
 
     def test_isomorphic_graphs(self):
         class MyModel1(torch.nn.Module):
@@ -1022,8 +690,8 @@ class TestEngineCache(TestCase):
             cache_built_engines=True, reuse_cached_engines=True
         )
 
-        hash1 = BaseEngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
-        hash2 = BaseEngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
+        hash1 = EngineCache.get_hash(exp_program1.module(), input_specs1, settings1)
+        hash2 = EngineCache.get_hash(exp_program2.module(), input_specs2, settings2)
 
         assertions.assertEqual(hash1, hash2)
 
@@ -1066,7 +734,7 @@ class TestEngineCache(TestCase):
         for name, models in pairs.items():
             with self.subTest(name):
                 hashes = {
-                    BaseEngineCache.get_hash(
+                    EngineCache.get_hash(
                         torch.export.export(model, (x,)).module(),
                         (torch_trt.Input(shape=(3, 3)),),
                         CompilationSettings(),
@@ -1584,3 +1252,791 @@ class TestAliasedIOCacheRoundTrip(TestCase):
         n_fresh = len(fresh_out) if isinstance(fresh_out, tuple) else 1
         n_cached = len(cached_out) if isinstance(cached_out, tuple) else 1
         self.assertEqual(n_cached, n_fresh)
+
+
+def _save_and_measure(directory, max_size, worker, saves, barrier, results):
+    """A process of test_saves_from_several_processes_stay_within_the_size."""
+    store = DiskBlobStore(directory, max_size)
+    barrier.wait()
+    peak = 0
+    for index in range(saves):
+        store.save(f"w{worker}_{index}", b"x" * 40)
+        peak = max(peak, store.used_size)
+    results.put(peak)
+
+
+def _hold_the_lock(path, locked, release):
+    with FileLock(path):
+        locked.set()
+        release.wait(timeout=60)
+
+
+class TestDiskBlobStore(TestCase):
+    """Storage and LRU eviction of DiskBlobStore, without building engines."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _names(self):
+        # Not the lock file, which every save makes.
+        return sorted(path.name for path in self.dir.iterdir() if path.name != ".lock")
+
+    def _set_mtime(self, key, seconds_ago):
+        self._set_mtime_of(self.dir / f"{key}.blob", seconds_ago)
+
+    def _set_mtime_of(self, path, seconds_ago):
+        stamp = time.time() - seconds_ago
+        os.utime(path, (stamp, stamp))
+
+    def test_entries_are_flat_files(self):
+        cache = DiskBlobStore(self.dir, 1000)
+        cache.save("a", b"x" * 10)
+        self.assertEqual(self._names(), ["a.blob"])
+        self.assertEqual(cache.load("a"), b"x" * 10)
+        self.assertIsNone(cache.load("missing"))
+
+    def test_load_updates_recency_so_eviction_is_lru(self):
+        cache = DiskBlobStore(self.dir, 100)
+        cache.save("a", b"x" * 40)
+        cache.save("b", b"x" * 40)
+        self._set_mtime("a", 200)
+        self._set_mtime("b", 100)
+        # "a" was written first but used last, so "b" is evicted.
+        self.assertIsNotNone(cache.load("a"))
+        cache.save("c", b"x" * 40)
+        self.assertEqual(self._names(), ["a.blob", "c.blob"])
+
+    def test_equal_size_overwrite_at_capacity_evicts_nothing(self):
+        cache = DiskBlobStore(self.dir, 80)
+        cache.save("a", b"x" * 40)
+        cache.save("b", b"x" * 40)
+        cache.save("b", b"y" * 40)
+        self.assertEqual(self._names(), ["a.blob", "b.blob"])
+        self.assertEqual(cache.load("b"), b"y" * 40)
+
+    def test_a_larger_overwrite_evicts_others_not_the_entry_itself(self):
+        cache = DiskBlobStore(self.dir, 100)
+        cache.save("a", b"x" * 40)
+        cache.save("b", b"x" * 40)
+        # "b" is the least recently used, but it is the one being replaced.
+        self._set_mtime("b", 200)
+        self._set_mtime("a", 100)
+        cache.save("b", b"y" * 80)
+        self.assertEqual(self._names(), ["b.blob"])
+        self.assertEqual(cache.load("b"), b"y" * 80)
+
+    def test_an_entry_larger_than_a_lowered_limit_can_be_replaced(self):
+        DiskBlobStore(self.dir, 1000).save("a", b"x" * 200)
+        cache = DiskBlobStore(self.dir, 100)
+        cache.save("a", b"y" * 50)
+        self.assertEqual(cache.load("a"), b"y" * 50)
+
+    def test_new_instance_accounts_for_existing_entries(self):
+        first = DiskBlobStore(self.dir, 100)
+        first.save("a", b"x" * 40)
+        first.save("b", b"x" * 40)
+        self._set_mtime("a", 200)
+        self._set_mtime("b", 100)
+
+        second = DiskBlobStore(self.dir, 100)
+        self.assertEqual(second.available_size, 20)
+        second.save("c", b"x" * 40)
+        # Evicting one earlier entry frees enough room; the other stays.
+        self.assertEqual(self._names(), ["b.blob", "c.blob"])
+        self.assertEqual(second.available_size, 20)
+
+    def test_other_files_in_the_directory_are_left_alone(self):
+        timing_cache = self.dir / "timing_cache.bin"
+        timing_cache.write_bytes(b"t" * 500)
+        cache = DiskBlobStore(self.dir, 100)
+        self.assertEqual(cache.available_size, 100)
+        cache.save("a", b"x" * 60)
+        cache.save("b", b"x" * 60)
+        self.assertTrue(timing_cache.exists())
+        self.assertEqual(self._names(), ["b.blob", "timing_cache.bin"])
+
+    def test_save_leaves_no_temporary_files(self):
+        cache = DiskBlobStore(self.dir, 1000)
+        cache.save("a", b"x" * 10)
+        cache.save("a", b"y" * 10)
+        self.assertEqual(self._names(), ["a.blob"])
+        self.assertEqual(cache.load("a"), b"y" * 10)
+
+    def test_blob_larger_than_cache_is_not_saved(self):
+        cache = DiskBlobStore(self.dir, 10)
+        cache.save("a", b"x" * 5)
+        cache.save("big", b"x" * 11)
+        self.assertEqual(self._names(), ["a.blob"])
+
+    def test_a_save_after_the_directory_was_removed_makes_it_again(self):
+        cache = DiskBlobStore(self.dir / "cache", 100)
+        cache.save("a", b"x" * 10)
+        shutil.rmtree(self.dir / "cache")
+        cache.save("b", b"x" * 10)
+        self.assertEqual(cache.load("b"), b"x" * 10)
+
+    def test_a_lookup_of_an_unreadable_entry_is_a_miss(self):
+        cache = DiskBlobStore(self.dir, 100)
+        (self.dir / "dir.blob").mkdir()
+        self.assertIsNone(cache.load("dir"))
+
+    def test_an_interrupted_save_leaves_no_temporary_file(self):
+        cache = DiskBlobStore(self.dir, 100)
+        with mock.patch.object(Path, "replace", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                cache.save("a", b"x" * 10)
+        self.assertEqual(self._names(), [])
+
+    @unittest.skipIf(platform.system() == "Windows", "the workers are forked")
+    def test_saves_from_several_processes_stay_within_the_size(self):
+        # Every save needs an eviction once the directory is full, so without the
+        # lock two processes pass the size check together and both add an entry.
+        max_size, workers, saves = 100, 4, 40
+        context = multiprocessing.get_context("fork")
+        barrier, results = context.Barrier(workers), context.Queue()
+        processes = [
+            context.Process(
+                target=_save_and_measure,
+                args=(self.dir, max_size, worker, saves, barrier, results),
+            )
+            for worker in range(workers)
+        ]
+        for process in processes:
+            process.start()
+        peaks = [results.get(timeout=120) for _ in processes]
+        for process in processes:
+            process.join(timeout=60)
+            self.assertEqual(process.exitcode, 0)
+
+        self.assertLessEqual(max(peaks), max_size)
+        store = DiskBlobStore(self.dir, max_size)
+        self.assertLessEqual(store.used_size, max_size)
+        self.assertFalse(list(self.dir.glob("*.tmp")))
+
+    @unittest.skipIf(platform.system() == "Windows", "the holder is forked")
+    def test_a_save_gives_up_when_another_process_holds_the_lock(self):
+        cache = DiskBlobStore(self.dir, 100)
+        cache._LOCK_TIMEOUT = 0.1
+        context = multiprocessing.get_context("fork")
+        locked, release = context.Event(), context.Event()
+        holder = context.Process(
+            target=_hold_the_lock, args=(self.dir / cache._LOCK_NAME, locked, release)
+        )
+        holder.start()
+        try:
+            self.assertTrue(locked.wait(timeout=60))
+            cache.save("a", b"x" * 10)
+            self.assertEqual(self._names(), [])
+            self.assertIsNone(cache.load("a"))
+        finally:
+            release.set()
+            holder.join(timeout=60)
+        cache.save("a", b"x" * 10)
+        self.assertEqual(cache.load("a"), b"x" * 10)
+
+    def test_a_store_does_not_make_its_directory_until_the_first_save(self):
+        directory = self.dir / "a" / "b"
+        cache = DiskBlobStore(directory, 100)
+        self.assertFalse(directory.exists())
+        self.assertIsNone(cache.load("a"))
+        self.assertEqual(cache.available_size, 100)
+        cache.save("a", b"x" * 10)
+        self.assertTrue((directory / "a.blob").exists())
+
+    def test_a_store_that_cannot_make_its_directory_skips_the_save(self):
+        (self.dir / "file").write_bytes(b"")
+        cache = DiskBlobStore(self.dir / "file" / "cache", 100)
+        cache.save("a", b"x" * 10)
+        self.assertIsNone(cache.load("a"))
+
+    def test_a_load_does_not_recreate_an_entry_evicted_after_the_read(self):
+        cache = DiskBlobStore(self.dir, 100)
+        cache.save("a", b"x" * 10)
+
+        def evicted_by_another_process(path, *args, **kwargs):
+            Path(path).unlink()
+            raise FileNotFoundError(path)
+
+        with mock.patch("os.utime", side_effect=evicted_by_another_process):
+            self.assertEqual(cache.load("a"), b"x" * 10)
+        self.assertEqual(self._names(), [])
+
+    def test_a_stale_temporary_file_counts_and_is_evicted(self):
+        cache = DiskBlobStore(self.dir, 100)
+        stale = self.dir / "killedXYZ.tmp"
+        stale.write_bytes(b"t" * 70)
+        self._set_mtime_of(stale, 2 * cache._STALE_TMP_SECONDS)
+        self.assertEqual(cache.available_size, 30)
+        cache.save("a", b"x" * 50)
+        self.assertEqual(self._names(), ["a.blob"])
+
+    def test_a_recent_temporary_file_is_not_counted_or_evicted(self):
+        # It may be a save in progress in another process.
+        cache = DiskBlobStore(self.dir, 100)
+        recent = self.dir / "writingXYZ.tmp"
+        recent.write_bytes(b"t" * 70)
+        self.assertEqual(cache.available_size, 100)
+        cache.save("a", b"x" * 90)
+        self.assertEqual(self._names(), ["a.blob", "writingXYZ.tmp"])
+
+    def test_clear_cache_evicts_least_recently_used(self):
+        cache = DiskBlobStore(self.dir, 100)
+        cache.save("a", b"x" * 40)
+        cache.save("b", b"x" * 40)
+        self._set_mtime("a", 200)
+        self._set_mtime("b", 100)
+        cache.clear_cache(50)
+        self.assertEqual(self._names(), ["b.blob"])
+
+    def test_an_override_of_clear_cache_decides_what_a_save_evicts(self):
+        class KeepEverything(DiskBlobStore):
+            def __init__(self, *args):
+                super().__init__(*args)
+                self.calls = []
+
+            def clear_cache(self, needed_min_size, directory=None, keep=frozenset()):
+                self.calls.append((needed_min_size, directory))
+
+        cache = KeepEverything(self.dir, 100)
+        cache.save("a", b"x" * 60)
+        cache.save("b", b"x" * 60)
+        self.assertEqual(cache.calls, [(60, self.dir)])
+        # Nothing was evicted, so "b" did not fit.
+        self.assertEqual(self._names(), ["a.blob"])
+
+    def test_a_store_ignores_entries_in_subdirectories(self):
+        # A cache with its own budget keeps its entries in a subdirectory.
+        cache = DiskBlobStore(self.dir, 100)
+        nested = DiskBlobStore(self.dir / "nested", 100)
+        nested.save("n", b"x" * 90)
+        cache.save("a", b"x" * 90)
+        self.assertEqual(self._names(), ["a.blob", "nested"])
+        self.assertEqual(nested.load("n"), b"x" * 90)
+
+
+class TestTorchTrtHome(TestCase):
+    """Where the default caches live, following TORCH_HOME and HF_HOME."""
+
+    def _home(self, env):
+        names = ("TORCHTRT_HOME", "XDG_CACHE_HOME")
+        cleared = {name: "" for name in names}
+        with mock.patch.dict(os.environ, {**cleared, **env}):
+            for name in names:
+                if not os.environ[name]:
+                    del os.environ[name]
+            return torchtrt_home()
+
+    def test_torchtrt_home_wins(self):
+        self.assertEqual(
+            self._home({"TORCHTRT_HOME": "/a", "XDG_CACHE_HOME": "/b"}), Path("/a")
+        )
+
+    def test_xdg_cache_home(self):
+        self.assertEqual(
+            self._home({"XDG_CACHE_HOME": "/b"}), Path("/b/torch_tensorrt")
+        )
+
+    def test_defaults_to_user_cache(self):
+        self.assertEqual(self._home({}), Path.home() / ".cache" / "torch_tensorrt")
+
+    def test_default_caches_live_under_home(self):
+        home = Path(_defaults.TORCHTRT_HOME)
+        self.assertEqual(Path(_defaults.ENGINE_CACHE_DIR), home)
+        self.assertEqual(Path(_defaults.TIMING_CACHE_PATH).parent, home)
+        self.assertEqual(Path(_defaults.RUNTIME_CACHE_PATH).parent, home)
+
+    def test_a_home_that_cannot_be_found_falls_back_to_the_temp_dir(self):
+        for error in (RuntimeError, KeyError, OSError):
+            with tempfile.TemporaryDirectory() as temp_dir:
+                with mock.patch.object(tempfile, "gettempdir", return_value=temp_dir):
+                    with mock.patch.object(Path, "home", side_effect=error("no home")):
+                        self.assertEqual(self._home({}).parent, Path(temp_dir))
+
+    @unittest.skipIf(os.name != "posix", "Windows has a temp directory per user")
+    def test_the_temp_dir_fallback_is_private_and_reused(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            private = _private_temp_dir.__wrapped__(temp_dir)
+            self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(_private_temp_dir.__wrapped__(temp_dir), private)
+
+    @unittest.skipIf(os.name != "posix", "Windows has a temp directory per user")
+    def test_the_temp_dir_fallback_avoids_a_directory_others_control(self):
+        uid = os.getuid()
+
+        def open_to_others(path):
+            path.mkdir()
+            path.chmod(0o777)
+
+        def symlink(path):
+            target = path.parent / "target"
+            target.mkdir(mode=0o700)
+            path.symlink_to(target)
+
+        def owned_by_another_user(path):
+            path.mkdir(mode=0o700)
+
+        for plant, current_uid in (
+            (open_to_others, uid),
+            (symlink, uid),
+            (owned_by_another_user, uid + 1),
+        ):
+            with self.subTest(plant.__name__):
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    planted = Path(temp_dir) / f"torch_tensorrt_private_{current_uid}"
+                    plant(planted)
+                    with mock.patch.object(os, "getuid", return_value=current_uid):
+                        private = _private_temp_dir.__wrapped__(temp_dir)
+                    self.assertNotEqual(private, planted)
+                    self.assertFalse(private.is_symlink())
+                    self.assertEqual(private.stat().st_mode & 0o777, 0o700)
+
+    def test_the_home_is_not_made_when_it_is_looked_up(self):
+        with tempfile.TemporaryDirectory() as parent:
+            home = Path(parent) / "unmade"
+            self.assertEqual(self._home({"TORCHTRT_HOME": str(home)}), home)
+            self.assertFalse(home.exists())
+
+
+class TestTimingCacheFile(TestCase):
+    """The timing cache is optional, so its file never fails a build."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.interpreter = object.__new__(_TRTInterpreter.TRTInterpreter)
+        self.config = mock.Mock()
+        self.config.get_timing_cache.return_value.serialize.return_value = b"timings"
+        # TensorRT-RTX has no timing cache.
+        features = _TRTInterpreter.ENABLED_FEATURES._replace(tensorrt_rtx=False)
+        patch = mock.patch.object(_TRTInterpreter, "ENABLED_FEATURES", features)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _names(self):
+        return [path.name for path in self.dir.iterdir()]
+
+    def test_round_trip_leaves_only_the_cache_file(self):
+        path = self.dir / "new" / "timing_cache.bin"
+        self.interpreter._save_timing_cache(self.config, str(path))
+        self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
+        self.interpreter._create_timing_cache(self.config, str(path))
+        self.config.create_timing_cache.assert_called_once_with(b"timings")
+
+    def test_a_directory_that_cannot_be_made_skips_the_save(self):
+        # A file in place of the directory fails for root too.
+        (self.dir / "file").write_bytes(b"")
+        self.interpreter._save_timing_cache(self.config, str(self.dir / "file" / "t"))
+        self.assertEqual(self._names(), ["file"])
+
+    def test_a_failed_save_keeps_the_old_cache(self):
+        path = self.dir / "timing_cache.bin"
+        path.write_bytes(b"old")
+        with mock.patch("os.replace", side_effect=OSError("disk full")):
+            self.interpreter._save_timing_cache(self.config, str(path))
+        self.assertEqual(path.read_bytes(), b"old")
+        self.assertEqual(self._names(), [path.name])
+
+    def test_an_unreadable_file_is_ignored(self):
+        path = self.dir / "timing_cache.bin"
+        path.write_bytes(b"old")
+        with mock.patch("builtins.open", side_effect=PermissionError("denied")):
+            self.interpreter._create_timing_cache(self.config, str(path))
+        self.config.create_timing_cache.assert_called_once_with(b"")
+
+
+class _Doubler(torch.nn.Module):
+    def forward(self, x):
+        return x * 2
+
+
+class TestEngineCacheKey(TestCase):
+    """The engine key covers what a serialized engine depends on."""
+
+    def _hash(self, **settings):
+        gm = torch.export.export(_Doubler(), (torch.randn(2, 3),)).module()
+        specs = [torch_trt.Input((2, 3), dtype=torch.float32)]
+        return EngineCache.get_hash(gm, specs, CompilationSettings(**settings))
+
+    def test_key_changes_with_the_tensorrt_version(self):
+        base = self._hash()
+        with mock.patch.object(_engine_cache.trt, "__version__", "0.0.0"):
+            self.assertNotEqual(self._hash(), base)
+
+    def test_key_changes_with_the_torch_tensorrt_version(self):
+        base = self._hash()
+        with mock.patch.object(_engine_cache, "torch_tensorrt_version", "0.0.0"):
+            self.assertNotEqual(self._hash(), base)
+
+    def test_key_changes_with_the_gpu_architecture(self):
+        base = self._hash()
+        with mock.patch.object(
+            _engine_cache, "_device_capability", return_value=(1, 0)
+        ):
+            self.assertNotEqual(self._hash(), base)
+
+    def test_alternating_environments_build_once_each_then_hit(self):
+        """A rolling upgrade (A, B, A, B) builds twice, then hits twice."""
+        cache = EngineCache(MemoryBlobStore())
+        specs = [torch_trt.Input((2, 3), dtype=torch.float32)]
+        entry = (
+            b"plan",
+            ["x"],
+            ["y"],
+            specs,
+            CompilationSettings(),
+            False,
+            False,
+            {},
+            [],
+        )
+        builds = hits = 0
+        for version in ("A", "B", "A", "B"):
+            with mock.patch.object(_engine_cache.trt, "__version__", version):
+                key = self._hash()
+                if cache.load(key) is None:
+                    builds += 1
+                    cache.save(key, entry)
+                else:
+                    hits += 1
+        self.assertEqual((builds, hits), (2, 2))
+
+    def _as_product(self, tensorrt_rtx: bool):
+        features = _engine_cache.ENABLED_FEATURES._replace(tensorrt_rtx=tensorrt_rtx)
+        return mock.patch.object(_engine_cache, "ENABLED_FEATURES", features)
+
+    def test_version_compatible_key_keeps_the_tensorrt_version(self):
+        base = self._hash(version_compatible=True)
+        with mock.patch.object(_engine_cache.trt, "__version__", "0.0.0"):
+            self.assertNotEqual(self._hash(version_compatible=True), base)
+
+    def test_key_changes_with_the_tensorrt_product(self):
+        with self._as_product(tensorrt_rtx=False):
+            standard = self._hash()
+        with self._as_product(tensorrt_rtx=True):
+            self.assertNotEqual(self._hash(), standard)
+
+    def test_key_changes_with_the_gpu_name(self):
+        # Same compute capability, but another GPU model (L2 size, clocks, SMs).
+        with mock.patch("torch.cuda.get_device_name", return_value="GPU A"):
+            base = self._hash()
+        with mock.patch("torch.cuda.get_device_name", return_value="GPU B"):
+            self.assertNotEqual(self._hash(), base)
+
+    def test_hardware_compatible_key_ignores_the_gpu_on_standard_tensorrt(self):
+        with self._as_product(tensorrt_rtx=False):
+            base = self._hash(hardware_compatible=True)
+            with mock.patch.object(
+                _engine_cache, "_device_capability", return_value=(1, 0, "other")
+            ):
+                self.assertEqual(self._hash(hardware_compatible=True), base)
+
+    def test_hardware_compatible_key_keeps_the_gpu_on_tensorrt_rtx(self):
+        with self._as_product(tensorrt_rtx=True):
+            base = self._hash(hardware_compatible=True)
+            with mock.patch.object(
+                _engine_cache, "_device_capability", return_value=(1, 0, "other")
+            ):
+                self.assertNotEqual(self._hash(hardware_compatible=True), base)
+
+    def test_explicit_targets_key_ignores_the_current_gpu(self):
+        # Setting targets raises on standard TensorRT, so build the settings
+        # without validation and test the key logic directly.
+        settings = CompilationSettings()
+        object.__setattr__(settings, "target_compute_capabilities", [(8, 9)])
+        base = _engine_cache._build_environment(settings)
+        with mock.patch.object(
+            _engine_cache, "_device_capability", return_value=(1, 0)
+        ):
+            self.assertEqual(_engine_cache._build_environment(settings), base)
+
+
+class TestUndeserializableEntry(TestCase):
+    """A cached plan this TensorRT cannot load is rebuilt, not a crash."""
+
+    def _pull(self, strip_engine_weights):
+        from torch_tensorrt.dynamo.conversion import _conversion
+
+        gm = torch.export.export(_Doubler(), (torch.randn(2, 3),)).module()
+        specs = [torch_trt.Input((2, 3), dtype=torch.float32)]
+        settings = CompilationSettings(strip_engine_weights=strip_engine_weights)
+        cache = EngineCache(MemoryBlobStore())
+        entry = (b"not a plan", ["x"], ["y"], specs, settings, False, False, {}, [])
+        cache.save("k", entry)
+        return _conversion.pull_cached_engine("k", gm, cache, settings, specs, {})
+
+    def test_is_a_miss(self):
+        self.assertIsNone(self._pull(strip_engine_weights=False))
+
+    def test_is_a_miss_with_stripped_weights(self):
+        self.assertIsNone(self._pull(strip_engine_weights=True))
+
+
+class _TextCache(ArtifactCache[str]):
+    namespace = "text"
+    version = 2
+
+    def encode(self, value):
+        return value.encode("ascii")
+
+    def decode(self, blob):
+        return blob.decode("ascii")
+
+
+class TestArtifactCache(TestCase):
+    def test_each_kind_of_artifact_has_its_own_directory_and_size_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            text = _TextCache(DiskBlobStore(directory, 100))
+            self.assertTrue(text.save("k", "x" * 80))
+            # A smaller limit on the same directory, filled by another kind.
+            engines = EngineCache(DiskBlobStore(directory, 10)).store
+            engines.save("a", b"x" * 8)
+            engines.save("b", b"x" * 8)
+
+            self.assertEqual(text.load("k"), "x" * 80)
+            self.assertIsNone(engines.load("a"))
+            self.assertEqual(
+                sorted(path.name for path in Path(directory).iterdir()),
+                ["engine", "text"],
+            )
+
+    def test_an_empty_namespace_is_the_store_itself(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for store in (DiskBlobStore(directory, 100), MemoryBlobStore()):
+                self.assertIs(store.partition(""), store)
+            DiskBlobStore(directory, 100).partition("").save("k", b"x")
+            self.assertTrue((Path(directory) / "k.blob").is_file())
+
+    def test_a_partition_reports_and_clears_only_its_namespace(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = DiskBlobStore(directory, 100)
+            text, other = store.partition("text"), store.partition("other")
+            text.save("a", b"x" * 60)
+            other.save("b", b"x" * 30)
+
+            self.assertEqual((text.used_size, text.available_size), (60, 40))
+            self.assertEqual((other.used_size, other.available_size), (30, 70))
+            text.clear_cache(100)
+            self.assertIsNone(text.load("a"))
+            self.assertEqual(other.load("b"), b"x" * 30)
+
+    def test_a_partition_goes_through_the_save_and_load_of_the_store(self):
+        class Counting(DiskBlobStore):
+            saves = 0
+
+            def save(self, key, blob):
+                self.saves += 1
+                super().save(key, blob)
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = Counting(directory, 100)
+            _TextCache(store).save("k", "value")
+            self.assertEqual(store.saves, 1)
+            self.assertTrue((Path(directory) / "text" / "v2-k.blob").is_file())
+
+    def test_keys_are_namespaced_and_versioned(self):
+        store = MemoryBlobStore()
+        _TextCache(store).save("k", "value")
+        EngineCache(store)
+        self.assertEqual(list(store.blobs), ["text-v2-k"])
+
+    def test_round_trip(self):
+        cache = _TextCache(MemoryBlobStore())
+        self.assertIsNone(cache.load("k"))
+        self.assertTrue(cache.save("k", "value"))
+        self.assertEqual(cache.load("k"), "value")
+
+    def test_unreadable_entry_is_a_miss(self):
+        store = MemoryBlobStore()
+        cache = _TextCache(store)
+        cache.store.save(cache.store_key("k"), b"\xff")
+        self.assertIsNone(cache.load("k"))
+
+    def test_a_store_failure_on_load_is_a_miss(self):
+        store = MemoryBlobStore()
+        cache = _TextCache(store)
+        with mock.patch.object(store, "load", side_effect=OSError("disk gone")):
+            self.assertIsNone(cache.load("k"))
+
+    def test_unencodable_value_is_not_saved(self):
+        store = MemoryBlobStore()
+        self.assertFalse(_TextCache(store).save("k", "\u00e9"))
+        self.assertEqual(store.blobs, {})
+
+
+class TestEngineCacheCompatibility(TestCase):
+    """Custom caches written against BaseEngineCache keep working."""
+
+    _ENTRY = (
+        b"engine",
+        ["input_0"],
+        ["output_0"],
+        (),
+        CompilationSettings(),
+        False,
+        False,
+        {},
+        [],
+    )
+
+    def test_base_engine_cache_subclass_insert_and_check(self):
+        class Legacy(BaseEngineCache):
+            def __init__(self):
+                self.blobs = {}
+
+            def save(self, hash, blob, *args, **kwargs):
+                self.blobs[hash] = blob
+
+            def load(self, hash, *args, **kwargs):
+                return self.blobs.get(hash)
+
+        with self.assertWarnsRegex(DeprecationWarning, "removed in 2.17"):
+            cache = Legacy()
+        cache.insert("h", self._ENTRY)
+        self.assertEqual(cache.check("h")[0], b"engine")
+        # The library wraps the same store in an EngineCache.
+        self.assertEqual(EngineCache(cache).load("h")[0], b"engine")
+
+    def test_insert_and_check_forward_their_extra_arguments(self):
+        calls = []
+
+        class Legacy(BaseEngineCache):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.blobs = {}
+
+            def save(self, hash, blob, *args, **kwargs):
+                calls.append(("save", args, kwargs))
+                self.blobs[hash] = blob
+
+            def load(self, hash, *args, **kwargs):
+                calls.append(("load", args, kwargs))
+                return self.blobs.get(hash)
+
+        with self.assertWarns(DeprecationWarning):
+            cache = Legacy("positional", option=1)
+        cache.insert("h", self._ENTRY, "a", flag=True)
+        self.assertEqual(cache.check("h", "b", mode="m")[0], b"engine")
+        self.assertEqual(
+            calls,
+            [("save", ("a",), {"flag": True}), ("load", ("b",), {"mode": "m"})],
+        )
+        # Stored under the key the library uses.
+        self.assertEqual(
+            list(cache.blobs), ["engine-" + EngineCache(cache).store_key("h")]
+        )
+
+    @staticmethod
+    def _recording_cache():
+        calls = []
+
+        class Recording(BaseEngineCache):
+            def __init__(self):
+                self.blobs = {}
+
+            def save(self, hash, blob, *args, **kwargs):
+                calls.append(("save", args, kwargs))
+                self.blobs[hash] = blob
+
+            def load(self, hash, *args, **kwargs):
+                calls.append(("load", args, kwargs))
+                return self.blobs.get(hash)
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return Recording(), calls
+
+    def test_no_extra_arguments_are_passed_when_none_are_given(self):
+        cache, calls = self._recording_cache()
+        cache.insert("h", self._ENTRY)
+        cache.check("h")
+        self.assertEqual(calls, [("save", (), {}), ("load", (), {})])
+
+    def test_extra_arguments_are_forwarded_on_a_miss(self):
+        cache, calls = self._recording_cache()
+        self.assertIsNone(cache.check("missing", "a", "b", key="v"))
+        self.assertEqual(calls, [("load", ("a", "b"), {"key": "v"})])
+
+    def test_extra_arguments_are_not_kept_between_calls(self):
+        cache, calls = self._recording_cache()
+        cache.insert("h", self._ENTRY, "once", flag=True)
+        cache.insert("h", self._ENTRY)
+        cache.check("h", mode="m")
+        cache.check("h")
+        self.assertEqual(
+            calls,
+            [
+                ("save", ("once",), {"flag": True}),
+                ("save", (), {}),
+                ("load", (), {"mode": "m"}),
+                ("load", (), {}),
+            ],
+        )
+
+    def test_a_failing_save_with_extra_arguments_does_not_raise(self):
+        class Failing(BaseEngineCache):
+            def save(self, hash, blob, *args, **kwargs):
+                raise OSError("disk full")
+
+            def load(self, hash, *args, **kwargs):
+                raise OSError("disk gone")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            cache = Failing()
+        cache.insert("h", self._ENTRY, "a", flag=True)
+        self.assertIsNone(cache.check("h", "a", flag=True))
+
+    def test_the_library_calls_save_and_load_without_extra_arguments(self):
+        cache, calls = self._recording_cache()
+        engine_cache = EngineCache(cache)
+        engine_cache.save("h", self._ENTRY)
+        self.assertEqual(engine_cache.load("h")[0], b"engine")
+        self.assertEqual(calls, [("save", (), {}), ("load", (), {})])
+
+    def test_a_subclass_overriding_methods_that_are_no_longer_called_warns(self):
+        class Overriding(BaseEngineCache):
+            def get_hash(*args, **kwargs):
+                return "mine"
+
+            def insert(self, hash, entry, *args, **kwargs):
+                pass
+
+            def save(self, hash, blob, *args, **kwargs):
+                pass
+
+            def load(self, hash, *args, **kwargs):
+                return None
+
+        with self.assertWarnsRegex(
+            UserWarning, r"Overriding overrides get_hash, insert, which"
+        ):
+            Overriding()
+
+    def test_a_subclass_that_only_implements_save_and_load_does_not_warn(self):
+        class Plain(BaseEngineCache):
+            def save(self, hash, blob, *args, **kwargs):
+                pass
+
+            def load(self, hash, *args, **kwargs):
+                return None
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            Plain()
+        self.assertEqual([w.category for w in caught], [DeprecationWarning])
+
+    def test_disk_engine_cache_keeps_its_attribute_names(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertWarnsRegex(DeprecationWarning, "removed in 2.17"):
+                cache = DiskEngineCache(directory, 1 << 20)
+            self.assertIsInstance(cache, DiskBlobStore)
+            self.assertEqual(cache.engine_cache_dir, directory)
+            self.assertEqual(cache.total_engine_cache_size, 1 << 20)
+            cache.insert("h", self._ENTRY)
+            self.assertEqual(cache.check("h")[0], b"engine")
+            self.assertLess(cache.available_engine_cache_size, 1 << 20)

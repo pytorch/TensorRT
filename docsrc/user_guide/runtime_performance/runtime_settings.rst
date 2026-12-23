@@ -388,8 +388,8 @@ inference if you can, but the eager bind is non-negotiable for NCCL safety.
 Default ``runtime_cache`` is shared per-user — concurrent processes can lose kernels
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-On TensorRT-RTX, ``RuntimeSettings()`` defaults ``runtime_cache`` to
-``{tmpdir}/torch_tensorrt_{user}/runtime_cache.bin``. The file is protected
+``RuntimeSettings()`` defaults ``runtime_cache`` to
+``$TORCHTRT_HOME/runtime_cache.bin`` (``~/.cache/torch_tensorrt`` by default). The file is protected
 by a filelock against corruption, but **not** against lost-update races::
 
     proc A: load -> {a1,a2}; generate {a3}; save  -> file = {a1,a2,a3}
