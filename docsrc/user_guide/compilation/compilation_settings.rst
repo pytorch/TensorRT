@@ -173,6 +173,17 @@ Precision and Typing
        FP32 run, but run time and memory can grow (a decomposed attention casts its
        whole score matrix, and a BF16 weight can be stored in FP32), so measure it.
 
+       ``aten._addmm_activation``, a matrix multiply, a bias add and a GELU or ReLU in
+       one op, also ends a chain. Its BF16 GELU is computed in FP32 and rounded to BF16,
+       even if a chain follows. Its FP16 GELU stays in FP16, so small results can be 0.
+
+       With this setting, TensorRT more often rounds a matrix product to 16 bits before
+       it adds the bias. The error then grows with the amount that the bias cancels, for
+       example 2 in 5 - 2. An amount of 1 or 2 can make it larger than without this
+       setting, a large amount more than 10 times larger. This concerns the BF16 GELU
+       above, and a linear layer before an op such as a tanh GELU. In FP16, this can
+       happen to a linear layer with an ordinary bias too.
+
 ----
 
 Autocast (Automatic Mixed Precision)
