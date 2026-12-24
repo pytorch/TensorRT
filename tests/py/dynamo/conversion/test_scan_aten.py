@@ -1,6 +1,7 @@
 import torch
 import torch.nn as nn
 from parameterized import parameterized
+from torch._dynamo.exc import BackendCompilerFailed
 from torch._higher_order_ops.scan import scan
 from torch.testing._internal.common_utils import run_tests
 
@@ -85,6 +86,37 @@ class TestScanConverter(DispatchTestCase):
             use_dynamo_tracer=True,
             enable_passes=True,
         )
+
+    def test_scan_length_unknown_to_tensorrt(self):
+        class Model(nn.Module):
+            def forward(self, x):
+                # The -1 is 4 in the graph. TensorRT cannot infer it, because torch.compile
+                # passes x.shape[1] as an input of its own.
+                rows = x.view(2, x.shape[1], -1, 4).mean(1).transpose(0, 1)
+
+                def step(carry, row):
+                    return carry * 0.5 + row, ()
+
+                return scan(step, torch.zeros_like(rows[0]), rows)[0]
+
+        model = Model().eval().cuda()
+        x, longer = torch.randn(2, 6, 16).cuda(), torch.randn(2, 9, 16).cuda()
+
+        def second_result(**options):
+            torch._dynamo.reset()
+            options["min_block_size"] = 1
+            compiled = torch.compile(model, backend="torch_tensorrt", options=options)
+            torch.testing.assert_close(compiled(x), model(x))
+            # The second length makes torch.compile build again with a dynamic length.
+            return compiled(longer)
+
+        # By default, PyTorch runs the graph.
+        torch.testing.assert_close(second_result(), model(longer))
+        with self.assertRaisesRegex(BackendCompilerFailed, "length of the scan"):
+            second_result(pass_through_build_failures=True)
+        ops = {torch.ops.higher_order.scan}  # The error names this way out.
+        result = second_result(pass_through_build_failures=True, torch_executed_ops=ops)
+        torch.testing.assert_close(result, model(longer))
 
 
 if __name__ == "__main__":
