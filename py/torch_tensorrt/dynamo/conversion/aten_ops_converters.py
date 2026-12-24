@@ -5469,9 +5469,19 @@ def aten_ops_addmm_activation(
         alpha=kwargs.get("alpha", 1),
     )
     if kwargs.get("use_gelu", False):
+        dtype = _enums.dtype._from(out.dtype)
+        # TensorRT's bfloat16 GELU returns 0 below about -3. float16 is left out: there
+        # TensorRT can use a more exact matrix multiply kernel with the GELU built in.
+        if ctx.compilation_settings.use_fp32_pointwise and dtype == _enums.dtype.bf16:
+            out = impl.cast.to_copy(
+                ctx, target, SourceIR.ATEN, f"{name}_float32", out, torch.float32
+            )
         # PyTorch's CUDA op applies the tanh approximation of GELU at every beta.
-        return impl.activation.gelu(
+        out = impl.activation.gelu(
             ctx, target, SourceIR.ATEN, f"{name}_gelu", out, "tanh"
+        )
+        return impl.cast.to_copy(
+            ctx, target, SourceIR.ATEN, f"{name}_output", out, dtype
         )
     return impl.activation.relu(ctx, target, SourceIR.ATEN, f"{name}_relu", out)
 

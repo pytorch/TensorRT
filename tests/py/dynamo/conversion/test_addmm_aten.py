@@ -9,9 +9,13 @@ import torch_tensorrt
 from parameterized import parameterized
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt import Input
-from torch_tensorrt.dynamo.conversion import aten_ops_converters
+from torch_tensorrt.dynamo._settings import CompilationSettings
+from torch_tensorrt.dynamo.conversion import TRTInterpreter, aten_ops_converters
 
 from .harness import DispatchTestCase, skip_if_trt_rtx_turing
+
+# Import torch_tensorrt first to define the TensorRT-RTX alias.
+import tensorrt as trt  # isort: skip
 
 
 class AddmmActivation(nn.Module):
@@ -140,6 +144,68 @@ class TestAddmmConverter(DispatchTestCase):
 
         # The engine rounds the product to 16 bits before the bias and the activation.
         self.run_test(AddmmActivation(use_gelu), inputs, rtol=2e-2, atol=2e-2)
+
+    @parameterized.expand([(False,), (True,)])
+    def test_addmm_activation_bfloat16_gelu_with_use_fp32_pointwise(self, parameters):
+        skip_if_trt_rtx_turing(self, "bfloat16")
+
+        # Each sum is a product between -2.5 and -1.5, plus a bias of -1. In a bfloat16
+        # engine the GELU returns 0 from about -3 down.
+        bias = torch.full((16,), -1.0)
+        mat1 = torch.zeros(8, 32)
+        mat1[:, 0] = 1
+        mat2 = torch.zeros(32, 16)
+        mat2[0] = torch.arange(-40, -24) / 16
+        model = AddmmActivation(use_gelu=True)
+        inputs = [x.bfloat16().cuda() for x in (bias, mat1, mat2)]
+
+        class Linear(AddmmActivation):
+            def __init__(self, bias, weight):
+                super().__init__(use_gelu=True)
+                self.bias, self.weight = nn.Parameter(bias), nn.Parameter(weight)
+
+            def forward(self, x):
+                return super().forward(self.bias, x, self.weight)
+
+        if parameters:
+            model, inputs = Linear(inputs[0], inputs[2]), inputs[1:2]
+        compiled = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, tuple(inputs)),
+            arg_inputs=inputs,
+            use_fp32_pointwise=True,
+            require_full_compilation=True,
+        )
+        torch.testing.assert_close(compiled(*inputs), model(*inputs), rtol=2e-2, atol=0)
+
+    @parameterized.expand(
+        [
+            (torch.bfloat16, False, 0),
+            (torch.bfloat16, True, 2),
+            (torch.float16, True, 0),
+        ]
+    )
+    def test_addmm_activation_gelu_casts(self, dtype, use_fp32_pointwise, casts):
+        if dtype == torch.bfloat16:
+            skip_if_trt_rtx_turing(self, "bfloat16")
+
+        inputs = [torch.randn(s, dtype=dtype) for s in ((16,), (8, 32), (32, 16))]
+        graph = self.generate_graph(
+            AddmmActivation(use_gelu=True),
+            inputs,
+            use_dynamo_tracer=True,
+            enable_passes=True,
+        )
+        interpreter = TRTInterpreter(
+            graph,
+            [Input.from_tensor(x) for x in inputs],
+            compilation_settings=CompilationSettings(
+                use_fp32_pointwise=use_fp32_pointwise
+            ),
+        )
+        interpreter.run()
+        net = interpreter.ctx.net
+        layers = [net.get_layer(i).type for i in range(net.num_layers)]
+        self.assertEqual(layers.count(trt.LayerType.CAST), casts)
 
     @parameterized.expand([(True,), (False,)])
     def test_addmm_activation_parameters(self, use_gelu):
