@@ -12,6 +12,8 @@ import torch.nn as nn
 from parameterized import parameterized
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt import Input
+from torch_tensorrt.dynamo._SourceIR import SourceIR
+from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion.impl.elementwise import base as elementwise_base
 
 from .harness import DispatchTestCase, skip_if_trt_rtx_turing
@@ -384,6 +386,67 @@ class TestScalarTensorDtypePromotion(DispatchTestCase):
 
         inputs = [torch.tensor([1, 2, 3, 4], dtype=torch.int64)]
         self.run_test(TestModule(), inputs)
+
+    @parameterized.expand(
+        [
+            ("add_first_infinite", lambda x: x + 65520.0),
+            ("sub_from_large", lambda x: torch.sub(100000.0, x)),
+            ("mul_large_negative", lambda x: x * -1e9),
+            ("mul_large_int", lambda x: x * 2**32),
+            ("mul_small", lambda x: x * 1e-8),
+            ("div_by_large", lambda x: x / 100000.0),
+            ("div_by_small_negative", lambda x: x / -1e-7),
+            ("div_by_very_small", lambda x: x / 1e-12),
+            # torch.div rounds this number to float16 first. 100000.0 / x does not.
+            ("div_of_large", lambda x: torch.div(100000.0, x)),
+            (
+                "mul_large_bf16",
+                lambda x: x * torch.finfo(torch.float32).min,
+                torch.bfloat16,
+            ),
+        ]
+    )
+    def test_number_outside_tensor_range(self, _, op, dtype=torch.float16):
+        if dtype == torch.bfloat16:
+            skip_if_trt_rtx_turing(self, "bfloat16")
+
+        class TestModule(nn.Module):
+            def forward(self, x):
+                return op(x)
+
+        values = [0.0, 1e-6, 0.001, 1.0, 60000.0, -60000.0, float("inf")]
+        inputs = [torch.tensor(values, dtype=dtype)]
+        self.run_test(TestModule(), inputs, rtol=0, atol=0, use_dynamo_tracer=True)
+
+    @parameterized.expand(
+        [
+            ("rounds_to_largest", 65519.0, 0),
+            ("rounds_to_infinity", 65519.999, 2),
+            ("less_than_1_percent_off", 1e-5, 0),
+            ("more_than_1_percent_off", 1e-6, 2),
+            ("small_in_a_sum", 1e-6, 0, trt.float16, trt.ElementWiseOperation.SUM),
+            ("subnormal_in_float32", 1e-39, 0),
+            ("bf16_subnormal_in_float32", 1e-39, 0, trt.bfloat16),
+        ]
+    )
+    def test_casts_at_the_float16_limits(
+        self, _, number, casts, dtype=trt.float16, op=trt.ElementWiseOperation.PROD
+    ):
+        network = trt.Builder(trt.Logger(trt.Logger.ERROR)).create_network(
+            1 << int(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)
+        )
+        output = elementwise_base.convert_binary_elementwise(
+            ConversionContext(network),
+            "op",
+            SourceIR.ATEN,
+            "op",
+            op,
+            network.add_input("x", dtype, (2,)),
+            number,
+        )
+        layers = [network.get_layer(i).type for i in range(network.num_layers)]
+        self.assertEqual(layers.count(trt.LayerType.CAST), casts)
+        self.assertEqual(output.dtype, dtype)
 
 
 class TestConstantFolding(unittest.TestCase):

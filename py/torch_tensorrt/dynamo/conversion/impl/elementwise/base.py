@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import logging
+import math
 import operator
 import warnings
 from typing import Any, Callable, Dict, Optional, Tuple, Union
@@ -189,6 +190,36 @@ def convert_binary_elementwise(
             "overflow does not wrap around as it does in PyTorch when the result feeds "
             "other ops in the engine. An int8 graph output is cast back to int8 and wraps."
         )
+
+    # On a GPU, PyTorch computes a sum, a product and tensor / number of a 16-bit float
+    # tensor in float32. That takes two casts, so do it only if 16 bits lose the number.
+    tensor, number = (lhs_val, rhs_val) if is_lhs_trt_tensor else (rhs_val, lhs_val)
+    dtype = _enums.dtype._from(lhs_dtype if is_lhs_trt_tensor else rhs_dtype).to(
+        torch.dtype
+    )
+    if isinstance(number, (float, int)) and dtype in (torch.float16, torch.bfloat16):
+        number = float(number)
+        held = torch.tensor(number, dtype=torch.float32, device="cpu").to(dtype).item()
+        # With torch.finfo(torch.float32).tiny or less, TensorRT can fail to build.
+        lost = 1.2e-38 < abs(number) and abs(held - number) > 0.01 * abs(number)
+        is_sum = op_type in (
+            trt.ElementWiseOperation.SUM,
+            trt.ElementWiseOperation.SUB,
+        )
+        is_product = op_type == trt.ElementWiseOperation.PROD or (
+            op_type == trt.ElementWiseOperation.DIV and is_lhs_trt_tensor
+        )
+        if lost and (is_product or (is_sum and math.isinf(held))):
+            tensor = cast_trt_tensor(
+                ctx, tensor, torch.float32, f"{name}_float32", target, source_ir
+            )
+            operands = (tensor, number) if is_lhs_trt_tensor else (number, tensor)
+            output = convert_binary_elementwise(
+                ctx, target, source_ir, name, op_type, *operands
+            )
+            return cast_trt_tensor(
+                ctx, output, dtype, f"{name}_cast_output", target, source_ir
+            )
 
     # Wrap Python scalars using PyTorch's weak scalar-promotion rules. This
     # preserves low-precision floating-point tensors while allowing mixed

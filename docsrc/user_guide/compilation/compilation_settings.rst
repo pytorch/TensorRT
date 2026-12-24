@@ -163,7 +163,9 @@ Precision and Typing
        rounding, also through FP32 or FP64, views, splits, copies, a concatenation of
        one tensor and a multiply or divide by the number 1. Through other ops that do
        nothing, such as a repeat by 1, a roll by 0 or a multiply by a constant tensor of
-       ones, that rounding can still be lost. A cast to 16 bits of a value from outside
+       ones, that rounding can still be lost. It can also be lost in math with a number
+       that the 16-bit dtype cannot hold, as in ``x.half() * 1e-8``, since that runs in
+       FP32 even without this setting. A cast to 16 bits of a value from outside
        the chain keeps its rounding. A chain that casts to 16 bits, and whose 16-bit
        inputs, if it has any, all come from such casts, is left as written, as in fake
        quantization. In other chains, a cast to 16 bits of a value that FP32 math in the
