@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 # type: ignore
+import random
+
 import torch
 import torch_tensorrt
 from torch.testing._internal.common_utils import TestCase, run_tests
@@ -400,6 +402,87 @@ class TestDeconvolution(TestCase):
         )
         with torch.no_grad():
             _ = model_opt(x)
+
+
+class TestChangingFloats(TestCase):
+    def compile(self, function, **kwargs):
+        torch._dynamo.reset()
+        self.engines = []
+
+        def backend(gm, inputs):
+            compiled = torch_tensorrt.dynamo.backend.torch_tensorrt_backend(
+                gm, inputs, min_block_size=1
+            )
+            names = [name for name, _ in compiled.named_children()]
+            self.engines.append(any("_run_on_acc" in name for name in names))
+            return compiled
+
+        return torch.compile(function, backend=backend, **kwargs)
+
+    def test_float_argument_and_attribute(self):
+        class ScaleShift(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.shift = 1.0
+
+            def forward(self, x, scale):
+                return torch.relu(x) * scale + self.shift
+
+        x = torch.rand(2, 3).cuda()
+        for dynamic in (None, True):
+            with self.subTest(dynamic=dynamic):
+                model = ScaleShift()
+                optimized_model = self.compile(model, dynamic=dynamic)
+                for scale, shift in ((3, 1), (5, 1), (7, 1), (7, 2), (7, 4), (5, 1)):
+                    scale, model.shift = float(scale), float(shift)
+                    self.assertEqual(optimized_model(x, scale), model(x, scale))
+                # The last pair is a repeat and needs no new engine
+                self.assertEqual(self.engines, [True] * 5)
+
+    def test_float_in_keyword_arguments(self):
+        x = torch.rand(3, 3).cuda()
+        for function, engines in (
+            (lambda x, f: torch.clamp(x, max=f), [True, True, True]),
+            # A changing float in a keyword list: PyTorch runs the graph from call 2 on
+            (lambda x, f: torch.gradient(x * f, spacing=[f, f]), [True, False, False]),
+            (lambda x, f: torch.gradient(x, spacing=[f, f]), [True, False]),
+        ):
+            optimized_model = self.compile(function)
+            for f in (0.25, 0.5, 0.75):
+                self.assertEqual(optimized_model(x, f), function(x, f))
+            self.assertEqual(self.engines, engines)
+
+    def test_item_and_random_float(self):
+        class Scale(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.register_buffer("factor", torch.tensor(0.5).cuda())
+
+            def forward(self, x, t):
+                return x * self.factor.item() * t.item() * float(random.random())
+
+        def check(model, values, **kwargs):
+            optimized_model = self.compile(model, **kwargs)
+            x = torch.rand(2, 3).cuda()
+            for seed, value in enumerate(values):
+                t = torch.tensor(value).cuda()
+                random.seed(seed)
+                expected = model(x, t)
+                random.seed(seed)
+                self.assertEqual(optimized_model(x, t), expected)
+
+        check(Scale(), (2.0, 3.0, 4.0))
+        # 1 engine for the buffer, 3 for t and 3 for the random number
+        self.assertEqual(self.engines, [True] * 7)
+        # With fullgraph=True, a new value of t would give a wrong output
+        with self.assertLogs("torch_tensorrt.dynamo.lowering", "WARNING") as logs:
+            check(Scale(), (2.0, 2.0, 2.0), fullgraph=True)
+        self.assertEqual(self.engines, [True])
+        # The warning is for t, not for the buffer of the module
+        self.assertEqual(len(logs.output), 1)
+        # lerp needs the number to build an engine, so PyTorch runs the graph
+        check(lambda x, t: x.lerp(-x, float(random.random())), (0, 0), fullgraph=True)
+        self.assertEqual(self.engines, [False])
 
 
 if __name__ == "__main__":
