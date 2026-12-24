@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
+import unittest
+
 import torch
+import torch_tensorrt
 from parameterized import parameterized
 from torch.testing._internal.common_utils import run_tests
 from torch_tensorrt import Input
@@ -226,6 +229,67 @@ class TestSplitConverterNoDim(DispatchTestCase):
 
         self.assertFalse(validator(get_split_node(RuntimeSections(), args), None))
         self.assertTrue(validator(get_split_node(LiteralSections(), args), None))
+
+    @parameterized.expand([("rows", 0), ("columns", -1)])
+    def test_split_size_fixed_by_export(self, _, dim):
+        # The check makes export fix the size at 2. The engine input still allows 1 to 2.
+        # TensorRT drops the unused half with its bounds check, so only the reshape
+        # refuses 1.
+        class Model(torch.nn.Module):
+            def forward(self, x):
+                torch._check(x.shape[dim] == 2)
+                return torch.cat([x, -x], dim).chunk(2, dim)[0]
+
+        def sample(size, other):
+            return torch.randn((size, other) if dim == 0 else (other, size)).cuda()
+
+        model = Model().eval().cuda()
+        x = sample(2, 8)
+        auto = torch.export.Dim.AUTO
+        exported = torch.export.export(
+            model, (x,), dynamic_shapes=({0: auto, 1: auto},), strict=False
+        )
+        trt_mod = torch_tensorrt.dynamo.compile(
+            exported, arg_inputs=(x,), min_block_size=1, require_full_compilation=True
+        )
+        for other in (8, 5):
+            x = sample(2, other)
+            torch.testing.assert_close(trt_mod(x), model(x))
+        # 1x16 has as many elements as 2x8. An engine input that does not allow 1 would
+        # say "refused shape" instead.
+        for other in (8, 16):
+            with self.assertRaisesRegex(
+                RuntimeError, "rejected the input shapes|infer_shapes error"
+            ):
+                trt_mod(sample(1, other))
+
+    @unittest.skipIf(
+        torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx,
+        "nonzero is not supported for tensorrt_rtx",
+    )
+    def test_split_of_selected_rows(self):
+        class Model(torch.nn.Module):
+            def forward(self, table, mask):
+                return torch.split(table[mask], [1, 3])
+
+        model = Model().eval().cuda()
+        table = torch.randn(8, 4).cuda()
+        row = torch.arange(8).cuda()
+        example = (table, row < 4)
+        trt_mod = torch_tensorrt.dynamo.compile(
+            torch.export.export(model, example, strict=False),
+            arg_inputs=example,
+            min_block_size=1,
+            require_full_compilation=True,
+        )
+        torch.testing.assert_close(trt_mod(*example), model(*example))
+        options = {"min_block_size": 1, "pass_through_build_failures": True}
+        compiled = torch.compile(model, backend="torch_tensorrt", options=options)
+        with torch._dynamo.config.patch(capture_dynamic_output_shape_ops=True):
+            torch.testing.assert_close(compiled(*example), model(*example))
+        # Both parts fit into 5 rows, so only the reshape refuses them.
+        with self.assertRaisesRegex(RuntimeError, "failed to run engine"):
+            trt_mod(table, row < 5)
 
     def test_split_constant_parameter_input(self):
         class ConstantSplitModule(torch.nn.Module):
