@@ -19,7 +19,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# TODO: add cu135 when the pin moves to an ExecuTorch release with CUDA 13.5 builds.
+# TODO: when the pin moves to an ExecuTorch release with CUDA 13.5 builds, add cu135 here and 13.5
+# to the copy in py/torch_tensorrt/_utils.py.
 EXECUTORCH_CUDA_VERSIONS = ("cu132", "cu134")
 
 

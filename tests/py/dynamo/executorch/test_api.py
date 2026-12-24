@@ -2527,8 +2527,6 @@ def test_ci_runtime_check_asserts_the_delegate_loads_and_registers():
 @pytest.mark.parametrize("cuda", [None, "12.6", "12.8", "13.0", "13.2", "14.0"])
 def test_runtime_wheel_pins_its_cuda_13_dependencies(monkeypatch, cuda, companion):
     """Run setup with simulated installed versions and inspect the metadata it hands setuptools."""
-    import runpy
-
     import setuptools
 
     fake_torch = types.ModuleType("torch")

@@ -22,8 +22,8 @@ Use ExecuTorch when you want to:
 
 .. note::
 
-    The delegate runs on Linux (x86-64 and aarch64), and on Windows x86-64. The
-    prebuilt delegate needs CUDA 13. On Windows, the delegate loads the CUDA runtime from a CUDA 13
+    The delegate runs on Linux (x86-64 and aarch64), and on Windows x86-64. The prebuilt delegate
+    is for CUDA 13.2 or 13.4. On Windows, the delegate loads the CUDA runtime from a CUDA 13
     toolkit install, so make sure ``CUDA_PATH`` or ``CUDA_HOME`` points at one.
 
     By default, TensorRT builds each engine for the operating system and the GPU it is exported on,
@@ -47,7 +47,8 @@ Releases
     pip install "torch_tensorrt[executorch]"
 
 This installs the CUDA 13.2 builds. On Windows, PyPI has only the CPU builds of PyTorch and
-ExecuTorch, so add ``--extra-index-url https://download.pytorch.org/whl/cu132``.
+ExecuTorch, so add ``--extra-index-url https://download.pytorch.org/whl/cu132``. For the CUDA 13.4
+builds, add ``--extra-index-url https://download.pytorch.org/whl/cu134``.
 
 Nightly builds
 ^^^^^^^^^^^^^^^
@@ -894,7 +895,7 @@ PyTorch's ahead-of-time compiler, packages the whole model, and :ref:`aot_induct
      - ExecuTorch CUDA backend, or the CPU
      - Compiled by AOTInductor
    * - Platform
-     - Linux (x86-64 and aarch64) and Windows x86-64, with CUDA 13
+     - Linux (x86-64 and aarch64) and Windows x86-64, with CUDA 13.2 or 13.4
      - Linux
 
 ----

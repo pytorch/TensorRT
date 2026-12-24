@@ -9,7 +9,6 @@ Discover requirements independently of the writer, and require known sites to re
 import ast
 import builtins
 import importlib.abc
-import json
 import os
 import re
 import runpy

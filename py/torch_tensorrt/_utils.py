@@ -26,6 +26,8 @@ _TENSORRT_LLM_VERSION_ = "1.2.0"
 _TENSORRT_LLM_REQUIRED_TENSORRT_MAJOR_MINOR_ = "10.14"
 
 # The delegate links CUDA 13 libraries. The pinned ExecuTorch has only these CUDA 13 builds.
+# The versions are a copy of the list in packaging/executorch_runtime_version.py, which an
+# installed wheel does not have. A test asserts the two agree.
 EXECUTORCH_CUDA_MAJOR = "13"
 EXECUTORCH_CUDA_VERSIONS = ("13.2", "13.4")
 
