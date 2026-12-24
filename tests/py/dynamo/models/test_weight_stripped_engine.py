@@ -61,7 +61,7 @@ class TestWeightStrippedEngine(TestCase):
         gm2 = torch.compile(
             pyt_model,
             backend="tensorrt",
-            options=settings,
+            options={**settings, "pass_through_build_failures": True},
         )
         gm2_output = gm2(*example_inputs)
         torch.cuda.empty_cache()
@@ -216,6 +216,7 @@ class TestWeightStrippedEngine(TestCase):
                 "reuse_cached_engines": False,
                 "refit_identical_engine_weights": False,
                 "strip_engine_weights": False,
+                "pass_through_build_failures": True,
             },
         )
         compiled_model_output = compiled_model(*inputs)
@@ -705,6 +706,7 @@ class TestWeightStrippedEngine(TestCase):
                 "reuse_cached_engines": False,
                 "refit_identical_engine_weights": False,
                 "strip_engine_weights": False,
+                "pass_through_build_failures": True,
             },
         )
         compiled_model_output = compiled_model(*inputs2)

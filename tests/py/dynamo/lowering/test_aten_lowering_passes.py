@@ -332,7 +332,7 @@ class TestRemoveSymIntNodes(TestCase):
         trt_module = torch.compile(
             model,
             backend="tensorrt",
-            options={"min_block_size": 1},
+            options={"min_block_size": 1, "pass_through_build_failures": True},
         )
         out = trt_module(inputs)
         # if the model can be successfully compiled, we regard the test as passed

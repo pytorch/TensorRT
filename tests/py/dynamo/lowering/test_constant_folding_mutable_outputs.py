@@ -42,7 +42,7 @@ class TestFoldedConstantGraphBreak(TestCase):
             accumulate_with_fresh_state,
             backend="tensorrt",
             dynamic=False,
-            options={"min_block_size": 1},
+            options={"min_block_size": 1, "pass_through_build_failures": True},
         )
 
         first = compiled(torch.ones(8, device="cuda"))

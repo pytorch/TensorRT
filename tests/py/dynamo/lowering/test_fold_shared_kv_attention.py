@@ -367,7 +367,11 @@ class TestFoldSharedKVAttention(unittest.TestCase):
         compiled = torch.compile(
             module,
             backend="torch_tensorrt",
-            options={"fold_shared_kv_attention": True, "min_block_size": 1},
+            options={
+                "fold_shared_kv_attention": True,
+                "min_block_size": 1,
+                "pass_through_build_failures": True,
+            },
         )
         with self.assertLogs(LOGGER, level="DEBUG") as logs, torch.no_grad():
             output = compiled(*inputs)

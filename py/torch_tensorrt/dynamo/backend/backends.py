@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import collections.abc
+import copy
 import functools
 import logging
 import unittest
@@ -16,9 +17,10 @@ from torch._dynamo.backends.common import aot_autograd
 from torch._dynamo.utils import detect_fake_mode
 from torch._functorch.aot_autograd import aot_export_joint_simple
 from torch_tensorrt._utils import is_tegra_platform
-from torch_tensorrt.dynamo import CompilationSettings
+from torch_tensorrt.dynamo import CompilationSettings, is_global_perf_tuning_available
 from torch_tensorrt.dynamo._compiler import compile_module
 from torch_tensorrt.dynamo.conversion._ConverterRegistry import with_new_validator_state
+from torch_tensorrt.dynamo.conversion._TRTInterpreter import _named_compute_capability
 from torch_tensorrt.dynamo.lowering import (
     get_decompositions,
     post_lowering,
@@ -44,6 +46,7 @@ from torch_tensorrt.dynamo.region_compilation import (
     validate_model_mode,
     validate_region_settings,
 )
+from torch_tensorrt.dynamo.tuning import gpt_settings_requested, validate_tuning_options
 from torch_tensorrt.dynamo.utils import (
     parse_dynamo_kwargs,
     prepare_inputs,
@@ -80,6 +83,10 @@ def aot_torch_tensorrt_aten_backend(
     import torch.distributed as dist
 
     settings, engine_cache = parse_dynamo_kwargs(kwargs)
+    if gpt_settings_requested(settings) and is_global_perf_tuning_available():
+        validate_tuning_options(settings)  # The fallback would hide its error.
+    for target in settings.target_compute_capabilities or ():
+        _named_compute_capability(*target)
     # torch.compile passes the same options to every graph: read, do not remove.
     regions = (kwargs.get("options") or kwargs).get("regions")
     if regions is not None and not isinstance(regions, collections.abc.Mapping):
@@ -152,8 +159,6 @@ def aot_torch_tensorrt_aten_backend(
             "Graph contains higher-order ops (e.g. vmap); "
             "using aot_autograd path instead of aot_export_joint_simple"
         )
-        import copy
-
         aot_settings = copy.copy(settings)
         aot_settings.use_distributed_mode_trace = True
         _pretraced_backend_autograd = functools.partial(
@@ -354,7 +359,9 @@ def _pretraced_backend(
     # compilation later fails we must return an unmodified graph so that the
     # PyTorch fallback can execute it without encountering custom TRT-only kwargs
     # (e.g. use_fp32_acc) that standard torch ops don't accept.
-    original_gm = gm
+    original_gm = torch.fx.GraphModule(gm, copy.deepcopy(gm.graph))
+    for node in original_gm.graph.nodes:
+        node.meta.pop("grapharg", None)  # Its weak references block swap_tensors.
     has_regions = False
     model_in_eval_mode = False
 
@@ -484,7 +491,7 @@ def _pretraced_backend(
     except RegionError:
         # RegionError is a RuntimeError: do not fall back to a graph without regions.
         raise
-    except (AssertionError, RuntimeError, TypeError) as error:
+    except Exception as error:
         if has_regions:
             # Falling back would run the model without the regions it asked for.
             raise RegionError(
