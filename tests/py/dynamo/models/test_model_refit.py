@@ -389,6 +389,34 @@ def test_batch_norm_refit_fp16_input_fp32_weights():
     not torch_trt.ENABLED_FEATURES.refit,
     "Refit feature is not supported in Python 3.13 or higher",
 )
+@pytest.mark.unit
+def test_refit_index_with_negative_values():
+    # Refit brings a negative value into an engine that was built without one.
+    class Index(nn.Module):
+        def __init__(self, cols):
+            super().__init__()
+            self.register_buffer("cols", torch.tensor(cols))
+
+        def forward(self, x, rows):
+            return x[rows, self.cols]
+
+    model = Index([1, 2]).to("cuda")
+    model2 = Index([-1, 2]).to("cuda")
+    inputs = (torch.randn((3, 4)).to("cuda"), torch.tensor([0, 1]).to("cuda"))
+    trt_gm = torchtrt.dynamo.compile(
+        torch.export.export(model, inputs),
+        inputs,
+        min_block_size=1,
+        immutable_weights=False,
+    )
+    refitted = refit_module_weights(trt_gm, torch.export.export(model2, inputs))
+    torch.testing.assert_close(refitted(*inputs), model2(*inputs))
+
+
+@unittest.skipIf(
+    not torch_trt.ENABLED_FEATURES.refit,
+    "Refit feature is not supported in Python 3.13 or higher",
+)
 @unittest.skipIf(
     not importlib.util.find_spec("torchvision"),
     "torchvision is not installed",
