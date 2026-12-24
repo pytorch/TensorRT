@@ -5,6 +5,11 @@ import logging
 from typing import Any, Optional, Sequence
 
 import torch
+from torch._dynamo.guards import GuardBuilder, install_guard
+from torch._dynamo.source import (
+    RandomValueSource,
+    is_from_unspecialized_nn_module_source,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +119,14 @@ def fold_get_attr_item_calls(
     graphs they appear as ``get_attr`` nodes and are resolved directly from the
     module.
 
+    A Python float that changes between calls also comes as a placeholder with
+    ``.item()``. It is folded with a guard, so PyTorch compiles again for a new value.
+    With ``fullgraph=True`` or ``capture_scalar_outputs=True``, random numbers and
+    tensors come here too. Tracing does not raise then, but some converters still need
+    the number to build the engine. A random number cannot have a guard, so it is not
+    folded. A tensor is folded without a guard, because that would read it before each
+    call: its value is a constant of the graph.
+
     Identity ops (clone, detach, contiguous, alias) that dynamo may insert between
     the parameter and the ``.item()`` call are removed first so the fold step sees
     placeholder/get_attr directly.
@@ -138,6 +151,9 @@ def fold_get_attr_item_calls(
         src = node.args[0]
         if src.op not in ("placeholder", "get_attr"):
             continue
+        ga = src.meta.get("grapharg")
+        if ga and isinstance(ga.source, RandomValueSource):
+            continue
 
         val = _get_actual_tensor(src, gm, sample_inputs, placeholder_index)
         if val is None or val.numel() != 1:
@@ -149,11 +165,24 @@ def fold_get_attr_item_calls(
             f"({src.name}.item()) → {scalar}"
         )
 
+        replaced = False
         for user in list(node.users):
+            before = (user.args, user.kwargs)
             user.args = _replace_in_args(user.args, node, scalar)
+            # Lists in kwargs keep the node: the build fails and PyTorch runs the graph
             user.kwargs = {
                 k: scalar if v is node else v for k, v in user.kwargs.items()
             }
+            replaced |= (user.args, user.kwargs) != before
+
+        if ga and replaced:
+            if not ga.is_tensor:
+                install_guard(ga.source.make_guard(GuardBuilder.CONSTANT_MATCH))
+            elif not is_from_unspecialized_nn_module_source(ga.source):
+                logger.warning(
+                    f"{src.name}.item() is now the constant {scalar}. If this tensor "
+                    "changes, the output is wrong: use it without .item()."
+                )
 
         gm.graph.erase_node(node)
         modified = True
