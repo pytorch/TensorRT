@@ -74,7 +74,12 @@ def _subgraph_is_supported(gm: torch.fx.GraphModule) -> bool:
                 return False
             continue
         if node.op == "call_function":
-            if node not in DYNAMO_CONVERTERS:
+            # TensorRT fails on some branches and loop bodies because of their other ops. A stable
+            # sort kept them in PyTorch before it had a converter, so it still does.
+            if (
+                node.target is torch.ops.aten.sort.stable
+                or node not in DYNAMO_CONVERTERS
+            ):
                 _LOGGER.debug(
                     "torch.cond subgraph %s has unsupported op %s",
                     gm._get_name(),

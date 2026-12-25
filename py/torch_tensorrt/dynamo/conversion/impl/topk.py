@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
-from typing import Optional, Tuple, Union
+from typing import Any, Callable, Optional, Tuple, Union
 
 import tensorrt as trt
+import torch
 from tensorrt import ITensor as TRTTensor
 from torch.fx.node import Target
 from torch_tensorrt.dynamo._SourceIR import SourceIR
@@ -248,3 +249,47 @@ def topk(
         return values, indices
     else:
         return values
+
+
+def stable_sort(
+    ctx: ConversionContext,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    input: TRTTensor,
+    dim: int,
+    descending: bool,
+) -> Tuple[TRTTensor, TRTTensor]:
+    """Sort along ``dim`` and keep equal elements in input order.
+
+    TensorRT does not say in which order a TopK layer returns equal elements, but they are next
+    to each other. So each group of them gets a number, and a second TopK sorts
+    ``group * factor + position``. With a factor of at least ``length``, no two are equal.
+    """
+
+    def layer(convert: Callable[..., Any], label: str, *args: Any) -> Any:
+        return convert(ctx, target, source_ir, f"{name}_{label}", *args)
+
+    dim = get_positive_dim(dim, len(input.shape))
+    length = input.shape[dim]
+    assert length != DYNAMIC_DIM, "Can't sort along a dynamic dim!"
+    values, positions = layer(topk, "values", input, length, dim, descending, True)
+
+    # A group starts where a value differs from the one before it. The first value is
+    # compared with itself.
+    iota = layer(impl.arange.arange, "iota", 0, length, 1, torch.int32)
+    before = layer(impl.elementwise.sub, "before", iota, 1)
+    before = layer(impl.elementwise.max, "before_or_first", before, 0)
+    previous = layer(impl.select.index_select, "previous", values, dim, before)
+    starts = layer(impl.elementwise.ne, "starts", values, previous)
+    groups = layer(impl.slice.cumsum, "groups", starts, dim, torch.int32)
+
+    # TensorRT merges equal sorts, and can crash if 2 attentions then read one query. So the layer
+    # count gives each sort its own factor, and the values come from its order. Remove this when
+    # NVIDIA/TensorRT#4963 is fixed.
+    factor = length + ctx.net.num_layers
+    offsets = layer(impl.elementwise.mul, "offsets", groups, factor)
+    unique = layer(impl.elementwise.add, "unique", offsets, positions)
+    unique, _ = layer(topk, "order", unique, length, dim, False, True)
+    order = layer(impl.elementwise.sub, "indices", unique, offsets)
+    return layer(impl.select.gather, "sorted", input, dim, order), order

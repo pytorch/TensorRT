@@ -53,6 +53,7 @@ from torch_tensorrt.dynamo.conversion._ConverterRegistry import (
 from torch_tensorrt.dynamo.conversion.converter_utils import (
     UINT8_DATA_MOVEMENT_OPS,
     args_bounds_check,
+    cast_trt_tensor,
     enforce_tensor_types,
     extend_attr_to_tuple,
     get_positive_dim,
@@ -6040,6 +6041,98 @@ def aten_ops_sort(
         args[0],
         dim=args_bounds_check(args, 1, -1),
         descending=args_bounds_check(args, 2, False),
+    )
+
+
+def sort_stable_validator(
+    node: Node, settings: Optional[CompilationSettings] = None
+) -> bool:
+    data = node.args[0].meta.get("val")
+    if not isinstance(data, torch.Tensor) or data.dim() == 0:
+        return False
+    settings = settings or CompilationSettings()
+    dim = get_positive_dim(node.kwargs.get("dim", -1), data.dim())
+    supported = (
+        # TopK gives wrong values and indices for the NaNs of a float tensor.
+        data.dtype in (torch.bool, torch.int32, torch.int64)
+        # A converter behind the sort can need a size that export computed from dynamic sizes and
+        # TensorRT does not know. After a sort in PyTorch, the next engine starts with that size.
+        and not validator_state(
+            node,
+            "sort_stable_validator",
+            lambda: any(node_has_dynamic_shapes(n) for n in node.graph.nodes),
+        )
+        # TensorRT can hang if the first attention layer of an engine comes after a conditional or
+        # a loop (_embedding_bag can have both). A sort in PyTorch keeps them in 2 engines.
+        and not any(
+            node.graph.find_nodes(op="call_function", target=target)
+            for target in (
+                torch.ops.higher_order.cond,
+                torch.ops.higher_order.scan,
+                torch.ops.higher_order.while_loop,
+                torch.ops.aten._embedding_bag.default,
+            )
+        )
+        # TopK takes one of the last 4 dims, and returns at most 3840 elements.
+        and data.dim() - dim <= 4
+        and data.shape[dim] <= 3840
+        # Past 1024 rows or 2**20 elements, PyTorch was often faster on an A100.
+        and (
+            settings.require_full_compilation
+            or data.numel() <= 1024 * min(data.shape[dim], 1024)
+        )
+        # The converter takes a running sum along dim. Before 10.8 that is a slow loop, and
+        # TensorRT-RTX before 1.7 cannot refit it.
+        and is_tensorrt_version_supported("10.8.0")
+        and (settings.immutable_weights or is_tensorrt_rtx_version_supported("1.7"))
+        # A getitem in PyTorch would need the pair from the engine, which returns only tensors.
+        and not {operator.getitem, "_operator.getitem"}
+        & set(settings.torch_executed_ops)
+    )
+    if not supported:
+        _LOGGER.debug(
+            f"[sort.stable validator] {node.name} will run in PyTorch. An engine sorts up to 1024 "
+            "rows and 1048576 elements (or more with require_full_compilation), at most 3840 per "
+            "row, of type bool, int32 or int64, along one of the last 4 dims, in a program where "
+            "all sizes and numbers are fixed, without cond, scan, while_loop or _embedding_bag. It "
+            "needs TensorRT 10.8 (TensorRT-RTX 1.7 to refit) and no getitem in torch_executed_ops."
+        )
+    return supported
+
+
+@dynamo_tensorrt_converter(
+    torch.ops.aten.sort.stable,
+    capability_validator=sort_stable_validator,
+)
+@enforce_tensor_types(
+    {
+        0: (TRTTensor,),
+    }
+)
+def aten_ops_sort_stable(
+    ctx: ConversionContext,
+    target: Target,
+    args: Tuple[Argument, ...],
+    kwargs: Dict[str, Argument],
+    name: str,
+) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    values, indices = impl.topk.stable_sort(
+        ctx,
+        target,
+        SourceIR.ATEN,
+        name,
+        args[0],
+        dim=kwargs.get("dim", -1),
+        descending=kwargs.get("descending", False),
+    )
+    # Our topk, argmax and argmin converters give int32 indices where PyTorch gives int64, and
+    # arithmetic on them could overflow.
+    dtype = node_dtype(ctx.current_node.args[0])
+    return (
+        cast_trt_tensor(ctx, values, dtype, f"{name}_values", target, SourceIR.ATEN),
+        cast_trt_tensor(
+            ctx, indices, torch.int64, f"{name}_indices", target, SourceIR.ATEN
+        ),
     )
 
 
