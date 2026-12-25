@@ -214,7 +214,8 @@ How the split is computed:
    (default multiplier: 4, the assumption that building an engine takes about 4 times its
    weights in host memory).
 4. If the whole model is within that size, nothing is split. A model more than
-   ``MAX_NUM_OF_ENGINES`` (50) times that size fails with an error instead.
+   ``MAX_NUM_OF_ENGINES`` (50) times that size fails with an error instead. By default,
+   ``torch.compile`` logs this error as a warning and runs the model in PyTorch.
 5. Otherwise, each larger subgraph is split from the front, in graph order. Nodes move into
    a new engine in steps; a step that would take the engine over the size is undone and
    retried with fewer nodes. A single node larger than the size gets an engine of its own,

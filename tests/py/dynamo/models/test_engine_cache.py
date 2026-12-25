@@ -806,6 +806,7 @@ class TestEngineCache(TestCase):
                 backend="tensorrt",
                 options={
                     "min_block_size": 1,
+                    "pass_through_build_failures": True,
                     "immutable_weights": False,
                     "cache_built_engines": cache_built_engines,
                     "reuse_cached_engines": reuse_cached_engines,
@@ -869,6 +870,7 @@ class TestEngineCache(TestCase):
                 backend="tensorrt",
                 options={
                     "min_block_size": 1,
+                    "pass_through_build_failures": True,
                     "immutable_weights": False,
                     "cache_built_engines": cache_built_engines,
                     "reuse_cached_engines": reuse_cached_engines,
@@ -963,6 +965,7 @@ class TestEngineCache(TestCase):
                 backend="tensorrt",
                 options={
                     "min_block_size": 1,
+                    "pass_through_build_failures": True,
                     "immutable_weights": False,
                     "cache_built_engines": True,
                     "reuse_cached_engines": True,

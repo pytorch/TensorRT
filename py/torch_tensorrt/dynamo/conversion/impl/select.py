@@ -204,6 +204,17 @@ def index(
         if ind is not None:
             _LOGGER.debug(f"Shape of {i} index is {ind.shape}")
             adv_indx_indices.append(i)
+            if last_index is not None and not isinstance(ind, ITensor):
+                # x[0, -1] of a 3x4 input is position 0 * 4 + 3 = 1 * 4 - 1 in the
+                # flattened input: a negative value adds 1 to the index before it.
+                carry = np.asarray(to_numpy(ind) < 0)
+                if is_numpy:
+                    tensor_indices[-1] = np.asarray(last_index + carry)
+                elif carry.any() or not ctx.compilation_settings.immutable_weights:
+                    # Refit can bring negative values, but it cannot add a layer.
+                    tensor_indices[-1] = impl.elementwise.add(
+                        ctx, target, source_ir, f"{name}_carry_{i}", last_index, carry
+                    )
             # torch.nn.parameter.Parameter=> numpy array
             # numpy array is kept as numpy
             # other cases are kept as ITensor
@@ -344,7 +355,9 @@ def index(
 
         # tensor index = \sum_{i=1}^m (ind_i * \prod_{j=i+1}^m (x_j)),  ind_i is input indices[i], x_j is the
         # // j dimension of input x.
-        if is_numpy:
+        # A dynamic size is -1 here, so only a layer can give the real one.
+        sizes = [input_shape[i] for i in adv_indx_indices[1:]]
+        if is_numpy and DYNAMIC_DIM not in sizes:
             multiplier = input_shape[adv_indx_indices[adv_indx_count - 1]]
             cum_adv_index = tensor_indices[adv_indx_count - 1]
             for i in range(adv_indx_count - 2, -1, -1):
@@ -352,7 +365,7 @@ def index(
                 cum_adv_index = cum_adv_index + adv_index
                 multiplier = multiplier * input_shape[adv_indx_indices[i]]
             cum_adv_index = get_trt_tensor(
-                ctx, cum_adv_index, name + "_index_sum_intermediate"
+                ctx, np.asarray(cum_adv_index), name + "_index_sum_intermediate"
             )
         else:
             multiplier = dim_tensor_list[adv_indx_indices[adv_indx_count - 1]]
@@ -385,6 +398,12 @@ def index(
                     multiplier,
                     dim_tensor_list[adv_indx_indices[i]],
                 )
+
+        if all(len(ind.shape) == 0 for ind in tensor_indices):
+            # PyTorch drops the dim of the indices if every one is 0-d.
+            cum_adv_index = impl.shuffle.reshape(
+                ctx, target, source_ir, f"{name}_index_0d", cum_adv_index, ()
+            )
 
         gather_layer_element = ctx.net.add_gather(flatten_tensor, cum_adv_index, 0)
         set_layer_name(

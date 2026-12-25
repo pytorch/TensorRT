@@ -396,6 +396,7 @@ class TestDeconvolution(TestCase):
             backend="torch_tensorrt",
             options={
                 "min_block_size": 1,
+                "pass_through_build_failures": True,
             },
         )
         with torch.no_grad():

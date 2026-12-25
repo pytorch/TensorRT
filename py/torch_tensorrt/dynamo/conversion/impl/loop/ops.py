@@ -14,6 +14,7 @@ from torch_tensorrt.dynamo.conversion.converter_utils import (
     get_trt_tensor,
     set_layer_name,
 )
+from torch_tensorrt.dynamo.utils import DYNAMIC_DIM
 
 
 def _recurrences(
@@ -86,6 +87,12 @@ def scan(
     if not xs:
         raise RuntimeError(f"{name}: a scan without xs has no length to loop over")
     length = xs[0].shape[0]
+    if length == DYNAMIC_DIM:
+        # The loop would run no steps, and the scan would return its start value.
+        raise RuntimeError(
+            f"{name}: TensorRT does not know the length of the scan. Add "
+            "torch.ops.higher_order.scan to torch_executed_ops to run it in PyTorch."
+        )
     trip_limit = get_trt_tensor(
         ctx, np.array(length, dtype=np.int32), f"{name}_trip_limit", min_rank=0
     )

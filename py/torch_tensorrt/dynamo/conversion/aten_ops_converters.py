@@ -1793,14 +1793,29 @@ def aten_ops_split(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    input, dim = args[0], args_bounds_check(args, 2, 0)
+    if input.shape[dim] == DYNAMIC_DIM:
+        # The graph can know a size that TensorRT has as -1: an input fixed at 2 still
+        # allows 1 to 2 (a minimum of 2 would refuse 1 row in programs that only check
+        # x.shape[0] <= 2), and the rows of x[mask] are known only at runtime. The
+        # reshape sets this size and copies the rest, so other sizes fail. If another
+        # layer implies it, TensorRT skips the check and can read past the input's end.
+        val = ctx.current_node.args[0].meta.get("val")
+        if isinstance(val, FakeTensor) and is_concrete_int(val.shape[dim]):
+            size = int(val.shape[dim])
+            shape = [0] * len(input.shape)
+            shape[dim] = size
+            input = impl.shuffle.reshape(
+                ctx, target, SourceIR.ATEN, f"{name}_fixed_at_{size}", input, shape
+            )
     return impl.split.split(
         ctx,
         target,
         SourceIR.ATEN,
         name,
-        input=args[0],
+        input=input,
         split_size_or_sections=args[1],
-        dim=args_bounds_check(args, 2, 0),
+        dim=dim,
     )
 
 

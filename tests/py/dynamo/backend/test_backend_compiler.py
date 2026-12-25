@@ -6,6 +6,7 @@ from copy import deepcopy
 
 import torch
 import torch_tensorrt
+from torch._dynamo.exc import BackendCompilerFailed
 from torch.testing._internal.common_utils import TestCase, run_tests
 from torch_tensorrt.dynamo.partitioning import fast_partition
 
@@ -307,6 +308,37 @@ class Test64BitInput(TestCase):
             DECIMALS_OF_AGREEMENT,
             f"TRT outputs don't match with the original model.",
         )
+
+
+class TestBuildFailure(TestCase):
+    def test_converter_value_error(self):
+        class Float64Constant(torch.nn.Linear):
+            def forward(self, x):
+                y = x.clone()
+                # TensorRT has no float64, so the converter raises a ValueError.
+                return x + y.add_(self.weight * torch.ones_like(x, dtype=torch.float64))
+
+        model = Float64Constant(4, 4).eval().cuda()
+        x = torch.randn(4, 4).cuda()
+
+        def compiled(**options):
+            torch._dynamo.reset()
+            options["min_block_size"] = 1
+            return torch.compile(model, backend="torch_tensorrt", options=options)(x)
+
+        # By default, PyTorch runs the graph, with a warning.
+        with self.assertLogs("torch_tensorrt", "WARNING"):
+            torch.testing.assert_close(compiled(), model(x))
+        # This fails if the graph keeps a weak reference to the weight.
+        torch.utils.swap_tensors(model.weight, torch.nn.Parameter(x.clone()))
+        with self.assertRaisesRegex(BackendCompilerFailed, "ValueError: .* float64"):
+            compiled(pass_through_build_failures=True)
+        if torch_tensorrt.dynamo.is_global_perf_tuning_available():
+            with self.assertRaisesRegex(BackendCompilerFailed, "Unknown tuning_search"):
+                compiled(tune_build_routes="-a=[on|off]", tuning_search="quick")
+        if torch_tensorrt.ENABLED_FEATURES.tensorrt_rtx:
+            with self.assertRaisesRegex(BackendCompilerFailed, "no compute capability"):
+                compiled(target_compute_capabilities=[(9, 9)])
 
 
 class TestRegistration(TestCase):

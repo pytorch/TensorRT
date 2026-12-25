@@ -77,6 +77,12 @@ class TestIndexConstantConverter(DispatchTestCase):
                 [None, torch.tensor([0, 0, 1, 1]), None, torch.tensor([0, 0, 1, 1])],
                 torch.randn(2, 4, 4, 2),
             ),
+            (
+                "two_0d_indices",
+                [None, torch.tensor(1), torch.tensor(-1)],
+                torch.randn(2, 3, 4),
+            ),
+            ("0d_in_every_dim", [torch.tensor(1), torch.tensor(-1)], torch.randn(3, 4)),
         ]
     )
     def test_index_constant(self, _, index, input):
@@ -186,6 +192,19 @@ class TestIndexConverter(DispatchTestCase):
             TestModule(), [input, index0], use_dynamo_tracer=True, enable_passes=True
         )
 
+    def test_index_three_0d_indices_ITensor(self):
+        class TestModule(nn.Module):
+            def forward(self, x, index0):
+                indices = [None, index0, torch.tensor(-1), torch.tensor(3)]
+                out = torch.ops.aten.index.Tensor(x, indices)
+                return out
+
+        input = torch.randn(2, 3, 4, 5)
+        index0 = torch.tensor(1, dtype=torch.int32)
+        self.run_test(
+            TestModule(), [input, index0], use_dynamo_tracer=True, enable_passes=True
+        )
+
     @unittest.skipIf(
         ENABLED_FEATURES.tensorrt_rtx,
         "Skipped on tensorrt_rtx due to nonzero not supported",
@@ -234,6 +253,20 @@ class TestIndexDynamicConstantConverter(DispatchTestCase):
                 (2, 1, 4, 2),
                 (2, 4, 4, 2),
                 (2, 4, 4, 2),
+            ),
+            (
+                "last_indexed_dim_is_dynamic",
+                [None, torch.tensor(1), torch.tensor(-1)],
+                (2, 2, 4),
+                (2, 2, 6),
+                (2, 2, 8),
+            ),
+            (
+                "middle_indexed_dim_is_dynamic",
+                [torch.tensor([0, 1]), torch.tensor([-1, 1]), torch.tensor([-2, 3])],
+                (2, 3, 4),
+                (2, 5, 4),
+                (2, 7, 4),
             ),
         ]
     )
