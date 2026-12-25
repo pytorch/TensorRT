@@ -117,6 +117,31 @@ class TestRemainderConverter(DispatchTestCase):
             mod_operator(), input_specs, output_dtypes=[output_type]
         )
 
+    @parameterized.expand(
+        [
+            ("negative_dividend", lambda n: (3 - n) % 8),
+            ("negative_divisor", lambda n: 9 + n % -8),
+        ]
+    )
+    def test_size(self, _, pad):
+        # As in Python, the result has the sign of the divisor. fmod gives -2 and 14 for
+        # the 13 columns that the harness runs.
+        class Pad(nn.Module):
+            def forward(self, x):
+                return nn.functional.pad(x, (0, pad(x.shape[1])))
+
+        input_specs = [Input(min_shape=(2, 4), opt_shape=(2, 9), max_shape=(2, 13))]
+        self.run_test_with_dynamic_shape(Pad(), input_specs, use_dynamo_tracer=True)
+
+    def test_number_by_size(self):
+        # As a tensor of shape (1,), the number would give the output that shape.
+        class Mod(nn.Module):
+            def forward(self, x):
+                return x.sum() + 2.5 % (x.shape[1] / 3)
+
+        input_specs = [Input(min_shape=(2, 4), opt_shape=(2, 9), max_shape=(2, 13))]
+        self.run_test_with_dynamic_shape(Mod(), input_specs, use_dynamo_tracer=True)
+
 
 if __name__ == "__main__":
     run_tests()

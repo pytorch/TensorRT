@@ -201,7 +201,9 @@ def get_lowering_pass_config(lowering_pass: LoweringPassSignature) -> dict[str, 
 
 
 def post_lowering(
-    gm: torch.fx.GraphModule, settings: CompilationSettings = CompilationSettings()
+    gm: torch.fx.GraphModule,
+    settings: CompilationSettings = CompilationSettings(),
+    is_branch: bool = False,
 ) -> torch.fx.GraphModule:
     """Apply post-export lowering and defer code generation until Python execution."""
     stop_placing_parameters_on_meta()
@@ -237,10 +239,20 @@ def post_lowering(
     attach_region_records(gm, region_records)
     if fake_mode is not None:
         fake_tensor_updater.incremental_update(fake_mode)
+        # The complex decomposition returns a new graph, which that updater does not see. Not
+        # for a branch: with metadata TensorRT takes more of them, and it can leave rows of a
+        # dynamic output unwritten (NVIDIA/TensorRT#5031).
+        is_new = settings.use_complex_decomposition and "complex_input_names" in gm.meta
+        if is_new and not is_branch:
+            FakeTensorUpdater(gm).incremental_update(fake_mode)
 
     # A branch shared by several cond nodes is lowered once.
     for branch in dict.fromkeys(iter_control_flow_subgraphs(gm)):
-        lowered = post_lowering(branch, settings)
+        # torch.export renames nodes of a branch without telling its graph, so a pass
+        # could give a new node the same name.
+        names = branch.graph._graph_namespace._used_names
+        names.update(node.name for node in branch.graph.nodes)
+        lowered = post_lowering(branch, settings, is_branch=True)
         # A pass can return a new module instead of editing the branch in place.
         # The cond node was traced against the old one, so take the new module only
         # if its inputs and outputs keep their dtypes and memory layout.

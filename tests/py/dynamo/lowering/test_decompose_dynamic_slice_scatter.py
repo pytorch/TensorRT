@@ -10,12 +10,19 @@ rewrites the op into ``arange + view + expand + scatter`` so each piece
 hits its existing dynamic-shape converter.
 """
 
+import operator
 import unittest
 
 import torch
 import torch_tensorrt
 from torch.export import Dim, export
 from torch.testing._internal.common_utils import TestCase, run_tests
+from torch_tensorrt._features import has_complex_decomposition
+from torch_tensorrt.dynamo._settings import CompilationSettings
+from torch_tensorrt.dynamo.lowering.passes import post_lowering
+from torch_tensorrt.dynamo.lowering.passes.decompose_dynamic_slice_scatter import (
+    decompose_dynamic_slice_scatter,
+)
 
 
 @unittest.skipIf(not torch.cuda.is_available(), "CUDA required")
@@ -103,6 +110,174 @@ class TestDecomposeDynamicSliceScatter(TestCase):
         self._compile_and_check(
             M(), (cache, src), {"cache": None, "src": {0: L_dim}}, retry
         )
+
+    def test_negative_dim_and_start(self):
+        """dim=-2, start = -src.shape[dim] (SymInt). Writes the suffix of an input and of
+        a constant, which is not an input of the engine. A start of -40 is row 0."""
+
+        class M(torch.nn.Module):
+            def forward(self, cache, src):
+                L = src.shape[2]
+                last = torch.slice_scatter(cache, src, dim=-2, start=-L)
+                ones = torch.ones(1, 4, 32, 8, device=src.device)
+                ones = torch.slice_scatter(ones, src, dim=-2, start=-L)
+                first = torch.slice_scatter(cache, src, dim=-2, start=-40, end=L)
+                return last, ones, first
+
+        cache = torch.zeros(1, 4, 32, 8)
+        src = torch.randn(1, 4, 5, 8)
+        rows, L_dim = Dim("rows", min=16, max=32), Dim("L", min=1, max=16)
+        retry = (torch.zeros(1, 4, 24, 8), torch.randn(1, 4, 9, 8))
+        self._compile_and_check(
+            M(),
+            (cache, src),
+            {"cache": {2: rows}, "src": {2: L_dim}},
+            retry,
+            require_full_compilation=True,
+        )
+
+    def test_sliding_cache(self):
+        """The second write goes into the result of the first."""
+
+        class M(torch.nn.Module):
+            def forward(self, cache, src):
+                L = src.shape[2]
+                moved = torch.slice_scatter(cache, cache[:, :, L:], dim=2, end=-L)
+                return torch.slice_scatter(moved, src, dim=2, start=-L)
+
+        L_dim = Dim("L", min=1, max=16)
+        inputs = (torch.randn(1, 4, 32, 8), torch.randn(1, 4, 5, 8))
+        self._compile_and_check(
+            M(),
+            inputs,
+            {"cache": None, "src": {2: L_dim}},
+            (torch.randn(1, 4, 32, 8), torch.randn(1, 4, 9, 8)),
+            require_full_compilation=True,
+        )
+
+        # With a cache of dynamic length, PyTorch still runs the second write.
+        rows = Dim("rows", min=32, max=64)
+        ep = export(M(), inputs, dynamic_shapes=({2: rows}, {2: L_dim}))
+        lowered = post_lowering(ep.module(), CompilationSettings())
+        write = torch.ops.aten.slice_scatter.default
+        writes = lowered.graph.find_nodes(op="call_function", target=write)
+        self.assertEqual(len(writes), 1)
+
+    def test_negative_start_in_pytorch(self):
+        """The write can stay in PyTorch, whose scatter takes no negative index. In a branch,
+        a node of this pass could get the name of an input that torch.export renamed."""
+
+        class M(torch.nn.Module):
+            def __init__(self, bounds):
+                super().__init__()
+                self.bounds = bounds
+
+            def forward(self, cache, src):
+                L = src.shape[0]
+
+                def write(cache, src):
+                    return torch.slice_scatter(cache, src, 0, *self.bounds(L))
+
+                return torch.cond(
+                    src.sum() > 0, write, lambda c, s: c + 1, (cache, src)
+                )
+
+        def inputs(rows, L):
+            return torch.zeros(rows, 2), torch.arange(1.0, 2 * L + 1).reshape(L, 2)
+
+        L_dim = Dim("L", min=2, max=8)
+        for cache_dim in (None, {0: Dim("rows", min=16, max=64)}):
+            for bounds in (
+                lambda L: (-L, None),
+                lambda L: (-L - 1, -1),
+                lambda L: (-9, L - 9),
+                # Negative or not, depending on the run.
+                lambda L: (2 * L - 10, 3 * L - 10),
+                # Before the first row, so slice_scatter starts at row 0.
+                lambda L: (-40, L),
+                lambda L: (20 * L - 160, L),
+                lambda L: (-40, L * (L // 2), L // 2),
+            ):
+                model = M(bounds)
+                ep = export(
+                    model, inputs(32, 5), dynamic_shapes=(cache_dim, {0: L_dim})
+                )
+                lowered = post_lowering(ep.module(), CompilationSettings())
+                for L in (2, 8):
+                    args = inputs(32, L)
+                    torch.testing.assert_close(
+                        lowered(*args), model(*args), rtol=0, atol=0
+                    )
+
+    def test_start_of_minus_zero(self):
+        """torch.export takes -n as negative, but n can be 0."""
+
+        class M(torch.nn.Module):
+            def forward(self, cache, src, x):
+                return torch.slice_scatter(cache, src, 0, -x.shape[0], 3)
+
+        inputs = (torch.zeros(8, 2), torch.ones(3, 2), torch.ones(8))
+        ep = export(M(), inputs, dynamic_shapes=(None, None, {0: Dim("n", min=0)}))
+        lowered = post_lowering(ep.module(), CompilationSettings())
+        args = (*inputs[:2], torch.ones(0))
+        torch.testing.assert_close(lowered(*args), M()(*args))
+
+        # The sign of a start without metadata is not known.
+        gm = ep.module()
+        gm.graph.find_nodes(op="call_function", target=operator.neg)[0].meta.clear()
+        lowered = decompose_dynamic_slice_scatter(gm, CompilationSettings())
+        torch.testing.assert_close(lowered(*inputs), M()(*inputs))
+
+    @unittest.skipIf(
+        not has_complex_decomposition(), "complex decomposition requires torch>=2.14"
+    )
+    def test_src_from_complex_rotation(self):
+        """The complex lowering returns a new module before this pass adds nodes to it."""
+
+        class M(torch.nn.Module):
+            def forward(self, cache, x, angles):
+                xc = torch.view_as_complex(x.reshape(*x.shape[:-1], -1, 2))
+                rotation = torch.polar(torch.ones_like(angles), angles)
+                src = torch.view_as_real(xc * rotation).flatten(-2)
+                L = x.shape[2]
+                return torch.slice_scatter(cache, src, dim=2, start=L, end=2 * L)
+
+        # Zero angles keep the rotation exact, so the outputs compare exactly.
+        cache = torch.zeros(1, 4, 32, 8)
+        x = torch.randn(1, 4, 5, 8)
+        L_dim = Dim("L", min=2, max=16)
+        retry = (torch.zeros(1, 4, 32, 8), torch.randn(1, 4, 9, 8), torch.zeros(9, 4))
+        self._compile_and_check(
+            M(),
+            (cache, x, torch.zeros(5, 4)),
+            {"cache": None, "x": {2: L_dim}, "angles": {0: L_dim}},
+            retry,
+            require_full_compilation=True,
+        )
+
+    @unittest.skipIf(
+        not has_complex_decomposition(), "complex decomposition requires torch>=2.14"
+    )
+    def test_complex_cond_branch(self):
+        """The branch keeps its complex ops, so PyTorch runs the cond. TensorRT can leave
+        rows of a dynamic output unwritten."""
+
+        class M(torch.nn.Module):
+            def forward(self, pred, cache, x):
+                def write(cache, x):
+                    z = torch.view_as_complex(x)
+                    src = torch.view_as_real(z * z)
+                    return torch.slice_scatter(cache, src, 0, 0, x.shape[0])
+
+                return torch.cond(pred, write, lambda c, x: c + 1, (cache, x))
+
+        inputs = (torch.tensor(True), torch.zeros(16, 2), torch.randn(4, 2))
+        rows, L_dim = Dim("rows", min=16, max=64), Dim("L", min=2, max=8)
+        ep = export(M(), inputs, dynamic_shapes=(None, {0: rows}, {0: L_dim}))
+        lowered = post_lowering(ep.module(), CompilationSettings())
+        branch = lowered.true_graph_0.graph
+        view = torch.ops.aten.view_as_complex.default
+        self.assertTrue(branch.find_nodes(op="call_function", target=view))
 
     def test_src_of_another_dtype(self):
         """As in torch, src is written in the cache's dtype."""

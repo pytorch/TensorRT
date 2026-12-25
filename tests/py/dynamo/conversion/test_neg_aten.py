@@ -45,6 +45,14 @@ class TestNegConverter(DispatchTestCase):
             check_dtype=False,
         )
 
+    def test_neg_size(self):
+        class Zeros(nn.Module):
+            def forward(self, x):
+                return x.new_zeros(-x.shape[1] + 20)
+
+        input_specs = [Input(min_shape=(2, 4), opt_shape=(2, 9), max_shape=(2, 13))]
+        self.run_test_with_dynamic_shape(Zeros(), input_specs, use_dynamo_tracer=True)
+
     @parameterized.expand(
         [
             (

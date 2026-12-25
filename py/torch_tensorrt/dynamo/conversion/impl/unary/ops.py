@@ -605,8 +605,11 @@ def neg(
     name: str,
     input_val: TRTTensor,
 ) -> TRTTensor:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
+    # A size stays an integer: TensorRT takes no float in a shape.
+    if (
+        isinstance(input_val, TRTTensor)
+        and input_val.dtype in (trt.int8, trt.int32)
+        and input_val not in ctx.python_ints
     ):
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 

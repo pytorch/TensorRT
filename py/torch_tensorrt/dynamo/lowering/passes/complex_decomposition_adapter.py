@@ -29,13 +29,11 @@ such as ``aten.log2``/``aten.log10`` as of torch 2.14.dev).
 
 import gc
 import logging
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from typing import Any, Iterator, Optional
 
 import torch
 from torch._export.utils import _detect_fake_mode_from_gm
-from torch._guards import detect_fake_mode
-from torch._subclasses.fake_tensor import FakeTensor
 from torch.fx import GraphModule
 from torch.fx.experimental.symbolic_shapes import free_symbols
 from torch.utils import _pytree as pytree
@@ -123,7 +121,9 @@ def complex_decomposition_adapter(
             if any(free_symbols(arg) for arg in flat_args)
             else decompose_complex_in_graph
         )
-        with _offloaded_constants_on_device(gm) as offloaded:
+        # Numbers from .item() are symbols only in the fake mode of the graph.
+        fake_mode = _detect_fake_mode_from_gm(gm) or nullcontext()
+        with _offloaded_constants_on_device(gm) as offloaded, fake_mode:
             decomposed_gm = decompose(
                 gm,
                 flat_args,
@@ -167,24 +167,6 @@ def complex_decomposition_adapter(
         # rather than holding them through the engine build.
         gc.collect()
     gm = decomposed_gm
-
-    # A real-mode make_fx retrace gives each constant it records, and each tensor it
-    # computes from constants alone, a fake mode of its own. Later passes trace such
-    # constants together with the graph's other tensors, which needs one fake mode,
-    # so move them into the fake mode of the graph's inputs.
-    fake_mode = detect_fake_mode(flat_args)
-    if fake_mode is not None:
-        for node in gm.graph.nodes:
-            if "val" in node.meta:
-                node.meta["val"] = pytree.tree_map_only(
-                    FakeTensor,
-                    lambda val: (
-                        val
-                        if val.fake_mode is fake_mode
-                        else fake_mode.from_tensor(val, static_shapes=True)
-                    ),
-                    node.meta["val"],
-                )
 
     # The retrace brings back alias nodes. aten.alias has no converter, so the
     # partitioner would split the graph around them.

@@ -5,7 +5,10 @@ import logging
 from typing import Any, Optional
 
 import torch
+from torch._prims_common import canonicalize_dim
+from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch_tensorrt.dynamo._settings import CompilationSettings
+from torch_tensorrt.dynamo.lowering._SubgraphBuilder import SubgraphBuilder
 from torch_tensorrt.dynamo.lowering.passes.pass_utils import (
     clean_up_graph_after_modifications,
 )
@@ -47,14 +50,21 @@ def decompose_dynamic_slice_scatter(
         if not is_dynamic:
             continue
 
-        input_val = input_node.meta.get("val")
-        if input_val is None:
+        # The input can be an earlier write, whose new node has no metadata yet. The result has
+        # the same shape. With a dynamic size PyTorch keeps the later write: a torch.cond
+        # around both would run in TensorRT, which could leave rows unwritten
+        # (NVIDIA/TensorRT#5031).
+        input_val = input_node.meta.get("val", node.meta.get("val"))
+        if input_val is None or (
+            "val" not in input_node.meta and not isinstance(input_val.shape[dim], int)
+        ):
             logger.debug(
                 "decompose_dynamic_slice_scatter: %s has no meta['val']; skipping",
                 node,
             )
             continue
         rank = input_val.dim()
+        dim = canonicalize_dim(rank, dim)
 
         if start is None:
             start = 0
@@ -87,6 +97,19 @@ def decompose_dynamic_slice_scatter(
             indices_node = gm.graph.call_function(
                 torch.ops.aten.add.Tensor, (scaled_offsets_node, start)
             )
+
+            # PyTorch's scatter takes no negative index. Correct the indices, not the start:
+            # TensorRT can refuse a start from .item() after arithmetic on it.
+            start_val = start if isinstance(start, int) else start.meta.get("val", -1)
+            if not statically_known_true(start_val >= 0):
+                with SubgraphBuilder(gm.graph, indices_node) as b:
+                    size = input_val.shape[dim]
+                    if not isinstance(size, int):
+                        size = b(torch.ops.aten.sym_size.int, input_node, dim)
+                    rows = b(torch.ops.aten.add.Scalar, indices_node, size)
+                    rows = b(torch.ops.aten.maximum.default, rows, scaled_offsets_node)
+                    neg = b(torch.ops.aten.lt.Tensor, indices_node, scaled_offsets_node)
+                    indices_node = b(torch.ops.aten.where.self, neg, rows, indices_node)
 
             view_shape = [-1 if i == dim else 1 for i in range(rank)]
             view_node = gm.graph.call_function(

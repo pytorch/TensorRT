@@ -401,6 +401,78 @@ def test_io_metadata_reattached_to_returned_module(monkeypatch):
     assert out.meta.get("complex_input_names") == ["x"]
 
 
+@pytest.mark.skipif(
+    not cda.has_complex_decomposition(),
+    reason="decompose_complex_in_graph requires torch>=2.14.dev",
+)
+def test_static_graph_with_a_cache_write_at_an_item(monkeypatch):
+    """The write is lowered after the complex ops. The symbols of .item() and nonzero
+    must still be there."""
+    from torch_tensorrt.dynamo._settings import CompilationSettings
+    from torch_tensorrt.dynamo.lowering import get_decompositions, pre_export_lowering
+    from torch_tensorrt.dynamo.lowering.passes import post_lowering
+
+    class M(torch.nn.Module):
+        def forward(self, cache, x, angles, mask, pos):
+            xc = torch.view_as_complex(x.reshape(*x.shape[:-1], -1, 2))
+            y = torch.view_as_real(xc * torch.polar(torch.ones_like(angles), angles))
+            rows = mask.nonzero().shape[0]
+            p = pos.item()
+            torch._check(p + x.shape[2] <= cache.shape[2])
+            new = torch.slice_scatter(cache, y.flatten(-2), 2, p, p + x.shape[2])
+            return new, p * torch.ones(3), rows * torch.ones(3)
+
+    inputs = (
+        torch.zeros(1, 4, 32, 8),
+        torch.randn(1, 4, 5, 8),
+        torch.randn(5, 4),
+        torch.tensor([1, 0, 1]),
+        torch.tensor(3),
+    )
+    monkeypatch.setattr(cda, "complex_graph_detection", None)  # no legacy fallback
+    ep = pre_export_lowering(torch.export.export(M(), inputs))
+    gm = post_lowering(
+        ep.run_decompositions(get_decompositions()).module(),
+        CompilationSettings(use_complex_decomposition=True),
+    )
+    assert all("val" in n.meta for n in gm.graph.nodes if n.op == "call_function")
+    for mask, pos in (([1, 0, 1], 3), ([0, 1, 0], -20)):
+        args = (*inputs[:3], torch.tensor(mask), torch.tensor(pos))
+        torch.testing.assert_close(gm(*args), M()(*args))
+
+
+@pytest.mark.parametrize("use_complex_decomposition", [True, False])
+def test_custom_pass_that_traces_again(use_complex_decomposition):
+    """make_fx gives each value its own fake mode, so the updater would fail there."""
+    from torch.fx.experimental.proxy_tensor import make_fx
+    from torch_tensorrt.dynamo._settings import CompilationSettings
+    from torch_tensorrt.dynamo.lowering.passes._aten_lowering_pass import (
+        _aten_lowering_pass,
+        _remove_lowering_pass,
+        post_lowering,
+    )
+
+    x = torch.randn(2, 3)
+
+    @_aten_lowering_pass(index=0)
+    def trace_and_add(gm, settings):
+        gm = make_fx(gm)(x)
+        placeholder, relu, output = gm.graph.nodes
+        with gm.graph.inserting_before(output):
+            add = gm.graph.call_function(aten.add.Tensor, (placeholder, relu))
+        output.args = (add,)
+        gm.recompile()
+        return gm
+
+    settings = CompilationSettings(use_complex_decomposition=use_complex_decomposition)
+    ep = torch.export.export(torch.nn.ReLU(), (x,))
+    try:
+        gm = post_lowering(ep.module(), settings)
+    finally:
+        _remove_lowering_pass(index=0)
+    torch.testing.assert_close(gm(x), x + torch.relu(x))
+
+
 # ---------------------------------------------------------------------------
 # _fake_flat_args: prefer the live fake (ShapeEnv-carrying) over tensor_meta (#3)
 # ---------------------------------------------------------------------------
