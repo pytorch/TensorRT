@@ -53,6 +53,16 @@ class TestDeconvolutionConverter(DispatchTestCase):
             param("output_padding_4", 3, stride=3, padding=2, output_padding=1),
             param("output_padding_5", 3, stride=3, padding=3, output_padding=1),
             param("output_padding_6", 3, stride=3, padding=3, output_padding=2),
+            param("output_padding_over_padding_1", 3, stride=2, output_padding=1),
+            param(
+                "output_padding_over_padding_2",
+                3,
+                stride=3,
+                padding=1,
+                output_padding=2,
+                bias=False,
+            ),
+            param("output_padding_over_padding_3", 1, dilation=4, output_padding=3),
             # tensorrt-rtx: does not support both strided and dilated deconv due to cuDNN limitation
             param(
                 "combined_params",
@@ -161,6 +171,24 @@ class TestDeconvolutionConverter(DispatchTestCase):
             param("output_padding_5", 3, stride=3, padding=2, output_padding=1),
             param("output_padding_6", 3, stride=3, padding=3, output_padding=1),
             param("output_padding_7", 3, stride=3, padding=3, output_padding=2),
+            param("output_padding_over_padding_1", 3, stride=2, output_padding=1),
+            param(
+                "output_padding_over_padding_2",
+                3,
+                stride=3,
+                padding=1,
+                output_padding=2,
+                bias=False,
+            ),
+            param(
+                "output_padding_over_padding_one_dim",
+                3,
+                stride=(3, 2),
+                padding=(0, 1),
+                output_padding=(2, 1),
+                groups=3,
+            ),
+            param("output_padding_over_padding_3", 1, dilation=4, output_padding=3),
             # tensorrt-rtx: does not support both strided and dilated deconv due to cuDNN limitation
             param(
                 "combined_params",
@@ -239,6 +267,31 @@ class TestDeconvolutionConverter(DispatchTestCase):
             enable_passes=True,
         )
 
+    def test_deconv2d_output_padding_over_padding_with_dynamic_shape(self):
+        class TestModule(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.deconv = torch.nn.ConvTranspose2d(
+                    3, 3, 3, stride=2, output_padding=1
+                )
+
+            def forward(self, x):
+                return self.deconv(x)
+
+        input_specs = [
+            Input(
+                shape=(-1, 3, -1, -1),
+                dtype=torch.float32,
+                shape_ranges=[((1, 3, 1, 1), (2, 3, 4, 4), (4, 3, 32, 32))],
+            ),
+        ]
+        self.run_test_with_dynamic_shape(
+            TestModule(),
+            input_specs,
+            use_dynamo_tracer=True,
+            enable_passes=True,
+        )
+
     @parameterized.expand(
         [
             ("default", 1),
@@ -251,6 +304,7 @@ class TestDeconvolutionConverter(DispatchTestCase):
             param("output_padding_2", 3, stride=2, padding=2, output_padding=1),
             param("output_padding_3", 3, stride=3, padding=3, output_padding=1),
             param("output_padding_4", 3, stride=3, padding=3, output_padding=2),
+            param("output_padding_over_padding_1", 3, stride=2, output_padding=1),
             param(
                 "combined_params",
                 3,
@@ -382,6 +436,16 @@ class TestDeconvolutionConverter(DispatchTestCase):
                 [1, 1],
                 [1, 1],
                 2,
+            ),
+            (
+                "2d_output_padding_over_padding",
+                (1, 16, 16, 16),
+                (16, 8, 3, 3),
+                [2, 2],
+                [0, 0],
+                [1, 1],
+                [1, 1],
+                1,
             ),
             (
                 "2d_dilation",

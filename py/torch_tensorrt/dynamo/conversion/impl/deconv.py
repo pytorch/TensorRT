@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import logging
+import math
 from typing import Optional, Sequence, Union
 
 import numpy as np
@@ -193,13 +194,37 @@ def deconvNd(
         ndims = len(padding)
         pre_padding_values = []
         post_padding_values = []
+        input_padding_values = []
 
         for dim in range(ndims):
             pre_padding = padding[dim]
             post_padding = padding[dim] - output_padding[dim]
 
+            # TensorRT rejects a negative post-padding and only logs an error, so the
+            # layer would keep the symmetric padding and lose the output padding. Each
+            # zero appended to the input adds stride positions to the end of the output,
+            # so append enough of them that the post-padding is not negative. As in
+            # PyTorch, only the bias reaches the added positions.
+            input_padding = 0
+            if post_padding < 0:
+                input_padding = math.ceil(-post_padding / stride[dim])
+                post_padding += input_padding * stride[dim]
+
             pre_padding_values.append(pre_padding)
             post_padding_values.append(post_padding)
+            input_padding_values.append(input_padding)
+
+        if any(input_padding_values):
+            # constant_padNd takes (front, back) pairs, last dimension first.
+            input = impl.pad.constant_padNd(
+                ctx,
+                target,
+                source_ir,
+                f"{name}_input_pad",
+                input,
+                [p for back in reversed(input_padding_values) for p in (0, back)],
+            )
+            deconv_layer.set_input(0, input)
 
         deconv_layer.pre_padding = tuple(pre_padding_values)
         deconv_layer.post_padding = tuple(post_padding_values)
