@@ -222,7 +222,7 @@ python -m pip install pyyaml patchelf tensorrt-cu13 \
   --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" \
   --extra-index-url "https://download.pytorch.org/whl/test/${CU_VERSION}" \
   --extra-index-url https://pypi.nvidia.com/ \
-  "executorch==1.7.0.dev20261212"
+  "executorch==1.8.0.dev20261225"
 export TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION="0.4.0.dev0+${CU_VERSION}"
 python -m pip wheel --no-build-isolation --no-deps \
   --wheel-dir dist py/torch-tensorrt-executorch-runtime

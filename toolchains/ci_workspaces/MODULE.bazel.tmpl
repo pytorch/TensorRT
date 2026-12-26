@@ -217,8 +217,8 @@ new_local_repository(
 new_git_repository(
     name = "executorch",
     build_file = "@//third_party/executorch:BUILD",
-    # executorch==1.7.0.dev20261212
-    commit = "a6bcb79f0d3840ec49c3340d6d9b5fac8354a0b3",
+    # executorch==1.8.0.dev20261225
+    commit = "67548b022f823f5d561f14d27c5eea219eda516d",
     patch_cmds = [
         "find . -mindepth 2 \\( -name BUILD -o -name BUILD.bazel \\) -delete",
         "mkdir executorch && find . -mindepth 1 -maxdepth 1 ! -name executorch ! -name BUILD ! -name BUILD.bazel ! -name REPO.bazel -exec cp -a {} executorch/ \\;",
