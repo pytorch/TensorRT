@@ -96,14 +96,14 @@ def executorch_cmake_prefix_path(runtime_version: str) -> str:
     if not package_root.is_dir():
         raise RuntimeError(
             f"The executorch distribution reports its package at {package_root}, which is not "
-            "a directory. Reinstall ExecuTorch from the pinned nightly CUDA channel."
+            "a directory. Reinstall the pinned ExecuTorch from its PyTorch CUDA channel."
         )
     prefix = package_root / "share" / "cmake"
     if not (prefix / "executorch-config.cmake").is_file():
         raise RuntimeError(
             f"The installed ExecuTorch at {package_root} ships no CMake package, so the "
-            "delegate cannot be configured against it. Install a wheel from the pinned "
-            "nightly CUDA channel."
+            "delegate cannot be configured against it. Install the pinned ExecuTorch from its "
+            "PyTorch CUDA channel."
         )
     # The version too, not just the path. install_requires below names whatever is installed, so
     # building against the wrong wheel produced a coherent-looking artifact: the delegate links
@@ -605,12 +605,12 @@ setup(
     # only by the deprecated forwarder in runtime.py, which imports it lazily and already says which
     # package is missing if it is absent; naming it here also made this wheel depend on the project
     # that builds it, which no resolver can satisfy. PyTorch arrives through ExecuTorch's Python
-    # bindings, and ExecuTorch deliberately leaves the choice of build to the user rather than
-    # pinning one, so a wheel that plugs into it has no business being stricter than it is.
+    # bindings, and the version is ExecuTorch's choice: 1.7.0 requires an exact one. A wheel
+    # that plugs into it has no business being stricter than it is.
     install_requires=[
         # Unpinned on purpose. The delegate links no PyTorch, but ExecuTorch's Python imports it at
-        # module level and declares it nowhere, so without the name here a delegate-only install
-        # resolves and then fails on import. A bound would be this wheel deciding for ExecuTorch.
+        # module level. A development build of ExecuTorch declares it nowhere, so without the name
+        # here that install fails on import. A bound would be this wheel deciding for ExecuTorch.
         "torch",
         f"executorch=={executorch_version}",
         f"{TENSORRT_DISTRIBUTION}=={public_version(tensorrt_version)}",

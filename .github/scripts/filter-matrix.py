@@ -5,8 +5,9 @@
 import argparse
 import json
 import os
-import re
+import runpy
 import sys
+from pathlib import Path
 from typing import Any, Dict, List
 
 # TensorRT does not yet support free-threaded Python 3.13+ or Python 3.15.
@@ -24,10 +25,10 @@ arm_cuda_versions: List[str] = ["cu132", "cu134", "cu135"]
 # For PRs we build/test a single representative config to keep cycle time short.
 # Full matrix runs on main / nightly / release branches.
 PR_PYTHON_VERSION: str = "3.12"
-PR_CUDA_VERSION: str = "cu135"
+PR_CUDA_VERSION: str = "cu134"
 
-# The delegate links CUDA 13 libraries. This narrows the row lists above, it does not widen
-# them: a new minor still has to be added there first.
+# The CUDA major the delegate links, read here by the ExecuTorch pin updater. Which rows get the
+# delegate is in EXECUTORCH_CUDA_VERSIONS (packaging/executorch_runtime_version.py).
 EXECUTORCH_CUDA_MAJOR: str = "13"
 
 jetpack_container_image: str = "nvcr.io/nvidia/l4t-jetpack:r36.4.0"
@@ -145,7 +146,7 @@ def main(args: list[str]) -> None:
     parser.add_argument(
         "--executorch-runtime",
         action="store_true",
-        help="keep only CUDA 13 rows supported by the ExecuTorch delegate wheel",
+        help="keep only the CUDA rows the pinned ExecuTorch has builds for",
     )
 
     options = parser.parse_args(args)
@@ -162,10 +163,18 @@ def main(args: list[str]) -> None:
 
     includes = matrix_dict["include"]
     filtered_includes = []
+    # The companion naming script owns the rows the pinned ExecuTorch has builds for.
+    executorch_cuda_versions = runpy.run_path(
+        str(
+            Path(__file__).resolve().parents[2]
+            / "packaging/executorch_runtime_version.py"
+        )
+    )["EXECUTORCH_CUDA_VERSIONS"]
 
     for item in includes:
-        if options.executorch_runtime and not re.fullmatch(
-            rf"cu{EXECUTORCH_CUDA_MAJOR}\d+", item["desired_cuda"]
+        if (
+            options.executorch_runtime
+            and item["desired_cuda"] not in executorch_cuda_versions
         ):
             continue
         if filter_matrix_item(

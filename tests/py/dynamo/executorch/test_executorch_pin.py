@@ -9,7 +9,6 @@ Discover requirements independently of the writer, and require known sites to re
 import ast
 import builtins
 import importlib.abc
-import json
 import os
 import re
 import runpy
@@ -511,6 +510,7 @@ def test_derived_requirements_match_the_pin(monkeypatch) -> None:
     monkeypatch.syspath_prepend(str(REPO_ROOT / "tests"))
     from ci.runner import _executorch_requirement, _setup_commands
 
+    monkeypatch.delenv("CU_VERSION", raising=False)
     argv = [arg for command, _cwd in _setup_commands("executorch") for arg in command]
     assert argv.count(_executorch_requirement()) == 1, (
         "the executorch setup step does not install the pinned ExecuTorch exactly once: "
@@ -572,6 +572,12 @@ def _companion_version(build_version: str, cuda: str, release_wheel: bool) -> st
     return script["companion_version"](build_version, cuda, release_wheel)
 
 
+def _executorch_cuda_versions() -> list[str]:
+    """CUDA versions the pinned ExecuTorch has builds for, such as 13.2 for cu132."""
+    script = runpy.run_path(str(REPO_ROOT / "packaging/executorch_runtime_version.py"))
+    return [f"{cuda[2:4]}.{cuda[4:]}" for cuda in script["EXECUTORCH_CUDA_VERSIONS"]]
+
+
 def _published_extras(
     monkeypatch,
     companion,
@@ -579,6 +585,7 @@ def _published_extras(
     channel: str | None = "nightly",
     executorch_version: str | None = None,
     rtx: bool = False,
+    cuda: str = "cu132",
 ) -> dict:
     """Run setup.py's companion requirement block with what the workflow named.
 
@@ -589,11 +596,13 @@ def _published_extras(
         node
         for node in tree.body
         if isinstance(node, (ast.Assign, ast.If))
-        and {"EXECUTORCH_RUNTIME_VERSION", "EXECUTORCH_CHANNEL"}
+        and {"EXECUTORCH_RUNTIME_VERSION", "EXECUTORCH_CHANNEL", "gpu_arch_version"}
         & {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
     ]
-    assert len(blocks) == 4, "setup.py's companion requirement blocks changed shape"
+    assert len(blocks) == 6, "setup.py's companion requirement blocks changed shape"
+    monkeypatch.chdir(REPO_ROOT)
     for variable, value in (
+        ("CU_VERSION", cuda),
         ("TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION", companion),
         ("TORCH_TENSORRT_EXECUTORCH_RUNTIME_CHANNEL", channel),
     ):
@@ -604,6 +613,7 @@ def _published_extras(
     requirement = _setup_py_requirement(_versions()["__executorch_version__"])
     namespace: dict = {
         "os": os,
+        "run_path": runpy.run_path,
         "__executorch_version__": executorch_version
         or _versions()["__executorch_version__"],
         "RELEASE": release,
@@ -640,14 +650,15 @@ _RELEASE_PIN = "1.6.0"
         # Nightly wheels pinning a development build: the nightly index carries all three.
         ("2.16.0.dev20261019+cu132", "cu132", False, "nightly", _DEVELOPMENT_PIN, True),
         ("2.16.0.dev20261019+cu134", "cu134", False, "nightly", _DEVELOPMENT_PIN, True),
-        ("2.16.0.dev20261019+cu135", "cu135", False, "nightly", _DEVELOPMENT_PIN, True),
         # A release candidate pinning an ExecuTorch release: the test index carries all three.
         ("2.16.0+cu132", "cu132", False, "test", _RELEASE_PIN, True),
         ("2.16.0+cu134", "cu134", False, "test", _RELEASE_PIN, True),
-        ("2.16.0+cu135", "cu135", False, "test", _RELEASE_PIN, True),
         # The pinned ExecuTorch is not on the wheel's index, so the companion cannot install.
         ("2.16.0+cu132", "cu132", False, "test", _DEVELOPMENT_PIN, False),
         ("2.16.0.dev20261019+cu132", "cu132", False, "nightly", _RELEASE_PIN, False),
+        # The pinned ExecuTorch has no build for the row, so no companion is named.
+        ("2.16.0+cu135", "cu135", False, "test", _RELEASE_PIN, False),
+        ("2.16.0+cu136", "cu136", False, "test", _RELEASE_PIN, False),
         # PyPI carries an ExecuTorch release, as the CUDA build for PyTorch's PyPI CUDA version.
         ("2.16.0+cu132", "cu132", True, "pypi", _RELEASE_PIN, True),
         ("2.16.0+cu132", "cu132", True, "pypi", _DEVELOPMENT_PIN, False),
@@ -672,13 +683,17 @@ def test_published_extras_require_the_companion_built_beside_them(
     marker = Requirement(
         _setup_py_requirement(_versions()["__executorch_version__"])
     ).marker
-    requirements = _companion_requirements(
-        _published_extras(
-            monkeypatch, companion, channel=channel, executorch_version=pin, rtx=rtx
-        )
+    extras = _published_extras(
+        monkeypatch, companion, True, channel, pin, rtx=rtx, cuda=cuda
     )
+    # Without an ExecuTorch build for the row, pip would take one that is not for it.
+    assert bool(extras) == bool(companion), extras
+    requirements = _companion_requirements(extras) if extras else []
     # RTX's project must be owned and published before extras can name it.
     assert len(requirements) == (2 if required and not rtx else 0), requirements
+    if channel == "pypi":
+        # The release checklist keeps the Windows companion off PyPI.
+        marker = 'platform_system == "Linux"'
     for requirement in requirements:
         assert str(requirement.specifier) == f"=={companion}"
         assert str(requirement.marker) == str(marker)
@@ -697,10 +712,11 @@ def test_published_extras_require_the_companion_built_beside_them(
     [
         ("2.16.0.dev20261019+cu132", "cu132", False, ".dev20261019+cu132"),
         ("2.16.0.dev20261019+cu134", "cu134", False, ".dev20261019+cu134"),
-        ("2.16.0.dev20261019+cu135", "cu135", False, ".dev20261019+cu135"),
-        ("2.16.0+cu135", "cu135", False, "+cu135"),
         ("2.16.0+cu132", "cu132", False, "+cu132"),
         ("2.16.0+cu132", "cu132", True, ""),
+        # The pinned ExecuTorch has no build for this row, so it gets no companion.
+        ("2.16.0+cu135", "cu135", False, None),
+        ("2.16.0+cu135", "cu135", True, None),
     ],
 )
 def test_the_companion_takes_the_wheel_s_suffix_and_label(
@@ -716,16 +732,21 @@ def test_the_companion_takes_the_wheel_s_suffix_and_label(
     companion = _companion_version(
         build_version.replace("2.16.0", main), cuda, release_wheel
     )
-    assert companion == f"{base}{expected}"
+    assert companion == ("" if expected is None else f"{base}{expected}")
 
 
 @pytest.mark.unit
 def test_source_builds_do_not_require_a_companion(monkeypatch):
-    """The lock and editable installs follow the source pins, so they never name a companion."""
-    extras = _published_extras(monkeypatch, "0.3.0.dev20261019+cu132", release=False)
-    assert not _companion_requirements(extras)
+    """The lock and editable installs follow the source pins on every row, without a companion."""
+    # With this channel and pin, a cu132 release build does require one.
+    for cuda in ("cu132", "cu135"):
+        extras = _published_extras(
+            monkeypatch, f"0.3.0+{cuda}", False, "test", _RELEASE_PIN, cuda=cuda
+        )
+        assert not _companion_requirements(extras), cuda
     # A release build whose job builds no companion (RTX, Python-only) names none either.
-    assert not _companion_requirements(_published_extras(monkeypatch, None))
+    extras = _published_extras(monkeypatch, None, True, "test", _RELEASE_PIN)
+    assert not _companion_requirements(extras)
 
 
 @pytest.mark.unit
@@ -783,22 +804,21 @@ def test_the_companion_and_the_requirement_on_it_share_one_version(
     # extra then requires it.
     assert naming["if"] == _NAMING_GATES[workflow]
     main = (REPO_ROOT / "version.txt").read_text().strip().removesuffix("a0")
-    for release_wheel, channel, build_version in (
-        (False, "nightly", f"{main}.dev20261019+cu132"),
-        (False, "test", f"{main}+cu132"),
-        (True, "test", main),
+    for release_wheel, channel, build_version, cuda in (
+        (False, "nightly", f"{main}.dev20261019+cu132", "cu132"),
+        (False, "test", f"{main}+cu132", "cu132"),
+        (True, "test", main, "cu132"),
+        (True, "test", main, "cu135"),
     ):
         recorded = _run_naming_step(
-            tmp_path / f"{release_wheel}-{channel}",
+            tmp_path / f"{release_wheel}-{channel}-{cuda}",
             naming["run"],
             release_wheel,
-            {"BUILD_VERSION": build_version, "CU_VERSION": "cu132", "CHANNEL": channel},
+            {"BUILD_VERSION": build_version, "CU_VERSION": cuda, "CHANNEL": channel},
         )
-        expected = {
-            "TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION": _companion_version(
-                build_version, "cu132", release_wheel
-            )
-        }
+        version = _companion_version(build_version, cuda, release_wheel)
+        assert bool(version) == (cuda != "cu135"), version
+        expected = {"TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION": version}
         # A release wheel goes to PyPI, whatever PyTorch channel the run is on. PyPI's Windows
         # ExecuTorch is the CPU build, so a Windows release wheel records no channel.
         if not release_wheel:
@@ -845,6 +865,7 @@ def _run_naming_step(root: Path, script: str, release_wheel: bool, env: dict) ->
         timeout=30,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+    assert ("::warning::" in result.stdout) == (env["CU_VERSION"] == "cu135"), result
     return dict(
         line.split("=", 1) for line in (root / "github-env").read_text().splitlines()
     )
@@ -1010,34 +1031,38 @@ def test_the_runner_follows_the_row_s_cuda_version(monkeypatch) -> None:
     monkeypatch.syspath_prepend(str(REPO_ROOT / "tests"))
     from ci import runner
 
-    def channel_for(cu_version: str | None) -> str | None:
+    def channels_for(cu_version: str | None) -> list[str]:
         if cu_version is None:
             monkeypatch.delenv("CU_VERSION", raising=False)
         else:
             monkeypatch.setenv("CU_VERSION", cu_version)
         commands = runner._setup_commands("executorch")
-        urls = [
-            argument
+        return [
+            argument.removeprefix("https://download.pytorch.org/whl/")
             for command, _ in commands
             for argument in command
             if "download.pytorch.org" in argument
         ]
-        assert len(urls) <= 1, f"expected at most one index URL, got {urls}"
-        return urls[0] if urls else None
 
-    assert channel_for("cu132").endswith("/nightly/cu132")
-    assert channel_for("cu130").endswith("/nightly/cu130")
+    # A development pin is only on the nightly channel and a release only on the test one.
+    assert channels_for("cu132") == ["nightly/cu132", "test/cu132"]
+    assert channels_for("cu130") == ["nightly/cu130", "test/cu130"]
     # The repository's own declared CUDA row has to be installable, or CI installs ExecuTorch
     # from a channel that does not match the torch the job was built with.
     declared = _declared_cuda_channel()
-    assert channel_for(declared).endswith(f"/nightly/{declared}")
-    # Rows ExecuTorch publishes no CUDA build for get no index at all. The suite runs only on
-    # CUDA 13 rows, so reaching one of these means the matrix sent it somewhere the delegate
-    # cannot work, and the install failing there is the correct outcome.
-    assert channel_for("cu126") is None
-    assert channel_for("cu118") is None
-    assert channel_for(None) is None
-    assert channel_for("") is None
+    assert channels_for(declared) == [f"nightly/{declared}", f"test/{declared}"]
+    # The label keeps pip from taking PyPI's build for another CUDA on a row without its own.
+    for row in (declared, "cu135"):
+        monkeypatch.setenv("CU_VERSION", row)
+        argv = runner._setup_commands("executorch")[0][0]
+        assert f"{runner._executorch_requirement()}+{row}" in argv, argv
+    # Rows outside CUDA 13 get no PyTorch index. The suite runs only on rows the pinned ExecuTorch
+    # has builds for, so reaching one of these means the matrix sent it somewhere the delegate
+    # cannot work. run_suite stops there, because PyPI's build of a release is for another CUDA.
+    assert channels_for("cu126") == []
+    assert channels_for("cu118") == []
+    assert channels_for(None) == []
+    assert channels_for("") == []
 
 
 @pytest.mark.unit
@@ -1136,9 +1161,8 @@ def test_runner_omits_the_index_for_channels_executorch_does_not_publish(
 ):
     """Anything that is not a CUDA 13 channel gets no index at all.
 
-    Raising here broke the CPU and Jetson rows that never install ExecuTorch, so the check
-    moved to the index rather than the whole step. A malformed value gets the same treatment:
-    it names no channel, so there is no channel to add.
+    run_suite then installs nothing. A malformed value gets the same treatment: it names no
+    channel, so there is no channel to add.
     """
     from tests.ci import runner
 
@@ -1187,6 +1211,7 @@ def _utils_namespace(
     tree = ast.parse(source)
     wanted = {
         "_build_record",
+        "_cuda_without_executorch",
         "_executorch_index_options",
         "_executorch_uses_rtx",
         "_executorch_companion_distribution",
@@ -1223,7 +1248,8 @@ def _utils_namespace(
         for node in tree.body
         if isinstance(node, ast.Assign)
         for target in node.targets
-        if isinstance(target, ast.Name) and isinstance(node.value, ast.Constant)
+        if isinstance(target, ast.Name)
+        and isinstance(node.value, (ast.Constant, ast.Tuple))
     }
     namespace: dict[str, object] = {
         "torch": type("torch", (), {"version": _Version}),
@@ -1280,9 +1306,9 @@ def test_the_executorch_install_message_names_the_torch_channel() -> None:
     assert "--pre" in message, message
     assert "--upgrade" not in message, message
 
-    channel_130, command_130 = _load_utils_channel_helpers("13.0")
-    assert channel_130() == "cu130"
-    assert "nightly/cu130" in command_130()
+    channel_134, command_134 = _load_utils_channel_helpers("13.4")
+    assert channel_134() == "cu134"
+    assert "nightly/cu134" in command_134()
 
     # Check each installation error independently, not just one helper call per file.
     for path in (
@@ -1427,7 +1453,7 @@ def _indexes(*names: str) -> str:
         ("0.3.0+cu134", "test", "test", _indexes("test/cu134")),
         # A PyPI release records no label, and on Windows no channel. PyPI holds one build for one
         # CUDA version, while the stable index keeps this release's delegate, and the ExecuTorch
-        # release it pins, for every CUDA version.
+        # release it pins, for every CUDA version ExecuTorch has a build for.
         ("0.3.0", "", "nightly", _indexes("cu132", "nightly/cu132")),
         ("0.3.0", "", "test", _indexes("cu132")),
     ],
@@ -1448,10 +1474,39 @@ def test_a_build_without_a_companion_says_it_has_none(recorded):
     message = _load_runtime_install_command(recorded)
     assert "has no matching delegate" in message, message
     assert "pip install" not in message, message
-    # Read from the constant, so a new CUDA major cannot leave this text behind.
-    major = _utils_namespace("13.2")["EXECUTORCH_CUDA_MAJOR"]
-    assert f"CUDA {major} wheels for Linux (x86-64 and aarch64)" in message, message
+    # Read from the list, so a newly supported CUDA version cannot leave this text behind.
+    versions = " and ".join(_executorch_cuda_versions())
+    assert f"CUDA {versions} wheels for Linux (x86-64 and aarch64)" in message, message
     assert "py/torch-tensorrt-executorch-runtime/README.md" in message, message
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("other", [None, "torch", "wheel"])
+@pytest.mark.parametrize(
+    "row", ["cu133", *sorted(_declared_cuda_versions("x86_cuda_versions"))]
+)
+def test_a_wheel_for_a_cuda_version_without_executorch_says_so(row, other):
+    """Such a wheel has nothing to install, so both hints name the wheels to use instead.
+
+    So do they when only the wheel or only PyTorch is for that version, and so does the guide.
+    A source build can also be for a version without release wheels, such as CUDA 13.3.
+    """
+    cuda, supported = f"{row[2:4]}.{row[4:]}", _executorch_cuda_versions()
+    torch_cuda, wheel = ("13.2" if other == n else cuda for n in ("torch", "wheel"))
+    recorded = {"__cuda_version__": wheel}
+    namespace = _utils_namespace(torch_cuda, recorded=recorded)
+    assert list(namespace["EXECUTORCH_CUDA_VERSIONS"]) == supported
+    helpers = ("executorch_install_command", "executorch_runtime_install_command")
+    hints = [namespace[helper]() for helper in helpers]
+    guide = REPO_ROOT / "docsrc/user_guide/runtime_performance/executorch.rst"
+    guides = [] if row == "cu133" else [guide.read_text(encoding="utf-8")]
+    for text in hints + guides:
+        assert (f"no CUDA {cuda} build" in text) == (cuda not in supported), text
+        if cuda not in supported:
+            assert f"Use the CUDA {' or '.join(supported)} wheels" in text, text
+    assert cuda in supported or "pip install" not in " ".join(hints), hints
+    readme = REPO_ROOT / "py/torch-tensorrt-executorch-runtime/README.md"
+    assert f"version, {' or '.join(supported)}:" in readme.read_text(encoding="utf-8")
 
 
 @pytest.mark.unit
@@ -1719,6 +1774,7 @@ def test_a_failed_setup_step_stops_the_suite(monkeypatch, tmp_path, setup_rc):
     monkeypatch.syspath_prepend(str(REPO_ROOT / "tests"))
     from ci import runner
 
+    monkeypatch.setenv("CU_VERSION", "cu134")
     monkeypatch.setenv("RUNNER_TEST_RESULTS_DIR", str(tmp_path))
     calls: list[list[str]] = []
 
@@ -2664,17 +2720,23 @@ def test_review_suite_rejects_unknown_values(field, value):
 
 
 @pytest.mark.unit
-def test_review_runner_empty_channel_uses_local_default(monkeypatch):
-    """An unset or empty CU_VERSION names no channel, so no index is added.
+@pytest.mark.parametrize("cuda", [None, "", "cpu", "cu126"])
+def test_the_executorch_suite_stops_without_a_cuda_13_version(
+    monkeypatch, tmp_path, capsys, cuda
+):
+    """Otherwise a local run could test PyPI's ExecuTorch, which is for another CUDA version.
 
-    A local run resolves ExecuTorch the same way a plain pip install would, rather than being
-    pointed at a CUDA channel the machine may not match.
+    The suite fails without an exception, so a lane still runs its other suites.
     """
-    from tests.ci.runner import _setup_commands
+    from tests.ci import runner
 
-    monkeypatch.setenv("CU_VERSION", "")
-    argv = _setup_commands("executorch")[0][0]
-    assert "--extra-index-url" not in argv, argv
+    monkeypatch.delenv("CU_VERSION", raising=False)
+    if cuda is not None:
+        monkeypatch.setenv("CU_VERSION", cuda)
+    monkeypatch.setenv("RUNNER_TEST_RESULTS_DIR", str(tmp_path))
+    monkeypatch.setattr(runner.subprocess, "run", lambda *_, **__: pytest.fail("ran"))
+    assert runner.run_suite(runner.by_name("executorch"), "standard") == 1
+    assert "needs CU_VERSION" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("cuda", [None, "", "12.6", "12.8", "14.0", "13", "13.x"])
@@ -2683,14 +2745,14 @@ def test_unsupported_install_channels_give_guidance(cuda):
     channel, command = _load_utils_channel_helpers(cuda)
     assert channel() is None
     message = command()
-    major = _executorch_cuda_major()
-    assert "Linux" in message and major in message
+    supported = " or ".join(_executorch_cuda_versions())
+    assert "Linux" in message and f"CUDA {supported} build" in message
     assert "pip install" not in message and "https://" not in message
 
 
 @pytest.mark.unit
 def test_the_declared_cuda_row_resolves_to_its_own_channel():
-    """The CUDA this repository declares maps to its own channel, with no per-minor edit.
+    """The CUDA this repository declares maps to its own channel.
 
     Parametrised on the declared row rather than on invented minors. PyTorch publishes a CUDA
     minor before ExecuTorch fills the matching channel, so asserting that an arbitrary minor
@@ -3413,11 +3475,12 @@ def test_every_requirement_file_install_names_both_executorch_channels():
     "platform, machine",
     [("linux", "x86_64"), ("linux", "aarch64"), ("windows", "AMD64")],
 )
+@pytest.mark.parametrize("cuda", ["13.4", "13.3"])
 def test_rtx_install_guidance_requires_a_source_build(
-    version, channel, platform, machine
+    version, channel, platform, machine, cuda
 ):
     namespace = _utils_namespace(
-        "13.4",
+        cuda,
         platform=platform,
         machine=machine,
         rtx=True,
@@ -3430,6 +3493,8 @@ def test_rtx_install_guidance_requires_a_source_build(
         message = namespace[helper]()
         assert "Build it from source" in message
         assert "TORCH_TENSORRT_EXECUTORCH_USE_RTX=1" in message
+        versions = " or ".join(_executorch_cuda_versions())
+        assert f"the CUDA {versions} wheels" in message
         assert "py/torch-tensorrt-executorch-runtime/README.md" in message
         assert "pip install" not in message
         assert "torch-tensorrt-executorch-rtx-runtime is not published" in message
@@ -3437,7 +3502,9 @@ def test_rtx_install_guidance_requires_a_source_build(
 
 @pytest.mark.unit
 def test_rtx_published_extras_omit_unpublished_companion(monkeypatch):
-    extras = _published_extras(monkeypatch, "0.3.0.dev20261126+cu134", rtx=True)
+    extras = _published_extras(
+        monkeypatch, "0.3.0+cu134", True, "test", _RELEASE_PIN, rtx=True
+    )
     for requirements in extras.values():
         assert len(requirements) == 1
         assert Requirement(requirements[0]).name == "executorch"

@@ -46,9 +46,7 @@ ExecuTorch's CUDA wheels ship, so a CPU build of ExecuTorch would install and th
 The exact pin rules that out. PyPI allows no label, so there it pins the version alone. On Linux,
 PyPI's ExecuTorch is the CUDA build.
 
-It names PyTorch with no version, because ExecuTorch leaves that choice open too. Installed on its
-own, it can get a PyTorch older than the ExecuTorch it pins, and that fails at the first run with a
-confusing error about a tensor. Installing it as the deployment guide shows avoids that.
+It names PyTorch with no version: the ExecuTorch release it pins requires an exact one.
 
 ## Use it from Python
 
@@ -197,13 +195,14 @@ What you need:
 
 First render `MODULE.bazel` for your machine. The checked-in copy names one CUDA path, and on a
 machine with another CUDA the fetch fails, saying that path does not exist. The command below
-overwrites the checked-in file, so do not commit the result. Substitute your own CUDA version:
+overwrites the checked-in file, so do not commit the result. Set `CUDA_HOME` and `CU_VERSION` for
+your CUDA version, 13.2 or 13.4:
 
 ```bash
 export CUDA_HOME=/usr/local/cuda-13.2
 export CU_VERSION=cu132
 export CHANNEL=nightly
-export BUILD_VERSION=0.3.0.dev0
+export BUILD_VERSION=0.3.1.dev0
 export TORCH_INSTALL_PATH="$(python -c 'import torch; print(torch.__path__[0])')"
 export TENSORRT_CUDA_VERSION_UPPER_BOUND=13.5
 export TENSORRT_RTX_CUDA_VERSION_UPPER_BOUND=13.5
@@ -222,8 +221,8 @@ python -m pip install pyyaml patchelf tensorrt-cu13 \
   --extra-index-url "https://download.pytorch.org/whl/nightly/${CU_VERSION}" \
   --extra-index-url "https://download.pytorch.org/whl/test/${CU_VERSION}" \
   --extra-index-url https://pypi.nvidia.com/ \
-  "executorch==1.7.0.dev20261212"
-export TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION="0.3.0.dev0+${CU_VERSION}"
+  "executorch==1.7.0"
+export TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION="0.3.1.dev0+${CU_VERSION}"
 python -m pip wheel --no-build-isolation --no-deps \
   --wheel-dir dist py/torch-tensorrt-executorch-runtime
 ```
@@ -238,13 +237,13 @@ python -m pip wheel --no-build-isolation --no-deps \
   from the wheel's `executorch/version.py`. A version of this wheel with a CUDA label, like the one
   above, has to require the labelled ExecuTorch build it links, and PyPI has none. So when the pin
   names a release and ExecuTorch comes from PyPI, build a version without a CUDA label, such as
-  `0.3.0.dev0`, or leave the variable unset. PyPI's Windows ExecuTorch is the CPU build, so on
+  `0.3.1.dev0`, or leave the variable unset. PyPI's Windows ExecuTorch is the CPU build, so on
   Windows install the CUDA wheel from the PyTorch index.
 - `TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION` sets this wheel's version. Without it, the version
   is the base version in `version.txt` plus `.dev0` and the Git revision. Nightly builds keep this
   wheel's own base version, with the main wheel's date and CUDA suffix, such as
-  `0.3.0.dev20261023+cu132`. A release on the PyTorch indexes uses the base version and the CUDA
-  suffix, such as `0.3.0+cu132`; the PyPI release has none, such as `0.3.0`.
+  `0.3.1.dev20261023+cu132`. A release on the PyTorch indexes uses the base version and the CUDA
+  suffix, such as `0.3.1+cu132`; the PyPI release has none, such as `0.3.1`.
 - A release build of the main wheel (`RELEASE=1`) reads the same variable and records the version
   for its error messages. When `TORCH_TENSORRT_EXECUTORCH_RUNTIME_CHANNEL` names a place that
   carries the pinned ExecuTorch build (`nightly` for a development build, `test` or `pypi` for a
@@ -253,8 +252,8 @@ python -m pip wheel --no-build-isolation --no-deps \
   build. The Windows release workflow still builds and uploads the companion as a GitHub artifact,
   using ExecuTorch from the PyTorch CUDA indexes. Install that companion with the CUDA indexes
   shown below.
-- The RTX main wheel's `executorch` and `all` extras install ExecuTorch without the
-  companion for now. Automatic RTX companion dependencies must stay disabled until
+- The `executorch` and `all` extras of the CUDA 13.2 and 13.4 RTX main wheels install ExecuTorch
+  without the companion for now. Automatic RTX companion dependencies must stay disabled until
   the release team owns `torch-tensorrt-executorch-rtx-runtime` on PyPI and has
   uploaded its first trusted wheel. Build and install the RTX companion from source
   using the instructions below in the meantime.
@@ -349,7 +348,7 @@ CUDA 13 and the repository-pinned ExecuTorch CUDA wheel installed:
 
 ```sh
 export CU_VERSION=cu134
-export TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION="0.3.0.dev0+${CU_VERSION}"
+export TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION="0.3.1.dev0+${CU_VERSION}"
 TORCH_TENSORRT_EXECUTORCH_USE_RTX=1 python -m pip wheel \
   --no-build-isolation --no-deps --wheel-dir dist \
   ./py/torch-tensorrt-executorch-runtime

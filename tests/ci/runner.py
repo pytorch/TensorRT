@@ -139,17 +139,19 @@ def _setup_commands(step: str) -> list[tuple[list[str], Path]]:
     """(argv, cwd) pairs for a named setup step."""
     launcher = _launcher()
     if step == "executorch":
-        # ExecuTorch publishes CUDA builds only on the nightly channel matching the row's CUDA,
-        # so a CUDA 13 row installs from its own channel. Any other row gets no index, which
-        # leaves pip resolving the pinned dev build against PyPI, where no dev build exists.
-        # That install fails, and it is meant to: the suite runs only on CUDA 13 rows, so a
-        # failure here means the matrix sent it somewhere the delegate cannot work. Raising
-        # earlier was worse, because it also broke the CPU and Jetson rows that never install.
+        # ExecuTorch publishes its CUDA builds on the PyTorch channels matching the row's CUDA:
+        # a dated development build on the nightly one, a release on the test one. Both are
+        # named, as the build workflows do, so the step works whichever kind the pin is. The label
+        # keeps pip from taking PyPI's build for another CUDA on a CUDA 13 row without its own.
+        # Without CU_VERSION, or outside CUDA 13, there is no index and no label, so pip could
+        # take that build. run_suite stops there.
         cuda = os.environ.get("CU_VERSION") or ""
         index_args = (
             [
                 "--extra-index-url",
                 f"https://download.pytorch.org/whl/nightly/{cuda}",
+                "--extra-index-url",
+                f"https://download.pytorch.org/whl/test/{cuda}",
             ]
             if re.fullmatch(rf"cu{EXECUTORCH_CUDA_MAJOR}\d+", cuda)
             else []
@@ -164,7 +166,7 @@ def _setup_commands(step: str) -> list[tuple[list[str], Path]]:
                     "pyyaml",
                     "wheel>=0.40",
                     *index_args,
-                    _executorch_requirement(),
+                    _executorch_requirement() + (f"+{cuda}" if index_args else ""),
                 ],
                 REPO_ROOT,
             )
@@ -245,6 +247,13 @@ def run_suite(
 
     for step in v["setup"]:
         for argv, scwd in _setup_commands(step):
+            if step == "executorch" and "--extra-index-url" not in argv:
+                print(
+                    "::error::setup step 'executorch' needs CU_VERSION set to a CUDA 13 version, "
+                    f"such as cu134, not {os.environ.get('CU_VERSION')!r}",
+                    flush=True,
+                )
+                return 1
             print(f"==> setup[{step}]: {shlex.join(argv)}", flush=True)
             rc = subprocess.run(argv, cwd=scwd, env=env).returncode
             if rc != 0:

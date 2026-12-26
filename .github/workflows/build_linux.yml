@@ -352,6 +352,7 @@ jobs:
           source "${BUILD_ENV_FILE}"
           version="$(${CONDA_RUN} python packaging/executorch_runtime_version.py ${{ inputs.is-release-wheel }})"
           echo "TORCH_TENSORRT_EXECUTORCH_RUNTIME_VERSION=${version}" >> "${GITHUB_ENV}"
+          [[ -n "${version}" ]] || echo "::warning::${CU_VERSION} gets no ExecuTorch delegate: it is not in EXECUTORCH_CUDA_VERSIONS"
           # A release wheel has no CUDA label, the form PyPI needs; its cu132 build goes to PyPI. Any
           # other build goes to this run's PyTorch channel.
           if [[ ${{ inputs.is-release-wheel }} == true ]]; then

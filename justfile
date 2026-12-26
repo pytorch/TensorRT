@@ -61,8 +61,8 @@ suites:
 #   just suite dynamo-runtime -- -k test_foo -x        just variant=rtx suite dynamo-converters
 #
 # The executorch suite additionally needs CU_VERSION set, because it installs the exact pinned
-# ExecuTorch nightly and that build exists only on the matching PyTorch nightly channel, never on
-# PyPI. CI always sets it; a local shell does not, so without it setup fails before any test runs:
+# ExecuTorch CUDA build from the PyTorch channels for that CUDA version. CI always sets it; a
+# local shell does not, so set it yourself:
 #   CU_VERSION=cu134 just suite executorch
 suite name *args:
     {{_ci}} run {{name}} --variant {{variant}} {{args}}
@@ -90,19 +90,21 @@ summary *args:
 
 # Added without a rebuild via `uv pip install --group` (sidesteps the
 # test-ext↔quantization `uv sync` lockfile conflict). Run before `just lane full`.
-# Install optional test deps for Linux with the project's CUDA 13.2 (cu132) default.
+# Install optional test deps for Linux with the project's CUDA 13.4 (cu134) default.
 install-test-ext:
-    uv pip install --group test-ext --group kernels-cutedsl --group quantization
-    # ExecuTorch's CUDA wheels are only on the PyTorch nightly index, so the channel is needed.
+    uv pip install --group test-ext --group kernels-cutedsl --group modelopt_quantization
+    # A development build of ExecuTorch is only on the PyTorch nightly index and a release is on
+    # the test index, so naming both covers either kind of pin.
     # No --pre: a specifier naming a prerelease admits prereleases by itself, and --pre would
-    # apply to pyyaml here too. cu132 matches the torch index this project resolves against by
+    # apply to pyyaml here too. cu134 matches the torch index this project resolves against by
     # default.
     #
     # Exact, not a range: the nightly channel gains a member every day, and the delegate is
     # compiled from the commit this version pairs with.
     uv pip install pyyaml patchelf \
-      --extra-index-url https://download.pytorch.org/whl/nightly/cu132 \
-      "executorch==1.7.0.dev20261212"
+      --extra-index-url https://download.pytorch.org/whl/nightly/cu134 \
+      --extra-index-url https://download.pytorch.org/whl/test/cu134 \
+      "executorch==1.7.0"
 
 # ── Linting ───────────────────────────────────────────────────────────────────
 

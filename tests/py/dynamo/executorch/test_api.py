@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -365,16 +366,18 @@ def _filter_matrix_declarations() -> dict[str, object]:
 
 
 def _executorch_cuda_rows() -> set[str]:
-    """CUDA rows the delegate can take: the wheel matrix filtered to its CUDA major.
+    """CUDA rows the delegate can take: the wheel rows the pinned ExecuTorch has builds for.
 
-    Read from the filter script rather than restated, so this asserts the two agree.
+    Read from the scripts rather than restated.
     """
     declared = _filter_matrix_declarations()
-    major = declared["EXECUTORCH_CUDA_MAJOR"]
+    supported = runpy.run_path(
+        str(_REPO_ROOT / "packaging/executorch_runtime_version.py")
+    )["EXECUTORCH_CUDA_VERSIONS"]
     return {
         cuda
         for cuda in declared["x86_cuda_versions"]  # type: ignore[union-attr]
-        if re.fullmatch(rf"cu{major}\d+", cuda)
+        if cuda in supported
     }
 
 
@@ -535,8 +538,8 @@ def test_cmake_discovery_rejects_removed_guards(monkeypatch, tmp_path, removed):
 
 @pytest.mark.unit
 @pytest.mark.parametrize("rtx", ["false", "true"], ids=["standard", "rtx"])
-def test_the_delegate_follows_the_main_wheels_cuda_versions(rtx):
-    """The delegate follows the validated CUDA 13 nightly rows on both Linux architectures."""
+def test_the_delegate_takes_only_rows_the_pinned_executorch_has_builds_for(rtx):
+    """The rest of the wheel rows get no delegate, on both Linux architectures."""
     matrix = {
         "include": [
             {
@@ -591,11 +594,11 @@ def test_the_delegate_follows_the_main_wheels_cuda_versions(rtx):
 
 @pytest.mark.unit
 def test_the_delegate_flag_drops_a_cuda_12_row_the_ordinary_filter_keeps(capsys):
-    """Measure the CUDA 13 gate where it is the only thing that can drop the row.
+    """Measure the delegate flag where it is the only thing that can drop the row.
 
     Both row lists are CUDA 13 only, so the ordinary filter already drops every CUDA 12 row and a
-    test that runs the script as a subprocess cannot tell the gate from that: deleting the gate
-    leaves it green. Widening the lists in process leaves the gate standing alone.
+    test that runs the script as a subprocess cannot tell the flag from that. Widening the lists in
+    process leaves the flag standing alone.
     """
     spec = importlib.util.spec_from_file_location("filter_matrix", _FILTER_MATRIX_PY)
     module = importlib.util.module_from_spec(spec)
@@ -630,6 +633,8 @@ def test_the_delegate_flag_drops_a_cuda_12_row_the_ordinary_filter_keeps(capsys)
     "workflow",
     [
         "executorch-test-linux.yml",
+        "_test-linux.yml",
+        "_test-windows.yml",
         "release-linux-x86_64.yml",
         "release-linux-aarch64.yml",
     ],
@@ -659,6 +664,7 @@ def test_runtime_workflows_filter_cuda_12_without_changing_main_releases(
                 "desired_cuda": cuda,
                 "gpu_arch_type": arch,
                 "channel": channel,
+                "validation_runner": "windows.g4dn.xlarge",
             }
             for cuda in ("cu126", "cu130", "cu132", "cu134", "cu135")
         ]
@@ -680,6 +686,25 @@ def test_runtime_workflows_filter_cuda_12_without_changing_main_releases(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    if "windows" in workflow:
+        # The suites get their rows from this second step, which puts them on GPU runners.
+        step = next(
+            step
+            for step in jobs["substitute-runner"]["steps"]
+            if step.get("id") == "substitute"
+        )
+        script = re.sub(
+            r"\$\{\{ needs\.filter-matrix\.outputs\.(\S+) \}\}",
+            lambda match: outputs[match[1]],
+            step["run"],
+        )
+        output.unlink()
+        subprocess.run(["bash", "-c", script], env=env, check=True)
+        outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        rows = [row for text in outputs.values() for row in json.loads(text)["include"]]
+        assert {row["validation_runner"] for row in rows} == {
+            "windows.g5.4xlarge.nvidia.gpu"
+        }
     if release:
         assert "executorch-matrix" not in job["outputs"]
         assert "release-executorch-runtime-wheel-artifacts" not in jobs
@@ -692,9 +717,35 @@ def test_runtime_workflows_filter_cuda_12_without_changing_main_releases(
         ordinary = {
             row["desired_cuda"] for row in json.loads(outputs["matrix"])["include"]
         }
-        assert ordinary == _executorch_cuda_rows()
+        assert ordinary == set(
+            _filter_matrix_declarations()["x86_cuda_versions"]  # type: ignore[arg-type]
+        )
         return
     selected = outputs["matrix"]
+    if workflow.startswith("_test-"):
+        # Every suite keeps all rows except the ExecuTorch suites, which get the filtered ones.
+        assert {row["desired_cuda"] for row in json.loads(selected)["include"]} == set(
+            _filter_matrix_declarations()["x86_cuda_versions"]  # type: ignore[arg-type]
+        )
+        selected = outputs["executorch-matrix"]
+        # The one pull request row has to be among them, or pull requests run no ExecuTorch suite.
+        assert (
+            _filter_matrix_declarations()["PR_CUDA_VERSION"] in _executorch_cuda_rows()
+        )
+        source = "substitute-runner" if "windows" in workflow else "filter-matrix"
+        step_ids = {"filter-matrix": "generate", "substitute-runner": "substitute"}
+        for name in {"filter-matrix", source}:
+            # An empty value selects the full matrix, so every job has to pass it on.
+            assert jobs[name]["outputs"]["executorch-matrix"] == (
+                f"${{{{ steps.{step_ids[name]}.outputs.executorch-matrix }}}}"
+            )
+        assert jobs["test"]["with"]["build-matrix"] == (
+            f"${{{{ contains(matrix.suite, 'executorch') && "
+            f"needs.{source}.outputs.executorch-matrix || needs.{source}.outputs.matrix }}}}"
+        )
+        # That condition goes by the name, so a suite that installs ExecuTorch needs the word in it.
+        suites = runpy.run_path(str(_REPO_ROOT / "tests/ci/suites.py"))["SUITES"]
+        assert all("executorch" in s.name for s in suites if "executorch" in s.setup)
     assert {
         row["desired_cuda"] for row in json.loads(selected)["include"]
     } == _executorch_cuda_rows()
@@ -2476,8 +2527,6 @@ def test_ci_runtime_check_asserts_the_delegate_loads_and_registers():
 @pytest.mark.parametrize("cuda", [None, "12.6", "12.8", "13.0", "13.2", "14.0"])
 def test_runtime_wheel_pins_its_cuda_13_dependencies(monkeypatch, cuda, companion):
     """Run setup with simulated installed versions and inspect the metadata it hands setuptools."""
-    import runpy
-
     import setuptools
 
     fake_torch = types.ModuleType("torch")
@@ -2516,8 +2565,8 @@ def test_runtime_wheel_pins_its_cuda_13_dependencies(monkeypatch, cuda, companio
         # Only what the delegate links, and ExecuTorch keeps the label (except on PyPI, below) because the delegate links one
         # specific build of it. The inference library and the CUDA runtime have no label to keep.
         # PyTorch and Torch-TensorRT are deliberately absent: neither is linked, requiring the second
-        # would make this wheel depend on the project that builds it, and ExecuTorch leaves the choice
-        # of PyTorch build to the user rather than pinning one.
+        # would make this wheel depend on the project that builds it, and ExecuTorch decides the
+        # PyTorch version.
         # A wheel for PyPI has no label, so neither does its ExecuTorch requirement: PyPI's
         # ExecuTorch has none to match.
         executorch = versions["executorch"]
@@ -3472,8 +3521,8 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
             f"nvidia-cuda-runtime=={cuda_runtime_version}",
         ]
     elif case == "pins_torch":
-        # torch is required, but unbounded, because ExecuTorch leaves the choice to whoever
-        # installs it. A pin here would take that choice away.
+        # torch is required, but unbounded, because ExecuTorch decides its version. A pin here
+        # would decide it a second time.
         requires = [
             f"executorch=={installed_executorch}",
             "torch==2.15.0.dev20260824+cu132",
@@ -3621,7 +3670,7 @@ def test_the_wheel_checker_rejects_a_bad_wheel(tmp_path, case, should_pass):
         "requires_an_unpinned_executorch": "the repository pins executorch==",
         "requires_a_mismatched_executorch_pin": "the repository pins executorch==",
         "requires_no_executorch": "the repository pins executorch==",
-        "pins_torch": "is required unbounded so the user chooses it",
+        "pins_torch": "is required unbounded because ExecuTorch decides its version",
         "requires_torch_tensorrt": (
             "the wheel requires torch-tensorrt, which the delegate does not link"
         ),

@@ -805,8 +805,8 @@ def test_the_three_pinned_runtimes_keep_their_build_labels() -> None:
 
     Two names must stay out. Torch-TensorRT builds this wheel, so requiring it makes the wheel
     depend on its own parent and no resolver can satisfy that. PyTorch is reached through
-    ExecuTorch's bindings, and ExecuTorch leaves that choice to the user, so pinning it here would
-    be stricter than the runtime this plugs into.
+    ExecuTorch's bindings, and ExecuTorch decides its version, so pinning it here would decide
+    that a second time.
     """
     source = (COMPANION / "setup.py").read_text(encoding="utf-8")
     requires = source.split("install_requires=[", 1)[1].split("]", 1)[0]
@@ -825,8 +825,9 @@ def test_the_three_pinned_runtimes_keep_their_build_labels() -> None:
     assert (
         canonicalize_name("torch-tensorrt") not in named
     ), f"torch-tensorrt is back in the requirements: {sorted(named)}"
-    # PyTorch is the opposite case. It has to be there, because ExecuTorch imports it and
-    # declares it nowhere, and it has to carry no version, because ExecuTorch leaves that open.
+    # PyTorch is the opposite case. It has to be there, because ExecuTorch imports it and a
+    # development build declares it nowhere, and it has to carry no version, because ExecuTorch
+    # decides that.
     assert canonicalize_name("torch") in named, f"torch is gone: {sorted(named)}"
     assert (
         '"torch=' not in requires and '"torch>' not in requires
