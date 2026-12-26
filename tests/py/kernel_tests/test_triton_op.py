@@ -1769,7 +1769,7 @@ class _HintedKernel:
 @pytest.mark.parametrize(
     "pointer_alignment, hinted", [(None, False), (8, False), (16, True), (256, True)]
 )
-def test_divisibility_hints_follow_pointer_alignment_and_named_i32_arguments(
+def test_divisibility_hints_follow_pointer_alignment_and_named_arguments(
     pointer_alignment, hinted
 ):
     from torch_tensorrt.kernels import _triton
@@ -1784,8 +1784,13 @@ def test_divisibility_hints_follow_pointer_alignment_and_named_i32_arguments(
     assert _triton._divisibility_attrs(
         kernel, signature, pointer_alignment, ("n",)
     ) == {**(pointers if hinted else {}), (1,): [["tt.divisibility", 16]]}
-    with pytest.raises(ValueError, match="not i32 signature entries"):
-        _triton._divisibility_attrs(kernel, signature, pointer_alignment, ("x",))
+    assert _triton._divisibility_attrs(
+        kernel, signature, pointer_alignment, ("x",)
+    ) == (pointers if hinted else {(0,): [["tt.divisibility", 16]]})
+    with pytest.raises(ValueError, match="not i32 or pointer entries"):
+        _triton._divisibility_attrs(
+            kernel, {**signature, "n": "fp32"}, pointer_alignment, ("n",)
+        )
 
 
 @skip_no_qdp
