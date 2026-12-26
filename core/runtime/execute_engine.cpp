@@ -193,6 +193,11 @@ void setup_input_tensors(
       } else {
         // Aliased inputs OR non-cudagraphs path: use the active input tensor directly.
         final_input = compiled_engine->active_input_tensors[i];
+        // TensorRT needs a 256-byte aligned address and does not check it, and a view such as x[1:] can
+        // miss that. Not for an aliased input, since the engine's update would stay in the copy.
+        if (!is_aliased_input && reinterpret_cast<uintptr_t>(final_input.data_ptr()) % 256 != 0) {
+          final_input = final_input.clone();
+        }
       }
 
       void* input_addr = tensor_address(final_input, compiled_engine);
@@ -667,7 +672,7 @@ std::vector<at::Tensor> execute_engine(std::vector<at::Tensor> inputs, c10::intr
     set_dynamic_workspace(false);
 
     // Discard map: the output-allocator path is incompatible with aliased I/O
-    // (validated at engine construction). The bound-inputs map is unused here.
+    // (validated at engine construction). It only keeps the copies of unaligned inputs alive.
     std::unordered_map<std::string, at::Tensor> bound_inputs_by_name;
 
     { // Input Setup
