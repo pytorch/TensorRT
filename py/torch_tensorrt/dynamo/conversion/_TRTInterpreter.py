@@ -199,7 +199,7 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
             flag |= STRONGLY_TYPED
 
         self.ctx = ConversionContext(
-            self.builder.create_network(flag), compilation_settings
+            self.builder.create_network(flag), compilation_settings, graph=module.graph
         )
 
         self.compilation_settings = compilation_settings

@@ -1,21 +1,74 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
-import tensorrt as trt
 import torch
 import torch.nn as nn
+import torch_tensorrt
 from parameterized import parameterized
 from torch.testing._internal.common_utils import run_tests
-from torch_tensorrt import Input
+from torch_tensorrt import ENABLED_FEATURES, Input
 from torch_tensorrt.dynamo._settings import CompilationSettings
 from torch_tensorrt.dynamo._SourceIR import SourceIR
-from torch_tensorrt.dynamo.conversion import impl
+from torch_tensorrt.dynamo.conversion import TRTInterpreter, impl
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion.aten_ops_converters import (
     attention_capability_validator,
 )
 
 from .harness import DispatchTestCase, skip_if_trt_rtx_turing
+
+import tensorrt as trt  # isort: skip  # imported after torch_tensorrt for RTX alias
+
+
+class RepeatedAttention(nn.Module):
+    """Runs one attention block three times on one input, as classifier-free guidance does twice."""
+
+    def __init__(self, scale=None, upcast=False):
+        super().__init__()
+        self.query = nn.Linear(32, 64, bias=False)
+        self.key = nn.Linear(40, 64, bias=False)
+        self.scale, self.upcast = scale, upcast
+
+    def attend(self, x, context):
+        # A new constant for each call, a view with a step. TensorRT merges equal small constants.
+        query = self.query(x) * x.new_tensor([8.0, 0.0])[::2]
+        query, key = (
+            t.unflatten(-1, (4, 16)).transpose(1, 2) for t in (query, self.key(context))
+        )
+        if self.upcast:
+            query, key = query.float(), key.float()
+        return nn.functional.scaled_dot_product_attention(
+            query, key, key, scale=self.scale
+        ).to(x.dtype)
+
+    def forward(self, x, a, b):
+        same = x.transpose(0, 1).transpose(0, 1)
+        return self.attend(x, a), self.attend(x, b), self.attend(same, a)
+
+
+class AttentionInBranches(nn.Module):
+    """Reads one query in both branches of a torch.cond, and two equal ones after it."""
+
+    def forward(self, x, a, b):
+        def attend(x):
+            return nn.functional.scaled_dot_product_attention(x, x, x)
+
+        x = x[None]
+        branch = torch.cond(x.sum() > 0, attend, attend, (x,))
+        efficient = torch.ops.aten._scaled_dot_product_efficient_attention.default
+        return branch, attend(x.tanh()), efficient(x.tanh(), x, x, None, False)[0]
+
+
+def build_repeated_attention(rank, dtype, scale):
+    model = RepeatedAttention(scale).eval().to("cuda", dtype)
+    inputs = tuple(torch.randn(1, 16, n).to("cuda", dtype) for n in (32, 40, 40))
+    trt_model = torch_tensorrt.dynamo.compile(
+        torch.export.export(model, inputs),
+        arg_inputs=inputs,
+        deduplicate_weights=True,
+        require_full_compilation=True,
+    )
+    torch.testing.assert_close(trt_model(*inputs), model(*inputs), rtol=1e-2, atol=1e-2)
 
 
 class TestScaledDotProductAttention(DispatchTestCase):
@@ -468,6 +521,60 @@ class TestScaledDotProductAttention(DispatchTestCase):
             layers = {network.get_layer(i).type for i in range(network.num_layers)}
             with self.subTest(attention=attention.__name__):
                 self.assertEqual(trt.LayerType.SHAPE in layers, from_shape)
+
+    @parameterized.expand([(torch.bfloat16, None), (torch.float32, 0.2)])
+    def test_attentions_on_equal_queries_build(self, *args):
+        skip_if_trt_rtx_turing(self, "bfloat16")
+        # The builder crash of NVIDIA/TensorRT#4963 would end this process, so build in a child.
+        torch.multiprocessing.spawn(build_repeated_attention, args)
+
+    @parameterized.expand(
+        [
+            ("own_weights", 0),
+            ("shared_weights", 2),
+            ("refit", 0),
+            ("fp16", 0),
+            ("fused_fp8", 0),
+            ("upcast", 0),
+            ("branches", 1),
+        ]
+    )
+    def test_which_queries_are_kept_apart(self, case, count):
+        skip_if_trt_rtx_turing(self, "bfloat16")
+        dtype = torch.float16 if case == "fp16" else torch.bfloat16
+        # With a given scale, TensorRT folds the casts of "upcast" into the attention.
+        models = {
+            "branches": AttentionInBranches(),
+            "upcast": RepeatedAttention(0.2, True),
+        }
+        model = models.get(case, RepeatedAttention())
+        inputs = [torch.randn(1, 16, n, dtype=dtype) for n in (32, 40, 40)]
+        module = self.generate_graph(
+            model.to(dtype), inputs, use_dynamo_tracer=True, enable_passes=True
+        )
+        for node in module.graph.nodes:
+            if case == "fused_fp8" and "scaled_dot_product" in str(node.target):
+                # Set by the pass that finds the FP8 attention of ModelOpt.
+                node.meta["_fp8_softmax_scale"] = 1 / 448
+        interpreter = TRTInterpreter(
+            module,
+            [Input.from_tensor(i) for i in inputs],
+            compilation_settings=CompilationSettings(
+                deduplicate_weights=case != "own_weights",
+                immutable_weights=False,
+                # A refit can make equal constants differ.
+                refit_identical_engine_weights=case != "refit",
+            ),
+        )
+        interpreter._construct_trt_network_def()
+        numbers = [
+            value.item() * 2.0**126
+            for name, value in interpreter.ctx.weight_refit_map.items()
+            if "query_apart" in name
+        ]
+        # TensorRT-RTX does not crash.
+        expected = 0 if ENABLED_FEATURES.tensorrt_rtx else count
+        self.assertEqual(numbers, list(range(1, expected + 1)))
 
     @parameterized.expand([("query", 0), ("value", 2)])
     def test_sdpa_constant_input(self, _, index):

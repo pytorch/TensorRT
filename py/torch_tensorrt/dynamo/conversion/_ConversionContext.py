@@ -77,6 +77,11 @@ class ConversionContext:
         default_factory=dict
     )
     current_node: Optional[torch.fx.Node] = field(default=None)
+    graph: Optional[torch.fx.Graph] = None  # the main graph
+    # For attention queries: the first node with an equal value, by node and by value key, and the
+    # last number given there. Not exact: a view, a transpose or a cast counts as its input.
+    first_equal: dict[Any, torch.fx.Node] = field(default_factory=dict)
+    query_counts: dict[torch.fx.Node, int] = field(default_factory=dict)
     # The values of the nodes converted so far (see the in-place plugin converter).
     node_values: dict[torch.fx.Node, Any] = field(default_factory=dict)
     # Outputs of nodes whose value is a Python float, such as a quotient of sizes or a

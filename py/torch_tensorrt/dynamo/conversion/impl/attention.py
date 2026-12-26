@@ -3,14 +3,16 @@
 
 import logging
 import math
-from typing import Optional, Tuple, Union
+from typing import Any, Optional, Tuple, Union
 
 import tensorrt as trt
 import torch
 from tensorrt import ITensor as TRTTensor
+from torch._subclasses.fake_tensor import unset_fake_temporarily
 from torch.fx.experimental.symbolic_shapes import statically_known_true
 from torch.fx.node import Target
 from torch_tensorrt import _enums
+from torch_tensorrt._features import ENABLED_FEATURES
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion import impl
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
@@ -188,6 +190,68 @@ def _restore_static_query_heads(
         query,
         query_shape,
     )
+
+
+def _find_equal_nodes(ctx: ConversionContext, graph: torch.fx.Graph) -> None:
+    """For each node of a graph, find the first node with an equal value in TensorRT."""
+    # Imported here: the converters import this module.
+    from torch_tensorrt.dynamo.conversion import aten_ops_converters as converters
+    from torch_tensorrt.dynamo.lowering.passes.constant_folding import _describe_args
+
+    first = ctx.first_equal
+    copied: set[torch.fx.Node] = set()  # constants with a copy for each reader
+    for node in graph.nodes:
+        key: Any = node.op, node.target, _describe_args((node.args, node.kwargs), first)
+        if node.target in converters._PASS_THROUGH_OPS and node.args[0] not in copied:
+            # A view or a cast counts as its input: a wrong match only adds a tiny number.
+            key = first[node.args[0]]
+        elif node.op == "get_attr":
+            value = converters._get_attr_value(node)
+            if getattr(value, "nbytes", 512) < 512:
+                # TensorRT merges equal constants of this size. Their text is rounded.
+                with unset_fake_temporarily():
+                    key = value.dtype, value.shape, str(value.detach().cpu())
+            elif not ctx.compilation_settings.deduplicate_weights:
+                copied.add(node)
+        elif not copied.isdisjoint(node.all_input_nodes):
+            key = node
+        first[node] = first.setdefault(key, node)
+
+
+def _keep_query_apart(ctx: ConversionContext, name: str, query: TRTTensor) -> TRTTensor:
+    """Add a number too small to change the query if an earlier attention reads an equal one.
+
+    TensorRT merges equal layers, and its builder can crash when two attentions read one product of
+    a tensor and a number. Remove this when NVIDIA/TensorRT#4963 is fixed.
+    """
+    # Imported here: the lowering passes import this module.
+    from torch_tensorrt.dynamo.lowering.passes.decompose_unsupported_attention import (
+        _upcast_source,
+    )
+
+    node, settings = ctx.current_node, ctx.compilation_settings
+    # TensorRT-RTX, FP16 attention and engines for a refit with other weights do not crash.
+    if not node or ENABLED_FEATURES.tensorrt_rtx or query.dtype == trt.DataType.HALF:
+        return query
+    if not (settings.immutable_weights or settings.refit_identical_engine_weights):
+        return query
+    if not ctx.first_equal:
+        _find_equal_nodes(ctx, ctx.graph or node.graph)
+    query_node = node.all_input_nodes[0]  # a user's own operator can have only keywords
+    source = ctx.first_equal.get(query_node)
+    if not source:  # in a loop or a branch, whose queries are not compared
+        return query
+    count = ctx.query_counts[source] = ctx.query_counts.get(source, -1) + 1
+    # TensorRT must fold the cast of a 16-bit query into the attention. An addition would stop that.
+    folds = node.kwargs.get("scale") is not None and _upcast_source(query_node)
+    if count and folds:
+        _LOGGER.warning(f"{name}: TensorRT can crash here, see NVIDIA/TensorRT#4963")
+    # The fused FP8 attention does not crash.
+    if not count or folds or "_fp8_softmax_scale" in node.meta:
+        return query
+    name += "_query_apart"
+    number = count * 2.0**-126  # the smallest normal number
+    return impl.elementwise.add(ctx, node.target, SourceIR.ATEN, name, query, number)
 
 
 def _causal_mask_kind(
@@ -386,6 +450,7 @@ def scaled_dot_product_attention(
         scale = 1.0 / math.sqrt(query.shape[-1])
 
     query = _restore_static_query_heads(ctx, target, source_ir, name, query)
+    query = _keep_query_apart(ctx, name, query)
 
     if scale is None:
         # 1 / math.sqrt(query.size(-1))
@@ -521,6 +586,7 @@ def scaled_dot_product_efficient_attention(
         scale = 1.0 / math.sqrt(query.shape[-1])
 
     query = _restore_static_query_heads(ctx, target, source_ir, name, query)
+    query = _keep_query_apart(ctx, name, query)
 
     if scale is None:
         # 1 / math.sqrt(query.size(-1))
