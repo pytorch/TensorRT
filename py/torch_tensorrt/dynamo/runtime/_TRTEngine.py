@@ -1240,6 +1240,12 @@ class TRTEngine(OpaqueBase):  # type: ignore[misc]
                     self._input_buffers[i].copy_(contiguous_inputs[i])
                     tensor_to_bind = self._input_buffers[i]
 
+                if not binding.is_aliased_input and tensor_to_bind.data_ptr() % 256:
+                    # TensorRT needs a 256-byte aligned address and does not check it, so copy a
+                    # view such as x[1:], which the caller may free before the copy has run. Not
+                    # for an aliased input, since the engine's update would stay in the copy.
+                    tensor_to_bind.record_stream(self._caller_stream)
+                    tensor_to_bind = tensor_to_bind.clone()
                 self.context.set_tensor_address(
                     input_name, self._tensor_address(tensor_to_bind)
                 )

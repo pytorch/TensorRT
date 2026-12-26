@@ -462,19 +462,19 @@ def _divisibility_attrs(
 ) -> Dict[Tuple[int, ...], Any]:
     """``tt.divisibility=16`` hints, as Triton's JIT derives them at launch.
 
-    Pointers get the hint only with a ``pointer_alignment`` of 16 or more, the
+    Unnamed pointers get the hint only with a ``pointer_alignment`` of 16 or more, the
     only pointer alignment Triton specializes: TensorRT can pass a plugin a
-    view at an odd offset of a fused buffer. Named i32 arguments get it
-    because the caller knows their values.
+    view at an odd offset of a fused buffer. Named arguments get it
+    because the caller promises it.
     """
     unknown = [
         name
         for name in divisible_by_16
-        if not isinstance(signature.get(name), str) or signature[name].strip() != "i32"
+        if not str(signature.get(name)).strip().startswith(("i32", "*"))
     ]
     if unknown:
         raise ValueError(
-            f"divisible_by_16 names {unknown}, which are not i32 signature entries."
+            f"divisible_by_16 names {unknown}, which are not i32 or pointer entries."
         )
     aligned = pointer_alignment is not None and pointer_alignment >= 16
     hinted = [
@@ -750,11 +750,12 @@ def compile_triton_to_ptx(
             Defaults to Triton's own choice.
         pointer_alignment: byte alignment, a power of two, that every pointer
             argument may be assumed to have; ``None`` assumes only element
-            alignment. 16 or more compiles the pointers as 16-byte aligned, as
+            alignment, except for the pointers that ``divisible_by_16`` names.
+            16 or more compiles the pointers as 16-byte aligned, as
             Triton's JIT specializes aligned tensors, so loads and stores can
             be vectorized; the launch must then never pass a pointer at a
             smaller alignment. Triton specializes no smaller alignment.
-        divisible_by_16: names of ``i32`` arguments whose launch values are
+        divisible_by_16: names of ``i32`` or pointer arguments whose launch values are
             multiples of 16.
         arch: the compute capability whose instructions Triton uses, for
             example 80 for ``mma.sync``. Defaults to the device's. The PTX still

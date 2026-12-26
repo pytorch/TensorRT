@@ -223,10 +223,22 @@ class TestGroupedMMKernel(TestCase):
                 artifact = _grouped_mm_kernel._build("*bf16", 16, 2048, 768, target)
             self.assertIn(f".target sm_{target}".encode(), artifact.ptx)
             self.assertLessEqual(artifact.shared_mem, _common.AOT_MAX_SHARED_MEM)
+            # No load or store of a single value: the kernel copies 16 bytes at a time.
+            self.assertNotIn(b".global.b16", artifact.ptx)
             # Without the header, which names the PTX ISA and the GPU.
             return artifact.ptx.split(b"\n.target")[1].split(b"\n", 1)[1]
 
         self.assertEqual(build(arch), build(80))
+
+    def test_offsets_may_start_at_any_address(self):
+        # With more groups than threads, Triton reads several offsets at once if it takes
+        # them as aligned, and a view of the offsets inside the engine may not be.
+        import triton
+        from torch_tensorrt.dynamo.conversion.impl import _grouped_mm_kernel
+
+        capability = triton.runtime.driver.active.get_current_target().arch
+        artifact = _grouped_mm_kernel._build("*bf16", 512, 64, 64, capability)
+        self.assertNotIn(b"ld.global.v", artifact.ptx)
 
     def test_kernel_too_big_for_a_plugin_launch_does_not_build(self):
         import triton
@@ -329,6 +341,27 @@ class TestGroupedMMKernel(TestCase):
         self.assertEqual(kernel_ops, 1)
         with torch.no_grad():
             torch.testing.assert_close(out, model(x, offs), rtol=1e-2, atol=1e-2)
+
+    def test_odd_slice_before_and_odd_concatenation_after_the_kernel(self):
+        # The kernel needs 16-byte aligned addresses. TensorRT gives it those here too, but
+        # does not document it, so this test shows if an upgrade changes that.
+        groups, k, n, rows = 4, 64, 128, 300
+
+        class Model(GroupedMM):
+            def forward(self, flat, offs):
+                x = flat[1:].reshape(rows, k)
+                return torch.cat([flat[:3], super().forward(x, offs).flatten()])
+
+        model = Model(groups, k, n).eval().cuda()
+        # PyTorch's kernel needs 16 bytes too, so in this process flat[1:] starts 8 values in.
+        # The engine's process loads flat into a new buffer, where flat[1:] starts 1 value in.
+        flat = torch.randn(8 + rows * k, dtype=torch.bfloat16, device="cuda")[7:]
+        out = torch.zeros(3 + rows * n, dtype=torch.bfloat16, device="cuda")
+        offs = _offsets([70, 0, 130, 100])
+        kernel_ops, out = _run_engine(model, flat, offs, out)
+        self.assertEqual(kernel_ops, 1)
+        with torch.no_grad():
+            torch.testing.assert_close(out, model(flat, offs), rtol=1e-2, atol=1e-2)
 
     @parameterized.expand([("static_rows", False), ("dynamic_rows", True)])
     @unittest.skipIf(

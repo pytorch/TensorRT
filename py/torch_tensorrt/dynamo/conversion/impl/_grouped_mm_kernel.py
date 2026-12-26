@@ -218,6 +218,10 @@ def _build(
         constexprs,
         num_warps=_NUM_WARPS,
         num_stages=_NUM_STAGES,
+        # Lets the kernel copy 16 bytes at a time. The runtimes align engine inputs, except one
+        # updated in place, and TensorRT 11.5 aligned its own buffers in every graph tried. K and
+        # N are multiples of 8, so a later row is aligned too. A later offset may not be.
+        divisible_by_16=("a_ptr", "b_ptr", "c_ptr"),
         arch=80 if capability >= 90 else None,
     )
     # The engine loads this PTX, so a driver that cannot load it now fails every run.
