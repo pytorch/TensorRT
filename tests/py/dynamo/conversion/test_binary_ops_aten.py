@@ -4,6 +4,7 @@
 import operator
 import unittest
 from typing import Callable
+from unittest import mock
 
 import numpy as np
 import tensorrt as trt
@@ -384,6 +385,33 @@ class TestScalarTensorDtypePromotion(DispatchTestCase):
 
         inputs = [torch.tensor([1, 2, 3, 4], dtype=torch.int64)]
         self.run_test(TestModule(), inputs)
+
+    @parameterized.expand(
+        [
+            ("sum_and_difference", lambda x: 65519.999 - (x + 65519.999)),
+            ("product", lambda x: x * -1e9),
+            ("quotients", lambda x: x / 10**10 + x // 1e5),
+            # PyTorch rounds this number to float16 first.
+            ("number_over_tensor", lambda x: torch.ops.aten.div.Tensor(1e5, x) == 1e5),
+            ("bf16", lambda x: x * -(2.0**128 - 2.0**119), torch.bfloat16),
+        ]
+    )
+    def test_number_infinite_in_16_bits(self, _, op, dtype=torch.float16):
+        if dtype == torch.bfloat16:
+            skip_if_trt_rtx_turing(self, "bfloat16")
+        x = torch.tensor([0.0, 1e-6, 1.0, 60000.0, -60000.0], dtype=dtype).cuda()
+        options = {"min_block_size": 1, "pass_through_build_failures": True}
+        f = torch.compile(op, backend="tensorrt", fullgraph=True, options=options)
+        with self.assertNoLogs(elementwise_base.logger, "WARNING"):
+            torch.testing.assert_close(f(x), op(x), rtol=0, atol=0)
+
+    @parameterized.expand([("ordinary", 65504.0, True), ("refittable", -1e9, False)])
+    @mock.patch.object(elementwise_base.logger, "warning")
+    @mock.patch.object(elementwise_base, "cast_trt_tensor", side_effect=AssertionError)
+    def test_number_kept_in_16_bits(self, _, number, immutable, cast, warning):
+        module = torch.fx.symbolic_trace(lambda x: x * number - float("inf"))
+        self.run_test(module, [torch.ones(2).half()], immutable_weights=immutable)
+        self.assertEqual(warning.call_count, int(not immutable))
 
 
 class TestConstantFolding(unittest.TestCase):

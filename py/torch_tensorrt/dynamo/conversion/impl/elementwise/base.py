@@ -190,6 +190,39 @@ def convert_binary_elementwise(
             "other ops in the engine. An int8 graph output is cast back to int8 and wraps."
         )
 
+    # PyTorch on a GPU computes these ops of a 16-bit tensor and a number in float32.
+    # That costs two casts, so it is for numbers that are infinite only in 16 bits.
+    tensor: TRTTensor = lhs_val if is_lhs_trt_tensor else rhs_val
+    number = rhs_val if is_lhs_trt_tensor else lhs_val
+    ops = {
+        trt.ElementWiseOperation.SUM,
+        trt.ElementWiseOperation.SUB,
+        trt.ElementWiseOperation.PROD,
+    }
+    if is_lhs_trt_tensor:  # In number / tensor, PyTorch rounds the number first.
+        ops |= {trt.ElementWiseOperation.DIV, trt.ElementWiseOperation.FLOOR_DIV}
+    too_large = (
+        op_type in ops
+        and tensor.dtype in (trt.float16, trt.bfloat16)
+        and isinstance(number, (float, int))
+        and abs(to_torch(float(number), trt.float32).tolist()[0]) < float("inf")
+        and abs(to_torch(float(number), tensor.dtype).tolist()[0]) == float("inf")
+    )
+    if too_large and ctx.compilation_settings.immutable_weights:
+        wide = cast_trt_tensor(
+            ctx, tensor, trt.float32, f"{name}_cast_tensor", target, source_ir
+        )
+        args = (wide, float(number)) if is_lhs_trt_tensor else (float(number), wide)
+        out = convert_binary_elementwise(ctx, target, source_ir, name, op_type, *args)
+        name = f"{name}_cast_output"
+        return cast_trt_tensor(ctx, out, tensor.dtype, name, target, source_ir)
+    if too_large:  # A refit can change the number but not the layers.
+        logger.warning(
+            f"{name}: {number} does not fit {tensor.dtype}, so this refittable engine "
+            "computes with inf. Compile with immutable_weights=True, try "
+            "use_fp32_pointwise=True, or cast the tensor to float32."
+        )
+
     # Wrap Python scalars using PyTorch's weak scalar-promotion rules. This
     # preserves low-precision floating-point tensors while allowing mixed
     # integer/float and bool/numeric expressions to promote when required.
