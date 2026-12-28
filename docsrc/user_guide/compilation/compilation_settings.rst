@@ -163,7 +163,8 @@ Precision and Typing
        rounding, also through FP32 or FP64, views, splits, copies, a concatenation of
        one tensor and a multiply or divide by the number 1. Through other ops that do
        nothing, such as a repeat by 1, a roll by 0 or a multiply by a constant tensor of
-       ones, that rounding can still be lost. A cast to 16 bits of a value from outside
+       ones, or next to a number too large for 16 bits, that rounding can still be lost.
+       A cast to 16 bits of a value from outside
        the chain keeps its rounding. A chain that casts to 16 bits, and whose 16-bit
        inputs, if it has any, all come from such casts, is left as written, as in fake
        quantization. In other chains, a cast to 16 bits of a value that FP32 math in the
@@ -172,6 +173,11 @@ Precision and Typing
        matrix multiply still rounds its result to FP16. Results are usually closer to an
        FP32 run, but run time and memory can grow (a decomposed attention casts its
        whole score matrix, and a BF16 weight can be stored in FP32), so measure it.
+
+       Even without this setting, ``x + n``, ``x - n``, ``n - x``, ``x * n``, ``x / n`` and
+       ``x // n`` run in FP32 if the number ``n`` is too large for 16 bits (for FP16 from
+       65520), except with ``immutable_weights=False``. TensorRT can then drop an earlier
+       cast from an integer, or between FP16 and BF16, with its rounding and overflow.
 
 ----
 
@@ -354,7 +360,8 @@ serialized engine size and whether the engine can be refitted without recompilat
      - Build non-refittable engines. When ``True``, TRT can apply more aggressive
        weight-fusing optimizations but the engine cannot be updated via
        :func:`~torch_tensorrt.dynamo.refit_module_weights`. Set to ``False`` if you
-       plan to do weight updates (e.g., LoRA, fine-tuning).
+       plan to do weight updates (e.g., LoRA, fine-tuning). In such an engine a number
+       too large for a 16-bit tensor, as in ``x * -1e9``, becomes infinite, with a warning.
    * - ``refit_identical_engine_weights``
      - ``False``
      - When multiple subgraphs share identical weight tensors (e.g., weight-tied
