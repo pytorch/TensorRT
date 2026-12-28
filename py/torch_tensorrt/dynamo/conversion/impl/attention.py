@@ -331,6 +331,68 @@ def tril(
     return mask
 
 
+def _add_native_attention(
+    ctx: ConversionContext,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    scaled_query: TRTTensor,
+    key: TRTTensor,
+    value: TRTTensor,
+    mask: Optional[TRTTensor],
+    is_causal: bool,
+    fp8_norm_active: bool,
+) -> TRTTensor:
+    # Wrap only the attention operation, keeping query scaling in its original
+    # precision. Folding the casts can leave an additive mask in a different
+    # dtype from the scores on TensorRT-RTX, so preserve that path.
+    promote = (
+        ctx.compilation_settings.use_fp32_acc
+        and ctx.net.get_flag(trt.NetworkDefinitionCreationFlag.STRONGLY_TYPED)
+        and not fp8_norm_active
+        and (mask is None or mask.dtype == trt.DataType.BOOL)
+        and scaled_query.dtype == key.dtype == value.dtype == trt.DataType.HALF
+    )
+    if promote:
+        scaled_query = cast_trt_tensor(
+            ctx,
+            scaled_query,
+            trt.DataType.FLOAT,
+            f"{name}_query_fp32",
+            target,
+            source_ir,
+        )
+        key = cast_trt_tensor(
+            ctx, key, trt.DataType.FLOAT, f"{name}_key_fp32", target, source_ir
+        )
+        value = cast_trt_tensor(
+            ctx, value, trt.DataType.FLOAT, f"{name}_value_fp32", target, source_ir
+        )
+
+    attention_layer = ctx.net.add_attention_v2(
+        scaled_query,
+        key,
+        value,
+        trt.AttentionNormalizationOp.SOFTMAX,
+        trt.CausalMaskKind.NONE,
+    )
+    assert attention_layer is not None, "attention layer is None"
+
+    if mask is not None:
+        attention_layer.mask = mask
+    elif is_causal:
+        attention_layer.causal_kind = _causal_mask_kind(ctx, target, scaled_query, key)
+
+    fp8_norm = _maybe_set_fp8_softmax(ctx, name, attention_layer)
+    attention_layer.decomposable = not fp8_norm
+    output = attention_layer.get_output(0)
+    if promote:
+        output = cast_trt_tensor(
+            ctx, output, trt.DataType.HALF, f"{name}_output_fp16", target, source_ir
+        )
+    return output
+
+
 def scaled_dot_product_attention(
     ctx: ConversionContext,
     target: Target,
@@ -435,23 +497,18 @@ def scaled_dot_product_attention(
             ctx, target, source_ir, f"{name}_odd_kv", query, key, value, mask
         )
 
-    attention_layer = ctx.net.add_attention_v2(
+    return _add_native_attention(
+        ctx,
+        target,
+        source_ir,
+        name,
         scaled_query,
         key,
         value,
-        trt.AttentionNormalizationOp.SOFTMAX,
-        trt.CausalMaskKind.NONE,
+        mask,
+        is_causal,
+        fp8_norm_active,
     )
-    assert attention_layer is not None, "attention layer is None"
-
-    if is_causal:
-        attention_layer.causal_kind = _causal_mask_kind(ctx, target, query, key)
-    elif mask is not None:
-        attention_layer.mask = mask
-
-    fp8_norm = _maybe_set_fp8_softmax(ctx, name, attention_layer)
-    attention_layer.decomposable = not fp8_norm
-    return attention_layer.get_output(0)
 
 
 def scaled_dot_product_flash_attention(
@@ -607,23 +664,19 @@ def scaled_dot_product_efficient_attention(
             ctx, target, source_ir, f"{name}_odd_kv", query, key, value, mask
         )
 
-    attention_layer = ctx.net.add_attention_v2(
+    output = _add_native_attention(
+        ctx,
+        target,
+        source_ir,
+        name,
         scaled_query,
         key,
         value,
-        trt.AttentionNormalizationOp.SOFTMAX,
-        trt.CausalMaskKind.NONE,
+        mask,
+        is_causal,
+        fp8_norm_active,
     )
-    assert attention_layer is not None, "attention layer is None"
-
-    if mask is not None:
-        attention_layer.mask = mask
-    elif is_causal:
-        attention_layer.causal_kind = _causal_mask_kind(ctx, target, query, key)
-
-    fp8_norm = _maybe_set_fp8_softmax(ctx, name, attention_layer)
-    attention_layer.decomposable = not fp8_norm
-    return attention_layer.get_output(0), None, None, None
+    return output, None, None, None
 
 
 def scaled_dot_product_cudnn_attention(
