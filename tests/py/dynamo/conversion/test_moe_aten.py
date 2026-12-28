@@ -197,6 +197,126 @@ class TestGroupedMMConverter(DispatchTestCase):
             use_dynamo_tracer=True,
         )
 
+    def _compile_dense(self, module, inputs, dynamic_shapes=None):
+        """Compiles the module and checks that the dense lowering took the op."""
+        with patch.object(impl.moe, "grouped_mm", wraps=impl.moe.grouped_mm) as dense:
+            compiled = torch_tensorrt.dynamo.compile(
+                torch.export.export(module, inputs, dynamic_shapes=dynamic_shapes),
+                inputs,
+                min_block_size=1,
+            )
+        dense.assert_called_once()
+        return compiled
+
+    def test_grouped_mm_masked_rows_and_groups(self):
+        class GroupedMM(nn.Module):
+            def forward(self, x, w, offs, rows, groups):
+                x, w = x[rows], w[groups]
+                out = torch.ops.aten._grouped_mm.default(x, w, offs)
+                # The sum tells the export how many rows the mask selects.
+                return out + torch.ones(12, 1, device="cuda"), x, w
+
+        def mask(size, *selected):
+            return torch.isin(torch.arange(size), torch.tensor(selected)).cuda()
+
+        inputs = (
+            torch.rand(24, 16, device="cuda", dtype=torch.float16),
+            torch.rand(8, 16, 24, device="cuda", dtype=torch.float16),
+            torch.tensor([3, 3, 7, 12], device="cuda", dtype=torch.int32),
+        )
+        masks = mask(24, *range(12)), mask(8, 0, 1, 2, 3)
+        compiled = self._compile_dense(GroupedMM(), (*inputs, *masks))
+        for selected in (masks, [~mask for mask in masks]):
+            torch.testing.assert_close(
+                compiled(*inputs, *selected),
+                GroupedMM()(*inputs, *selected),
+                rtol=1e-2,
+                atol=1e-2,
+            )
+        for groups in (mask(8, 5), mask(8, 1, 2, 3)):
+            with self.assertRaises(RuntimeError):
+                compiled(*inputs, masks[0], groups)
+
+    def test_grouped_mm_input_ranges(self):
+        class GroupedMM(nn.Module):
+            def forward(self, x, w, offs):
+                return torch.ops.aten._grouped_mm.default(x, w, offs)
+
+        def build(*inputs):
+            engine = (
+                torch_tensorrt.dynamo.convert_exported_program_to_serialized_trt_engine(
+                    torch.export.export(GroupedMM(), (x, w, offs)), inputs=inputs
+                )
+            )
+            return torch_tensorrt.dynamo.runtime.TorchTensorRTModule(
+                engine, ["x", "w", "offs"], ["output0"]
+            )
+
+        x = torch.rand(12, 16, device="cuda", dtype=torch.float16)
+        w = torch.rand(4, 16, 24, device="cuda", dtype=torch.float16)
+        offs = torch.tensor([3, 3, 7, 12], device="cuda", dtype=torch.int32)
+        ranges = [
+            torch_tensorrt.Input(
+                min_shape=low, opt_shape=arg.shape, max_shape=arg.shape, dtype=arg.dtype
+            )
+            for arg, low in ((x, (1, 16)), (w, (1, 16, 8)), (offs, (1,)))
+        ]
+        compiled = build(*ranges)
+        for inputs in ((x, w, offs), (x[:7], w[:3], offs[:3])):
+            torch.testing.assert_close(
+                compiled(*inputs), GroupedMM()(*inputs), rtol=1e-2, atol=1e-2
+            )
+        # PyTorch refuses the wrong inputs too. In the first engine N has a range, so
+        # TensorRT skips an assertion on the groups there.
+        for sizes, wrong in (
+            ((x, ranges[1], offs), (x, w[:1], offs)),
+            ((x, w, ranges[2]), (x, w, offs[:3])),
+        ):
+            compiled = build(*sizes)
+            torch.testing.assert_close(
+                compiled(x, w, offs), GroupedMM()(x, w, offs), rtol=1e-2, atol=1e-2
+            )
+            with self.assertRaises(RuntimeError):
+                compiled(*wrong)
+
+    def test_grouped_mm_two_rows_and_groups(self):
+        class GroupedMM(nn.Module):
+            def forward(self, x, w, offs):
+                out = torch.ops.aten._grouped_mm.default(x, w, offs)
+                return out + torch.ones(2, 1, device="cuda")
+
+        inputs = (
+            torch.rand(2, 16, device="cuda", dtype=torch.float16),
+            torch.rand(2, 16, 24, device="cuda", dtype=torch.float16),
+            torch.tensor([1, 2], device="cuda", dtype=torch.int32),
+        )
+        # The graph fixes both dynamic sizes at 2, and TensorRT gets them as 1 to 2.
+        dynamic_shapes = ({0: torch.export.Dim.AUTO}, {0: torch.export.Dim.AUTO}, None)
+        compiled = self._compile_dense(GroupedMM(), inputs, dynamic_shapes)
+        torch.testing.assert_close(
+            compiled(*inputs), GroupedMM()(*inputs), rtol=1e-2, atol=1e-2
+        )
+
+    def test_grouped_mm_overflow_in_another_group(self):
+        class GroupedMM(nn.Module):
+            def forward(self, x, w, offs):
+                return torch.ops.aten._grouped_mm.default(x, w, offs)
+
+        # All rows belong to the first group. Their product with the second one is inf.
+        x = torch.full((8, 16), 100.0, device="cuda", dtype=torch.float16)
+        w = torch.full((2, 16, 24), 0.01, device="cuda", dtype=torch.float16)
+        w[1] = 1000.0
+        offs = torch.tensor([8, 8], device="cuda", dtype=torch.int32)
+        # torch.compile converts in a fake tensor mode: a new torch tensor has no data.
+        compiled = torch.compile(
+            GroupedMM(),
+            backend="tensorrt",
+            options={"min_block_size": 1, "pass_through_build_failures": True},
+        )
+        with patch.object(impl.moe, "grouped_mm", wraps=impl.moe.grouped_mm) as dense:
+            torch.testing.assert_close(compiled(x, w, offs), GroupedMM()(x, w, offs))
+        dense.assert_called_once()
+
     @parameterized.expand(
         [
             ("float32_turing", torch.float32, True, False),
@@ -257,7 +377,7 @@ class TestGroupedMMConverter(DispatchTestCase):
             for nd in ep.graph.nodes
             if nd.target == torch.ops.aten._grouped_mm.default
         )
-        # The dense lowering would pin the row count, even where the settings would
+        # The validator declines a dynamic row count, even where the settings would
         # otherwise keep the op in TensorRT.
         settings = CompilationSettings(
             assume_dynamic_shape_support=True, require_full_compilation=True
@@ -538,6 +658,15 @@ class TestGroupedMMConverter(DispatchTestCase):
         on = CompilationSettings(grouped_mm_kernel=True, hardware_compatible=True)
         with self.assertNoLogs(aten_ops_converters.__name__, level="WARNING"):
             BaseEngineCache.get_hash(torch.fx.GraphModule({}, node.graph), [], on)
+
+    def test_engine_cache_key_marks_the_dense_lowering(self):
+        # Older versions cached another dense lowering, without this mark.
+        node = self._grouped_mm_node(kernel=False)
+        with self.assertLogs("torch_tensorrt.dynamo._engine_cache", "DEBUG") as logs:
+            BaseEngineCache.get_hash(
+                torch.fx.GraphModule({}, node.graph), [], CompilationSettings()
+            )
+        self.assertIn("[dense=where]", logs.output[0])
 
     def test_validator_state_outside_an_entry_point_is_kept_per_graph(self):
         # A direct registry lookup, as the converter test harness makes, still keeps

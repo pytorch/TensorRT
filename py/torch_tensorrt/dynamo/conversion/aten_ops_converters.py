@@ -6322,7 +6322,7 @@ def _grouped_mm_dense_validator(
         if not all(is_concrete_int(d) for d in val.shape):
             _warn_grouped_mm_left_to_pytorch(
                 node,
-                "the dense lowering needs static shapes",
+                "the dense converter needs static shapes in the graph",
                 "",
                 settings,
             )

@@ -615,8 +615,8 @@ Graph Partitioning
        compiled with Triton when the engine is built, and its PTX is stored in the
        engine, so the engine needs a CUDA driver at least as new as the build machine's.
        It takes ops with bfloat16 or float16 matrices, int32 offsets, no bias,
-       ``out_dtype`` unset or equal to the input dtype, static K, N and group count,
-       and K and N that are multiples of 8, on
+       ``out_dtype`` unset or equal to the input dtype, static K, N and group count
+       (a weight ``w[mask]`` can stop the build), and K and N that are multiples of 8, on
        GPUs with compute capability 8.0 or newer, with TensorRT plugins, Triton 3.5 or
        newer (3.7 or newer at compute capability 11.0, Jetson Thor, whose code the ptxas
        of older releases cannot build) and cuda-python installed (cuda-python reads the
@@ -640,10 +640,10 @@ Graph Partitioning
        under ``require_full_compilation=True``, or in
        ``convert_exported_program_to_serialized_trt_engine``, which cannot leave an
        operator to PyTorch. ``torch.compile`` turns ``require_full_compilation`` off, so
-       there only ``None`` keeps such an op in TensorRT. The dense lowering handles
-       static shapes only, so it never takes such an op with a dynamic row count,
-       whatever this is: the op then runs in PyTorch, or the compile fails where no
-       operator can be left to PyTorch. Keep ``None``
+       there only ``None`` keeps such an op in TensorRT. The dense lowering handles only
+       shapes that are static in the exported graph, so it never takes such an op with a
+       dynamic row count, whatever this is: the op then runs in PyTorch, or the compile
+       fails where no operator can be left to PyTorch. Keep ``None``
        where the op cannot run outside TensorRT: an ExecuTorch save without a
        partitioner that takes it (such as the CUDA partitioner) stops with a missing
        out variant, and where PyTorch has no fast kernel for it (such as float32, or
@@ -653,6 +653,11 @@ Graph Partitioning
        With ``assume_dynamic_shape_support=True``, earlier releases converted an op
        with a dynamic row count by pinning it to the example size. A program saved
        that way cannot be refitted; compile it again.
+       If a mask selects the rows, the limit counts only the rows in the exported graph,
+       but TensorRT can reserve memory as if the mask selected all rows. The compile can
+       also stop at an op on the result that needs the number of rows when the engine is
+       built, such as ``split`` or ``conv1d``. List that op in ``torch_executed_ops``
+       then, and for large layers ``torch.ops.aten._grouped_mm.default``.
    * - ``replace_interleave_stack_with_cat``
      - ``False``
      - Write a stack whose only user is a reshape that merges the new axis into a
