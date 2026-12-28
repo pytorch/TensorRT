@@ -102,7 +102,7 @@ _TRT_TO_TORCH_DTYPE = {
 def run_engine(engine: trt.ICudaEngine, named_inputs: dict) -> dict:
     """Execute an engine via the native TRT Python API.
 
-    ``named_inputs`` is a {binding_name: contiguous CUDA tensor} dict.
+    ``named_inputs`` is a {binding_name: contiguous, 256-byte aligned CUDA tensor} dict.
     Returns {binding_name: output tensor}.  Demonstrates that the
     user-supplied binding names are what production C++/Python TRT
     runtime code will bind by.

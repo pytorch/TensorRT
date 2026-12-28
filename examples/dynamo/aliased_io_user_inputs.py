@@ -34,6 +34,9 @@ Constraints (from the TensorRT operator):
 If the constraints aren't met the converter silently falls back to a
 regular scatter and aliasing isn't established (correctness is still
 preserved, but no in-place benefit).
+
+The cache must also be contiguous and 256-byte aligned, as ``torch.zeros`` makes it. With
+a view into a larger buffer the engine can crash, give wrong values or lose the update.
 """
 
 # %%

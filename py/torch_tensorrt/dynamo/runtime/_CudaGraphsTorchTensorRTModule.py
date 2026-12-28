@@ -373,9 +373,15 @@ class CudaGraphsTorchTensorRTModule(torch.nn.Module):  # type: ignore[misc]
             with torch.cuda.stream(self._engine_stream):
                 if need_cudagraphs_record:
                     self._check_monolithic_capturability(self._engine_stream)
-                    self.cudagraph = torch.cuda.CUDAGraph()
-                    with torch.cuda.graph(self.cudagraph, stream=self._engine_stream):
-                        self._output_buffers = self.compiled_module(*args, **kwargs)
+                    try:
+                        self.cudagraph = torch.cuda.CUDAGraph()
+                        with torch.cuda.graph(
+                            self.cudagraph, stream=self._engine_stream
+                        ):
+                            self._output_buffers = self.compiled_module(*args, **kwargs)
+                    except BaseException:
+                        self._reset_captured_graph()
+                        raise
                     leaves, _ = tree_flatten(self._output_buffers)
                     if any(
                         not isinstance(

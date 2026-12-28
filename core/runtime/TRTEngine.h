@@ -325,7 +325,7 @@ struct TRTEngine : torch::CustomClassHolder {
   std::vector<at::Tensor> cudagraph_input_staging_buffers = {};
   std::vector<at::Tensor> cudagraph_output_staging_buffers = {};
 
-  // Per-call formatted input buffers. In standard mode these are bound
+  // Per-call formatted input buffers. In standard mode these (or aligned copies of them) are bound
   // directly to TRT; in CUDA graph mode they are async-copy sources for
   // persistent CUDA graph input staging buffers.
   struct InputBindingInfo {
@@ -336,6 +336,7 @@ struct TRTEngine : torch::CustomClassHolder {
     // here so the per-call input-setup loop avoids an aliased_input_binding_names
     // lookup on every input, every execution.
     bool is_aliased_input;
+    bool unaligned_reported = false;
   };
   std::vector<InputBindingInfo> input_binding_infos = {};
   std::vector<at::Tensor> active_input_tensors = {};

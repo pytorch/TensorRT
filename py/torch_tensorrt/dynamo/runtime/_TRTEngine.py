@@ -676,6 +676,7 @@ class TRTEngine(OpaqueBase):  # type: ignore[misc]
             )
             for idx, input_name in enumerate(self.in_binding_names)
         ]
+        self._reported_unaligned_inputs: set[str] = set()
         self.output_dtypes = [
             dtype._from(self.cuda_engine.get_tensor_dtype(output_name)).to(torch.dtype)
             for output_name in self.out_binding_names
@@ -1208,8 +1209,8 @@ class TRTEngine(OpaqueBase):  # type: ignore[misc]
         cudagraphs_enabled: bool,
         need_cudagraphs_record: bool,
     ) -> None:
-        # Bound input tensors keyed by binding name, consumed by
-        # create_output_tensors / the output-binding loop to alias outputs to
+        # Input tensors (before an aligned copy) keyed by binding name, consumed
+        # by create_output_tensors / the output-binding loop to alias outputs to
         # their source-input storage.
         self._bound_inputs_by_name = {}
         self._shape_input_buffers = []
@@ -1239,11 +1240,25 @@ class TRTEngine(OpaqueBase):  # type: ignore[misc]
                 if cudagraphs_enabled and not binding.is_aliased_input:
                     self._input_buffers[i].copy_(contiguous_inputs[i])
                     tensor_to_bind = self._input_buffers[i]
+                self._bound_inputs_by_name[input_name] = tensor_to_bind
+                # TensorRT needs a 256-byte aligned address and does not check it.
+                if tensor_to_bind.is_cuda and tensor_to_bind.data_ptr() % 256:
+                    if not binding.is_aliased_input:
+                        logger.debug(f"Copying unaligned input {input_name}")
+                        # `execute` keeps the copy alive, and the map above its source.
+                        tensor_to_bind = contiguous_inputs[i] = tensor_to_bind.clone()
+                    elif input_name not in self._reported_unaligned_inputs:
+                        if logger.isEnabledFor(logging.WARNING):
+                            self._reported_unaligned_inputs.add(input_name)
+                        logger.warning(
+                            f"Input {input_name} of engine {self.name} is updated in place, but its address is not a multiple of 256, "
+                            "so the engine can crash or give wrong values. Clone it once and pass that clone on every call, the first "
+                            "time without per-subgraph CUDA graphs, because a recorded graph still updates the old tensor."
+                        )
 
                 self.context.set_tensor_address(
                     input_name, self._tensor_address(tensor_to_bind)
                 )
-                self._bound_inputs_by_name[input_name] = tensor_to_bind
 
     def _profile_section(self, label: str) -> ContextManager[None]:
         if self._profile_execution:
@@ -1357,13 +1372,18 @@ class TRTEngine(OpaqueBase):  # type: ignore[misc]
                 "the caller's input storage, so there is nothing to pre-allocate). "
                 "Outputs are allocated fresh each call."
             )
+        # Each replay of a whole graph writes to its memory again, so a recording uses and makes no pre-allocated outputs.
+        # CUDA cannot record on the default stream.
+        pre_allocate = self.use_pre_allocated_outputs and (
+            caller_on_default or not torch.cuda.is_current_stream_capturing()
+        )
         (
             need_cudagraphs_record,
             can_use_pre_allocated_outputs,
             need_cudagraphs_reset,
         ) = self.runtime_states.set_runtime_states(
             effective_cudagraphs,
-            self.use_pre_allocated_outputs,
+            pre_allocate,
             shape_changed,
             bool(self.aliased_io),
         )
@@ -1403,6 +1423,10 @@ class TRTEngine(OpaqueBase):  # type: ignore[misc]
                 outputs = self.create_output_tensors()
 
             for o, output_name in enumerate(self.out_binding_names):
+                if self.output_allocator is not None:
+                    # With an allocator TensorRT ignores the address of the output.
+                    if not self.context.set_output_allocator(output_name, None):
+                        raise RuntimeError(f"Cannot remove allocator of {output_name}")
                 # Aliased outputs share storage with a source input: outputs[o] is
                 # already that input tensor (see create_output_tensors), so bind
                 # directly to it and bypass the cudagraph persistent-output-buffer
@@ -1461,14 +1485,11 @@ class TRTEngine(OpaqueBase):  # type: ignore[misc]
         # outputs reuse the user's input storage, which may change between calls,
         # so a cached pre-allocated output would point at stale storage.
         if (
-            self.use_pre_allocated_outputs
+            pre_allocate
             and not self.aliased_io
-            and (
-                self.output_tensors_are_unowned
-                or not self.pre_allocated_outputs
-                or shape_changed
-            )
+            and (self.output_tensors_are_unowned or not can_use_pre_allocated_outputs)
         ):
+            self.pre_allocated_outputs = []  # Free the old ones first.
             self.pre_allocated_outputs = self.create_output_tensors()
 
         if effective_cudagraphs:
@@ -1508,6 +1529,9 @@ class TRTEngine(OpaqueBase):  # type: ignore[misc]
             and self._auto_select_profiles
         ):
             self._auto_select_profile(contiguous_inputs)
+        # The next normal call cannot see a shape change made here, so it needs a new graph and outputs.
+        self.runtime_states.context_changed = True
+        self.runtime_states.old_pre_allocated_outputs = False
 
         with self._profile_section("TRTEngine:ProcessInputs"):
             self.setup_input_tensors(contiguous_inputs, False, False)
@@ -1602,7 +1626,13 @@ class TRTEngine(OpaqueBase):  # type: ignore[misc]
             f"Using the standard execution runtime mode with cudagraphs={effective_cudagraphs}"
             + (" (RTX native)" if self._rtx_native_cudagraphs else "")
         )
-        return self._execute_standard(contiguous_inputs)
+        try:
+            return self._execute_standard(contiguous_inputs)
+        except BaseException:
+            # The call may have saved the new input shape, so a retry must treat it as new.
+            self.shape_key = None
+            self._bound_inputs_by_name = {}
+            raise
 
 
 register_opaque_type(EngineSerializer, typ="reference")
