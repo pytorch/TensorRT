@@ -85,7 +85,9 @@ How Recording Works
    shapes.
 
 3. **Replay**: On a shape-key cache hit, input tensors are copied into pre-allocated
-   buffers and the captured graph is replayed in a single submission.
+   buffers and the captured graph is replayed in a single submission. In per-subgraph
+   mode, an input that the engine updates in place is not copied: the graph keeps
+   updating the tensor that it was recorded with.
 
 Limitations
 ^^^^^^^^^^^

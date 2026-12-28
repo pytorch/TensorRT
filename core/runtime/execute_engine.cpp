@@ -114,7 +114,7 @@ void setup_input_tensors(
   compiled_engine->reset_active_input_tensors();
 
   for (size_t i = 0; i < inputs.size(); i++) {
-    const auto& binding = compiled_engine->input_binding_infos[i];
+    auto& binding = compiled_engine->input_binding_infos[i];
     const auto& name = binding.name;
 
     // A shape-tensor input is read from host memory (see the shape-tensor branch below), so a
@@ -193,6 +193,22 @@ void setup_input_tensors(
       } else {
         // Aliased inputs OR non-cudagraphs path: use the active input tensor directly.
         final_input = compiled_engine->active_input_tensors[i];
+        // TensorRT needs a 256-byte aligned address and does not check it. A copy would lose an aliased input's update.
+        if (reinterpret_cast<uintptr_t>(final_input.data_ptr()) % 256 != 0) {
+          if (!is_aliased_input) {
+            LOG_DEBUG("Copying unaligned input " << name);
+            final_input = final_input.clone();
+          } else if (!binding.unaligned_reported) {
+            binding.unaligned_reported =
+                util::logging::get_logger().get_reportable_log_level() >= util::logging::LogLevel::kWARNING;
+            LOG_WARNING(
+                "Input "
+                << i << " (\"" << name << "\") of engine " << compiled_engine->name
+                << " is updated in place, but its address is not a multiple of 256, so the engine can crash or give "
+                << "wrong values. Clone it once and pass that clone on every call, the first time without "
+                << "per-subgraph CUDA graphs, because a recorded graph still updates the old tensor.");
+          }
+        }
       }
 
       void* input_addr = tensor_address(final_input, compiled_engine);
@@ -412,9 +428,13 @@ std::vector<at::Tensor> execute_engine(std::vector<at::Tensor> inputs, c10::intr
       compiled_engine->auto_select_profile(inputs);
     }
 
+    // Each replay of a whole graph writes to its memory again, so a recording uses and makes no pre-allocated outputs.
+    // CUDA cannot record on the default stream.
+    const bool pre_allocate = compiled_engine->use_pre_allocated_outputs &&
+        (caller_on_default || c10::cuda::currentStreamCaptureStatusMayInitCtx() == c10::cuda::CaptureStatus::None);
+
     // Whether cudagraphs needs to record the graph on this pass
-    auto result = compiled_engine->runtime_states.set_runtime_states(
-        effective_cudagraphs, compiled_engine->use_pre_allocated_outputs, shape_changed);
+    auto result = compiled_engine->runtime_states.set_runtime_states(effective_cudagraphs, pre_allocate, shape_changed);
 
     bool need_cudagraphs_record = std::get<0>(result);
     bool can_use_pre_allocated_outputs = std::get<1>(result);
@@ -495,6 +515,10 @@ std::vector<at::Tensor> execute_engine(std::vector<at::Tensor> inputs, c10::intr
       for (auto output_indices : compiled_engine->out_binding_map) {
         auto pyt_idx = output_indices.second;
         std::string name = compiled_engine->out_binding_names[pyt_idx];
+        if (compiled_engine->output_allocator) {
+          // With an allocator TensorRT ignores the address of the output.
+          TORCHTRT_CHECK(ctx->setOutputAllocator(name.c_str(), nullptr), "Cannot remove allocator of " << name);
+        }
 
         // Aliased outputs share storage with a source input. We bind directly
         // to the input's data_ptr and intentionally bypass the cudagraphs
@@ -591,25 +615,25 @@ std::vector<at::Tensor> execute_engine(std::vector<at::Tensor> inputs, c10::intr
 
     compiled_engine->clear_active_input_tensors();
 
-    // When the pre-allocated output mode is turned on, for intermediate modules, we only create the output in the first
-    // execution or when shape is changed.
+    if (caller_on_default) {
+      // Block caller stream until engine execution is complete, also if the allocation below fails
+      at::cuda::CUDAEvent trt_exec_complete;
+      trt_exec_complete.record(compiled_engine->engine_stream);
+      trt_exec_complete.block(compiled_engine->caller_stream);
+    }
+
+    // When the pre-allocated output mode is turned on, for intermediate modules, we only create the output when this
+    // call could not use the one from the last call.
     //
     // Disabled entirely for engines with aliased I/O: an aliased output reuses
     // the caller's input storage (no allocation to amortize), and caching would
     // pin a caller-owned tensor across calls. This mirrors the
     // can_use_pre_allocated_outputs gate above so the cache is never populated
     // for aliased engines in the first place.
-    if (compiled_engine->use_pre_allocated_outputs && compiled_engine->aliased_io.empty() &&
-        (compiled_engine->pre_allocated_outputs.size() == 0 || compiled_engine->output_tensors_are_unowned ||
-         shape_changed)) {
+    if (pre_allocate && compiled_engine->aliased_io.empty() &&
+        (compiled_engine->output_tensors_are_unowned || !can_use_pre_allocated_outputs)) {
+      compiled_engine->pre_allocated_outputs.clear(); // Free the old ones first.
       compiled_engine->pre_allocated_outputs = create_output_tensors(compiled_engine, bound_inputs_by_name);
-    }
-
-    if (caller_on_default) {
-      // Block caller stream until engine execution is complete
-      at::cuda::CUDAEvent trt_exec_complete;
-      trt_exec_complete.record(compiled_engine->engine_stream);
-      trt_exec_complete.block(compiled_engine->caller_stream);
     }
 
     if (effective_cudagraphs) {
@@ -661,13 +685,13 @@ std::vector<at::Tensor> execute_engine(std::vector<at::Tensor> inputs, c10::intr
       compiled_engine->auto_select_profile(inputs);
     }
 
-    // The next standard call cannot see the stream and shape changes made here, so it must record a new graph.
+    // The next standard call cannot see the stream and shape changes made here, so it needs a new graph and outputs.
     compiled_engine->reset_captured_graph();
     compiled_engine->runtime_states.context_changed = true;
+    compiled_engine->runtime_states.old_pre_allocated_outputs = false;
     set_dynamic_workspace(false);
 
-    // Discard map: the output-allocator path is incompatible with aliased I/O
-    // (validated at engine construction). The bound-inputs map is unused here.
+    // The map only keeps the copies of unaligned inputs alive.
     std::unordered_map<std::string, at::Tensor> bound_inputs_by_name;
 
     { // Input Setup
@@ -861,6 +885,7 @@ std::vector<at::Tensor> execute_engine(std::vector<at::Tensor> inputs, c10::intr
       } catch (...) {
         // The call may have saved the new input shape before failing, so the retry must treat it as new.
         compiled_engine->shape_key = "None";
+        compiled_engine->clear_active_input_tensors();
         throw;
       }
     }

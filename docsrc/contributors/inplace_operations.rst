@@ -299,9 +299,10 @@ Stream and synchronization
 
 CUDA Graph capture
    Aliased I/O makes capture *more* deterministic — fewer allocations, stable
-   addresses. The user-supplied input tensor's ``data_ptr()`` must be stable
-   across replays; if the caller passes a different tensor each call, capture
-   is invalidated, the same as today for non-aliased inputs.
+   addresses. In per-subgraph mode (see :ref:`cuda_graphs`), the user-supplied
+   input tensor's ``data_ptr()`` must be stable across replays, because the
+   graph keeps updating the tensor that it was recorded with. Whole-graph mode
+   records again when that address changes.
 
 Python Runtime Changes
 ^^^^^^^^^^^^^^^^^^^^^^^
@@ -550,6 +551,23 @@ User responsibility for buffer reuse
    Buffers passed in via ``mutated_inputs`` are mutated by the engine. Users
    that need a pre-mutation snapshot must clone before calling. This is
    consistent with PyTorch in-place op semantics.
+
+Address alignment
+   TensorRT needs the address of an input to be a multiple of 256. A view into
+   a larger buffer can start elsewhere. Both runtimes copy such a CUDA input in
+   every call. If the engine updates the same buffer through another input, the
+   copy does not show that update. If the unaligned input itself is updated in
+   place, the runtimes bind it and warn, because the engine can crash or give
+   wrong values. They do not copy it: the update would have to be copied back in
+   every call, and a recorded CUDA graph would need a copy that stays alive
+   between the calls. A non-contiguous input cannot be bound, so it is copied,
+   and whole-graph mode copies its update back. In other modes the update can be
+   lost without a warning, and a per-subgraph graph can overwrite other memory.
+   So clone such an in-place input once with
+   ``clone(memory_format=torch.contiguous_format)`` and pass that clone on
+   every call. If the model already ran with per-subgraph CUDA graphs, turn
+   them off for the first call with the clone: their graph still updates the
+   old tensor.
 
 .. _open_questions:
 
