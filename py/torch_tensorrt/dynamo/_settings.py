@@ -159,8 +159,11 @@ class CompilationSettings:
         cache_built_engines (bool): Whether to save the compiled TRT engines to storage
         reuse_cached_engines (bool): Whether to load the compiled TRT engines from storage
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
-            inputs and outputs. When combined with ``decompose_attention=True``, the complete
-            decomposed FP16 scaled dot product attention calculation runs in FP32 and only its
+            inputs and outputs. In strongly typed networks, native FP16 attention requests
+            FP32 accumulation with no mask, a causal mask, or a boolean mask. Query scaling
+            stays in FP16. Additive floating-point masks and FP8 softmax normalization disable
+            this promotion. With ``decompose_attention=True``, the complete decomposed FP16
+            scaled dot product attention calculation runs in FP32 and only its
             final output is cast back to FP16. This option has no effect on FP32 or BF16 inputs.
         refit_identical_engine_weights (bool): Whether to refit the engine with identical weights
         strip_engine_weights (bool): Whether to strip the engine weights

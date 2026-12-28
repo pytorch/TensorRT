@@ -155,10 +155,16 @@ value tensors are promoted to FP32; the score matmul, scaling and masking, softm
 and value matmul remain in FP32; and only the final attention output is cast back to
 FP16.
 
-The attention-specific behavior requires ``decompose_attention=True``. If attention
-is not decomposed, ``use_fp32_acc`` still applies to other eligible FP16 matmul
-layers, but does not alter the TensorRT attention layer. The option has no effect on
-FP32 or BF16 inputs.
+For native attention in strongly typed TensorRT networks, ``use_fp32_acc=True``
+requests FP32 accumulation when query, key, and value are FP16 and attention
+uses no mask, a causal mask, or a boolean mask.
+Query scaling stays in FP16, and the output remains FP16.
+
+Additive floating-point masks and FP8 softmax normalization disable this native
+promotion. For example, if a Hugging Face model supplies a 4D floating-point
+padding mask, set ``decompose_attention=True`` together with ``use_fp32_acc=True``
+to run the decomposed attention calculation in FP32. The accumulation option
+has no effect on FP32 or BF16 inputs.
 
 .. important::
 

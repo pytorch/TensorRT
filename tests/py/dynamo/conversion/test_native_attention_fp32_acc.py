@@ -4,12 +4,18 @@
 import pytest
 import torch
 import torch_tensorrt
+from torch_tensorrt._utils import trt_rtx_targets_turing
 
 
+@pytest.mark.unit
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 @pytest.mark.parametrize("scale", [None, 0.125])
 @pytest.mark.parametrize("decompose_attention", [False, True])
 @pytest.mark.parametrize("mask_dtype", [None, torch.bool, torch.float16])
 def test_native_attention_fp32_acc_cancellation(scale, decompose_attention, mask_dtype):
+    if decompose_attention and trt_rtx_targets_turing():
+        pytest.skip("TensorRT-RTX on SM75 requires fallback for decomposed FP32 GEMMs")
+
     class Attention(torch.nn.Module):
         def __init__(self, mask):
             super().__init__()

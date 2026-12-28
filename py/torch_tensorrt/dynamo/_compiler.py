@@ -254,8 +254,11 @@ def cross_compile_for_windows(
         engine_cache_size (Optional[int]): Maximum hard-disk space (bytes) to use for the engine cache, default is 1GB. If the cache exceeds this size, the oldest engines will be removed by default
         custom_engine_cache (Optional[BaseEngineCache]): Engine cache instance to use for saving and loading engines. Users can provide their own engine cache by inheriting from BaseEngineCache. If used, engine_cache_dir and engine_cache_size will be ignored.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
-            inputs and outputs. When combined with ``decompose_attention=True``, the complete
-            decomposed FP16 scaled dot product attention calculation runs in FP32 and only its
+            inputs and outputs. In strongly typed networks, native FP16 attention requests
+            FP32 accumulation with no mask, a causal mask, or a boolean mask. Query scaling
+            stays in FP16. Additive floating-point masks and FP8 softmax normalization disable
+            this promotion. With ``decompose_attention=True``, the complete decomposed FP16
+            scaled dot product attention calculation runs in FP32 and only its
             final output is cast back to FP16. This option has no effect on FP32 or BF16 inputs.
         refit_identical_engine_weights (bool): Refit engines with identical weights. This is useful when the same model is compiled multiple times with different inputs and the weights are the same. This will save time by reusing the same engine for different inputs.
         strip_engine_weights (bool): Strip engine weights from the serialized engine. This is useful when the engine is to be deployed in an environment where the weights are not required.
@@ -312,7 +315,11 @@ def cross_compile_for_windows(
 
     if use_fp32_acc:
         logger.debug(
-            "FP32 accumulation for FP16 matmul layers is enabled. If "
+            "FP32 accumulation for FP16 matmul layers is enabled. In strongly typed "
+            "networks, native FP16 attention "
+            "requests FP32 accumulation with no mask, a causal mask, or a boolean mask. "
+            "Query scaling stays in FP16. Additive floating-point masks and FP8 softmax "
+            "normalization disable this promotion. If "
             "decompose_attention is also enabled, the complete decomposed FP16 "
             "scaled dot product attention calculation runs in FP32 and only its "
             "final output is cast back to FP16. This option has no effect on FP32 "
@@ -639,8 +646,11 @@ def compile(
         engine_cache_size (int): Maximum hard-disk space (bytes) to use for the engine cache, default is 1GB. If the cache exceeds this size, the oldest engines will be removed by default
         custom_engine_cache (Optional[BaseEngineCache]): Engine cache instance to use for saving and loading engines. Users can provide their own engine cache by inheriting from BaseEngineCache. If used, engine_cache_dir and engine_cache_size will be ignored.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
-            inputs and outputs. When combined with ``decompose_attention=True``, the complete
-            decomposed FP16 scaled dot product attention calculation runs in FP32 and only its
+            inputs and outputs. In strongly typed networks, native FP16 attention requests
+            FP32 accumulation with no mask, a causal mask, or a boolean mask. Query scaling
+            stays in FP16. Additive floating-point masks and FP8 softmax normalization disable
+            this promotion. With ``decompose_attention=True``, the complete decomposed FP16
+            scaled dot product attention calculation runs in FP32 and only its
             final output is cast back to FP16. This option has no effect on FP32 or BF16 inputs.
         refit_identical_engine_weights (bool): Refit engines with identical weights. This is useful when the same model is compiled multiple times with different inputs and the weights are the same. This will save time by reusing the same engine for different inputs.
         strip_engine_weights (bool): Strip engine weights from the serialized engine. This is useful when the engine is to be deployed in an environment where the weights are not required.
@@ -748,7 +758,11 @@ def compile(
 
     if use_fp32_acc:
         logger.debug(
-            "FP32 accumulation for FP16 matmul layers is enabled. If "
+            "FP32 accumulation for FP16 matmul layers is enabled. In strongly typed "
+            "networks, native FP16 attention "
+            "requests FP32 accumulation with no mask, a causal mask, or a boolean mask. "
+            "Query scaling stays in FP16. Additive floating-point masks and FP8 softmax "
+            "normalization disable this promotion. If "
             "decompose_attention is also enabled, the complete decomposed FP16 "
             "scaled dot product attention calculation runs in FP32 and only its "
             "final output is cast back to FP16. This option has no effect on FP32 "
@@ -2507,8 +2521,11 @@ def convert_exported_program_to_serialized_trt_engine(
         engine_cache_size (int): Maximum hard-disk space (bytes) to use for the engine cache, default is 1GB. If the cache exceeds this size, the oldest engines will be removed by default
         custom_engine_cache (Optional[BaseEngineCache]): Engine cache instance to use for saving and loading engines. Users can provide their own engine cache by inheriting from BaseEngineCache. If used, engine_cache_dir and engine_cache_size will be ignored.
         use_fp32_acc (bool): Enable FP32 accumulation for FP16 matmul layers while retaining FP16
-            inputs and outputs. When combined with ``decompose_attention=True``, the complete
-            decomposed FP16 scaled dot product attention calculation runs in FP32 and only its
+            inputs and outputs. In strongly typed networks, native FP16 attention requests
+            FP32 accumulation with no mask, a causal mask, or a boolean mask. Query scaling
+            stays in FP16. Additive floating-point masks and FP8 softmax normalization disable
+            this promotion. With ``decompose_attention=True``, the complete decomposed FP16
+            scaled dot product attention calculation runs in FP32 and only its
             final output is cast back to FP16. This option has no effect on FP32 or BF16 inputs.
         refit_identical_engine_weights (bool): Refit engines with identical weights. This is useful when the same model is compiled multiple times with different inputs and the weights are the same. This will save time by reusing the same engine for different inputs.
         strip_engine_weights (bool): Strip engine weights from the serialized engine. This is useful when the engine is to be deployed in an environment where the weights are not required.
@@ -2561,7 +2578,11 @@ def convert_exported_program_to_serialized_trt_engine(
 
     if use_fp32_acc:
         logger.debug(
-            "FP32 accumulation for FP16 matmul layers is enabled. If "
+            "FP32 accumulation for FP16 matmul layers is enabled. In strongly typed "
+            "networks, native FP16 attention "
+            "requests FP32 accumulation with no mask, a causal mask, or a boolean mask. "
+            "Query scaling stays in FP16. Additive floating-point masks and FP8 softmax "
+            "normalization disable this promotion. If "
             "decompose_attention is also enabled, the complete decomposed FP16 "
             "scaled dot product attention calculation runs in FP32 and only its "
             "final output is cast back to FP16. This option has no effect on FP32 "
