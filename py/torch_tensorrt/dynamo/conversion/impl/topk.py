@@ -108,7 +108,7 @@ def argmax_argmin(
 
     # Reduce over the flattened input if the dimension is None, otherwise the specified dimension
     reduce_mask = get_axes_for_reduce_op(
-        get_positive_dim(dim if dim is not None else 0, len(out.shape))
+        get_positive_dim(dim if dim is not None else 0, len(input.shape))
     )
 
     topk_layer = ctx.net.add_topk(out, topk_option, 1, reduce_mask)
