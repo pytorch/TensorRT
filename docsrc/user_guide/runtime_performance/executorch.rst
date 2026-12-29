@@ -667,8 +667,9 @@ its own calls on the handle, but your threads do not take that lock, so do not u
 from another thread while a call runs on one of its streams.
 
 A graph runs its kernels in the CUDA context it was recorded in, so a green context's calls keep a
-graph of their own, recorded there, and its replays stay on the green context's SMs. Kernels that
-TensorRT runs on auxiliary streams it creates itself stay there too with TensorRT 11.4 and newer.
+graph of their own, recorded there, and its replays stay on the green context's SMs (checked with
+TensorRT 11.1, 11.4 and 11.5). In calls without a graph, kernels that TensorRT runs on auxiliary
+streams it creates itself stay there too with TensorRT 11.4 and newer.
 TensorRT 11.1 and older create those streams outside the green context, so their kernels can run on
 any SM; with those versions, compile with ``max_aux_streams=0`` to keep all of them on the green
 context's SMs. TensorRT 11.2 and 11.3 were not checked; with them, compile with ``max_aux_streams=0``

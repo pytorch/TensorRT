@@ -323,6 +323,9 @@ cudaError_t __wrap_cudaStreamBeginCapture(cudaStream_t stream, cudaStreamCapture
 }
 
 cudaError_t __wrap_cudaStreamEndCapture(cudaStream_t stream, cudaGraph_t* graph) {
+  if (active_calls && active_calls->before_capture_end) {
+    active_calls->before_capture_end(stream);
+  }
   const auto result = __real_cudaStreamEndCapture(stream, graph);
   if (result == cudaSuccess && active_calls && active_calls->after_capture) {
     active_calls->after_capture(*graph);

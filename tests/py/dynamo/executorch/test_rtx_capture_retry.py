@@ -64,13 +64,15 @@ namespace executorch { namespace runtime {
 enum class Error { Ok, InvalidArgument, InvalidState, MemoryAllocationFailed };
 }}
 using executorch::runtime::Error;
-int streams = 0, logs = 0, binds = 0, launches = 0, enqueues = 0;
+int streams = 0, logs = 0, binds = 0, launches = 0, enqueues = 0, aux = 0, live = 0, fail_stream = 0;
 bool capturable = false;
 #define ET_LOG(...) (++logs)
 namespace nvinfer1 {
 struct Dims { int nbDims = -1; };
+struct ICudaEngine { int32_t getNbAuxStreams() const { return aux; } };
 struct IExecutionContext {
   bool isStreamCapturable(cudaStream_t) { return capturable; }
+  void setAuxStreams(cudaStream_t*, int32_t) {}
   bool enqueueV3(cudaStream_t) { ++enqueues; return true; }
 };
 }
@@ -79,6 +81,7 @@ struct ContextScope {
   bool ok() const { return true; }
 };
 struct EngineHandle {
+  std::shared_ptr<nvinfer1::ICudaEngine> engine = std::make_shared<nvinfer1::ICudaEngine>();
   nvinfer1::IExecutionContext execution;
   nvinfer1::IExecutionContext* exec_ctx = &execution;
   size_t num_inputs = 1, num_outputs = 1, num_aliased_outputs = 0;
@@ -97,8 +100,10 @@ Error enqueue_plain(nvinfer1::IExecutionContext& context, cudaStream_t stream) {
   return context.enqueueV3(stream) ? Error::Ok : Error::InvalidState;
 }
 cudaError_t create_capture_stream(CUgreenCtx, cudaStream_t& stream) {
-  ++streams; stream = reinterpret_cast<void*>(3); return cudaSuccess;
+  if (++streams == fail_stream) return cudaErrorDeviceUninitialized;
+  ++live; stream = reinterpret_cast<void*>(3); return cudaSuccess;
 }
+cudaError_t join_capture(const std::vector<cudaStream_t>&) { return cudaSuccess; }
 cudaError_t cudaStreamBeginCapture(cudaStream_t, int) { return cudaSuccess; }
 cudaError_t cudaStreamEndCapture(cudaStream_t, cudaGraph_t* graph) {
   *graph = reinterpret_cast<void*>(4); return cudaSuccess;
@@ -109,7 +114,7 @@ cudaError_t cudaGraphInstantiate(cudaGraphExec_t* exec, cudaGraph_t, void*, void
 cudaError_t cudaGraphLaunch(cudaGraphExec_t, cudaStream_t) { ++launches; return cudaSuccess; }
 cudaError_t cudaGraphExecDestroy(cudaGraphExec_t) { return cudaSuccess; }
 void cudaGraphDestroy(cudaGraph_t) {}
-cudaError_t cudaStreamDestroy(cudaStream_t) { return cudaSuccess; }
+cudaError_t cudaStreamDestroy(cudaStream_t) { --live; return cudaSuccess; }
 cudaError_t cudaMalloc(void** pointer, size_t) { *pointer = reinterpret_cast<void*>(6); return cudaSuccess; }
 void cudaFree(void*) {}
 cudaError_t cudaMemcpyAsync(void*, void*, size_t, int, cudaStream_t) { return cudaSuccess; }
@@ -168,6 +173,10 @@ int main() {
   assert(run() == Error::Ok); // refusal can be logged once for the new epoch
   assert(run() == Error::Ok);
   assert(streams == 4 && logs == 3 && launches == 3);
+
+  ++handle.shape_epoch; capturable = true; aux = 2; fail_stream = streams + 3; // the last of 3 streams fails once
+  for (int i = 0; i < 3; ++i) assert(run() == Error::Ok); // warm-up, runs plainly, records
+  assert(streams == 10 && live == 0 && launches == 4);
 }
 """
     )
