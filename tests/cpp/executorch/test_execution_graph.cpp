@@ -4087,7 +4087,8 @@ TEST_F(ExecutionGraphReplayTest, AStagedGreenGraphFreesItsBuffersOnTheStreamWhen
 
 // TensorRT may run some kernels of an engine on auxiliary streams. A recording holds TensorRT's join of
 // those streams as a dependency inside the graph, so a pooled engine with them replays with the outputs of
-// its plain calls, on a plain stream and on a green context's stream.
+// its plain calls, on a plain stream and on a green context's stream. TensorRT's own auxiliary streams wait for
+// the legacy stream, so with them another thread's work there would fail during the recording and end it.
 TEST_F(ExecutionGraphReplayTest, AnEngineWithAuxiliaryStreamsReplaysWithItsPlainOutputs) {
   const SizesType rows = 128;
   const SizesType cols = 256;
@@ -4117,11 +4118,21 @@ TEST_F(ExecutionGraphReplayTest, AnEngineWithAuxiliaryStreamsReplaysWithItsPlain
       ASSERT_NO_FATAL_FAILURE(green.create());
       streams.push_back(green.stream);
     }
+    // A process's first pooled call destroys a stream of the pool, so it runs before the streams are counted.
+    ASSERT_EQ(plain.run(input.data(), expected.data(), rows, cols, streams_[0]), Error::Ok);
     int seed = 0;
     for (cudaStream_t stream : streams) {
       SCOPED_TRACE(stream == streams_[0] ? "plain stream" : "green context stream");
       CudaCalls calls;
-      for (int i = 0; i < 3; ++i, ++seed) {
+      calls.before_capture_end = [&](cudaStream_t) {
+        std::thread([&] {
+          ASSERT_EQ(cudaSetDevice(0), cudaSuccess);
+          EXPECT_EQ(cudaMemsetAsync(inputs_[1], 0, kMaxBytes, cudaStreamLegacy), cudaSuccess);
+        }).join();
+      };
+      std::vector<CUcontext> contexts;
+      calls.after_capture = [&](cudaGraph_t recorded) { contexts = kernel_contexts(recorded); };
+      for (int i = 0; i < 6; ++i, ++seed) {
         // A new input on every call, so a replay that does no work cannot pass with an earlier call's output.
         for (size_t j = 0; j < count; ++j) {
           input[j] = static_cast<float>(static_cast<int>((j * 13 + seed * 5) % 29) - 14) / 14.0f;
@@ -4129,13 +4140,22 @@ TEST_F(ExecutionGraphReplayTest, AnEngineWithAuxiliaryStreamsReplaysWithItsPlain
         std::fill(expected.begin(), expected.end(), -1.0f);
         ASSERT_EQ(plain.run(input.data(), expected.data(), rows, cols, streams_[0]), Error::Ok);
         std::fill(actual.begin(), actual.end(), -1.0f);
+        if (i == 3) {
+          // As after a change of shapes, the engine warms up and records again.
+          ++graph.handle()->shape_epoch;
+        }
+        // The auxiliary streams cannot join the second recording, so it ends empty and the call runs without a graph.
+        calls.fail_event_creates = i == 4 ? 1 : 0;
         ASSERT_EQ(graph.run(input.data(), actual.data(), rows, cols, stream), Error::Ok);
+        ASSERT_EQ(contexts.empty(), i == 0 || i == 4) << "call " << i;
         for (size_t j = 0; j < count; ++j) {
           ASSERT_NEAR(actual[j], expected[j], 1e-5f) << "call " << i << " element " << j;
         }
       }
-      EXPECT_EQ(calls.captures.size(), 1u);
-      EXPECT_EQ(calls.launches.size(), 2u);
+      EXPECT_EQ(calls.captures.size(), 3u);
+      EXPECT_EQ(calls.launches.size(), 3u);
+      EXPECT_EQ(calls.destroyed_streams.size(), 3u * (1 + graph.handle()->engine->getNbAuxStreams()));
+      EXPECT_EQ(contexts, std::vector<CUcontext>(contexts.size(), contexts.front())) << "kernels run in two contexts";
     }
   }
   EXPECT_TRUE(reset_shared_scratch_pool_for_testing());

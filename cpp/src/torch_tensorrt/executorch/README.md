@@ -342,9 +342,10 @@ its own calls on the handle, but your threads do not take that lock, so do not u
 context handle from another thread while a call runs on one of its streams.
 
 A graph runs its kernels in the CUDA context it was recorded in, so a green context's calls keep a
-graph of their own, recorded in that green context, and its replays stay on the green context's SMs.
-Kernels that TensorRT runs on auxiliary streams it creates itself stay in the green context with
-TensorRT 11.4 and newer, which creates those streams in the green context of the stream it is given.
+graph of their own, recorded in that green context, and its replays stay on the green context's SMs
+(checked with TensorRT 11.1, 11.4 and 11.5). In calls without a graph, kernels that TensorRT runs on
+auxiliary streams it creates itself stay in the green context with TensorRT 11.4 and newer, which
+creates those streams in the green context of the stream it is given.
 TensorRT 11.1 and older create them outside it, so their kernels can run on any SM. With those
 versions, build the engine with `max_aux_streams=0` to keep all of its kernels on the green
 context's SMs. TensorRT 11.2 and 11.3 were not checked. With them, build with `max_aux_streams=0`
@@ -592,6 +593,11 @@ with `cudaMalloc`, or waits for the whole GPU, and a capture refuses both.
   capture. While only non-blocking streams capture, a call on the legacy stream is not refused and
   not recorded, but its final wait still invalidates a capture the calling thread began, in
   `cudaStreamCaptureModeThreadLocal` too.
+- If other threads use the legacy default stream during your capture, for example for `cudaMemcpy()`,
+  or call an engine with replay on, no stream in the capture may be blocking. So capture on a
+  non-blocking stream (one from `cudaStreamCreate()` is blocking), and build the engine that you
+  record with `max_aux_streams=0`, since the auxiliary streams that TensorRT creates are blocking.
+  Otherwise the other thread's call can fail, your capture ends, and the process can crash or hang.
 - An engine whose internal sizes depend on its data, such as one with a `NonZero` layer (what
   boolean mask indexing becomes), cannot be recorded: TensorRT allocates memory and waits inside
   every run of it, which invalidates the capture.

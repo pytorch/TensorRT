@@ -100,6 +100,7 @@ struct CudaCalls {
   // Each cudaGraphExecDestroy releases the graph, then returns a CUDA error that it also leaves pending.
   bool fail_graph_exec_destroys = false;
   std::function<void(cudaStream_t)> during_capture;
+  std::function<void(cudaStream_t)> before_capture_end;
   std::function<void(cudaGraph_t)> after_capture;
   std::function<void(cudaStream_t)> after_launch;
   std::function<void(cudaStream_t)> before_synchronize;

@@ -96,6 +96,22 @@ cudaError_t create_capture_stream(CUgreenCtx green, cudaStream_t& stream) {
   return cudaSuccess;
 }
 
+// Puts the other streams into the capture that runs on the first one. During a capture TensorRT 11.5 refuses an
+// auxiliary stream of a green context that is not part of it.
+cudaError_t join_capture(const std::vector<cudaStream_t>& streams) {
+  cudaEvent_t event = nullptr;
+  auto error = cudaEventCreateWithFlags(&event, cudaEventDisableTiming);
+  if (error != cudaSuccess) {
+    return error;
+  }
+  error = cudaEventRecord(event, streams[0]);
+  for (size_t i = 1; i < streams.size() && error == cudaSuccess; ++i) {
+    error = cudaStreamWaitEvent(streams[i], event, 0);
+  }
+  cudaEventDestroy(event);
+  return error;
+}
+
 const std::string& binding_name(const EngineHandle& handle, size_t index) {
   return index < handle.num_inputs ? handle.input_binding_names[index]
                                    : handle.output_binding_names[index - handle.num_inputs];
@@ -557,11 +573,18 @@ Error ExecutionGraph::enqueue_in(
       // The engine is captured on a stream of its own in record_context. The scope ends before the launch
       // below, which runs on the caller's stream, in whichever context it belongs to.
       ContextScope scope(record_context, other_context);
-      cudaStream_t capture_stream = nullptr;
+      // The capture stream, then one for each auxiliary stream of the engine. TensorRT's own ones wait for the GPU's
+      // legacy stream, so work there, from any thread, would fail and end the recording.
+      const int32_t aux_streams = handle.engine->getNbAuxStreams();
+      std::vector<cudaStream_t> streams(1 + aux_streams, nullptr);
       if (scope.ok()) {
-        error = create_capture_stream(stream_green, capture_stream);
+        error = cudaSuccess;
+        for (size_t i = 0; i < streams.size() && error == cudaSuccess; ++i) {
+          error = create_capture_stream(stream_green, streams[i]);
+        }
       }
-      // Only this handle can submit to this stream, so capture cannot absorb another caller's work.
+      const cudaStream_t capture_stream = streams[0];
+      // Only this handle can submit to these streams, so capture cannot absorb another caller's work.
       if (error == cudaSuccess) {
 #ifdef TRT_MAJOR_RTX
         // This query describes the next enqueue on the recording stream, not whether a cached graph
@@ -569,15 +592,29 @@ Error ExecutionGraph::enqueue_in(
         capture_supported = context.isStreamCapturable(capture_stream);
 #endif
         if (capture_supported) {
+          context.setAuxStreams(streams.data() + 1, aux_streams);
           error = cudaStreamBeginCapture(capture_stream, cudaStreamCaptureModeThreadLocal);
           if (error == cudaSuccess) {
-            enqueued = context.enqueueV3(capture_stream);
-            error = cudaStreamEndCapture(capture_stream, &graph);
+            if (aux_streams > 0) {
+              error = join_capture(streams);
+            }
+            if (error == cudaSuccess) {
+              enqueued = context.enqueueV3(capture_stream);
+            }
+            const auto end_error = cudaStreamEndCapture(capture_stream, &graph);
+            if (error == cudaSuccess) {
+              error = end_error;
+            }
           }
+          context.setAuxStreams(nullptr, 0);
         }
-        // The graph does not need its stream, and a stream kept in a green context could not be freed
-        // once that context is destroyed.
-        (void)cuda_error(cudaStreamDestroy(capture_stream), "capture stream destroy");
+      }
+      // The graph does not need its streams, and a stream kept in a green context could not be freed
+      // once that context is destroyed.
+      for (cudaStream_t each : streams) {
+        if (each != nullptr) {
+          (void)cuda_error(cudaStreamDestroy(each), "capture stream destroy");
+        }
       }
       capture_lock.unlock();
       if (capture_supported && error == cudaSuccess && enqueued) {
