@@ -2866,10 +2866,6 @@ def _patch_executorch_lowering(monkeypatch, captured):
             return _FakeETRecord()
 
     class _FakeEdge:
-        # export() reorders each method's mutations after lowering, over every
-        # method the manager holds. No method here holds a program to reorder.
-        methods = ()
-
         def to_executorch(self, config=None):
             captured["backend_config"] = config
             return _FakeExec()

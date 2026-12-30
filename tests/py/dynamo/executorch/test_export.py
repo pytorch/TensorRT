@@ -72,22 +72,11 @@ class FakeExportedProgram:
 class FakeEdgeProgramManager:
     """The ``EdgeProgramManager`` stand-in ``to_edge_transform_and_lower`` returns.
 
-    ``export()`` reads back the methods of the manager it is handed, to put each
-    method's mutations in the order ExecuTorch finalizes them in. These programs
-    declare no mutation, so that call finds nothing to reorder.
-
     ``export()`` never finalizes, whatever it was asked for, so the
     ``to_executorch`` here exists to make an accidental finalization loud rather
     than to be called. A test that needs one substitutes its own on the
     instance.
     """
-
-    def __init__(self):
-        self._programs = {"forward": FakeExportedProgram()}
-        self.methods = set(self._programs)
-
-    def exported_program(self, method_name="forward"):
-        return self._programs[method_name]
 
     def to_executorch(self, config=None):
         raise AssertionError(
@@ -639,30 +628,20 @@ def test_export_zero_copy_kv_rewires_every_method(monkeypatch):
 
 
 @pytest.mark.unit
-def test_export_wires_the_reorder_and_leaves_finalization_alone(monkeypatch):
-    """What export does after lowering, and what it deliberately does not, on
-    the lane without a GPU.
+def test_export_leaves_finalization_alone(monkeypatch):
+    """What export deliberately does not do after lowering, on the lane without a
+    GPU.
 
-    The reorder is wiring rather than computation, so the test of the reorder
-    itself says nothing about whether export calls it, and it has to run after
-    lowering because ``to_edge`` re-derives the graph signature. The manager is
-    then handed back as ExecuTorch built it: nothing replaces its
+    The manager is handed back as ExecuTorch built it: nothing replaces its
     ``to_executorch``, which is the documented limitation of the two-call path
     -- a finalization that forgets ``zero_copy_backend_config`` is refused by
     nothing, and the caller owes ``check_zero_copy_kv`` on the result.
     """
-    import torch_tensorrt.executorch._zero_copy as zero_copy
-
     export_module, lower = _patch_lowering(monkeypatch)
     _patch_declare(monkeypatch)
     _patch_rewire(monkeypatch)
 
     manager = FakeEdgeProgramManager()
-    manager._programs = {
-        "prefill": FakeExportedProgram(),
-        "decode": FakeExportedProgram(),
-    }
-    manager.methods = set(manager._programs)
     finalized = object()
 
     def finalize(config=None):
@@ -671,13 +650,6 @@ def test_export_wires_the_reorder_and_leaves_finalization_alone(monkeypatch):
     manager.to_executorch = finalize
     lower.return_value = manager
 
-    reordered = []
-    monkeypatch.setattr(
-        zero_copy,
-        "order_copyback_mutations_first",
-        lambda program: (reordered.append(program), 0)[1],
-    )
-
     result = export_module.export(
         {"prefill": FakeExportedProgram(), "decode": FakeExportedProgram()},
         partitioners={"prefill": [object()], "decode": [object()]},
@@ -685,46 +657,8 @@ def test_export_wires_the_reorder_and_leaves_finalization_alone(monkeypatch):
     )
 
     assert result is manager
-    assert {id(program) for program in reordered} == {
-        id(program) for program in manager._programs.values()
-    }
     assert result.to_executorch is finalize
     assert result.to_executorch() is finalized
-
-
-@pytest.mark.unit
-def test_export_reorders_mutations_for_a_method_that_never_asked_for_zero_copy(
-    monkeypatch,
-):
-    """The reorder is not gated on zero-copy, because the crossing is not either.
-
-    Stock ``to_edge().to_executorch()`` crosses the mutation pairing on a plain
-    module that writes one buffer from another buffer and a second from a user
-    input, with no TensorRT and no ``zero_copy_kv``. Gating the repair on
-    ``zero_copy_kv`` would leave that caller with the crossed program and would
-    repair a sibling method only because another method opted in.
-    """
-    import torch_tensorrt.executorch._zero_copy as zero_copy
-
-    export_module, lower = _patch_lowering(monkeypatch)
-    _patch_declare(monkeypatch)
-
-    manager = FakeEdgeProgramManager()
-    lower.return_value = manager
-
-    reordered = []
-    monkeypatch.setattr(
-        zero_copy,
-        "order_copyback_mutations_first",
-        lambda program: (reordered.append(program), 0)[1],
-    )
-
-    result = export_module.export(FakeExportedProgram(), zero_copy_kv=False)
-
-    assert result is manager
-    assert [id(program) for program in reordered] == [
-        id(manager.exported_program("forward"))
-    ]
 
 
 @pytest.mark.unit

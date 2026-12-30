@@ -73,9 +73,7 @@ def _patch_lowering(monkeypatch, engine_counts=None):
     )
     export_module = importlib.import_module("torch_tensorrt.executorch._export")
     engine_counts = engine_counts or {}
-    # export() reorders each method's mutations over every method the manager
-    # holds after lowering, so the stand-in has to answer that much.
-    lower = MagicMock(return_value=SimpleNamespace(methods=()))
+    lower = MagicMock(return_value=object())
     monkeypatch.setattr(executorch.exir, "to_edge_transform_and_lower", lower)
     monkeypatch.setattr(executorch_api, "TensorRTPartitioner", FakeTensorRTPartitioner)
     monkeypatch.setattr(executorch_api, "get_edge_compile_config", lambda: "default")
