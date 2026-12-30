@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: BSD-3-Clause
 
+import logging
 from typing import Optional, Sequence, Union
 
 import numpy as np
@@ -10,6 +11,8 @@ import tensorrt as trt
 import torch
 from tensorrt import ITensor as TRTTensor
 from torch.fx.node import Target
+from torch_tensorrt._features import ENABLED_FEATURES
+from torch_tensorrt._utils import is_thor
 from torch_tensorrt.dynamo.conversion import impl
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
 from torch_tensorrt.dynamo.conversion.converter_utils import (
@@ -21,6 +24,45 @@ from torch_tensorrt.dynamo.conversion.converter_utils import (
     to_torch,
     to_trt_weights,
 )
+
+_LOGGER: logging.Logger = logging.getLogger(__name__)
+
+
+def _fp16_conv3d_needs_fp32(
+    ctx: ConversionContext,
+    input: TRTTensor,
+    weight: Union[TRTTensor, torch.Tensor, np.ndarray],
+    groups: int,
+    pads: Sequence[Union[int, Sequence[int], None]],
+) -> bool:
+    """True if no fp16 kernel is known (TensorRT up to 11.5) and fp32 is safe."""
+    if ENABLED_FEATURES.tensorrt_rtx or input.dtype != trt.float16 or groups == 1:
+        return False
+    settings = ctx.compilation_settings
+    # A Jetson Thor builds all shapes that were tried.
+    if is_thor() and not settings.hardware_compatible:
+        return False
+    # With a padded depth and a kernel depth of 1, fp32 is wrong for some layers (A100).
+    if weight.shape[2] == 1 and any(np.ravel(pad)[0] for pad in pads):
+        return False
+    # With a static depth, height and width and equal padding, these settings have most
+    # fp16 kernels. With a dynamic batch, most layers build, and fp32 is usually slower.
+    most = settings.enable_weight_streaming or (settings.optimization_level or 0) >= 4
+    if most and pads[0] == pads[1] and not has_dynamic_shape(input.shape[2:]):
+        return False
+    # Channels with an fp16 kernel on A100 and H100 (TensorRT 10.3 to 11.5). A depthwise
+    # layer with an input depth of 1 can have one too, but often not before an add.
+    per_group = (weight.shape[1], weight.shape[0] // groups)
+    small = per_group in ((1, 1), (4, 4)) and input.shape[1] % 8 == 0
+    if small or all(channels % 8 == 0 for channels in per_group):
+        return False
+    # A layer with an FP8 weight can have an FP8 kernel.
+    return not isinstance(weight, TRTTensor) or not any(
+        layer.type == trt.LayerType.DEQUANTIZE
+        and layer.get_input(0).dtype == trt.DataType.FP8
+        and layer.get_output(0).name == weight.name
+        for layer in ctx.net
+    )
 
 
 def convNd(
@@ -60,6 +102,14 @@ def convNd(
         # Apply an unsqueeze operation to transform the conv1d problem into conv2d
         input = impl.unsqueeze.unsqueeze(
             ctx, target, source_ir, name + "_unsqueeze_conv1d", input, -1
+        )
+
+    output_dtype = input.dtype
+    pads = (pre_padding or padding, post_padding or padding)
+    if num_dims == 3 and _fp16_conv3d_needs_fp32(ctx, input, weight, groups or 1, pads):
+        _LOGGER.debug(f"Convolution {name} runs in fp32: no known fp16 kernel")
+        input = cast_trt_tensor(
+            ctx, input, trt.float32, f"{name}_input_cast", target, source_ir
         )
 
     # Process bias terms
@@ -136,12 +186,16 @@ def convNd(
 
     # If the weight is a TRTTensor, set it as an input of the layer
     if isinstance(weight, TRTTensor):
-        weight = cast_trt_tensor(ctx, weight, input.dtype, name)
+        weight = cast_trt_tensor(
+            ctx, weight, input.dtype, f"{name}_weight_cast", target, source_ir
+        )
         conv_layer.set_input(1, weight)
 
     # If the bias is a TRTTensor, set it as an input of the layer
     if isinstance(bias, TRTTensor):
-        bias = cast_trt_tensor(ctx, bias, input.dtype, name)
+        bias = cast_trt_tensor(
+            ctx, bias, input.dtype, f"{name}_bias_cast", target, source_ir
+        )
         conv_layer.set_input(2, bias)
 
     # Cast certain fields to tuples, in accordance with TRT requirements
@@ -197,4 +251,6 @@ def convNd(
             ctx, target, source_ir, name + "_squeeze_conv1d", result, -1
         )
 
-    return result
+    return cast_trt_tensor(
+        ctx, result, output_dtype, f"{name}_output_cast", target, source_ir
+    )
