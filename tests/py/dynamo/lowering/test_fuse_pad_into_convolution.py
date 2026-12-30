@@ -229,10 +229,13 @@ class TestFusePadIntoConvolutionConverter(DispatchTestCase):
             ("stride_2", (1, 1, 1, 1, 2, 0), 2, 1, 1, True),
             ("dilation_2", (2, 2, 2, 2, 4, 0), 1, 2, 1, True),
             ("groups_2", (1, 1, 1, 1, 2, 0), 1, 1, 2, True),
+            ("groups_4_fp16", (1, 1, 1, 1, 2, 0), 1, 1, 4, True, torch.float16),
             ("hw_only", (1, 1, 1, 1), 1, 1, 1, True),
         ]
     )
-    def test_padded_conv3d(self, _, pad, stride, dilation, groups, bias):
+    def test_padded_conv3d(
+        self, _, pad, stride, dilation, groups, bias, dtype=torch.float32
+    ):
         # The fusion turns this into tensorrt::conv_asym_pad, whose validator rejects
         # 3D on Turing. DispatchTestCase has no PyTorch-fallback path, so without this
         # the rejection surfaces as UnsupportedOperatorException.
@@ -258,9 +261,9 @@ class TestFusePadIntoConvolutionConverter(DispatchTestCase):
 
         # Temporal extent must leave room for causal pad + dilation/stride.
         t = 8 if dilation > 1 or stride > 1 else 5
-        inputs = [torch.randn(1, 8, t, 16, 16)]
+        inputs = [torch.randn(1, 8, t, 16, 16, dtype=dtype)]
         self.run_test(
-            PaddedConv3d(),
+            PaddedConv3d().to(dtype),
             inputs,
             use_dynamo_tracer=True,
             enable_passes=True,
