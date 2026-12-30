@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 import torch_tensorrt
+from torch._dynamo._trace_wrapped_higher_order_op import TransformGetItemToIndex
 from torch.utils._triton import has_triton
 from torch_tensorrt import region
 from torch_tensorrt.dynamo._compiler import _copy_program_graph
@@ -433,18 +434,49 @@ class ScopeAroundBranch(torch.nn.Module):
         return y + 1
 
 
+class ScopeInsideNoGrad(torch.nn.Module):
+    def forward(self, x):
+        with torch.no_grad(), region.execute_in_torch(name="frozen"):
+            y = torch.sin(x)
+        return y + 1
+
+
 @strict_modes
 @pytest.mark.parametrize(
     "factory, message",
     [
         (NestedScopes, "Nested region scopes are unsupported"),
         (ScopeAroundBranch, "Higher-order operator 'cond' inside a region"),
+        (
+            ScopeInsideNoGrad,
+            "Higher-order operator 'wrap_with_set_grad_enabled' around a region",
+        ),
     ],
 )
 def test_unsupported_scopes_are_rejected_in_both_modes(factory, message, strict):
     program = torch.export.export(factory().eval(), (torch.randn(2, 8),), strict=strict)
     with pytest.raises(RegionCaptureError, match=message):
         normalize_region_scopes(program)
+
+
+class ScopeAfterIndexUnderVmap(torch.nn.Module):
+    def forward(self, x):
+        # Transformers 4.57 makes its attention masks this way.
+        with TransformGetItemToIndex():
+            y = torch.vmap(lambda i: x[i] * 2)(torch.arange(4, device=x.device))
+        with region.execute_in_torch(name="shifted"):
+            return y + 1
+
+
+@requires_cuda
+def test_a_program_with_flat_apply_compiles():
+    x = torch.randn(4, 8, device="cuda")
+    model = ScopeAfterIndexUnderVmap().eval()
+    program = torch.export.export(model, (x,), strict=False)
+    assert any("flat_apply" in str(n.target) for n in program.graph.nodes)
+    compiled = _dynamo_compile(program, x)
+    assert [r.id for r in get_region_records(compiled)] == ["shifted#0"]
+    _assert_close(compiled(x), x * 2 + 1)
 
 
 class SharedStorageInputs(torch.nn.Module):
