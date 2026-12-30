@@ -149,9 +149,13 @@ def _reject_higher_order_nesting(gm: torch.fx.GraphModule) -> None:
         elif isinstance(node.target, torch._ops.HigherOrderOperator) and (
             depth
             or any(
-                _has_unresolved_regions(gm.get_submodule(str(arg.target)))
+                _has_unresolved_regions(body)
                 for arg in node.all_input_nodes
                 if arg.op == "get_attr"
+                # flat_apply takes its function spec as a constant, not as a module.
+                and isinstance(
+                    body := operator.attrgetter(arg.target)(gm), torch.nn.Module
+                )
             )
         ):
             raise RegionCaptureError(
