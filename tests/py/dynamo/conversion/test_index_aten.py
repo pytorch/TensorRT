@@ -77,6 +77,30 @@ class TestIndexConstantConverter(DispatchTestCase):
                 [None, torch.tensor([0, 0, 1, 1]), None, torch.tensor([0, 0, 1, 1])],
                 torch.randn(2, 4, 4, 2),
             ),
+            (
+                "negative_in_first_index",
+                [torch.tensor([-1, 1]), torch.tensor([7, 3])],
+                torch.randn(3, 8),
+            ),
+            (
+                "negative_in_last_index",
+                [torch.tensor([0, 1]), torch.tensor([-1, 3])],
+                torch.randn(3, 8),
+            ),
+            (
+                "negative_in_three_indices",
+                [
+                    torch.tensor([0, -1, 2]),
+                    torch.tensor([-1, 1, -4]),
+                    torch.tensor([-5, -2, 0]),
+                ],
+                torch.randn(3, 4, 5),
+            ),
+            (
+                "negative_in_non_continuous_broadcast_indices",
+                [None, torch.tensor([[0], [-1]]), None, torch.tensor([-1, 1, -2])],
+                torch.randn(2, 3, 4, 5),
+            ),
         ]
     )
     def test_index_constant(self, _, index, input):
@@ -203,6 +227,23 @@ class TestIndexConverter(DispatchTestCase):
             TestModule(), [input, index0], use_dynamo_tracer=True, enable_passes=True
         )
 
+    def test_index_negative_ITensor(self):
+        class TestModule(nn.Module):
+            def forward(self, x, index0, index1):
+                indices = [index0, index1, torch.tensor([-5, -2, 0])]
+                out = torch.ops.aten.index.Tensor(x, indices)
+                return out
+
+        input = torch.randn(3, 4, 5)
+        index0 = torch.tensor([0, -1, 2], dtype=torch.int32)
+        index1 = torch.tensor([-1, 1, -4], dtype=torch.int32)
+        self.run_test(
+            TestModule(),
+            [input, index0, index1],
+            use_dynamo_tracer=True,
+            enable_passes=True,
+        )
+
 
 class TestIndexDynamicConstantConverter(DispatchTestCase):
     @parameterized.expand(
@@ -234,6 +275,34 @@ class TestIndexDynamicConstantConverter(DispatchTestCase):
                 (2, 1, 4, 2),
                 (2, 4, 4, 2),
                 (2, 4, 4, 2),
+            ),
+            (
+                "last_indexed_dim_is_dynamic",
+                [torch.tensor([0, 1]), torch.tensor([3, 1])],
+                (3, 4),
+                (3, 6),
+                (3, 8),
+            ),
+            (
+                "last_indexed_dim_is_dynamic_negative",
+                [torch.tensor([0, -1]), torch.tensor([-1, 3])],
+                (3, 4),
+                (3, 6),
+                (3, 8),
+            ),
+            (
+                "middle_indexed_dim_is_dynamic_negative",
+                [torch.tensor([0, -1]), torch.tensor([-1, 1]), torch.tensor([-2, 3])],
+                (2, 3, 4),
+                (2, 5, 4),
+                (2, 7, 4),
+            ),
+            (
+                "first_indexed_dim_is_dynamic_negative",
+                [torch.tensor([0, -1]), torch.tensor([-1, 3])],
+                (3, 4),
+                (5, 4),
+                (7, 4),
             ),
         ]
     )
