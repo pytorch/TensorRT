@@ -176,6 +176,26 @@ def expand_boolean_indices(
     return new_indices
 
 
+def _wrap_negative_index(
+    ctx: ConversionContext,
+    target: Target,
+    source_ir: Optional[SourceIR],
+    name: str,
+    index: ITensor,
+    size: Union[int, ITensor],
+) -> ITensor:
+    """Add the size of the indexed dimension to the negative values of an index."""
+    return impl.condition.select(
+        ctx,
+        target,
+        source_ir,
+        f"{name}_wrap",
+        impl.elementwise.add(ctx, target, source_ir, f"{name}_wrapped", index, size),
+        index,
+        impl.elementwise.lt(ctx, target, source_ir, f"{name}_negative", index, 0),
+    )
+
+
 def index(
     ctx: ConversionContext,
     target: Target,
@@ -192,7 +212,10 @@ def index(
         "Determining whether aten.index constant-index optimization can be invoked"
     )
     indices = expand_boolean_indices(ctx, target, source_ir, name, input, indices)
-    is_numpy = all(
+    # Combining several indices also takes the size of each indexed dimension but the first,
+    # so constant indices are only combined here if those sizes are static.
+    indexed_sizes = [size for size, ind in zip(input.shape, indices) if ind is not None]
+    is_numpy = DYNAMIC_DIM not in indexed_sizes[1:] and all(
         isinstance(ind, (torch.Tensor, np.ndarray))
         for ind in indices
         if ind is not None
@@ -341,6 +364,27 @@ def index(
         flatten_tensor = reshape_layer.get_output(0)
 
         _LOGGER.debug(f"The flatten tensor shape is {flatten_tensor.shape}")
+
+        # A negative value counts from the end of its own dimension. Only the first index can
+        # keep it, because the gather below wraps the combined index around as a whole.
+        for i in range(1, adv_indx_count):
+            size = input_shape[adv_indx_indices[i]]
+            if is_numpy:
+                ind = tensor_indices[i]
+                tensor_indices[i] = np.where(ind < 0, ind + size, ind)
+            else:
+                tensor_indices[i] = _wrap_negative_index(
+                    ctx,
+                    target,
+                    source_ir,
+                    name + f"_index_{i}",
+                    tensor_indices[i],
+                    (
+                        dim_tensor_list[adv_indx_indices[i]]
+                        if size == DYNAMIC_DIM
+                        else size
+                    ),
+                )
 
         # tensor index = \sum_{i=1}^m (ind_i * \prod_{j=i+1}^m (x_j)),  ind_i is input indices[i], x_j is the
         # // j dimension of input x.
@@ -761,17 +805,7 @@ def index_put_scatter_elements(
     ]
     # The plugin takes int64 indices only, and its TensorRT 10 builds do not wrap negative ones.
     index = cast_trt_tensor(ctx, index, trt.int64, f"{name}_index_int64")
-    index = impl.condition.select(
-        ctx,
-        target,
-        source_ir,
-        f"{name}_wrap",
-        impl.elementwise.add(
-            ctx, target, source_ir, f"{name}_wrapped", index, shape[dim]
-        ),
-        index,
-        impl.elementwise.lt(ctx, target, source_ir, f"{name}_negative", index, 0),
-    )
+    index = _wrap_negative_index(ctx, target, source_ir, name, index, shape[dim])
 
     # The plugin wants indices and updates with the input's rank, so give both the shape of
     # input[..., index, ...], which the values broadcast to as in PyTorch.
