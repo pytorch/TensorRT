@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import weakref
+from collections import defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Hashable, NamedTuple, Optional
 
+import sympy
 import torch
 import torch.fx
 from torch_tensorrt.dynamo._settings import CompilationSettings
@@ -77,6 +79,11 @@ class ConversionContext:
         default_factory=dict
     )
     current_node: Optional[torch.fx.Node] = field(default=None)
+    # For each profile, the sizes of the inputs that can change, with the smallest and the
+    # largest value of each (see native_group_norm).
+    input_size_ranges: defaultdict[int, list[tuple[sympy.Expr, int, int]]] = field(
+        default_factory=lambda: defaultdict(list)
+    )
     # The values of the nodes converted so far (see the in-place plugin converter).
     node_values: dict[torch.fx.Node, Any] = field(default_factory=dict)
     # Outputs of nodes whose value is a Python float, such as a quotient of sizes or a

@@ -242,6 +242,7 @@ def aten_ops_native_group_norm(
     kwargs: Dict[str, Argument],
     name: str,
 ) -> Union[TRTTensor, Sequence[TRTTensor]]:
+    HxW = ctx.current_node.args[5]
     return impl.normalization.native_group_norm(
         ctx,
         target,
@@ -252,7 +253,7 @@ def aten_ops_native_group_norm(
         bias=args_bounds_check(args, 2),
         N=args[3],
         C=args[4],
-        HxW=args[5],
+        HxW=HxW.meta.get("val") if isinstance(HxW, torch.fx.Node) else HxW,
         group=args[6],
         eps=args[7],
     )
