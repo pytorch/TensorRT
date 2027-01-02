@@ -648,6 +648,41 @@ class TestProfilesWholeGraph(TestCase):
                     out = trt_mod(*args, **kwargs)
                 self.assertTrue(torch.allclose(out, expected, atol=1e-2))
 
+    def test_group_norm_in_a_large_and_a_small_profile(self):
+        """TensorRT picks the kernel of each profile by its largest group. The first
+        output is long in the first profile, the second output in the second one."""
+
+        class Split(torch.nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.norm = torch.nn.GroupNorm(32, 64)
+
+            def forward(self, x, first):
+                n = first.shape[0]
+                return self.norm(x[:, :, n:]), self.norm(x[:, :, :n])
+
+        model = Split().eval().cuda()
+        x = torch.randn(2, 64, 40000, device="cuda")
+        ep = torch.export.export(
+            model,
+            (x, x[0, 0, :16]),
+            dynamic_shapes=(None, {0: torch.export.Dim("first", min=8, max=39900)}),
+        )
+        ranges = ((8, 64), (39000, 39900))
+        profiles = [
+            {"min_shape": (low,), "opt_shape": (low,), "max_shape": (high,)}
+            for low, high in ranges
+        ]
+        trt_model = torch_tensorrt.dynamo.compile(
+            ep, arg_inputs=[x, Input(profiles=profiles)], min_block_size=1
+        )
+        for index, (low, _) in enumerate(ranges):
+            inputs = (x, x[0, 0, :low])
+            with optimization_profile(trt_model, index):
+                outputs = trt_model(*inputs)
+            for out, expected in zip(outputs, model(*inputs)):
+                self.assertTrue(torch.allclose(out, expected, atol=1e-3))
+
     def test_profiles_follow_kwarg_names(self):
         class TwoMLPs(torch.nn.Module):
             def __init__(self, mlp):

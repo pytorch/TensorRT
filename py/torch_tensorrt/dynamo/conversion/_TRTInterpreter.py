@@ -776,6 +776,13 @@ class TRTInterpreter(torch.fx.Interpreter):  # type: ignore[misc]
                     )
                 else:
                     opt_profile.set_shape(binding_name, min_shape, opt_shape, max_shape)
+                val = self._cur_node.meta.get("val") if self._cur_node else None
+                sizes = zip(getattr(val, "shape", [val]), min_shape, max_shape)
+                self.ctx.input_size_ranges[profile_idx] += [
+                    (size.node.expr, low, high)
+                    for size, low, high in sizes
+                    if isinstance(size, torch.SymInt)
+                ]
 
             # The INetwork input shape uses the union envelope to mark which
             # dims are dynamic (-1). A dim is static only if it is identical

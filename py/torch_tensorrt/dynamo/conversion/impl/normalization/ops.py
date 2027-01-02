@@ -2,14 +2,18 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import logging
+from bisect import bisect
 from typing import List, Optional, Sequence, Tuple, Union
 
 import numpy as np
+import sympy
 import tensorrt as trt
 import torch
 from torch._subclasses.fake_tensor import unset_fake_temporarily
 from torch.fx.node import Target
 from torch_tensorrt import _enums
+from torch_tensorrt._features import ENABLED_FEATURES
+from torch_tensorrt._utils import is_tensorrt_version_supported
 from torch_tensorrt.dynamo._SourceIR import SourceIR
 from torch_tensorrt.dynamo.conversion import impl
 from torch_tensorrt.dynamo.conversion._ConversionContext import ConversionContext
@@ -405,6 +409,47 @@ def native_layer_norm(
     return layer.get_output(0), None, None
 
 
+def _group_may_fit_in_shared_memory(
+    ctx: ConversionContext, input: trt.ITensor, HxW: int | torch.SymInt, group: int
+) -> bool:
+    """Whether the largest group of ``input`` fits in the shared memory of one thread block
+    in a profile where its size can change, or is not known."""
+    if not isinstance(HxW, torch.SymInt):
+        return True
+    elements = HxW.node.expr
+    # TensorRT builds the engine on the current GPU. It keeps 2 KiB or more of this memory
+    # for other data, and with hardware_compatible it uses only 48 KiB.
+    gpu = torch.cuda.get_device_properties().shared_memory_per_block_optin
+    memory = 48 * 1024 if ctx.compilation_settings.hardware_compatible else gpu
+    itemsize = _enums.dtype._from(input.dtype).to(torch.dtype).itemsize
+    limit = (memory - 2048) // (input.shape[1] // group * itemsize)
+    try:
+        for ranges in ctx.input_size_ranges.values() or [[]]:
+            # The largest value of each symbol that the sizes of the inputs allow. If these
+            # values fit all ranges, the largest group is at least as large as with them.
+            values: dict[sympy.Basic, int] = {}
+            for size, _, high in ranges:
+                symbols = size.free_symbols
+                value = bisect(
+                    range(1, 2**32),
+                    high,
+                    key=lambda v: size.xreplace(dict.fromkeys(symbols, v)),
+                )
+                values.update({s: min(value, values.get(s, value)) for s in symbols})
+            # TensorRT only knows that a group has one size when no input can change.
+            if elements.free_symbols <= values.keys() and all(
+                low == high for _, low, high in ranges
+            ):
+                continue
+            if elements.xreplace(values) <= limit or any(
+                not low <= size.xreplace(values) <= high for size, low, high in ranges
+            ):
+                return True
+    except Exception:  # an unknown size, or one without a value (division by zero)
+        return True
+    return False
+
+
 def native_group_norm(
     ctx: ConversionContext,
     target: Target,
@@ -415,7 +460,7 @@ def native_group_norm(
     bias: Optional[Union[trt.ITensor, torch.Tensor, np.ndarray]],
     N: int,
     C: int,
-    HxW: int,
+    HxW: int | torch.SymInt,
     group: int,
     eps: float,
 ) -> Tuple[trt.ITensor, torch.Tensor, torch.Tensor]:
@@ -427,24 +472,43 @@ def native_group_norm(
         C == input.shape[1]
     ), f"num_channels ({C}) must be equal to number of channels in input ({input.shape[1]})"
 
+    # With a constant scale of 1, TensorRT 11 can leave channels of a group unwritten when
+    # its size is dynamic (NVIDIA/TensorRT#4923). With 2 it takes another kernel, which is
+    # slower for a large group, and can stop with an error when the largest group is just
+    # under half or a quarter of the shared memory of one thread block.
+    scale_by_two = (
+        is_tensorrt_version_supported("11.0.0")
+        and not ENABLED_FEATURES.tensorrt_rtx
+        and ctx.compilation_settings.immutable_weights  # an engine with refit is right
+        and 1 < group < C
+        and DYNAMIC_DIM in input.shape[2:]
+        and _group_may_fit_in_shared_memory(ctx, input, HxW, group)
+    )
+
     shape = [1, group] + [1] * (rank - 2)
 
     with unset_fake_temporarily():
-        weight_torch = torch.ones(shape)
+        scale_torch = torch.full(shape, 2.0 if scale_by_two else 1.0)
         bias_torch = torch.zeros(shape)
 
-    weight_one = get_trt_tensor(ctx, weight_torch, f"{name}_weight_one", input.dtype)
+    scale_name = f"{name}_weight_two" if scale_by_two else f"{name}_weight_one"
+    scale = get_trt_tensor(ctx, scale_torch, scale_name, input.dtype)
     bias_zero = get_trt_tensor(ctx, bias_torch, f"{name}_bias_zero", input.dtype)
 
     axes = get_axes_for_reduce_op(list(range(1 if group == 1 else 2, rank)))
 
     # INormalizationLayer scales the normalized output per-group, but PyTorch scales the normalized output per-channel,
-    # hence causing diverse result. Let TensorRT does no-op for scaling here, and do scaling ourselves later
-    layer = ctx.net.add_normalization(input, weight_one, bias_zero, axes)
+    # hence causing diverse result. Let TensorRT scale all channels alike here, and do scaling ourselves later
+    layer = ctx.net.add_normalization(input, scale, bias_zero, axes)
     layer.epsilon = eps
     layer.num_groups = group
     set_layer_name(layer, target, name, source_ir)
     output = layer.get_output(0)
+
+    if scale_by_two:
+        output = impl.elementwise.mul(
+            ctx, target, source_ir, f"{name}_mul_half", output, 0.5
+        )
 
     shape[1] = C
 
