@@ -511,7 +511,6 @@ def aten_ops_embedding_bag(
     )
 
 
-@dynamo_tensorrt_converter(operator.mod, supports_dynamic_shapes=True)
 @dynamo_tensorrt_converter(torch.ops.aten.fmod.Scalar, supports_dynamic_shapes=True)
 @dynamo_tensorrt_converter(torch.ops.aten.fmod.Tensor, supports_dynamic_shapes=True)
 def aten_ops_fmod(
@@ -6516,6 +6515,9 @@ def aten_ops_copy(
         0: (TRTTensor,),
     }
 )
+# % of a size, with the sign of the divisor as in Python. It is registered below
+# enforce_tensor_types, which would turn a number on the left into shape (1,).
+@dynamo_tensorrt_converter(operator.mod, supports_dynamic_shapes=True)
 def aten_ops_remainder(
     ctx: ConversionContext,
     target: Target,

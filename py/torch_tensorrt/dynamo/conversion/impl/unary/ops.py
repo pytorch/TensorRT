@@ -605,9 +605,8 @@ def neg(
     name: str,
     input_val: TRTTensor,
 ) -> TRTTensor:
-    if (isinstance(input_val, TRTTensor)) and (
-        input_val.dtype == trt.int8 or input_val.dtype == trt.int32
-    ):
+    # int32 stays int32: a size can be negated, and shapes cannot be floats.
+    if isinstance(input_val, TRTTensor) and input_val.dtype == trt.int8:
         input_val = cast_trt_tensor(ctx, input_val, trt.float32, name)
 
     return convert_unary(
